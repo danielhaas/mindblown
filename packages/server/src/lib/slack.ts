@@ -118,6 +118,11 @@ export function openView(triggerId: string, view: Record<string, unknown>, fetch
   return slackCall('views.open', { trigger_id: triggerId, view }, fetchImpl);
 }
 
+/** Replace an open modal's content (#711: the merge dialog opens at once, then shows the PR once the forge answered). */
+export function updateView(viewId: string, view: Record<string, unknown>, fetchImpl?: typeof fetch): Promise<SlackResult> {
+  return slackCall('views.update', { view_id: viewId, view }, fetchImpl);
+}
+
 /**
  * Errors about that one message after which editing it will never work —
  * stop trying. Token-level errors (account_inactive, invalid_auth) are not

@@ -267,3 +267,41 @@ describe('validation', () => {
     expect(validateSlackCode(123456)).not.toBeNull();
   });
 });
+
+import { prSlackItems as prItems, slackItemMessage as itemMessage, decodeSlackAction as decodeAction, encodeSlackAction as encodeAction, slackMergeView, parseSlackMergeContext, SLACK_ACTION as ACTION } from '../slack.js';
+import type { PrWaiting, PrSummary } from '../prMerge.js';
+
+describe('PRs waiting on a person (#711)', () => {
+  const waiting = (over: Partial<PrWaiting> = {}): PrWaiting => ({
+    mapId: 'm1', mapName: 'Navy', nodeId: 'n1', ticket: 'Payments', repo: 'o/r', number: 12, url: 'https://github.com/o/r/pull/12',
+    title: 'Retry expired cards', ci: 'success', waits: 'Needs a human merge', since: '2026-11-30T08:00:00Z', ...over,
+  });
+  const maps = new Map([['m1', 'Navy']]);
+
+  it('one item per PR on a map in the list; Review & merge only where a merge can go through', () => {
+    const [ok, red] = prItems([waiting(), waiting({ nodeId: 'n2', number: 13, waits: 'CI red', ci: 'failure' }), waiting({ mapId: 'other' })], maps, 'https://mb');
+    expect(red.key).toBe('pr:n2:13:fix');
+    expect(ok).toMatchObject({ key: 'pr:n1:12:merge', kind: 'pr', ref: { kind: 'pr', mapId: 'm1', nodeId: 'n1', number: 12 }, mergeable: true, title: 'Retry expired cards', detail: 'Ticket: Payments' });
+    expect(red.mergeable).toBe(false);
+    const actions = (m: { blocks: unknown[] }) => JSON.stringify(m.blocks.find((b) => (b as { type: string }).type === 'actions') ?? null);
+    expect(actions(itemMessage(ok, { interactive: true }))).toContain(ACTION.merge);
+    expect(actions(itemMessage(ok, { interactive: true }))).toContain('https://github.com/o/r/pull/12');
+    expect(actions(itemMessage(red, { interactive: true }))).not.toContain(ACTION.merge);
+    expect(itemMessage(ok, { interactive: true }).text).toBe('PR waiting for you: Navy: Retry expired cards');
+    expect(decodeAction(encodeAction({ key: ok.key, ref: ok.ref }))).toEqual({ key: 'pr:n1:12:merge', ref: ok.ref });
+  });
+
+  it('the merge dialog shows head, checks and files, and carries the head it showed', () => {
+    const pr = {
+      repo: 'o/r', number: 12, url: 'https://github.com/o/r/pull/12', title: 'Fix <script>', author: null, base: 'main', head: 'fix/x', headSha: 'abc1234def',
+      draft: false, mergeable: true, checks: [{ name: 'test', state: 'failure', url: null }], files: [{ path: 'a.ts', additions: 1, deletions: 0 }], filesTotal: 1, additions: 1, deletions: 0,
+    } as unknown as PrSummary;
+    const ctx = { value: { key: 'pr:n1:12', ref: { kind: 'pr' as const, mapId: 'm1', nodeId: 'n1', number: 12 } }, channel: 'D1', ts: '1.2', headSha: 'abc1234def' };
+    const view = slackMergeView(ctx, pr);
+    const text = JSON.stringify(view);
+    expect(text).toContain('abc1234');
+    expect(text).toContain('❌ test');
+    expect(text).toContain('Fix &lt;script&gt;');
+    expect(parseSlackMergeContext((view as { private_metadata: string }).private_metadata)).toEqual(ctx);
+  });
+});

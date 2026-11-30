@@ -17,8 +17,11 @@ import {
   approvalSlackItems,
   decodeSlackAction,
   parseSlackAnswerContext,
+  parseSlackMergeContext,
   SLACK_ACTION,
   SLACK_ANSWER_VIEW,
+  SLACK_MERGE_VIEW,
+  slackMergeView,
   slackAnswerView,
   slackDoneMessage,
   slackItemMessage,
@@ -30,10 +33,12 @@ import type * as asksDb from '../db/asks.js';
 import * as slackDb from '../db/slack.js';
 import * as channelDb from '../db/slackChannel.js';
 import { userAnswerer } from '../db/answerer.js';
-import { openView, postEphemeral, updateMessage } from '../lib/slack.js';
+import { openView, postEphemeral, updateMessage, updateView } from '../lib/slack.js';
 import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from './asks.js';
 import { fleetInbox, resolveFleetAnswer } from './asksInbox.js';
 import { approverRefusal, approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
+import { mergePr, mergerRefusal, prSummary } from './prMerge.js';
+import { forgetSlackPrReads } from './slack.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -77,6 +82,10 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
       const triggerId = s(p.trigger_id);
       return triggerId ? { ack: '', after: () => openAnswer(slackUser, triggerId, value, channel, ts) } : NOTHING;
     }
+    if (actionId === SLACK_ACTION.merge) {
+      const triggerId = s(p.trigger_id);
+      return triggerId ? { ack: '', after: () => openMerge(slackUser, triggerId, value, channel, ts) } : NOTHING;
+    }
     const act: Act | null = actionId.startsWith(SLACK_ACTION.option)
       ? 'option'
       : actionId === SLACK_ACTION.later
@@ -92,6 +101,12 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
 
   if (p.type === 'view_submission') {
     const view = obj(p.view);
+    if (view.callback_id === SLACK_MERGE_VIEW) {
+      const ctx = parseSlackMergeContext(view.private_metadata);
+      if (!ctx) return NOTHING;
+      // {} closes the dialog; the merge and the DM edit follow.
+      return { ack: '', after: () => performMerge(slackUser, ctx.channel, ctx.ts, ctx.value, ctx.headSha) };
+    }
     if (view.callback_id !== SLACK_ANSWER_VIEW) return NOTHING;
     const ctx = parseSlackAnswerContext(view.private_metadata);
     const text = s(obj(obj(obj(obj(view.state).values).answer).text).value)?.trim();
@@ -117,6 +132,97 @@ async function openAnswer(slackUser: string, triggerId: string, value: SlackActi
   if (!res.ok) await postEphemeral(channel, slackUser, `Couldn't open the answer form (${res.error}). Answer in MindBlown instead.`);
 }
 
+/** A dialog that says only `text` — while the PR is read, or why it can't be merged. */
+function noteView(text: string): Record<string, unknown> {
+  return {
+    type: 'modal',
+    title: { type: 'plain_text', text: 'Merge PR' },
+    close: { type: 'plain_text', text: 'Close' },
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],
+  };
+}
+
+/**
+ * "Review & merge…" (#711): opened at once (Slack's trigger lasts three
+ * seconds; the forge may take longer), then filled with the PR as it is now
+ * — or with why it can't be merged by this person.
+ */
+async function openMerge(slackUser: string, triggerId: string, value: SlackActionValue, channel: string, ts: string): Promise<void> {
+  if (value.ref.kind !== 'pr') return;
+  const userId = await slackDb.linkedPerson(slackUser);
+  if (!userId) {
+    await postEphemeral(channel, slackUser, NOT_LINKED);
+    return;
+  }
+  const opened = await openView(triggerId, noteView('_Reading the PR from the forge…_'));
+  const viewId = (opened.data as { view?: { id?: string } } | undefined)?.view?.id;
+  if (!opened.ok || !viewId) {
+    await postEphemeral(channel, slackUser, `Couldn't open the merge dialog (${opened.error}). Merge in MindBlown instead.`);
+    return;
+  }
+  const { mapId, nodeId, number } = value.ref;
+  const who = await mergerRefusal(userId, mapId);
+  if (who) {
+    await updateView(viewId, noteView(`Can't merge: ${who.message}`));
+    return;
+  }
+  const pr = await prSummary(mapId, nodeId);
+  if ('code' in pr) {
+    await updateView(viewId, noteView(`Can't read the PR: ${pr.message}`));
+    return;
+  }
+  if (pr.number !== number || pr.state !== 'open') {
+    await updateView(viewId, noteView(`PR #${number} is no longer the open PR of this ticket (now: #${pr.number}, ${pr.state}). Look in MindBlown.`));
+    return;
+  }
+  await updateView(viewId, slackMergeView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha }, pr));
+}
+
+/**
+ * The dialog's Merge (#711): as the linked person, pinned to the head the
+ * dialog showed. The DM's ledger row is the lock (a second submit finds it
+ * closed); a refusal (head moved, CI, conflicts, protected branch) opens it
+ * again and tells the person why.
+ */
+async function performMerge(slackUser: string, channel: string, ts: string, value: SlackActionValue, headSha: string): Promise<void> {
+  if (value.ref.kind !== 'pr') return;
+  let claimed = false;
+  try {
+    const userId = await slackDb.linkedPerson(slackUser);
+    if (!userId) {
+      await postEphemeral(channel, slackUser, NOT_LINKED);
+      return;
+    }
+    const summary = await slackDb.sentSummary(userId, value.key);
+    if (summary === null) {
+      await postEphemeral(channel, slackUser, 'This message is out of date — nothing merged. Merge in MindBlown.');
+      return;
+    }
+    if (!(await slackDb.markResolved(userId, value.key))) {
+      await postEphemeral(channel, slackUser, 'Already handled — nothing merged.');
+      return;
+    }
+    claimed = true;
+    const { mapId, nodeId } = value.ref;
+    const out = await mergePr(userId, mapId, nodeId, { expectedHeadSha: headSha });
+    if (!('merged' in out) || !out.merged) {
+      await slackDb.reopenItem(userId, value.key);
+      claimed = false;
+      await postEphemeral(channel, slackUser, `Not merged: ${out.message}`);
+      return;
+    }
+    claimed = false;
+    forgetSlackPrReads(userId);
+    const by = await userAnswerer(userId);
+    const line = `${by} merged PR #${out.number}${out.landedOnDefault ? '' : ' (not into the default branch)'}`;
+    const res = await updateMessage(channel, ts, slackDoneMessage(summary, line));
+    if (!res.ok) console.warn(`[slack] ${value.key}: merged, but the DM edit failed: ${res.error}`);
+  } catch (err) {
+    console.error(`[slack] merge of ${value.key} failed${claimed ? ' (row left closed)' : ''}:`, err);
+    await postEphemeral(channel, slackUser, 'Something went wrong — check the PR before trying again.').catch(() => {});
+  }
+}
+
 /**
  * The ledger row behind the clicked message: the clicker's own DM
  * (slack_messages), or a team channel's post (slack_channel_posts, #692)
@@ -140,6 +246,7 @@ function ledgerFor(userId: string, value: SlackActionValue) {
 /** Why this person may not act on this item at all (no right on the map), checked before the lock; null = go on. */
 async function refusal(userId: string, value: SlackActionValue): Promise<string | null> {
   if (value.ref.kind === 'approval') return (await approverRefusal(userId, value.ref.mapId))?.message ?? null;
+  if (value.ref.kind === 'pr') return 'That button does not fit this item.';
   const key = await resolveFleetAnswer(userId, value.ref.fleetId, value.ref.askId, value.ref.mapId ?? '');
   return 'status' in key ? key.message : null;
 }

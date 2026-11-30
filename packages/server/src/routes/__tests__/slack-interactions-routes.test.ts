@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createHmac } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { encodeSlackAction, SLACK_ACTION, SLACK_ANSWER_VIEW, type SlackActionValue } from '@mindblown/core';
+import { encodeSlackAction, SLACK_ACTION, SLACK_ANSWER_VIEW, SLACK_MERGE_VIEW, type SlackActionValue } from '@mindblown/core';
 
 const SECRET = 'test-signing-secret';
 
@@ -32,6 +32,11 @@ const m = vi.hoisted(() => ({
   openView: vi.fn(),
   announceAnswer: vi.fn(),
   announceApproval: vi.fn(),
+  updateView: vi.fn(),
+  mergePr: vi.fn(),
+  mergerRefusal: vi.fn(),
+  prSummary: vi.fn(),
+  forgetSlackPrReads: vi.fn(),
 }));
 
 vi.mock('../../services/asks.js', () => {
@@ -49,7 +54,10 @@ vi.mock('../../lib/slack.js', async (orig) => ({
   postEphemeral: m.postEphemeral,
   updateMessage: m.updateMessage,
   openView: m.openView,
+  updateView: m.updateView,
 }));
+vi.mock('../../services/prMerge.js', () => ({ mergePr: m.mergePr, mergerRefusal: m.mergerRefusal, prSummary: m.prSummary }));
+vi.mock('../../services/slack.js', () => ({ forgetSlackPrReads: m.forgetSlackPrReads }));
 vi.mock('../asks.js', () => ({ announceAnswer: m.announceAnswer }));
 vi.mock('../approvals.js', () => ({ announceApproval: m.announceApproval }));
 
@@ -326,5 +334,61 @@ describe('POST /api/slack/interactions', () => {
     const res = await app.inject(signed(p));
     expect(res.statusCode).toBe(200);
     expect(m.linkedPerson).not.toHaveBeenCalled();
+  });
+});
+
+describe('merging a PR from a DM (#711)', () => {
+  const PR: SlackActionValue = { key: 'pr:n1:12', ref: { kind: 'pr', mapId: 'm1', nodeId: 'n1', number: 12 } };
+  const summary = {
+    mapId: 'm1', nodeId: 'n1', ticket: 'Payments', forge: 'github', repo: 'o/r', number: 12, url: 'https://github.com/o/r/pull/12',
+    title: 'Retry expired cards', author: 'bot', worker: null, base: 'main', head: 'fix/x', headSha: 'abc1234def', state: 'open', draft: false,
+    mergeable: true, ci: 'success', checks: [{ name: 'check', state: 'success', url: null }], reviews: [], waits: 'Needs a human merge',
+    files: [{ path: 'src/a.ts', additions: 3, deletions: 1 }], filesTotal: 1, additions: 3, deletions: 1, readAt: '',
+  };
+
+  it('"Review & merge…" opens the dialog at once, then shows the PR as it is now, pinned to its head', async () => {
+    m.openView.mockResolvedValue({ ok: true, data: { view: { id: 'V1' } } });
+    m.mergerRefusal.mockResolvedValue(null);
+    m.prSummary.mockResolvedValue(summary);
+    m.updateView.mockResolvedValue({ ok: true });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.merge, PR)));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    expect(JSON.stringify(m.openView.mock.calls[0][1])).toContain('Reading the PR');
+    const view = m.updateView.mock.calls[0][1] as { callback_id: string; private_metadata: string };
+    expect(m.updateView.mock.calls[0][0]).toBe('V1');
+    expect(view.callback_id).toBe(SLACK_MERGE_VIEW);
+    expect(JSON.parse(view.private_metadata)).toMatchObject({ headSha: 'abc1234def', channel: 'D0DM', ts: '111.222', value: { key: 'pr:n1:12' } });
+    expect(JSON.stringify(view)).toContain('src/a.ts');
+  });
+
+  it('someone not allowed to merge sees why in the dialog, and the PR is not read', async () => {
+    m.openView.mockResolvedValue({ ok: true, data: { view: { id: 'V1' } } });
+    m.mergerRefusal.mockResolvedValue({ code: 'FORBIDDEN', message: "Only people on the map's trusted list may merge its PRs." });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.merge, PR)));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('trusted list');
+    expect(m.prSummary).not.toHaveBeenCalled();
+  });
+
+  it('Merge in the dialog merges as the person at the head they saw and edits the DM; a refusal reopens it and says why', async () => {
+    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def' });
+    const submit = () => signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { callback_id: SLACK_MERGE_VIEW, private_metadata: ctx } });
+    m.mergePr.mockResolvedValueOnce({ merged: true, repo: 'o/r', number: 12, url: 'u', method: 'squash', mergeCommitSha: 's', nodeStatus: 'done', landedOnDefault: true });
+    const app = await buildApp();
+    await app.inject(submit());
+    await settled();
+    expect(m.mergePr).toHaveBeenCalledWith('u1', 'm1', 'n1', { expectedHeadSha: 'abc1234def' });
+    expect(m.updateMessage.mock.calls[0][2]).toMatchObject({ text: 'Dan merged PR #12 — MindBlown: Payments' });
+    expect(m.forgetSlackPrReads).toHaveBeenCalledWith('u1');
+
+    m.updateMessage.mockClear();
+    m.mergePr.mockResolvedValueOnce({ merged: false, code: 'HEAD_MOVED', message: "PR #12's head moved since you looked." });
+    await app.inject(submit());
+    await vi.waitFor(() => expect(m.postEphemeral).toHaveBeenCalled());
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'pr:n1:12');
+    expect(m.postEphemeral.mock.calls[0][2]).toBe("Not merged: PR #12's head moved since you looked.");
+    expect(m.updateMessage).not.toHaveBeenCalled();
   });
 });
