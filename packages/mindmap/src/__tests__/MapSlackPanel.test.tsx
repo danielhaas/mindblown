@@ -128,6 +128,9 @@ describe('MapSlackPanel', () => {
     expect(sent).toContain('queue.empty');
     expect(sent).toContain('node.released');
     expect(sent).not.toContain('node.behind');
+    // "All" never meant tickets waiting for approval (opt-in, #714): unticked, and not opened up by another box.
+    expect(sent).not.toContain('ticket.proposed');
+    expect((screen.getByTestId('map-slack-events-C0ALLALL01-ticket.proposed') as HTMLInputElement).checked).toBe(false);
   });
 
   it('a test refreshes the row\'s last-post status', async () => {

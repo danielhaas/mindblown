@@ -71,6 +71,8 @@ describe('webhook tools', () => {
     expect(calls.at(-1)).toEqual(['update', 'm1', 'w1', { url: undefined, slackChannel: undefined, events: ['ticket.proposed', 'node.question'], active: undefined, description: undefined }]);
     expect(createWebhookTool.description).toMatch(/ticket\.proposed = a ticket entered the approval gate/);
     expect(createWebhookTool.description).toMatch(/Approve \//);
+    expect(createWebhookTool.description).toMatch(/None given = all except ticket\.proposed/);
+    expect(createWebhookTool.description).toMatch(/Opt-in/);
   });
 
   it('the schema takes the known events and refuses others', () => {
@@ -87,7 +89,7 @@ describe('webhook tools', () => {
     expect(out).toContain('w1 · active · map · https://hub.example/hook');
     expect(out).toContain('last 2026-11-12 01:02 → 200');
     expect(out).toContain('w2 · active · workspace');
-    expect(out).toContain('all events · never delivered');
+    expect(out).toContain('all events except ticket.proposed · never delivered');
     expect(out).not.toContain('secret');
     expect(out).toContain('node.question: 2 this hour · 9 sent · 297 held back as repeats');
   });

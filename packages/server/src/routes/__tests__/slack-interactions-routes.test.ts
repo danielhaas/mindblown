@@ -331,13 +331,13 @@ describe('POST /api/slack/interactions', () => {
     const outcome = { node: { id: 'n1', mapId: 'm1' }, changedFields: ['approval'], writes: [] };
     m.approveTicket.mockResolvedValue(outcome);
     const app = await buildApp();
-    const p = clicked(SLACK_ACTION.approve, { ...APPROVAL, sub: 'w1' }, 'U0RITA01');
+    const p = clicked(SLACK_ACTION.approve, { ...APPROVAL, key: 'approval:m1:n1', sub: 'w1' }, 'U0RITA01');
     p.channel = { id: 'C0TEAM01' };
     await app.inject(signed(p));
     await settled();
     expect(m.linkedPerson).toHaveBeenCalledWith('U0RITA01');
     expect(m.approverRefusal).toHaveBeenCalledWith('u1', 'm1');
-    expect(m.resolvePost).toHaveBeenCalledWith('w1', 'approval:n1');
+    expect(m.resolvePost).toHaveBeenCalledWith('w1', 'approval:m1:n1');
     expect(m.markResolved).not.toHaveBeenCalled();
     expect(m.approveTicket).toHaveBeenCalledWith('u1', 'm1', 'n1', { expectedRevision: 3 });
     expect(m.announceApproval).toHaveBeenCalledWith(outcome);
@@ -348,7 +348,7 @@ describe('POST /api/slack/interactions', () => {
   it('Approve in a team channel by someone without the approval right: a reply only they see; nothing written, the post stays', async () => {
     m.approverRefusal.mockResolvedValue({ status: 403, code: 'NOT_TRUSTED', message: "Only people on the map's trusted list may approve or reject tickets" });
     const app = await buildApp();
-    const p = clicked(SLACK_ACTION.reject, { ...APPROVAL, sub: 'w1' }, 'U0GUEST1');
+    const p = clicked(SLACK_ACTION.reject, { ...APPROVAL, key: 'approval:m1:n1', sub: 'w1' }, 'U0GUEST1');
     p.channel = { id: 'C0TEAM01' };
     await app.inject(signed(p));
     await settled();
@@ -365,14 +365,14 @@ describe('POST /api/slack/interactions', () => {
       items: [{ mapId: 'm1', mapName: 'Navy', nodeId: 'n1', revision: 5, title: 'Fix', description: 'New text', canApprove: true, approval: { at: null } }],
     });
     const app = await buildApp();
-    const p = clicked(SLACK_ACTION.approve, { ...APPROVAL, sub: 'w1' }, 'U0RITA01');
+    const p = clicked(SLACK_ACTION.approve, { ...APPROVAL, key: 'approval:m1:n1', sub: 'w1' }, 'U0RITA01');
     p.channel = { id: 'C0TEAM01' };
     await app.inject(signed(p));
     await vi.waitFor(() => expect(m.postEphemeral).toHaveBeenCalled());
     const msg = m.updateMessage.mock.calls[0][2] as { text: string; blocks: Array<{ elements?: Array<{ value: string }> }> };
     expect(msg.text).toMatch(/^Ticket waiting for approval:/);
-    expect(JSON.parse(msg.blocks[1].elements![0].value)).toMatchObject({ sub: 'w1', ref: { revision: 5 } });
-    expect(m.reopenPost).toHaveBeenCalledWith('w1', 'approval:n1');
+    expect(JSON.parse(msg.blocks[1].elements![0].value)).toMatchObject({ key: 'approval:m1:n1', sub: 'w1', ref: { revision: 5 } });
+    expect(m.reopenPost).toHaveBeenCalledWith('w1', 'approval:m1:n1');
   });
 
   it('a tampered button value (not ours) is acked and ignored', async () => {

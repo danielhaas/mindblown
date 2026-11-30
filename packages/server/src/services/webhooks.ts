@@ -22,6 +22,8 @@
  *   ticket.proposed — the same broadcast tap: a `node:created` whose
  *     approval stamp (#492) is proposed, or a `node:updated` that wrote the
  *     stamp to proposed (sent back after an untrusted issue edit, #605).
+ *     Opt-in: only a subscription that names it hears it — an empty
+ *     event list ("every event") does not (core OPT_IN_WEBHOOK_EVENTS).
  *     Once per ticket until a `node:updated` writes it approved or
  *     rejected (routes/approvals announceApproval) — a later proposal is
  *     news again. A Slack channel posts it with Approve / Reject and edits
@@ -79,6 +81,7 @@ import {
   webhookNodeRef,
   WEBHOOK_EVENTS,
   WEBHOOK_PING_EVENT,
+  webhookHears,
   SLACK_TARGET_PREFIX,
   slackChannelAskKey,
   slackChannelOfTarget,
@@ -737,7 +740,8 @@ export async function runBehindSweep(now = new Date()): Promise<number> {
 /** Per `fleetId|person`: what the last alert sent, and whether this idle stretch was announced. */
 const waitingAlerts = new Map<string, WaitingAlertState>();
 
-const wantsEvent = (events: WebhookEvent[], e: WebhookEvent) => events.length === 0 || events.includes(e);
+/** Empty = every event but the opt-in ones (core webhookHears: ticket.proposed only when named). */
+const wantsEvent = (events: WebhookEvent[], e: WebhookEvent) => webhookHears(events, e);
 
 /** The fleets whose maps a subscription for fleet.waiting_on_human hears. */
 async function watchedFleets(): Promise<string[]> {

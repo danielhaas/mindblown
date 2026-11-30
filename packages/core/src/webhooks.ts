@@ -49,6 +49,19 @@ export const WEBHOOK_EVENTS = [
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
+/**
+ * Events a subscription hears only when it names them: an empty event list
+ * ("every event") leaves them out. ticket.proposed carries the reporter's
+ * text and, in a Slack channel, live Approve / Reject buttons — nothing an
+ * existing all-events subscriber agreed to receive (#714).
+ */
+export const OPT_IN_WEBHOOK_EVENTS: readonly WebhookEvent[] = ['ticket.proposed'];
+
+/** Does a subscription with these events hear `event`? Empty = every event except the opt-in ones. */
+export function webhookHears(events: readonly WebhookEvent[], event: WebhookEvent): boolean {
+  return events.length === 0 ? !OPT_IN_WEBHOOK_EVENTS.includes(event) : events.includes(event);
+}
+
 /** Sent with every delivery so a receiver can check it is wired up. */
 export const WEBHOOK_PING_EVENT = 'ping';
 
@@ -86,7 +99,7 @@ export interface WebhookSubscription {
   url: string;
   /** Set when the target is a Slack channel (#692): its channel id. Null for a URL. */
   slackChannel: string | null;
-  /** Empty = every event. */
+  /** Empty = every event except the opt-in ones (OPT_IN_WEBHOOK_EVENTS). */
   events: WebhookEvent[];
   active: boolean;
   description: string | null;

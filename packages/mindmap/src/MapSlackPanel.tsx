@@ -12,7 +12,7 @@
  * not an admin of the map (the list route answers 403).
  */
 import { useEffect, useState } from 'react';
-import { validateSlackChannelId, WEBHOOK_EVENTS } from '@mindblown/core';
+import { OPT_IN_WEBHOOK_EVENTS, validateSlackChannelId, WEBHOOK_EVENTS, webhookHears } from '@mindblown/core';
 import type { WebhookEvent, WebhookSubscription } from '@mindblown/core';
 import {
   connectSlackChannel,
@@ -61,6 +61,7 @@ function EventChoices({
 }) {
   // An empty list on the server means every event; in the new-channel form it means none picked yet.
   const all = emptyMeansAll && selected.length === 0;
+  // "All" leaves the opt-in events (tickets waiting for approval) out, as the server does.
   return (
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', marginTop: 6 }}>
       {SLACK_EVENT_CHOICES.map((c) => (
@@ -68,7 +69,7 @@ function EventChoices({
           <input
             type="checkbox"
             data-testid={`${testId}-${c.event}`}
-            checked={all || selected.includes(c.event)}
+            checked={all ? webhookHears([], c.event) : selected.includes(c.event)}
             disabled={disabled}
             onChange={(e) => onToggle(c.event, e.target.checked)}
           />
@@ -79,9 +80,13 @@ function EventChoices({
   );
 }
 
-/** A connection's events with one box changed. "All" (empty) opens up to every event; events this panel does not offer (set via MCP) stay. */
+/**
+ * A connection's events with one box changed. "All" (empty) opens up to
+ * every event it hears — not the opt-in ones; events this panel does not
+ * offer (set via MCP) stay.
+ */
 function toggled(current: WebhookEvent[], event: WebhookEvent, on: boolean): WebhookEvent[] {
-  const base: WebhookEvent[] = current.length === 0 ? [...WEBHOOK_EVENTS] : current;
+  const base: WebhookEvent[] = current.length === 0 ? WEBHOOK_EVENTS.filter((e) => !OPT_IN_WEBHOOK_EVENTS.includes(e)) : current;
   const next = on ? [...new Set([...base, event])] : base.filter((e) => e !== event);
   return WEBHOOK_EVENTS.filter((e) => next.includes(e));
 }

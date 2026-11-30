@@ -49,9 +49,13 @@ export function slackChannelAskKey(mapId: string, askId: string): string {
   return `ask:${mapId}:${askId}`;
 }
 
-/** The ledger key of a channel approval post — the same shape as a DM's (core slack approvalSlackItems). */
-export function slackChannelApprovalKey(nodeId: string): string {
-  return `approval:${nodeId}`;
+/**
+ * The ledger key of a channel approval post, like a question's: the map is
+ * part of it, so a post whose ticket moved to another map can be told
+ * apart (and closed) — its buttons name the old map.
+ */
+export function slackChannelApprovalKey(mapId: string, nodeId: string): string {
+  return `approval:${mapId}:${nodeId}`;
 }
 
 /** One mrkdwn line for an event that is not a question. */
@@ -133,7 +137,7 @@ export function slackChannelPost(p: WebhookPayload, ctx: SlackChannelContext): S
   if (p.event === 'ticket.proposed' && (d as { node?: NodeData }).node?.id) {
     const t = d as unknown as TicketProposedData;
     const description = (t.description ?? '').trim();
-    const key = slackChannelApprovalKey(t.node.id);
+    const key = slackChannelApprovalKey(p.mapId, t.node.id);
     const item: SlackItem = {
       key,
       kind: 'approval',

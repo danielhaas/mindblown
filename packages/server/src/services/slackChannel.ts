@@ -28,8 +28,6 @@ import * as channelDb from '../db/slackChannel.js';
 import * as hookDb from '../db/webhooks.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as asksDb from '../db/asks.js';
-import * as nodeDb from '../db/nodes.js';
-import * as mapDb from '../db/maps.js';
 import { userAnswerer } from '../db/answerer.js';
 import { isChannelMember, slackCall, slackInteractive, updateMessage, type SlackResult } from '../lib/slack.js';
 import { DERIVED_GONE_MS, WebhookForbiddenError, type AttemptResult } from './webhooks.js';
@@ -204,11 +202,11 @@ export async function decidedLine(approval: CoreNode['approval']): Promise<strin
  * to, without buttons. A post a click in that channel already closed is
  * left to the click. Never throws.
  */
-export async function slackChannelDecided(node: Pick<CoreNode, 'id' | 'approval'>): Promise<void> {
+export async function slackChannelDecided(node: Pick<CoreNode, 'id' | 'mapId' | 'approval'>): Promise<void> {
   try {
     const line = await decidedLine(node.approval);
     if (!line) return;
-    for (const p of await channelDb.openPosts(slackChannelApprovalKey(node.id))) {
+    for (const p of await channelDb.openPosts(slackChannelApprovalKey(node.mapId, node.id))) {
       if (!(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
       const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
       if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: edit in ${p.channel} failed: ${res.error}`);
@@ -220,12 +218,16 @@ export async function slackChannelDecided(node: Pick<CoreNode, 'id' | 'approval'
 
 /**
  * Why an approval post no longer waits, or null while its ticket is still
- * proposed and open: decided past announceApproval, deleted, finished.
+ * proposed and open on the post's map: decided past announceApproval,
+ * deleted, finished, moved to another map (its buttons name this one).
  */
-async function approvalPostClosing(nodeId: string): Promise<string | null> {
+async function approvalPostClosing(mapId: string, nodeId: string): Promise<string | null> {
   const gone = 'No longer waiting for approval';
+  // Lazy, like derivedAsks below: the node and map stores sit in an import cycle with the webhook services (#714).
+  const [nodeDb, mapDb] = await Promise.all([import('../db/nodes.js'), import('../db/maps.js')]);
   const node = await nodeDb.getNode(nodeId);
   if (!node) return gone;
+  if (node.mapId !== mapId) return 'Moved to another map';
   if (node.approval?.state !== 'proposed') return (await decidedLine(node.approval)) ?? gone;
   const isDone = buildIsDonePredicate((await mapDb.getStatusWorkflow(node.mapId)) ?? []);
   return node.status === 'done' || node.status === 'cancelled' || isDone(node.status) ? gone : null;
@@ -265,7 +267,7 @@ export async function closeChannelPosts(subscriptionId: string, channel: string,
  * that writes the row directly, deferred, moot — at once; gone from the
  * collector's push — after GONE_AFTER_MS. Runs with the Slack DM sweep.
  * An approval post (#714) closes once its ticket is no longer proposed
- * (decided, deleted) or is finished.
+ * (decided, deleted), is finished, or moved to another map.
  *
  * A derived ask (a blocker question, a step — services/derivedAsks, #696)
  * has no row while open and keeps its id when it opens again: it waits
@@ -289,9 +291,9 @@ export async function sweepChannelPosts(now = new Date()): Promise<number> {
       return ids;
     };
     for (const p of posts) {
-      const approval = /^approval:(.+)$/.exec(p.itemKey);
+      const approval = /^approval:([^:]+):(.+)$/.exec(p.itemKey);
       if (approval) {
-        const line = await approvalPostClosing(approval[1]);
+        const line = await approvalPostClosing(approval[1], approval[2]);
         if (!line || !(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
         const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
         if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);

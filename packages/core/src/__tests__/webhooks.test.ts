@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isWebhookEvent, statusCategory, ticketProposedData, webhookEventsForNodeUpdate } from '../webhooks.js';
+import { isWebhookEvent, statusCategory, ticketProposedData, webhookEventsForNodeUpdate, webhookHears } from '../webhooks.js';
 import type { Node, StatusDef } from '../types.js';
 
 const workflow: StatusDef[] = [
@@ -53,6 +53,16 @@ describe('isWebhookEvent', () => {
     expect(isWebhookEvent('queue.empty')).toBe(true);
     expect(isWebhookEvent('ticket.proposed')).toBe(true);
     expect(isWebhookEvent('node.deleted')).toBe(false);
+  });
+});
+
+describe('webhookHears', () => {
+  it('an empty list hears every event but ticket.proposed, which goes only where named (#714)', () => {
+    expect(webhookHears([], 'node.done')).toBe(true);
+    expect(webhookHears([], 'node.question')).toBe(true);
+    expect(webhookHears([], 'ticket.proposed')).toBe(false);
+    expect(webhookHears(['ticket.proposed'], 'ticket.proposed')).toBe(true);
+    expect(webhookHears(['node.done'], 'node.question')).toBe(false);
   });
 });
 

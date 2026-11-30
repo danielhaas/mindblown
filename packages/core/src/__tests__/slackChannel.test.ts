@@ -46,7 +46,7 @@ describe('slackChannelPost', () => {
       proposedAt: '2026-11-30T09:00:00Z', merge: 'pr-only',
     };
     const p = slackChannelPost(payload('ticket.proposed', data), ctx);
-    expect(p.key).toBe('approval:n7');
+    expect(p.key).toBe('approval:m1:n7');
     expect(p.line).toBeNull();
     expect(p.summary).toBe('Navy & Co: Export <CSV>');
     expect(p.message.text).toContain('Ticket waiting for approval:');
@@ -58,7 +58,7 @@ describe('slackChannelPost', () => {
     expect(buttons.map((b) => b.action_id)).toEqual([SLACK_ACTION.approve, SLACK_ACTION.reject]);
     expect(buttons.every((b) => b.confirm)).toBe(true);
     expect(decodeSlackAction(buttons[0].value)).toEqual({
-      key: 'approval:n7', ref: { kind: 'approval', mapId: 'm1', nodeId: 'n7', revision: 3 }, sub: 'w1',
+      key: 'approval:m1:n7', ref: { kind: 'approval', mapId: 'm1', nodeId: 'n7', revision: 3 }, sub: 'w1',
     });
     // Approvals need no fleet; without a signing secret: no buttons.
     expect(slackChannelPost(payload('ticket.proposed', data), { ...ctx, fleetId: null }).message.blocks).toHaveLength(2);

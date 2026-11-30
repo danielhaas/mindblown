@@ -284,12 +284,13 @@ async function writeAsk(hooks: SlackInteractionHooks, userId: string, value: Sla
  * revision — or null when it no longer waits on this person. `sub` = a
  * team channel's message (#714): it stays the channel's, for everyone there.
  */
-async function freshApproval(userId: string, mapId: string, nodeId: string, sub: string | undefined): Promise<SlackMessage | null> {
+async function freshApproval(userId: string, mapId: string, nodeId: string, key: string, sub: string | undefined): Promise<SlackMessage | null> {
   const list = await listPendingApprovals(userId, { mapId });
   if ('status' in list) return null;
   const maps = new Map(list.items.map((p) => [p.mapId, p.mapName]));
   const item = approvalSlackItems(list.items, maps, FRONTEND_URL).find((i) => i.ref.kind === 'approval' && i.ref.nodeId === nodeId);
-  return item ? slackItemMessage(item, { interactive: true, ...(sub ? { channel: { sub, answerer: null } } : {}) }) : null;
+  // The clicked message's own key: a channel post's carries the map (core slackChannelApprovalKey).
+  return item ? slackItemMessage({ ...item, key }, { interactive: true, ...(sub ? { channel: { sub, answerer: null } } : {}) }) : null;
 }
 
 async function writeApproval(hooks: SlackInteractionHooks, userId: string, value: SlackActionValue, act: Act): Promise<Outcome> {
@@ -299,7 +300,7 @@ async function writeApproval(hooks: SlackInteractionHooks, userId: string, value
   const out = act === 'approve' ? await approveTicket(userId, mapId, nodeId, { expectedRevision: revision }) : await rejectTicket(userId, mapId, nodeId, {});
   if ('status' in out) {
     if (out.code !== 'TEXT_CHANGED') return { refused: out.message };
-    const refresh = await freshApproval(userId, mapId, nodeId, value.sub);
+    const refresh = await freshApproval(userId, mapId, nodeId, value.key, value.sub);
     return refresh
       ? { refused: 'The ticket changed since this message was sent. The message now shows it as it is — read it, then decide again.', refresh }
       : { refused: out.message };

@@ -284,12 +284,12 @@ describe('Slack channel targets', () => {
     expect(posts()[0].body.text).toContain('Ticket waiting for approval: Navy App: Export CSV');
     const buttons = posts()[0].body.blocks!.find((b) => b.type === 'actions')!.elements!.map((e) => JSON.parse(e.value!));
     expect(buttons).toHaveLength(2);
-    expect(buttons[0]).toEqual({ key: `approval:${n.id}`, ref: { kind: 'approval', mapId: map.id, nodeId: n.id, revision: n.revision }, sub: sub.id });
+    expect(buttons[0]).toEqual({ key: `approval:${map.id}:${n.id}`, ref: { kind: 'approval', mapId: map.id, nodeId: n.id, revision: n.revision }, sub: sub.id });
     await vi.waitFor(() => expect(hooks()).toHaveLength(1));
     expect(JSON.parse(JSON.stringify(hooks()[0].body))).toMatchObject({ event: 'ticket.proposed', data: { node: { id: n.id }, revision: n.revision } });
     await vi.waitFor(async () => {
       const [p] = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.subscriptionId, sub.id));
-      expect(p).toMatchObject({ itemKey: `approval:${n.id}`, summary: 'Navy App: Export CSV', resolvedAt: null });
+      expect(p).toMatchObject({ itemKey: `approval:${map.id}:${n.id}`, summary: 'Navy App: Export CSV', resolvedAt: null });
     });
 
     // Once per proposal: the same node broadcast again (an unrelated edit, a moved card) stays quiet.
@@ -322,6 +322,42 @@ describe('Slack channel targets', () => {
     expect(again[0].ref.revision).toBe(n.revision + 1);
   });
 
+  it('ticket.proposed is opt-in: subscriptions to "every event" (empty list), channel or URL, do not get it (#714)', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD' }, owner.id);
+    await createWebhook(map.id, { url: 'https://hub.example/all' }, owner.id);
+    await createWebhook(map.id, { slackChannel: 'C0999ZZZZ', events: ['ticket.proposed'] }, owner.id);
+    const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
+    const [row] = await db
+      .insert(nodes)
+      .values({ mapId: map.id, parentId: root.id, text: 'Export CSV', createdBy: owner.id, status: 'todo', approval: { state: 'proposed', merge: 'pr-only', by: null, at: new Date().toISOString() } })
+      .returning();
+    await handleBroadcast(map.id, { type: 'node:created', node: dbNodeToCore(row as unknown as Record<string, unknown>) });
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(posts().map((c) => c.body.channel)).toEqual(['C0999ZZZZ']);
+    expect(calls.filter((c) => c.method === 'https://hub.example/all')).toHaveLength(0);
+  });
+
+  it('the sweep closes the old map\'s approval post when the ticket moved to another map — its buttons name the old one (#714)', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
+    const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
+    const [row] = await db
+      .insert(nodes)
+      .values({ mapId: map.id, parentId: root.id, text: 'Export CSV', createdBy: owner.id, status: 'todo', approval: { state: 'proposed', merge: 'pr-only', by: null, at: new Date().toISOString() } })
+      .returning();
+    await handleBroadcast(map.id, { type: 'node:created', node: dbNodeToCore(row as unknown as Record<string, unknown>) });
+    await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(1));
+
+    const [other] = await db.insert(maps).values({ workspaceId: map.workspaceId, name: 'Other', createdBy: owner.id }).returning();
+    await db.update(nodes).set({ mapId: other.id }).where(eq(nodes.id, row.id));
+    expect(await sweepChannelPosts()).toBe(1);
+    expect(calls.filter((c) => c.method === 'chat.update').map((c) => c.body.text)).toEqual(['Moved to another map — Navy App: Export CSV']);
+    const [post] = await db.select().from(slackChannelPosts);
+    expect(post.resolvedAt).not.toBeNull();
+  });
+
   it('the sweep closes an approval post whose ticket stopped waiting past announceApproval: decided, finished, deleted (#714)', async () => {
     const { owner, map } = await seed();
     await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
@@ -346,7 +382,7 @@ describe('Slack channel targets', () => {
       'No longer waiting for approval — Navy App: B',
       'No longer waiting for approval — Navy App: C',
     ]);
-    const open = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.itemKey, `approval:${d.id}`));
+    const open = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.itemKey, `approval:${map.id}:${d.id}`));
     expect(open[0].resolvedAt).toBeNull();
   });
 
