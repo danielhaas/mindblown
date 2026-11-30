@@ -29,8 +29,14 @@ describe('slack-link', () => {
 
   it('fires for a question that waited over a day, without a verified link', () => {
     const s = slackLinkSuggestion(base, now)!;
-    expect(s).toMatchObject({ key: 'slack-link', audience: 'person', action: { kind: 'open-settings', anchor: 'slack' }, confirm: null });
+    expect(s).toMatchObject({ key: 'slack-link', audience: 'person', action: { kind: 'open-settings', anchor: 'slack', href: '/?settings=slack' }, confirm: null });
     expect(s.message).toBe('1 question waited over a day for you. Get them in Slack?');
+  });
+
+  it('is one per person: questions across maps add up, the maps named', () => {
+    const s = slackLinkSuggestion({ ...base, questionsSince: [hoursAgo(30), hoursAgo(40)], mapNames: ['Shop', 'CRM'] }, now)!;
+    expect(s.key).toBe('slack-link');
+    expect(s.message).toBe('2 questions waited over a day for you (on Shop, CRM). Get them in Slack?');
   });
 
   it('does not fire with a verified link, without Slack on the server, or for younger questions', () => {
@@ -46,7 +52,7 @@ describe('deploy-probe', () => {
   it('fires when merged work sat past the threshold on a map without a probe', () => {
     const s = deployProbeSuggestion(base, now)!;
     expect(s.message).toBe("Merged work sat 5 h undeployed. Let MindBlown see what's live?");
-    expect(s.action).toEqual({ kind: 'open-settings', anchor: 'deploy-probe' });
+    expect(s.action).toEqual({ kind: 'open-settings', anchor: 'deploy-probe', href: '/?map=m1&settings=deploy-probe' });
     expect(s.audience).toBe('admin');
   });
 
@@ -59,22 +65,33 @@ describe('deploy-probe', () => {
 });
 
 describe('mark-deployed', () => {
-  it('fires for finished tickets waiting for a deploy over 3 days, with a confirm', () => {
-    const s = markDeployedSuggestion({ mapId: 'm1', waitingDeploySince: [hoursAgo(80), hoursAgo(73), hoursAgo(10)] }, now)!;
+  const base = { mapId: 'm1', waitingDeploySince: [hoursAgo(80), hoursAgo(73), hoursAgo(10)], notLive: null, forge: 'GitHub' };
+
+  it('fires for finished tickets waiting for a deploy over 3 days, with a confirm that says what it does', () => {
+    const s = markDeployedSuggestion(base, now)!;
     expect(s.message).toBe('2 finished tickets wait for a deploy. Mark deployed?');
     expect(s.action).toEqual({ kind: 'mark-deployed' });
-    expect(s.confirm).toMatch(/Mark this map deployed/);
+    expect(s.confirm).toBe('Mark this map deployed?\n\nThis asks 3 reporters on GitHub to check their fix — only for work whose merge is live.');
+    expect(markDeployedSuggestion({ ...base, notLive: 0 }, now)!.action).toEqual({ kind: 'mark-deployed' });
+  });
+
+  it('where merged commits are known not live: says so, with nothing to click', () => {
+    const s = markDeployedSuggestion({ ...base, notLive: 4 }, now)!;
+    expect(s.key).toBe('mark-deployed');
+    expect(s.action).toEqual({ kind: 'none' });
+    expect(s.confirm).toBeNull();
+    expect(s.message).toBe('4 merged commits are not live yet: 2 finished tickets wait for that deploy.');
   });
 
   it('does not fire under 3 days', () => {
-    expect(markDeployedSuggestion({ mapId: 'm1', waitingDeploySince: [hoursAgo(71)] }, now)).toBeNull();
-    expect(markDeployedSuggestion({ mapId: 'm1', waitingDeploySince: [] }, now)).toBeNull();
+    expect(markDeployedSuggestion({ ...base, waitingDeploySince: [hoursAgo(71)] }, now)).toBeNull();
+    expect(markDeployedSuggestion({ ...base, waitingDeploySince: [] }, now)).toBeNull();
   });
 });
 
 describe('slack-approvals', () => {
   const channel = { webhookId: 'w1', channel: 'C1', events: ['node.question'] as const, active: true };
-  const base = { mapId: 'm1', approvalsSince: [hoursAgo(25)], channels: [{ ...channel, events: [...channel.events] }] };
+  const base = { mapId: 'm1', slackConfigured: true, workspaceHears: false, approvalsSince: [hoursAgo(25)], channels: [{ ...channel, events: [...channel.events] }] };
 
   it('fires when approvals waited over a day and the channel does not hear ticket.proposed', () => {
     const s = slackApprovalsSuggestion(base, now)!;
@@ -91,6 +108,11 @@ describe('slack-approvals', () => {
     expect(slackApprovalsSuggestion({ ...base, channels: [] }, now)).toBeNull();
     expect(slackApprovalsSuggestion({ ...base, channels: [{ ...channel, events: [], active: false }] }, now)).toBeNull();
     expect(slackApprovalsSuggestion({ ...base, approvalsSince: [hoursAgo(5)] }, now)).toBeNull();
+  });
+
+  it('does not fire without Slack on the server, or when a workspace-wide channel already hears it', () => {
+    expect(slackApprovalsSuggestion({ ...base, slackConfigured: false }, now)).toBeNull();
+    expect(slackApprovalsSuggestion({ ...base, workspaceHears: true }, now)).toBeNull();
   });
 
   it('ticks ticket.proposed, keeping the default set of an empty list', () => {
@@ -112,15 +134,43 @@ describe('parked-question', () => {
     ...over,
   });
 
-  it('fires per blocker question in a parked branch, naming the holders to un-park', () => {
+  it('fires once per parked branch, listing its questions, with a confirm naming what it releases', () => {
+    const q = (id: string, parentId: string) => n(id, parentId, { blockedReason: 'Which API?', blockerInfo: { kind: 'question' } });
     const nodes = [
       n('root', null),
-      n('branch', 'root', { parked: true }),
-      n('q', 'branch', { blockedReason: 'Which API?', blockerInfo: { kind: 'question' } }),
+      n('later', 'root', { parked: true, text: 'Later' }),
+      q('q1', 'later'),
+      n('epic', 'later'),
+      q('q2', 'epic'),
+      n('t1', 'epic'),
+      n('t2', 'epic'),
+      n('t3', 'epic', { status: 'done' }),
+      // A branch parked on its own inside: un-parking «Later» does not release it.
+      n('inner', 'later', { parked: true }),
+      n('t4', 'inner'),
     ];
-    const [s] = parkedQuestionSuggestions({ mapId: 'm1', nodes, statusWorkflow: workflow });
-    expect(s).toMatchObject({ key: 'parked-question:q', action: { kind: 'unpark', nodeId: 'q', holderIds: ['branch'] } });
-    expect(s.message).toBe('"q": this question waits until the branch is un-parked.');
+    const out = parkedQuestionSuggestions({ mapId: 'm1', nodes, statusWorkflow: workflow });
+    expect(out).toHaveLength(1);
+    const [s] = out;
+    expect(s).toMatchObject({ key: 'parked-question:later', action: { kind: 'unpark', nodeId: 'later', holderIds: ['later'], questionIds: ['q1', 'q2'] } });
+    // q1, q2, t1, t2 are open leaves that become pullable; t3 is done, t4 stays parked.
+    expect(s.confirm).toBe('Un-park «Later» — 4 tickets become pullable by the fleet?');
+    expect(s.message).toBe('2 questions wait on the parked branch «Later» until it is un-parked: "q1", "q2". Un-parking it: 4 tickets become pullable by the fleet.');
+    expect(s.actionLabel).toBe('Un-park «Later»');
+  });
+
+  it('a question under nested parked branches: one suggestion for the outer one, un-parking both', () => {
+    const nodes = [
+      n('root', null),
+      n('later', 'root', { parked: true, text: 'Later' }),
+      n('inner', 'later', { parked: true }),
+      n('q', 'inner', { blockedReason: 'Which API?', blockerInfo: { kind: 'question' } }),
+    ];
+    const [s, more] = parkedQuestionSuggestions({ mapId: 'm1', nodes, statusWorkflow: workflow });
+    expect(more).toBeUndefined();
+    expect(s.key).toBe('parked-question:later');
+    expect(s.action).toMatchObject({ holderIds: ['inner', 'later'] });
+    expect(s.confirm).toBe('Un-park «Later» (and 1 parked branch inside it) — 1 ticket becomes pullable by the fleet?');
   });
 
   it('does not fire outside a parked branch, for an external wait, or when done', () => {
@@ -141,11 +191,18 @@ describe('estimate-drafts', () => {
     ...Array.from({ length: estimated }, (_, i) => ({ id: `e${i}`, parentId: 'root', status: 'todo', effortEstimate: 2 })),
     ...Array.from({ length: blind }, (_, i) => ({ id: `b${i}`, parentId: 'root', status: 'todo', effortEstimate: null })),
   ];
-  const base = { mapId: 'm1', map: { aiEstimateDrafts: false, aiPolicy: 'any' as const, statusWorkflow: workflow }, nodes: leaves(1, 3), forecastReadAt: hoursAgo(24) };
+  const base = {
+    mapId: 'm1',
+    available: true,
+    candidates: 3,
+    map: { aiEstimateDrafts: false, aiPolicy: 'any' as const, statusWorkflow: workflow },
+    nodes: leaves(1, 3),
+    forecastReadAt: hoursAgo(24),
+  };
 
   it('fires when most open leaves are unestimated and a forecast was read this week', () => {
     const s = estimateDraftsSuggestion(base, now)!;
-    expect(s.message).toBe('Forecasts guess blind on 3 tickets. Draft estimates with AI?');
+    expect(s.message).toBe('Forecasts guess blind: 3 committed tickets have no estimate. Draft estimates with AI?');
     expect(s.action).toEqual({ kind: 'estimate-drafts' });
   });
 
@@ -155,6 +212,11 @@ describe('estimate-drafts', () => {
     expect(estimateDraftsSuggestion({ ...base, forecastReadAt: null }, now)).toBeNull();
     expect(estimateDraftsSuggestion({ ...base, forecastReadAt: hoursAgo(8 * 24) }, now)).toBeNull();
     expect(estimateDraftsSuggestion({ ...base, nodes: leaves(2, 2) }, now)).toBeNull();
+  });
+
+  it('does not fire when the drafts cannot run, or when they would draft nothing (no committed work)', () => {
+    expect(estimateDraftsSuggestion({ ...base, available: false }, now)).toBeNull();
+    expect(estimateDraftsSuggestion({ ...base, candidates: 0 }, now)).toBeNull();
   });
 });
 

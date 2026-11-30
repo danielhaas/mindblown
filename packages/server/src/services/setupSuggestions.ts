@@ -17,10 +17,11 @@
  * A Not now'd suggestion comes back after 7 days only if the sweep still
  * finds it; a Never one never does.
  */
-import { eq } from 'drizzle-orm';
 import {
   WEBHOOK_EVENTS,
   askSlackItems,
+  forgeLabel,
+  webhookHears,
   deployProbeSuggestion,
   dismissSuggestionState,
   estimateDraftsSuggestion,
@@ -32,8 +33,6 @@ import {
   withTicketProposed,
 } from '@mindblown/core';
 import type { Suggestion, SuggestionActResult, SuggestionDismissal, SuggestionId, SuggestionList, SuggestionView } from '@mindblown/core';
-import { db } from '../db/connection.js';
-import { users } from '../db/schema.js';
 import * as suggestionDb from '../db/setupSuggestions.js';
 import * as mapDb from '../db/maps.js';
 import * as permDb from '../db/permissions.js';
@@ -45,9 +44,16 @@ import { slackConfigured } from '../lib/slack.js';
 import { listPendingApprovals } from './approvals.js';
 import { fleetInbox } from './asksInbox.js';
 import { listFleetsForUser } from './fleets.js';
-import { driftAlertConfig, latestDeployDrift } from './deployDrift.js';
+import { deployDriftFailed, driftAlertConfig, latestDeployDrift } from './deployDrift.js';
+import { latestProbeResult } from './deployProbe.js';
 import * as webhookService from './webhooks.js';
-import { markDeployed } from './reporterCheck.js';
+import { markDeployed, type DeployedOptions } from './reporterCheck.js';
+import { gitContains } from './selfDeploy.js';
+import * as versionDb from '../db/versions.js';
+import { pickActiveLane } from '../lib/activeLane.js';
+import { draftCandidates } from '../sync/estimateDrafts.js';
+import { aiEnabled } from '../ai/client.js';
+import { localChatUsable } from '../ai/health.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -70,12 +76,47 @@ export interface Findings {
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Map admins who are people: the creator and every admin grant. */
+/** Map admins who are people: the creator (when a person) and every admin grant to a person. */
 async function mapAdmins(map: { id: string; createdBy: string }): Promise<string[]> {
   const grants = await permDb.listPermissions(map.id);
-  const ids = new Set([map.createdBy]);
+  const ids = new Set<string>();
+  if (await suggestionDb.isPerson(map.createdBy)) ids.add(map.createdBy);
   for (const g of grants) if (g.permission === 'admin' && g.userKind === 'person') ids.add(g.userId);
   return [...ids];
+}
+
+/**
+ * Merged commits MindBlown knows are not live on this map: its deploy
+ * probe's drift, else the own-checkout drift when the map is bound to the
+ * repo this server runs from. null = not known.
+ */
+function notLiveOn(mapId: string, repo: string | null): number | null {
+  const probe = latestProbeResult(mapId);
+  if (probe?.drift) return probe.drift.undeployed.length;
+  const own = latestDeployDrift();
+  if (own?.repo && repo && own.repo.toLowerCase() === repo) return own.undeployed.length;
+  return null;
+}
+
+/**
+ * The deployed-commit check Mark deployed passes on, where the deployed
+ * commit is known — the self-deploy signal's (git: is the merge inside the
+ * running commit), or the probe's (not among the commits the deployed one
+ * lacks). Unknown: undefined, every recorded merge counts.
+ */
+export async function deployedContains(mapId: string): Promise<DeployedOptions['contains']> {
+  const probe = latestProbeResult(mapId);
+  if (probe?.drift) {
+    const missing = new Set(probe.drift.undeployed.map((c) => c.sha.toLowerCase()));
+    return async (sha) => !missing.has(sha.toLowerCase());
+  }
+  const own = latestDeployDrift();
+  if (!own?.repo) return undefined;
+  const data = await mapDb.getMap(mapId);
+  const m = data?.map;
+  const repo = m?.githubRepoOwner && m.githubRepoName ? `${m.githubRepoOwner}/${m.githubRepoName}`.toLowerCase() : null;
+  if (repo !== own.repo.toLowerCase()) return undefined;
+  return (sha) => gitContains(sha, own.sha);
 }
 
 /** The open questions on each live map waiting on this person, as their start times. */
@@ -123,7 +164,15 @@ export async function gatherFindings(now: Date = new Date()): Promise<Findings> 
     return new Map<string, string>();
   });
   const thresholdMs = driftAlertConfig().afterMs;
+  // A failed own-drift check is "unknown", not "no drift": which maps run from this checkout, and whether their merges are live, is not known.
+  const ownUnknown = deployDriftFailed();
+  if (ownUnknown) {
+    failed('deploy-probe', 'own deploy drift', 'the last check failed');
+    failed('mark-deployed', 'own deploy drift', 'the last check failed');
+  }
   const own = latestDeployDrift()?.repo?.toLowerCase() ?? null;
+  const slackOn = slackConfigured();
+  const draftsAvailable = aiEnabled && localChatUsable();
 
   for (const m of live) {
     const data = await mapDb.getMap(m.id).catch(() => null);
@@ -132,47 +181,80 @@ export async function gatherFindings(now: Date = new Date()): Promise<Findings> 
     const admins = await mapAdmins(map);
     const repo = map.githubRepoOwner && map.githubRepoName ? `${map.githubRepoOwner}/${map.githubRepoName}`.toLowerCase() : null;
     const since = waitingDeploy.get(map.id) ?? [];
+    const notLive = notLiveOn(map.id, repo);
 
-    push(admins, deployProbeSuggestion({ mapId: map.id, deployProbe: map.deployProbe, selfDrift: !!repo && repo === own, waitingDeploySince: since, thresholdMs }, now));
-    push(admins, markDeployedSuggestion({ mapId: map.id, waitingDeploySince: since }, now));
+    if (!ownUnknown) {
+      push(admins, deployProbeSuggestion({ mapId: map.id, deployProbe: map.deployProbe, selfDrift: !!repo && repo === own, waitingDeploySince: since, thresholdMs }, now));
+    }
+    if (!ownUnknown || notLive !== null) {
+      push(admins, markDeployedSuggestion({ mapId: map.id, waitingDeploySince: since, notLive, forge: forgeLabel(map.forgeKind) }, now));
+    }
+
+    if (slackOn) {
+      try {
+        const hooks = (await webhookService.listWebhooks(map.id)).filter((h) => h.slackChannel && h.active);
+        const mapHooks = hooks.filter((h) => h.mapId === map.id);
+        const workspaceHears = hooks.some((h) => h.mapId === null && webhookHears(h.events, 'ticket.proposed'));
+        if (mapHooks.length > 0 && !workspaceHears) {
+          const approvals = await listPendingApprovals(map.createdBy, { mapId: map.id });
+          if ('status' in approvals) throw new Error(approvals.message);
+          push(
+            admins,
+            slackApprovalsSuggestion(
+              {
+                mapId: map.id,
+                slackConfigured: true,
+                workspaceHears,
+                approvalsSince: approvals.items.map((p) => p.approval.at ?? null),
+                channels: mapHooks.map((h) => ({ webhookId: h.id, channel: h.slackChannel!, events: h.events, active: h.active })),
+              },
+              now,
+            ),
+          );
+        }
+      } catch (e) {
+        failed('slack-approvals', `map ${map.id}`, e);
+      }
+    }
+
+    // Nobody records who asked a question: the map owner (a person) is asked to un-park.
+    const owner = (await suggestionDb.isPerson(map.createdBy)) ? [map.createdBy] : [];
+    for (const s of parkedQuestionSuggestions({ mapId: map.id, nodes, statusWorkflow: map.statusWorkflow })) push(owner, s);
 
     try {
-      const hooks = (await webhookService.listWebhooks(map.id)).filter((h) => h.mapId === map.id && h.slackChannel);
-      if (hooks.some((h) => h.active)) {
-        const approvals = await listPendingApprovals(map.createdBy, { mapId: map.id });
-        if ('status' in approvals) throw new Error(approvals.message);
+      const lane = pickActiveLane(await versionDb.listVersions(map.id));
+      const candidates = draftCandidates(nodes, map.statusWorkflow, lane?.id ?? null, now.getTime()).length;
+      push(admins, estimateDraftsSuggestion({ mapId: map.id, available: draftsAvailable, candidates, map, nodes, forecastReadAt: reads.get(map.id) ?? null }, now));
+    } catch (e) {
+      failed('estimate-drafts', `map ${map.id}`, e);
+    }
+  }
+
+  // Questions waited for a person whom Slack could have reached: one suggestion per person, across maps.
+  if (slackOn) {
+    const mapNames = new Map(live.map((m) => [m.id, m.name]));
+    for (const userId of await suggestionDb.listPersonIds()) {
+      try {
+        const link = await slackDb.getLink(userId);
+        if (link?.verifiedAt) continue;
+        const waiting = await questionsWaitingOn(userId);
+        if (waiting.size === 0) continue;
+        // Stored under one map: where it already is (its Not now / Never stay), else the map with the most questions.
+        const existing = (await suggestionDb.listForUser(userId)).find((r) => r.key === 'slack-link');
+        const home = existing?.mapId ?? [...waiting].sort((a, b) => b[1].length - a[1].length)[0][0];
         push(
-          admins,
-          slackApprovalsSuggestion(
+          [userId],
+          slackLinkSuggestion(
             {
-              mapId: map.id,
-              approvalsSince: approvals.items.map((p) => p.approval.at ?? null),
-              channels: hooks.map((h) => ({ webhookId: h.id, channel: h.slackChannel!, events: h.events, active: h.active })),
+              mapId: home,
+              slackConfigured: true,
+              verified: false,
+              questionsSince: [...waiting.values()].flat(),
+              mapNames: [...waiting.keys()].map((id) => mapNames.get(id) ?? id),
             },
             now,
           ),
         );
-      }
-    } catch (e) {
-      failed('slack-approvals', `map ${map.id}`, e);
-    }
-
-    // Nobody records who asked a question: the map owner is asked to un-park.
-    for (const s of parkedQuestionSuggestions({ mapId: map.id, nodes, statusWorkflow: map.statusWorkflow })) push([map.createdBy], s);
-
-    push(admins, estimateDraftsSuggestion({ mapId: map.id, map, nodes, forecastReadAt: reads.get(map.id) ?? null }, now));
-  }
-
-  // A question waited for a person whom Slack could have reached.
-  if (slackConfigured()) {
-    const people = await db.select({ id: users.id }).from(users).where(eq(users.kind, 'person'));
-    for (const { id: userId } of people) {
-      try {
-        const link = await slackDb.getLink(userId);
-        if (link?.verifiedAt) continue;
-        for (const [mapId, since] of await questionsWaitingOn(userId)) {
-          push([userId], slackLinkSuggestion({ mapId, slackConfigured: true, verified: false, questionsSince: since }, now));
-        }
       } catch (e) {
         failed('slack-link', `user ${userId}`, e);
       }
@@ -212,9 +294,14 @@ async function mayStillSee(userId: string, s: Suggestion): Promise<boolean> {
   return permDb.hasPermission(perm, s.audience === 'admin' ? 'admin' : 'view');
 }
 
-/** The reader's open suggestions (one map, or all), first shown now if never before. */
+/** Person-wide suggestions: stored under one map, shown on every map. */
+const PERSON_WIDE: ReadonlySet<string> = new Set<SuggestionId>(['slack-link']);
+
+/** The reader's open suggestions (one map — plus the person-wide ones — or all), first shown now if never before. */
 export async function listSuggestions(userId: string, scope: { mapId?: string } = {}, now: Date = new Date()): Promise<SuggestionList> {
-  const rows = await suggestionDb.listForUser(userId, scope.mapId);
+  const rows = (await suggestionDb.listForUser(userId)).filter(
+    (r) => !scope.mapId || r.mapId === scope.mapId || PERSON_WIDE.has(r.suggestion.id),
+  );
   const items: SuggestionView[] = [];
   for (const r of rows) {
     if (!suggestionOpen({ holds: r.holds, notNowUntil: r.notNowUntil?.toISOString() ?? null, never: r.never }, now)) continue;
@@ -252,15 +339,21 @@ export async function dismissSuggestion(
 
 /** The writes Set it up makes, as the person who clicked (the chat backend: attributed and broadcast). */
 export interface ActDeps {
-  markDeployed: (mapId: string) => Promise<{ asked: unknown[]; notLanded: unknown[]; failed: Array<{ error: string }> }>;
+  markDeployed: (mapId: string, opts: DeployedOptions) => Promise<{ asked: unknown[]; notLanded: unknown[]; failed: Array<{ error: string }> }>;
+  /** The deployed-commit check where the deployed commit is known (deployedContains). */
+  contains: (mapId: string) => Promise<DeployedOptions['contains']>;
   updateMap: (userId: string, mapId: string, fields: { aiEstimateDrafts: boolean }) => Promise<unknown>;
   updateNode: (userId: string, mapId: string, nodeId: string, fields: { parked: boolean }) => Promise<unknown>;
+  /** The drafts can run now (AI on, local model reachable). */
+  draftsAvailable: () => boolean;
 }
 
 const realActDeps: ActDeps = {
-  markDeployed: (mapId) => markDeployed(mapId),
+  markDeployed: (mapId, opts) => markDeployed(mapId, new Date(), opts),
+  contains: deployedContains,
   updateMap: async (userId, mapId, fields) => (await import('../ai/backend.js')).createChatBackend(userId).updateMap(mapId, fields),
   updateNode: async (userId, mapId, nodeId, fields) => (await import('../ai/backend.js')).createChatBackend(userId).updateNode(mapId, nodeId, fields),
+  draftsAvailable: () => aiEnabled && localChatUsable(),
 };
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -269,7 +362,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
  * Set it up. Opening Settings changes nothing (`open` says where); every
  * other action makes exactly the one change its button names and says
  * what changed. The suggestion then stops holding until the sweep finds
- * its trigger again.
+ * its trigger again. A notice (`none`) has nothing to set up.
  */
 export async function actOnSuggestion(
   userId: string,
@@ -282,15 +375,17 @@ export async function actOnSuggestion(
   if ('status' in row) return row;
   const a = row.suggestion.action;
   if (a.kind === 'open-settings') return { changed: null, open: a.anchor };
+  if (a.kind === 'none') return fail(409, 'NOTHING_TO_SET_UP', 'This one is a notice: there is nothing to set up.');
 
   // Every change here is a map change: edit on the map at least (admin for the admins' ones, checked above).
   if (!permDb.hasPermission(await permDb.getPermission(mapId, userId), 'edit')) return fail(403, 'FORBIDDEN', 'You need edit permission on this map');
 
   let changed: string;
   if (a.kind === 'mark-deployed') {
-    const r = await deps.markDeployed(mapId);
-    changed = `Marked deployed: ${plural(r.asked.length, 'reporter')} asked` +
-      (r.notLanded.length ? `, ${r.notLanded.length} not merged yet` : '') +
+    // Only work that landed in the deployed commit, where that commit is known (the self-deploy signal's check).
+    const r = await deps.markDeployed(mapId, { contains: await deps.contains(mapId) });
+    changed = `Marked deployed: ${plural(r.asked.length, 'reporter')} asked to check their fix` +
+      (r.notLanded.length ? `, ${r.notLanded.length} not asked (not merged or not live yet)` : '') +
       (r.failed.length ? `, ${r.failed.length} failed (${r.failed.map((f) => f.error).join('; ')})` : '') + '.';
   } else if (a.kind === 'slack-approvals') {
     const sub = await webhookService.getWebhookForMap(mapId, a.webhookId);
@@ -303,10 +398,13 @@ export async function actOnSuggestion(
     changed = `${a.channel} now hears ticket.proposed: tickets waiting for approval post there with Approve / Reject.`;
   } else if (a.kind === 'unpark') {
     for (const id of a.holderIds) await deps.updateNode(userId, mapId, id, { parked: false });
-    changed = `Un-parked ${plural(a.holderIds.length, 'node')}: the question is on the Questions card now.`;
+    const questions = a.questionIds?.length ?? 1;
+    changed = `Un-parked ${plural(a.holderIds.length, 'branch', 'branches')}: ${plural(questions, 'question')} on the Questions card now, and the branch's tickets are pullable by the fleet.`;
   } else {
     await deps.updateMap(userId, mapId, { aiEstimateDrafts: true });
-    changed = 'AI estimate drafts are on: unestimated committed tickets get a draft within the next runs (Settings → AI).';
+    changed = deps.draftsAvailable()
+      ? 'AI estimate drafts are on for this map: committed tickets without an estimate get a draft over the next runs (5 per run, every 10 minutes), marked as drafts until someone sets the estimate.'
+      : 'AI estimate drafts are on for this map, but no local model is reachable right now: nothing is drafted until it is.';
   }
   await suggestionDb.setHolds(userId, mapId, key, false);
   return { changed, open: null };

@@ -49,6 +49,9 @@ const realGit: Git = {
   },
 };
 
+/** Is `sha` inside the deployed commit `head` of this checkout? The self-deploy signal's check. */
+export const gitContains = (sha: string, head: string): Promise<boolean> => realGit.contains(sha, head);
+
 /** Real git with HEAD read once, right now: the commit this process runs, not a later pull. */
 export function pinnedGit(): Git {
   const head = realGit.head();

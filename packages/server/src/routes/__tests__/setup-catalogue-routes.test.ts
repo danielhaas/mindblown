@@ -11,10 +11,12 @@ const s = vi.hoisted(() => ({
   map: null as Record<string, unknown> | null,
   fleetUser: false,
   slack: { configured: true, link: null } as Record<string, unknown>,
+  slackConfigured: true,
 }));
 
 vi.mock('../../db/permissions.js', () => ({
-  getPermission: async () => s.perm,
+  // As shipped: no map, no permission row — so a missing map is a 403, never a 404 that says it is missing.
+  getPermission: async (mapId: string) => (mapId === 'm1' ? s.perm : null),
   hasPermission: (perm: string | null, level: string) =>
     perm === 'admin' || (perm === 'edit' && level !== 'admin') || (perm === 'view' && level === 'view'),
 }));
@@ -32,7 +34,7 @@ vi.mock('../../db/versions.js', () => ({
   listVersions: async () => [{ id: 'v1', name: 'V1', status: 'active' }],
 }));
 vi.mock('../../db/digestMails.js', () => ({ getDigestMailEnabled: async () => true }));
-vi.mock('../../db/answerer.js', () => ({ getAnswerer: async () => ({ answererName: null, effective: 'Daniel' }) }));
+vi.mock('../../db/answerer.js', () => ({ getAnswerer: async () => ({ answererName: null, effective: 'Robin' }) }));
 vi.mock('../../lib/githubContext.js', () => ({ getMapForgeKind: async () => 'github' }));
 vi.mock('../../lib/forgeProblem.js', () => ({ forgeProblemForMap: async () => null }));
 vi.mock('../../services/trustPolicy.js', () => ({
@@ -45,6 +47,7 @@ vi.mock('../../services/webhooks.js', () => ({
   ],
 }));
 vi.mock('../../services/slack.js', () => ({ getSlackSettings: async () => s.slack }));
+vi.mock('../../lib/slack.js', () => ({ slackConfigured: () => s.slackConfigured }));
 
 import { setupCatalogueRoutes } from '../setupCatalogue.js';
 
@@ -57,12 +60,13 @@ async function buildApp(userId: string | null): Promise<FastifyInstance> {
   return app;
 }
 
-const byId = (entries: Array<{ id: string; on: boolean }>) => Object.fromEntries(entries.map((e) => [e.id, e]));
+const byId = (entries: Array<{ id: string; state: string }>) => Object.fromEntries(entries.map((e) => [e.id, e]));
 
 beforeEach(() => {
   s.perm = 'admin';
   s.fleetUser = false;
   s.slack = { configured: true, link: null };
+  s.slackConfigured = true;
   s.map = {
     id: 'm1',
     name: 'Shop',
@@ -85,15 +89,15 @@ describe('GET /api/maps/:id/setup', () => {
     const body = res.json();
     expect(body).toMatchObject({ mapId: 'm1', mapName: 'Shop' });
     const e = byId(body.entries);
-    expect(e.description).toMatchObject({ on: true, scope: 'map' });
-    expect(e.repository).toMatchObject({ on: true, detail: 'Connected to o/r.', settingsAnchor: 'repository' });
-    expect(e.fleet).toMatchObject({ on: true, detail: 'Fleet "claudia" takes up to 2 tickets at a time.' });
-    expect(e['trusted-people'].on).toBe(true);
-    expect(e.versions.on).toBe(true);
-    expect(e['fleet-auto-check'].on).toBe(true);
-    expect(e['deploy-probe']).toMatchObject({ on: false, settingsAnchor: 'deploy-probe' });
-    expect(e['slack-channel']).toMatchObject({ on: true, detail: 'Posts to C0123ABCD.' });
-    expect(e['slack-approvals'].on).toBe(true);
+    expect(e.description).toMatchObject({ state: 'on', scope: 'map' });
+    expect(e.repository).toMatchObject({ state: 'on', detail: 'Connected to o/r.', settingsAnchor: 'repository' });
+    expect(e.fleet).toMatchObject({ state: 'on', detail: 'Fleet "claudia" takes up to 2 tickets at a time.' });
+    expect(e['trusted-people'].state).toBe('on');
+    expect(e.versions.state).toBe('on');
+    expect(e['fleet-auto-check'].state).toBe('on');
+    expect(e['deploy-probe']).toMatchObject({ state: 'off', settingsAnchor: 'deploy-probe', href: '/?map=m1&settings=deploy-probe' });
+    expect(e['slack-channel']).toMatchObject({ state: 'on', detail: 'Posts to C0123ABCD.' });
+    expect(e['slack-approvals'].state).toBe('on');
   });
 
   it('403 for a member who is not a map admin', async () => {
@@ -103,9 +107,18 @@ describe('GET /api/maps/:id/setup', () => {
     expect(res.json().error.code).toBe('FORBIDDEN');
   });
 
-  it('401 signed out, 404 for a missing map', async () => {
+  it('Slack entries are unavailable without a bot token on the server', async () => {
+    s.slackConfigured = false;
+    const e = byId((await (await buildApp('u1')).inject({ method: 'GET', url: '/api/maps/m1/setup' })).json().entries);
+    expect(e['slack-channel']).toMatchObject({ state: 'unavailable', unavailableReason: expect.stringContaining('bot token') });
+    expect(e['slack-approvals'].state).toBe('unavailable');
+  });
+
+  it('401 signed out, 403 for a missing map (no permission on it, as for any map you cannot see)', async () => {
     expect((await (await buildApp(null)).inject({ method: 'GET', url: '/api/maps/m1/setup' })).statusCode).toBe(401);
-    expect((await (await buildApp('u1')).inject({ method: 'GET', url: '/api/maps/nope/setup' })).statusCode).toBe(404);
+    const res = await (await buildApp('u1')).inject({ method: 'GET', url: '/api/maps/nope/setup' });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('FORBIDDEN');
   });
 });
 
@@ -115,11 +128,11 @@ describe('GET /api/me/setup', () => {
     const res = await (await buildApp('u1')).inject({ method: 'GET', url: '/api/me/setup' });
     expect(res.statusCode).toBe(200);
     const e = byId(res.json().entries);
-    expect(e['slack-link']).toMatchObject({ on: true, scope: 'person', settingsAnchor: 'slack' });
-    expect(e['slack-digest'].on).toBe(true);
-    expect(e['daily-mail']).toMatchObject({ on: true, settingsAnchor: 'daily-mail' });
-    expect(e['answerer-name']).toMatchObject({ on: false, detail: expect.stringContaining('"Daniel"') });
-    expect(e['muted-maps']).toMatchObject({ on: true, detail: 'Muted: Shop.' });
+    expect(e['slack-link']).toMatchObject({ state: 'on', scope: 'person', settingsAnchor: 'slack' });
+    expect(e['slack-digest'].state).toBe('on');
+    expect(e['daily-mail']).toMatchObject({ state: 'on', settingsAnchor: 'daily-mail' });
+    expect(e['answerer-name']).toMatchObject({ state: 'off', detail: 'Not set: your questions are filed under your first name.' });
+    expect(e['muted-maps']).toMatchObject({ state: 'on', detail: 'Muted: Shop.' });
   });
 
   it('401 signed out, 403 for a fleet service user', async () => {

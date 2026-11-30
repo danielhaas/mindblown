@@ -4,8 +4,10 @@
  *   GET /api/maps/:id/setup — the map's capabilities, on or off (map admins)
  *   GET /api/me/setup       — the signed-in person's own
  *
- * Each entry: { id, scope, label, why, on, detail, settingsAnchor } —
- * `settingsAnchor` is the `?settings=<anchor>` deep link into Settings.
+ * Each entry: { id, scope, label, why, state (on / off / unavailable),
+ * unavailableReason, detail, how, settingsAnchor, href } — `href` is the
+ * deep link into Settings, `/?map=<id>&settings=<anchor>` for a map entry.
+ * A map the caller has no admin on — missing ones included — is a 403.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import * as permDb from '../db/permissions.js';

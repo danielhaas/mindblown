@@ -67,6 +67,12 @@ vi.mock('../asksInbox.js', () => ({}));
 vi.mock('../fleets.js', () => ({}));
 vi.mock('../deployDrift.js', () => ({}));
 vi.mock('../reporterCheck.js', () => ({ markDeployed: vi.fn() }));
+vi.mock('../deployProbe.js', () => ({}));
+vi.mock('../selfDeploy.js', () => ({}));
+vi.mock('../../db/versions.js', () => ({}));
+vi.mock('../../sync/estimateDrafts.js', () => ({}));
+vi.mock('../../ai/client.js', () => ({ aiEnabled: true }));
+vi.mock('../../ai/health.js', () => ({ localChatUsable: () => true }));
 vi.mock('../webhooks.js', () => ({
   getWebhookForMap: async (mapId: string, id: string) => s.hooks.find((h) => h.mapId === mapId && h.id === id) ?? null,
   updateWebhook: s.updateWebhook,
@@ -94,16 +100,19 @@ function sug(over: Partial<Suggestion> = {}): Suggestion {
 const finding = (list: Array<{ userId: string; suggestion: Suggestion }>, failed: string[] = []) =>
   async (): Promise<Findings> => ({ found: list, failed: new Set(failed) as Findings['failed'], errors: [] });
 
-function deps(): ActDeps & { calls: string[] } {
+function deps(over: { contains?: (sha: string) => Promise<boolean>; draftsAvailable?: boolean } = {}): ActDeps & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
-    markDeployed: async (mapId) => {
-      calls.push(`deployed ${mapId}`);
+    markDeployed: async (mapId, opts) => {
+      calls.push(`deployed ${mapId}${opts.contains ? ' (contains)' : ''}`);
+      if (opts.contains && !(await opts.contains('abc'))) return { asked: [{}], notLanded: [{}], failed: [] };
       return { asked: [{}, {}], notLanded: [], failed: [] };
     },
+    contains: async () => over.contains,
     updateMap: async (_u, mapId, fields) => calls.push(`map ${mapId} ${JSON.stringify(fields)}`),
     updateNode: async (_u, mapId, nodeId, fields) => calls.push(`node ${nodeId} ${JSON.stringify(fields)}`),
+    draftsAvailable: () => over.draftsAvailable ?? true,
   };
 }
 
@@ -141,6 +150,25 @@ describe('sweep and list', () => {
   });
 });
 
+describe('person-wide: the Slack link', () => {
+  it("is shown on every map's list, once, and dismissed once", async () => {
+    const slackLink = sug({ key: 'slack-link', id: 'slack-link', audience: 'person', action: { kind: 'open-settings', anchor: 'slack', href: '/?settings=slack' }, confirm: null });
+    await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: slackLink }]));
+    s.role['u1|m1'] = 'view';
+    // Stored under m1, listed on m2 as well — with its own map id, so its buttons act on the one row.
+    const onOther = (await listSuggestions('u1', { mapId: 'm2' }, NOW)).items;
+    expect(onOther.map((i) => [i.key, i.mapId])).toEqual([['slack-link', 'm1']]);
+    expect((await listSuggestions('u1', {}, NOW)).items).toHaveLength(1);
+    await dismissSuggestion('u1', 'm1', 'slack-link', 'never', NOW);
+    expect((await listSuggestions('u1', { mapId: 'm2' }, NOW)).items).toEqual([]);
+  });
+
+  it("a map's own suggestion stays on its map", async () => {
+    await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: sug() }]));
+    expect((await listSuggestions('u1', { mapId: 'm2' }, NOW)).items).toEqual([]);
+  });
+});
+
 describe('Not now / Never', () => {
   beforeEach(async () => {
     await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: sug() }]));
@@ -174,15 +202,33 @@ describe('Set it up', () => {
   it('Mark deployed: runs once, says what changed, and the suggestion closes', async () => {
     await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: sug() }]));
     const d = deps();
-    expect(await actOnSuggestion('u1', 'm1', 'mark-deployed', NOW, d)).toEqual({ changed: 'Marked deployed: 2 reporters asked.', open: null });
+    expect(await actOnSuggestion('u1', 'm1', 'mark-deployed', NOW, d)).toEqual({ changed: 'Marked deployed: 2 reporters asked to check their fix.', open: null });
     expect(d.calls).toEqual(['deployed m1']);
     expect((await listSuggestions('u1', {}, NOW)).items).toEqual([]);
     expect(await actOnSuggestion('u1', 'm1', 'mark-deployed', NOW, d)).toMatchObject({ status: 409 });
     expect(d.calls).toHaveLength(1);
   });
 
+  it('Mark deployed passes the deployed-commit check where the deployed commit is known: only landed work is asked', async () => {
+    await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: sug() }]));
+    const d = deps({ contains: async () => false });
+    expect(await actOnSuggestion('u1', 'm1', 'mark-deployed', NOW, d)).toEqual({
+      changed: 'Marked deployed: 1 reporter asked to check their fix, 1 not asked (not merged or not live yet).',
+      open: null,
+    });
+    expect(d.calls).toEqual(['deployed m1 (contains)']);
+  });
+
+  it('a notice (merged commits not live yet) has nothing to set up', async () => {
+    const notice = sug({ action: { kind: 'none' }, confirm: null, message: '3 merged commits are not live yet: 2 finished tickets wait for that deploy.' });
+    await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: notice }]));
+    const d = deps();
+    expect(await actOnSuggestion('u1', 'm1', 'mark-deployed', NOW, d)).toMatchObject({ status: 409, code: 'NOTHING_TO_SET_UP' });
+    expect(d.calls).toEqual([]);
+  });
+
   it('opening Settings changes nothing and stays open', async () => {
-    const slackLink = sug({ key: 'slack-link', id: 'slack-link', audience: 'person', action: { kind: 'open-settings', anchor: 'slack' }, confirm: null });
+    const slackLink = sug({ key: 'slack-link', id: 'slack-link', audience: 'person', action: { kind: 'open-settings', anchor: 'slack', href: '/?settings=slack' }, confirm: null });
     await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: slackLink }]));
     s.role['u1|m1'] = 'view';
     const d = deps();
@@ -201,10 +247,10 @@ describe('Set it up', () => {
   });
 
   it('un-parks the holders of a parked question', async () => {
-    const pq = sug({ key: 'parked-question:n1', id: 'parked-question', audience: 'person', action: { kind: 'unpark', nodeId: 'n1', holderIds: ['b1'] }, confirm: null });
+    const pq = sug({ key: 'parked-question:n1', id: 'parked-question', audience: 'person', action: { kind: 'unpark', nodeId: 'b1', holderIds: ['b1'], questionIds: ['n1'] }, confirm: null });
     await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: pq }]));
     const d = deps();
-    expect(await actOnSuggestion('u1', 'm1', 'parked-question:n1', NOW, d)).toMatchObject({ changed: expect.stringContaining('Un-parked 1 node') });
+    expect(await actOnSuggestion('u1', 'm1', 'parked-question:n1', NOW, d)).toMatchObject({ changed: 'Un-parked 1 branch: 1 question on the Questions card now, and the branch\'s tickets are pullable by the fleet.' });
     expect(d.calls).toEqual(['node b1 {"parked":false}']);
   });
 
@@ -212,12 +258,19 @@ describe('Set it up', () => {
     const ed = sug({ key: 'estimate-drafts', id: 'estimate-drafts', action: { kind: 'estimate-drafts' }, confirm: null });
     await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: ed }]));
     const d = deps();
-    expect(await actOnSuggestion('u1', 'm1', 'estimate-drafts', NOW, d)).toMatchObject({ changed: expect.stringContaining('AI estimate drafts are on') });
+    expect(await actOnSuggestion('u1', 'm1', 'estimate-drafts', NOW, d)).toMatchObject({ changed: expect.stringContaining('AI estimate drafts are on for this map: committed tickets') });
     expect(d.calls).toEqual(['map m1 {"aiEstimateDrafts":true}']);
   });
 
+  it('estimate drafts switched on while no local model is reachable: says nothing is drafted yet', async () => {
+    const ed = sug({ key: 'estimate-drafts', id: 'estimate-drafts', action: { kind: 'estimate-drafts' }, confirm: null });
+    await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: ed }]));
+    const r = await actOnSuggestion('u1', 'm1', 'estimate-drafts', NOW, deps({ draftsAvailable: false }));
+    expect(r).toMatchObject({ changed: expect.stringContaining('nothing is drafted until it is') });
+  });
+
   it('a viewer cannot change the map from a personal suggestion', async () => {
-    const pq = sug({ key: 'parked-question:n1', id: 'parked-question', audience: 'person', action: { kind: 'unpark', nodeId: 'n1', holderIds: ['b1'] }, confirm: null });
+    const pq = sug({ key: 'parked-question:n1', id: 'parked-question', audience: 'person', action: { kind: 'unpark', nodeId: 'b1', holderIds: ['b1'], questionIds: ['n1'] }, confirm: null });
     await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: pq }]));
     s.role['u1|m1'] = 'view';
     const d = deps();
