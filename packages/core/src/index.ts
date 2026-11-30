@@ -169,6 +169,8 @@ export {
   isEpicLeaf,
   EPIC_HOLD_TAG,
   PARKED_HOLD_TAG,
+  SESSION_HOLD_TAG,
+  isSessionHeld,
   DISPATCH_SKIP_TAGS,
   BLOCKED_TAG,
   FLEET_FIX_TAG,

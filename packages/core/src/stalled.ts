@@ -16,7 +16,7 @@
  */
 
 import { splitOptionAnswer, type Ask } from './asks.js';
-import { BLOCKED_TAG, dispatchSkipTag } from './dispatch.js';
+import { BLOCKED_TAG, dispatchSkipTag, isSessionHeld } from './dispatch.js';
 import { resolveStatusDef } from './statusWorkflow.js';
 import { isForgeLink, type ExternalLink } from './types.js';
 import type { StatusDef } from './types.js';
@@ -65,7 +65,8 @@ export interface StalledActivity {
  * and carries no manual blocker (reason, `blocked` tag or a status named
  * "blocked" — those are already a decision and show in the Blocked panel)
  * and no skip tag (`needs-human` …): someone already said a person does
- * the rest, so it is not "nobody decided".
+ * the rest, so it is not "nobody decided" — nor a `session` tag: a session
+ * is on it.
  * A todo status is a queued ticket, whatever its % says: the pull queue
  * hands it out, so it is not "nobody on it" — that is also what releasing
  * a stalled node back to the queue leaves behind. Unfinished predecessors
@@ -78,6 +79,8 @@ export function isStalledCandidate(node: StalledNodeLike, workflow: readonly Sta
   if ((node.tags ?? []).includes(BLOCKED_TAG)) return false;
   if ((node.status ?? '').toLowerCase() === BLOCKED_TAG) return false;
   if (dispatchSkipTag({ tags: node.tags ?? [] }) !== null) return false;
+  // A session builds it (SESSION_HOLD_TAG): hours without a MindBlown write are normal.
+  if (isSessionHeld({ tags: node.tags ?? [] })) return false;
   const pct = node.percentComplete ?? 0;
   const category = resolveStatusDef([...workflow], node.status)?.category;
   if (category === 'done' || category === 'todo' || pct >= 100) return false;

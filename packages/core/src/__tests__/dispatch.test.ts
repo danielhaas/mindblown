@@ -402,6 +402,30 @@ describe('human-only tickets in the dispatch snapshot (#266)', () => {
     expect(dispatchHold(nodes[3] as never)).toBeNull(); // without ancestors only the ticket itself counts
   });
 
+  it('a `session` tag holds the ticket and its open subtree for a session, never as a person (30.11.2026)', async () => {
+    const { dispatchQueueSnapshot, dispatchHold, dispatchSkipTag, holdTagPerson, isSessionHeld } = await import('../dispatch.js');
+    const n = (id: string, parentId: string | null, extra: Record<string, unknown> = {}) =>
+      ({ id, text: id, parentId, status: null, claimedBySession: null, approval: APPROVED, dependencies: [], tags: [], blockedReason: null, description: 'brief', externalLinks: [], versionId: null, effortEstimate: 1, childrenIds: [], ...extra }) as never;
+    const nodes = [
+      n('root', null, { childrenIds: ['own', 'epic', 'free'] }),
+      n('own', 'root', { tags: ['Session'] }),
+      n('epic', 'root', { tags: ['session'], childrenIds: ['sub'] }),
+      n('sub', 'epic'),
+      n('free', 'root'),
+    ];
+    const snap = dispatchQueueSnapshot(nodes, { workflow: [], cap: 3, gate: [] });
+    expect(snap.inGateIds).toEqual(['free']);
+    const nodeMap = new Map((nodes as { id: string }[]).map((x) => [x.id, x])) as never;
+    const ancestors = { nodeMap, isDone: () => false };
+    expect(dispatchHold(nodes[1] as never, ancestors)).toEqual({ tag: 'session', blockedReason: null, approval: null, heldBy: null });
+    expect(dispatchHold(nodes[3] as never, ancestors)).toEqual({ tag: 'session', blockedReason: null, approval: null, heldBy: { id: 'epic', text: 'epic' } });
+    // Not a person's skip tag: no "Your steps" row, no stalled exemption by that route.
+    expect(dispatchSkipTag({ tags: ['session'] })).toBeNull();
+    expect(holdTagPerson('session')).toBeNull();
+    expect(isSessionHeld({ tags: ['x', 'SESSION'] })).toBe(true);
+    expect(isSessionHeld({ tags: ['session-notes'] })).toBe(false);
+  });
+
   it('an epic leaf is held under `epic`; an epic parent does not hold its sub-tickets', async () => {
     const { dispatchQueueSnapshot, dispatchHold, isEpicLeaf } = await import('../dispatch.js');
     const n = (id: string, text: string, parentId: string | null, extra: Record<string, unknown> = {}) =>

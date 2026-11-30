@@ -20,6 +20,7 @@ import {
   dispatchHold,
   effectiveVersionId,
   EPIC_HOLD_TAG,
+  SESSION_HOLD_TAG,
   FLEET_CHECK_TAG,
   FLEET_FIX_TAG,
   hasBrief,
@@ -252,7 +253,7 @@ export function durationLabels(node: {
  * What a card shows: a manual block, a hold for a person, a dependency
  * wait, or nothing.
  */
-export type CardBlock = { kind: 'fleet' | 'blocked' | 'human' | 'waiting' | 'later' | 'brief'; detail: string } | null;
+export type CardBlock = { kind: 'fleet' | 'blocked' | 'human' | 'waiting' | 'later' | 'brief' | 'session'; detail: string } | null;
 
 interface BlockableNode {
   status: string | null;
@@ -286,6 +287,8 @@ function personHold(
 ): { detail: string; heldBy: { id: string; text: string } | null } | null {
   const hold = dispatchHold(n, ancestors);
   if (!hold) return null;
+  // A session builds it (core SESSION_HOLD_TAG): held from the fleet, but for nobody.
+  if (hold.tag === SESSION_HOLD_TAG) return null;
   if (hold.heldBy) {
     const why = hold.tag
       ? `is tagged ${hold.tag}`
@@ -359,6 +362,7 @@ export function nothingWaits(w: NodeWaits): boolean {
  *   - human: held for a person (`personHolds`), passed in as its hover text;
  *   - waiting: a finish-to-start predecessor that is not 100% done;
  *   - later: outside the dispatch gate (`outsideGate`), passed in as its hover text;
+ *   - session: tagged `session` — a Claude session builds it, the fleet stays off;
  *   - brief: no description and no linked issue (`needsBriefOnBoard`).
  * Done work is never shown as blocked.
  */
@@ -394,6 +398,9 @@ export function cardBlockState(
     return { kind: 'waiting', detail: `Waiting on: ${preds.map(titleOf).join(', ')}` };
   }
   if (laterNote) return { kind: 'later', detail: laterNote };
+  if (node.tags.some((t) => t.toLowerCase() === SESSION_HOLD_TAG)) {
+    return { kind: 'session', detail: 'A session builds it — the fleet stays off. Remove the session tag to hand it to the fleet' };
+  }
   if (needsBrief) return { kind: 'brief', detail: NEEDS_BRIEF_NOTE };
   return null;
 }
