@@ -5,24 +5,56 @@
  * and only while `setupCompletedAt` is null — maps from before the
  * checklist were stamped by the migration.
  *
- * Finished or dismissed, the card does not just vanish: for the rest of the
- * session it shrinks to a pointer at the Setup tab (#722), where the map's
- * remaining capabilities live, until closed.
+ * Finished or dismissed, the card does not just vanish: it shrinks to a
+ * pointer at the Setup tab (#722), where the map's remaining capabilities
+ * live, until closed. Decided from the map itself (#727) — setup completed
+ * or dismissed within the last week, and the pointer not closed on this
+ * device — so it also follows the New-map wizard, during which the card is
+ * never on screen.
  */
 import { useMemo, useState } from 'react';
 import { projectSetup, type SetupStepId } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 
-/**
- * Maps whose card was open this session — the ones that get the pointer to
- * the Setup tab once setup is completed or dismissed. Module-level: the
- * card unmounts while the wizard is open, which is when setup completes.
- */
-const pendingThisSession = new Set<string>();
+/** Setup completed (or the card dismissed) this recently: the pointer shows. Older maps (the #557 backfill) never get it. */
+export const SETUP_POINTER_DAYS = 7;
 
-/** Test hook: forget which cards were open. */
+const closedKey = (mapId: string) => `mindblown:setup-pointer-closed:${mapId}`;
+/** Where localStorage is unavailable (private mode): closed for this session. */
+const closedInMemory = new Set<string>();
+
+function pointerClosed(mapId: string): boolean {
+  if (closedInMemory.has(mapId)) return true;
+  try {
+    return window.localStorage.getItem(closedKey(mapId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function closePointer(mapId: string): void {
+  closedInMemory.add(mapId);
+  try {
+    window.localStorage.setItem(closedKey(mapId), '1');
+  } catch {
+    // Remembered for this session only.
+  }
+}
+
+/** Does this map get the pointer at the Setup tab? */
+export function showsSetupPointer(map: { id: string; setupCompletedAt?: string | null }, now: Date = new Date()): boolean {
+  if (!map.setupCompletedAt || pointerClosed(map.id)) return false;
+  return now.getTime() - Date.parse(map.setupCompletedAt) < SETUP_POINTER_DAYS * 86_400_000;
+}
+
+/** Test hook: forget which pointers were closed. */
 export function resetSetupCardSession(): void {
-  pendingThisSession.clear();
+  closedInMemory.clear();
+  try {
+    for (const k of Object.keys(window.localStorage)) if (k.startsWith('mindblown:setup-pointer-closed:')) window.localStorage.removeItem(k);
+  } catch {
+    // nothing stored
+  }
 }
 
 export function ProjectSetupCard({ onContinue }: { onContinue: (step: SetupStepId) => void }) {
@@ -34,10 +66,10 @@ export function ProjectSetupCard({ onContinue }: { onContinue: (step: SetupStepI
   const [, rerender] = useState(0);
   const setup = useMemo(() => (map ? projectSetup(map, Object.values(nodes)) : null), [map, nodes]);
   if (!map || !setup || map.archivedAt || map.createdBy !== user?.id) return null;
-  if (map.setupCompletedAt === null) pendingThisSession.add(map.id);
-  else if (pendingThisSession.has(map.id)) {
+  if (map.setupCompletedAt !== null) {
+    if (!showsSetupPointer(map)) return null;
     const close = () => {
-      pendingThisSession.delete(map.id);
+      closePointer(map.id);
       rerender((n) => n + 1);
     };
     return (
@@ -72,7 +104,7 @@ export function ProjectSetupCard({ onContinue }: { onContinue: (step: SetupStepI
         </button>
       </div>
     );
-  } else return null;
+  }
 
   const done = setup.steps.filter((s) => s.done).length;
   return (

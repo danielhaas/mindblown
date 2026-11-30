@@ -142,10 +142,11 @@ export function isTabVisible(role: ViewRole, view: ActiveView): boolean {
  * Is this tab in the view switcher? The role's tabs, plus the active one
  * even when the role hides it (deep link, or the role changed under it) so
  * the user can see where they are. Setup is a permission, not a lens: map
- * admins only, whatever the role.
+ * admins see it in every role, nobody else in any.
  */
 export function isTabShown(role: ViewRole, view: ActiveView, active: ActiveView, isMapAdmin: boolean): boolean {
-  if (view === 'setup' && !isMapAdmin) return false;
+  // In every lens for a map admin (#727), in none for anyone else.
+  if (view === 'setup') return isMapAdmin;
   return isTabVisible(role, view) || view === active;
 }
 
@@ -162,6 +163,8 @@ export function defaultViewForRole(role: ViewRole): ActiveView {
  * role still shows it, otherwise the role's default.
  */
 export function reconcileView(role: ViewRole, current: ActiveView): ActiveView {
+  // Setup is in every lens (for the admins who can open it): a role change keeps it.
+  if (current === 'setup') return current;
   return isTabVisible(role, current) ? current : defaultViewForRole(role);
 }
 

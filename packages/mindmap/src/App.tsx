@@ -42,10 +42,11 @@ import { HelpOverlay } from './HelpOverlay.js';
 import { TicketButton } from './TicketButton.js';
 import { HealthListDialog } from './HealthListDialog.js';
 import { TrashDialog } from './TrashDialog.js';
-import type { HealthSignal, SettingsAnchor } from '@mindblown/core';
-import { readSettingsLink, isPersonAnchor, OPEN_SETTINGS_EVENT } from './settingsLink.js';
+import type { HealthSignal } from '@mindblown/core';
+import { useSettingsDeepLink } from './settingsLink.js';
 import type { MapSummary } from './api.js';
-import { ROLE_CONFIG, ROLE_ORDER, isTabShown, isPanelVisible } from './roles.js';
+import { ROLE_CONFIG, ROLE_ORDER, isPanelVisible } from './roles.js';
+import { ViewSwitcher } from './ViewSwitcher.js';
 import { DigestView } from './DigestView.js';
 import { CockpitView } from './CockpitView.js';
 import { PaceStrip } from './PaceStrip.js';
@@ -907,40 +908,6 @@ function EditableMapName({ name, onChange }: { name: string; onChange: (v: strin
   );
 }
 
-// ── View Switcher ─────────────────────────────────────────────
-
-const VIEW_TABS: { id: ActiveView; label: string; enabled: boolean }[] = [
-  // Role landing pages (roles.ts): the stakeholder's one-screen digest and
-  // the PM's Monday cockpit. Listed first so they lead when their role is on.
-  { id: 'digest', label: 'Overview', enabled: true },
-  { id: 'cockpit', label: 'Today', enabled: true },
-  // The Leidang operator surface (Dispatch + Fleet cards). Own tab so
-  // nobody has to know it hides inside Today (it used to, and nobody found it).
-  // Also holds Questions (/leidang-asks in the browser), answered there
-  // instead of in the terminal round.
-  { id: 'fleet', label: 'Fleet', enabled: true },
-  { id: 'mindmap', label: 'Mindmap', enabled: true },
-  { id: 'kanban', label: 'Kanban', enabled: true },
-  { id: 'gantt', label: 'Gantt', enabled: true },
-  { id: 'releases', label: 'Releases', enabled: true },
-  { id: 'requirements', label: 'Requirements', enabled: true },
-  // Reads the same requirement nodes as the register, for the opposite
-  // reader: "how do I check this?" rather than "where does this stand?".
-  // Sits next to it so the switch between the two is one click.
-  { id: 'guide', label: 'How to verify', enabled: true },
-  // The shared shelf: every file and link hung anywhere in the map, plus
-  // a place to drop what belongs to the map rather than to one node.
-  { id: 'files', label: 'Files', enabled: true },
-  // The repo's markdown — specs, ADRs, READMEs — read in place (#550).
-  { id: 'docs', label: 'Docs', enabled: true },
-  { id: 'list', label: 'List', enabled: true },
-  { id: 'calendar', label: 'Calendar', enabled: true },
-  { id: 'hill', label: 'Hill Chart', enabled: true },
-  { id: 'workload', label: 'Workload', enabled: true },
-  // The setup catalogue for this map (#722) — map admins only (ViewSwitcher).
-  { id: 'setup', label: 'Setup', enabled: true },
-];
-
 /**
  * Role lens switcher (roles.ts). Sits left of the view tabs so the tabs
  * visibly change when the role does. "All" is the escape hatch — like the
@@ -971,59 +938,6 @@ function RoleSwitcher({ role, onChange }: { role: ViewRole; onChange: (r: ViewRo
         </option>
       ))}
     </select>
-  );
-}
-
-function ViewSwitcher({
-  active,
-  role,
-  isMapAdmin,
-  onChange,
-}: {
-  active: ActiveView;
-  role: ViewRole;
-  /** Setup is the map admins' tab — a permission, not a lens. */
-  isMapAdmin: boolean;
-  onChange: (v: ActiveView) => void;
-}) {
-  const tabs = VIEW_TABS.filter((tab) => isTabShown(role, tab.id, active, isMapAdmin));
-  return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        background: '#f1f5f9',
-        borderRadius: 6,
-        padding: 2,
-        gap: 1,
-      }}
-    >
-      {tabs.map((tab) => {
-        const isActive = tab.id === active;
-        return (
-          <button
-            key={tab.id}
-            onClick={() => tab.enabled && onChange(tab.id)}
-            disabled={!tab.enabled}
-            style={{
-              fontSize: 11,
-              fontWeight: isActive ? 600 : 500,
-              color: !tab.enabled ? '#cbd5e1' : isActive ? '#1e293b' : '#64748b',
-              background: isActive ? '#ffffff' : 'transparent',
-              border: 'none',
-              borderRadius: 4,
-              padding: '3px 10px',
-              cursor: tab.enabled ? 'pointer' : 'default',
-              fontFamily: 'inherit',
-              transition: 'all 0.15s',
-              boxShadow: isActive ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-            }}
-          >
-            {tab.label}
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
@@ -1630,18 +1544,12 @@ export function App() {
   const [mapChatOpen, setMapChatOpen] = useState(false);
   const [mapChatMinimised, setMapChatMinimised] = useState(false);
   const mapChatUnread = useMapChatUnread(currentMapId, rootNodeId, mapChatOpen);
-  const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
-  // The panel a ?settings=<anchor> link scrolls to; cleared when Settings close.
-  const [settingsAnchor, setSettingsAnchor] = useState<SettingsAnchor | null>(null);
-  const closeWorkspaceSettings = useCallback(() => {
-    setWorkspaceSettingsOpen(false);
-    setSettingsAnchor(null);
-  }, []);
-  // The Setup tab's Open links: the same as following ?settings=<anchor>.
-  const openSettingsAt = useCallback((anchor: SettingsAnchor) => {
-    setSettingsAnchor(anchor);
-    setWorkspaceSettingsOpen(true);
-  }, []);
+  // Settings: from ?settings=<anchor> (on the link's map), a suggestion, the Setup tab's Open links, or a click.
+  const settings = useSettingsDeepLink();
+  const workspaceSettingsOpen = settings.open;
+  const closeWorkspaceSettings = settings.close;
+  const openSettingsAt = settings.openAt;
+  const openWorkspaceSettings = settings.openPlain;
   const isMapAdmin = useIsMapAdmin();
   const [helpOpen, setHelpOpen] = useState(false);
   const [healthListHealth, setHealthListHealth] = useState<HealthSignal | null>(null);
@@ -1684,28 +1592,6 @@ export function App() {
       window.clearInterval(interval);
     };
   }, [currentMapId, triagePanelOpen]);
-
-  // ?settings=account (the daily mail's footer, #597) opens the workspace settings;
-  // ?settings=<anchor> (the setup catalogue) opens them scrolled to that panel —
-  // a map's panel in the map's Settings, a personal one in the workspace's.
-  useEffect(() => {
-    const link = readSettingsLink(window.location.href);
-    if (!link) return;
-    window.history.replaceState({}, '', link.strip);
-    setSettingsAnchor(link.anchor);
-    setWorkspaceSettingsOpen(true);
-  }, []);
-
-  // A setup suggestion's Set it up (#723) opens Settings at its panel, like ?settings=<anchor>.
-  useEffect(() => {
-    const open = (e: Event) => {
-      const anchor = (e as CustomEvent<SettingsAnchor>).detail;
-      setSettingsAnchor(anchor);
-      setWorkspaceSettingsOpen(true);
-    };
-    window.addEventListener(OPEN_SETTINGS_EVENT, open);
-    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, open);
-  }, []);
 
   // ?lint=1 (the daily mail's hygiene line) opens the plan-health panel of the map in ?map=.
   useEffect(() => {
@@ -1905,11 +1791,11 @@ export function App() {
           onSelect={loadMap}
           onCreate={handleCreateMap}
           onRetry={loadMaps}
-          onSettings={() => setWorkspaceSettingsOpen(true)}
+          onSettings={openWorkspaceSettings}
           onHelp={() => setHelpOpen(true)}
         />
         {workspaceSettingsOpen && (
-          <WorkspaceSettings onClose={closeWorkspaceSettings} anchor={settingsAnchor} />
+          <WorkspaceSettings onClose={closeWorkspaceSettings} mapId={settings.mapIdFor(null)} anchor={settings.anchor} />
         )}
         {helpOpen && <HelpOverlay onClose={() => setHelpOpen(false)} />}
         {setupStep && (
@@ -2363,7 +2249,7 @@ export function App() {
             onImportExport={() => setImportExportOpen(true)}
             onTrash={() => setTrashDialogOpen(true)}
             onGitHub={() => setGithubSettingsOpen(true)}
-            onSettings={() => setWorkspaceSettingsOpen(true)}
+            onSettings={openWorkspaceSettings}
             onLogout={logout}
           />
         </div>
@@ -2389,7 +2275,7 @@ export function App() {
             agent tool calls and other automated actions are paused; you can still edit it by hand.
           </span>
           <button
-            onClick={() => setWorkspaceSettingsOpen(true)}
+            onClick={openWorkspaceSettings}
             style={{
               background: 'none',
               border: '1px solid #cbd5e1',
@@ -2592,8 +2478,8 @@ export function App() {
       {workspaceSettingsOpen && (
         <WorkspaceSettings
           onClose={closeWorkspaceSettings}
-          mapId={isPersonAnchor(settingsAnchor) ? null : currentMapId}
-          anchor={settingsAnchor}
+          mapId={settings.mapIdFor(currentMapId)}
+          anchor={settings.anchor}
         />
       )}
 

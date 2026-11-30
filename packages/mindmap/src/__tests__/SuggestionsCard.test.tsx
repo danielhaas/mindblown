@@ -37,7 +37,7 @@ const probe: SuggestionView = {
   audience: 'admin',
   message: "Merged work sat 5 h undeployed. Let MindBlown see what's live?",
   actionLabel: 'Open the deploy probe setting',
-  action: { kind: 'open-settings', anchor: 'deploy-probe' },
+  action: { kind: 'open-settings', anchor: 'deploy-probe', href: '/?map=m1&settings=deploy-probe' },
 };
 const slackLink: SuggestionView = {
   ...base,
@@ -46,7 +46,24 @@ const slackLink: SuggestionView = {
   audience: 'person',
   message: '3 questions waited over a day for you. Get them in Slack?',
   actionLabel: 'Open Settings → Slack',
-  action: { kind: 'open-settings', anchor: 'slack' },
+  action: { kind: 'open-settings', anchor: 'slack', href: '/?settings=slack' },
+};
+const parked: SuggestionView = {
+  ...base,
+  key: 'parked-question:later',
+  id: 'parked-question',
+  audience: 'person',
+  message: '1 question waits on the parked branch «Later» until it is un-parked: "Pick API". Un-parking it: 40 tickets become pullable by the fleet.',
+  actionLabel: 'Un-park «Later»',
+  action: { kind: 'unpark', nodeId: 'later', holderIds: ['later'], questionIds: ['q'] },
+  confirm: 'Un-park «Later» — 40 tickets become pullable by the fleet?',
+};
+const notLive: SuggestionView = {
+  ...markDeployed,
+  message: '3 merged commits are not live yet: 2 finished tickets wait for that deploy.',
+  actionLabel: 'Nothing to click: deploy, and the reporters are asked then.',
+  action: { kind: 'none' },
+  confirm: null,
 };
 
 beforeEach(() => {
@@ -127,5 +144,25 @@ describe('SuggestionsList (Your steps)', () => {
     render(<SuggestionsList mapId="m1" audience="person" />);
     expect(await screen.findByText(slackLink.message)).toBeTruthy();
     expect(screen.queryByText(markDeployed.message)).toBeNull();
+  });
+
+  it('Un-park asks first, naming the branch and what it releases; cancelled, nothing changes', async () => {
+    vi.mocked(api.fetchSuggestions).mockResolvedValue({ items: [parked] });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<SuggestionsList mapId="m1" audience="person" />);
+    expect(await screen.findByText(parked.message)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Set it up' }));
+    expect(confirm).toHaveBeenCalledWith('Un-park «Later» — 40 tickets become pullable by the fleet?');
+    expect(api.actOnSuggestion).not.toHaveBeenCalled();
+  });
+});
+
+describe('a notice', () => {
+  it('"merged commits are not live yet" has no Set it up, only Not now / Never', async () => {
+    vi.mocked(api.fetchSuggestions).mockResolvedValue({ items: [notLive] });
+    render(<SuggestionsCard mapId="m1" />);
+    expect(await screen.findByText(notLive.message)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Set it up' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Never' })).toBeTruthy();
   });
 });

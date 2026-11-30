@@ -176,6 +176,8 @@ export interface MindmapState {
   // People who can be assigned work on this map (loaded on demand)
   members: api.MapMember[];
   membersMapId: string | null;
+  /** The last members fetch for `membersMapId` failed — why; loadMembers tries again. */
+  membersError: string | null;
 
   // UI state
   activeView: ActiveView;
@@ -387,6 +389,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   nodeActorsMapId: null,
   members: [],
   membersMapId: null,
+  membersError: null,
   activeView: defaultViewForRole(readStoredRole()),
   loading: false,
   error: null,
@@ -798,15 +801,16 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
     const state = get();
     const mapId = state.currentMapId;
     if (!mapId) {
-      set({ members: [], membersMapId: null });
+      set({ members: [], membersMapId: null, membersError: null });
       return;
     }
-    if (state.membersMapId === mapId) return;
+    // Loaded is loaded; a failed load is tried again.
+    if (state.membersMapId === mapId && !state.membersError) return;
     try {
       const { members } = await api.fetchMapMembers(mapId);
-      set({ members, membersMapId: mapId });
-    } catch {
-      set({ members: [], membersMapId: mapId });
+      set({ members, membersMapId: mapId, membersError: null });
+    } catch (e) {
+      set({ members: [], membersMapId: mapId, membersError: e instanceof Error ? e.message : 'members unavailable' });
     }
   },
 

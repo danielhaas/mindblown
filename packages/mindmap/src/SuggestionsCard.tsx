@@ -6,8 +6,10 @@
  * inline). Nothing open, nothing shown.
  *
  * Set it up opens the Settings panel, or makes the one change it names and
- * says what changed; Mark deployed asks first (it writes on the
- * reporters' issues). Not now hides it 7 days, Never for good.
+ * says what changed; Mark deployed (it writes on the reporters' issues) and
+ * Un-park (it hands a branch to the fleet) ask first. A notice ("merged
+ * commits are not live yet") has no Set it up. Not now hides it 7 days,
+ * Never for good.
  */
 import { useEffect, useState } from 'react';
 import type { SuggestionAudience, SuggestionView } from '@mindblown/core';
@@ -57,9 +59,11 @@ function SuggestionRow({ s, onGone }: { s: SuggestionView; onGone: (key: string)
         <div style={{ fontSize: 12, color: '#15803d', marginTop: 6 }} data-testid="suggestion-done">✓ {outcome.text}</div>
       ) : (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, flexWrap: 'wrap' }}>
-          <button disabled={busy} onClick={setItUp} style={btnPrimary} title={s.actionLabel}>
-            Set it up
-          </button>
+          {s.action.kind !== 'none' && (
+            <button disabled={busy} onClick={setItUp} style={btnPrimary} title={s.actionLabel} data-testid="suggestion-set-up">
+              Set it up
+            </button>
+          )}
           <button disabled={busy} onClick={() => dismiss('not-now')} style={btn} title="Hide it for 7 days">
             Not now
           </button>

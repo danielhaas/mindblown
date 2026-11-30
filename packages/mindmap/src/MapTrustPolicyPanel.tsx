@@ -132,7 +132,7 @@ export function MapTrustPolicyPanel() {
       </div>
       {error && <div style={{ fontSize: 12, color: '#dc2626', marginBottom: 8 }}>{error}</div>}
       {!draft ? (
-        !error && <div style={{ fontSize: 12, color: '#64748b' }}>Loading…</div>
+        !error && <div aria-busy="true" style={{ fontSize: 12, color: '#64748b' }}>Loading…</div>
       ) : (
         <>
           <div style={label}>Trusted people</div>
