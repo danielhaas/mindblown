@@ -283,6 +283,8 @@ export interface FlagBlockerResult {
   kind: FlagBlockerInput['kind'] | null;
   /** waits-on: the ticket the node now depends on. */
   dependsOn?: { id: string; text: string };
+  /** The node is in a parked branch: these parked nodes (nearest first) hold its ask until un-parked (#701). */
+  heldByParked?: { id: string; text: string }[];
 }
 
 /** Result of releasing a parked ("blocked") ticket back into the queue. */
