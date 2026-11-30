@@ -69,7 +69,8 @@ export type ActiveView =
   | 'cockpit'
   | 'fleet'
   | 'files'
-  | 'docs';
+  | 'docs'
+  | 'setup';
 
 export interface VisibleNode {
   node: Node;
