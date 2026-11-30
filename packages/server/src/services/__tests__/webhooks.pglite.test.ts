@@ -247,9 +247,15 @@ describe('outgoing webhooks', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(questions()).toHaveLength(1);
 
-    // Closed without an answer (the blocker cleared by hand), then asked again: news.
+    // Gone for a pass and back (a blip, e.g. a failed read): no repeat.
     await db.update(nodes).set({ blockedReason: null, blockerInfo: null }).where(eq(nodes.id, asked.id));
     expect(await runDerivedQuestionSweep()).toBe(0);
+    await db.update(nodes).set({ blockedReason: 'Which DB?', blockerInfo: { kind: 'question', options: ['pg', 'sqlite'] } }).where(eq(nodes.id, asked.id));
+    expect(await runDerivedQuestionSweep()).toBe(0);
+
+    // Closed without an answer (the blocker cleared by hand) for good, then asked again: news.
+    await db.update(nodes).set({ blockedReason: null, blockerInfo: null }).where(eq(nodes.id, asked.id));
+    expect(await runDerivedQuestionSweep(new Date(Date.now() + 11 * 60_000))).toBe(0);
     await db.update(nodes).set({ blockedReason: 'Which DB, really?', blockerInfo: { kind: 'question' } }).where(eq(nodes.id, asked.id));
     expect(await runDerivedQuestionSweep()).toBe(1);
     await vi.waitFor(() => expect(questions()).toHaveLength(2));

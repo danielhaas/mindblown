@@ -98,6 +98,8 @@ export const RETRY_DELAYS_MS = [10_000, 60_000, 5 * 60_000, 30 * 60_000];
 const ATTEMPT_TIMEOUT_MS = 10_000;
 const BEHIND_SWEEP_MS = 5 * 60_000;
 const QUESTION_SWEEP_MS = 60_000;
+/** A derived ask missing this long has closed (shorter: a blip — a failed read, a restart's first pass). Shared with slackChannel. */
+export const DERIVED_GONE_MS = 10 * 60_000;
 
 let started = false;
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -568,8 +570,9 @@ async function watchedMaps(event: WebhookEvent): Promise<Set<string>> {
  * A derived ask has no row while open and keeps its id when it opens
  * again, so the ledger itself tracks it, restart-proof: a key still open
  * is touched (it never ages past the 24 h window into a repeat), a key
- * no longer open is forgotten (closed by an answer or not, its next
- * opening is news), only a key not in the ledger is sent.
+ * not seen open for DERIVED_GONE_MS is forgotten (closed by an answer or
+ * not, its next opening is news — a one-pass blip, a read that failed,
+ * is not), only a key not in the ledger is sent.
  */
 export async function runDerivedQuestionSweep(now = new Date()): Promise<number> {
   if (!started) return 0;
@@ -585,10 +588,11 @@ export async function runDerivedQuestionSweep(now = new Date()): Promise<number>
       if (!fleetId) continue;
       const open = (await openDerivedAsks({ fleetId, mapId }, [mapId], now)).map((r) => r.ask).filter((a) => !a.moot);
       const openIds = new Set(open.map((a) => a.id));
-      const known = (await hookDb.sentKeys('node.question', mapId)).filter((k) => isDerivedAsk({ id: k }));
-      await hookDb.forgetSends('node.question', mapId, known.filter((k) => !openIds.has(k)));
-      await hookDb.touchSends('node.question', mapId, known.filter((k) => openIds.has(k)), now);
-      const knownSet = new Set(known);
+      const known = (await hookDb.sentKeys('node.question', mapId)).filter((k) => isDerivedAsk({ id: k.key }));
+      const gone = known.filter((k) => !openIds.has(k.key) && now.getTime() - k.sentAt.getTime() >= DERIVED_GONE_MS);
+      await hookDb.forgetSends('node.question', mapId, gone.map((k) => k.key));
+      await hookDb.touchSends('node.question', mapId, known.filter((k) => openIds.has(k.key)).map((k) => k.key), now);
+      const knownSet = new Set(known.map((k) => k.key));
       const fresh = open.filter((a) => !knownSet.has(a.id));
       if (fresh.length === 0) continue;
       await emitWebhookEvents(mapId, fresh.map(questionItem));

@@ -224,7 +224,8 @@ describe('Slack channel targets', () => {
     expect(await sweepChannelPosts(new Date(Date.now() + GONE_AFTER_MS + 60_000))).toBe(0);
 
     await db.update(nodes).set({ blockedReason: null, blockerInfo: null }).where(eq(nodes.id, n.id));
-    expect(await sweepChannelPosts()).toBe(1);
+    expect(await sweepChannelPosts()).toBe(0); // one pass gone may be a blip
+    expect(await sweepChannelPosts(new Date(Date.now() + 11 * 60_000))).toBe(1);
     expect(calls.filter((c) => c.method === 'chat.update').map((c) => c.body.text)).toEqual(['No longer open — Navy App: Pick a DB']);
   });
 
