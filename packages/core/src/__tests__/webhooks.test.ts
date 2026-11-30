@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isWebhookEvent, statusCategory, webhookEventsForNodeUpdate } from '../webhooks.js';
+import { isWebhookEvent, statusCategory, ticketProposedData, webhookEventsForNodeUpdate, webhookHears } from '../webhooks.js';
 import type { Node, StatusDef } from '../types.js';
 
 const workflow: StatusDef[] = [
@@ -51,6 +51,36 @@ describe('webhookEventsForNodeUpdate', () => {
 describe('isWebhookEvent', () => {
   it('knows the vocabulary', () => {
     expect(isWebhookEvent('queue.empty')).toBe(true);
+    expect(isWebhookEvent('ticket.proposed')).toBe(true);
     expect(isWebhookEvent('node.deleted')).toBe(false);
+  });
+});
+
+describe('webhookHears', () => {
+  it('an empty list hears every event but ticket.proposed, which goes only where named (#714)', () => {
+    expect(webhookHears([], 'node.done')).toBe(true);
+    expect(webhookHears([], 'node.question')).toBe(true);
+    expect(webhookHears([], 'ticket.proposed')).toBe(false);
+    expect(webhookHears(['ticket.proposed'], 'ticket.proposed')).toBe(true);
+    expect(webhookHears(['node.done'], 'node.question')).toBe(false);
+  });
+});
+
+describe('ticketProposedData', () => {
+  it('the ticket as an approver reads it: ref, revision, plain-text description, reporter, stamp', () => {
+    const n = node({
+      revision: 4,
+      description: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Add a CSV export' }] }] },
+      reportedBy: { kind: 'forge', provider: 'github', login: 'someone' },
+      approval: { state: 'proposed', merge: 'pr-only', by: null, at: '2026-11-30T10:00:00Z' },
+    } as unknown as Partial<Node>);
+    expect(ticketProposedData(n)).toEqual({
+      node: { id: 'n1', text: 'Ship it', status: 'todo', claimedBySession: null, blockedReason: null, dueDate: null, percentComplete: null },
+      revision: 4,
+      description: 'Add a CSV export',
+      reportedBy: { kind: 'forge', provider: 'github', login: 'someone' },
+      proposedAt: '2026-11-30T10:00:00Z',
+      merge: 'pr-only',
+    });
   });
 });

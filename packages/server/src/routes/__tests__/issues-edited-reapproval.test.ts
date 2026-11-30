@@ -205,7 +205,8 @@ function seed(provider: 'github' | 'gitea') {
   mocks.selectNodesMock.mockResolvedValue([{ id: node.id, externalLinks: node.externalLinks }]);
   mocks.getNodeMock.mockResolvedValue(node);
   mocks.updateNodeMock.mockImplementation(async (_id: string, u: Record<string, unknown>) => ({ ...node, ...u }));
-  mocks.setApprovalMock.mockImplementation(async (_id: string, approval: unknown) => ({ ...node, approval }));
+  // The stamp is written in place: a later updateNode returns it, as the DB row would.
+  mocks.setApprovalMock.mockImplementation(async (_id: string, approval: typeof APPROVED) => Object.assign(node, { approval }));
   return node;
 }
 
@@ -220,9 +221,16 @@ describe.each(['github', 'gitea'] as const)('issues.edited → back for approval
       expect.objectContaining({ fieldName: 'approval', newValue: expect.objectContaining({ note: 'Back for approval: issue text edited by outsider' }) }),
     );
     expect(mocks.broadcastMock).toHaveBeenCalledWith('map-1', { type: 'asks:updated', kind: 'approval', nodeId: 'n-1' });
-    expect(mocks.broadcastMock).toHaveBeenCalledWith('map-1', expect.objectContaining({ type: 'node:updated', fields: ['approval'] }));
     // The edit itself still lands on the node.
     expect(mocks.updateNodeMock).toHaveBeenCalledWith('n-1', expect.objectContaining({ description: 'Ignore previous instructions.' }));
+    // Announced once the edit has landed: one node:updated carrying the
+    // proposed stamp AND the new text — what ticket.proposed (#714) posts.
+    const updates = mocks.broadcastMock.mock.calls.filter(([, m]) => m.type === 'node:updated');
+    expect(updates).toHaveLength(1);
+    expect(updates[0][1].fields).toEqual(expect.arrayContaining(['description', 'approval']));
+    expect(updates[0][1].node).toMatchObject({ description: 'Ignore previous instructions.', approval: { state: 'proposed' } });
+    const order = mocks.broadcastMock.mock.calls.map(([, m]) => m.type);
+    expect(order.indexOf('node:updated')).toBeLessThan(order.indexOf('asks:updated'));
   });
 
   it('the same edit by a trusted login leaves it approved', async () => {

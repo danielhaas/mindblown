@@ -5,7 +5,7 @@
  * workspace owner. Deliveries are HMAC-signed (see create_webhook).
  */
 import { z } from 'zod';
-import { WEBHOOK_EVENTS } from '@mindblown/core';
+import { OPT_IN_WEBHOOK_EVENTS, WEBHOOK_EVENTS } from '@mindblown/core';
 import type { WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
@@ -13,7 +13,7 @@ const eventEnum = z.enum(WEBHOOK_EVENTS);
 
 export function renderWebhook(w: WebhookSubscription): string {
   const scope = w.mapId ? 'map' : 'workspace';
-  const events = w.events.length > 0 ? w.events.join(', ') : 'all events';
+  const events = w.events.length > 0 ? w.events.join(', ') : `all events except ${OPT_IN_WEBHOOK_EVENTS.join(', ')}`;
   const last = w.lastDeliveryAt
     ? `last ${w.lastDeliveryAt.slice(0, 16).replace('T', ' ')} → ${w.lastStatus ?? 'no response'}${w.lastError ? ` (${w.lastError})` : ''}`
     : 'never delivered';
@@ -55,7 +55,7 @@ export const createWebhookTool = defineTool({
   name: 'create_webhook',
   description: [
     'Subscribe a URL to this map\'s events (scope "map") or every map of its workspace (scope "workspace", workspace owner only).',
-    `Events: ${WEBHOOK_EVENTS.join(', ')}. None given = all.`,
+    `Events: ${WEBHOOK_EVENTS.join(', ')}. None given = all except ${OPT_IN_WEBHOOK_EVENTS.join(', ')}, which go only where named.`,
     'queue.empty fires once when a pull finds nothing claimable, again only after a grant.',
     'node.question = a session or AI asked a person (a new open ask). node.behind = a leaf\'s health turned behind.',
     'node.question, node.blocked and queue.empty go out once per ask / node / map — again only after it was answered,',
@@ -64,12 +64,15 @@ export const createWebhookTool = defineTool({
     'PR merges or approvals wait on a person: one per person, again when the counts grow, at most every 2 h, never while',
     'the fleet works. data: { fleetId, fleetName, person, idleSince, workers, decisions, steps, prs, approvals, unblocks,',
     'top: { decisions, steps, prs, approvals: [{ ref, title, mapId, nodeId, since, url }] } } (waiting_on_humans reads the same).',
+    'ticket.proposed = a ticket entered the approval gate (created proposed, or sent back after an untrusted edit): once',
+    'per proposal. Opt-in — sent only when events names it. data: { node, revision, description, reportedBy, proposedAt, merge }.',
     SIGNING,
     'The answer shows the signing secret ONCE — store it at the receiver.',
     'Slack channel instead of a URL: pass slackChannel (a channel id like C0123ABCD; Slack: channel name → About →',
     'Channel ID) and no url. The server posts each event to that channel with its Slack bot — invite the bot first',
-    '(/invite @MindBlown); ping_webhook checks it. Questions get answer buttons (a click acts as the clicking person,',
-    'whose Slack account must be linked in MindBlown) and are edited once answered; bursts of other events arrive as one',
+    '(/invite @MindBlown); ping_webhook checks it. Questions get answer buttons, tickets waiting for approval Approve /',
+    'Reject (a click acts as the clicking person, whose Slack account must be linked in MindBlown; approving needs a place',
+    'on the map\'s trusted list); both are edited once answered or decided; bursts of other events arrive as one',
     'digest message. Channel members need not be MindBlown users — admin on the map decides who reads its activity.',
   ].join('\n'),
   schema: {

@@ -2316,6 +2316,16 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
     // nodes as `#N <title>`, and search/auto-link parse that marker —
     // the raw payload title would silently strip it.
     let reproposed = false;
+    // The re-proposed node, announced once the edit has landed (below): the
+    // approval card and ticket.proposed (#714) must show the text being
+    // proposed now, at its current revision — not the one approved before.
+    let reproposedNode: Awaited<ReturnType<typeof nodeDb.getNode>> = null;
+    const announceReproposal = (n: NonNullable<typeof reproposedNode>, fields: string[]) => {
+      // As announceApproval does: the node, then the approval card
+      // (and #493's push) — the row comes back on asks:updated.
+      broadcast(n.mapId, { type: 'node:updated', nodeId, fields: [...new Set([...fields, 'approval'])], node: n, source: 'github_webhook' });
+      broadcast(n.mapId, { type: 'asks:updated', kind: 'approval', nodeId });
+    };
     if (payloadAction === 'edited' && issuePayload?.number != null) {
       const node = await nodeDb.getNode(nodeId);
       if (node) {
@@ -2325,10 +2335,7 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
         const back = await reproposeOnIssueEdit(node, payload as never, forgeKind);
         if (back.reproposed) {
           reproposed = true;
-          // As announceApproval does: the node, then the approval card
-          // (and #493's push) — the row comes back on asks:updated.
-          broadcast(back.node.mapId, { type: 'node:updated', nodeId, fields: ['approval'], node: back.node, source: 'github_webhook' });
-          broadcast(back.node.mapId, { type: 'asks:updated', kind: 'approval', nodeId });
+          reproposedNode = back.node;
         }
         if ('description' in nodeUpdates) {
           const changes = payload.changes as
@@ -2402,6 +2409,7 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
     }
 
     if (Object.keys(nodeUpdates).length === 0) {
+      if (reproposedNode) announceReproposal(reproposedNode, []);
       return reply.send({
         received: true,
         action: result.action,
@@ -2414,7 +2422,9 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
 
     // Apply updates
     const updated = await nodeDb.updateNode(nodeId, nodeUpdates);
-    if (updated) {
+    if (updated && reproposedNode) {
+      announceReproposal(updated, Object.keys(nodeUpdates));
+    } else if (updated) {
       broadcast(updated.mapId, {
         type: 'node:updated',
         nodeId,
@@ -2422,6 +2432,8 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
         node: updated,
         source: 'github_webhook',
       });
+    } else if (reproposedNode) {
+      announceReproposal(reproposedNode, []);
     }
 
     return reply.send({

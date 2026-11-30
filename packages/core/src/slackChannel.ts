@@ -7,14 +7,16 @@
  * line with a link; a burst of them in one channel goes out as one digest
  * message. A `node.question` is a message of its own with the answer
  * buttons (as in a DM, #691) — a click acts as whoever clicked — and is
- * edited once the question is answered, wherever that happened.
+ * edited once the question is answered, wherever that happened. A
+ * `ticket.proposed` (#714) is the same: its own message with Approve /
+ * Reject (as in the approval DM), edited once the ticket is decided.
  */
-import type { FleetWaitingOnHumanData, WebhookPayload } from './webhooks.js';
-import { slackEscape, slackItemMessage, slackShorten, type SlackItem, type SlackMessage } from './slack.js';
+import type { FleetWaitingOnHumanData, TicketProposedData, WebhookPayload } from './webhooks.js';
+import { APPROVAL_DETAIL_CHARS, slackEscape, slackItemMessage, slackShorten, type SlackItem, type SlackMessage } from './slack.js';
 
 export interface SlackChannelContext {
   mapName: string;
-  /** The map's fleet — the answer buttons need it; null = a question without buttons. */
+  /** The map's fleet — the answer buttons need it; null = a question without buttons (approvals keep theirs). */
   fleetId: string | null;
   frontendUrl: string;
   /** The server verifies Slack's clicks (signing secret): questions carry buttons. */
@@ -23,7 +25,7 @@ export interface SlackChannelContext {
   subscriptionId: string;
 }
 
-/** What one event becomes in a channel. `key` = the channel ledger key of a question (edited once answered). */
+/** What one event becomes in a channel. `key` = the channel ledger key of a question or approval (edited once answered / decided). */
 export interface SlackChannelPost {
   message: SlackMessage;
   /** One line for a digest of several events; null = never merged (a question). */
@@ -45,6 +47,15 @@ function nodeLink(n: NodeData | undefined, mapId: string, frontendUrl: string): 
 /** The ledger key of a channel question — the same shape as a DM's (core slack askSlackItems). */
 export function slackChannelAskKey(mapId: string, askId: string): string {
   return `ask:${mapId}:${askId}`;
+}
+
+/**
+ * The ledger key of a channel approval post, like a question's: the map is
+ * part of it, so a post whose ticket moved to another map can be told
+ * apart (and closed) — its buttons name the old map.
+ */
+export function slackChannelApprovalKey(mapId: string, nodeId: string): string {
+  return `approval:${mapId}:${nodeId}`;
 }
 
 /** One mrkdwn line for an event that is not a question. */
@@ -77,6 +88,8 @@ export function slackEventLine(p: WebhookPayload, ctx: Pick<SlackChannelContext,
       ].filter(Boolean);
       return `⏳ Fleet ${slackEscape(w.fleetName)} stands idle, waiting on ${slackEscape(w.person)}: ${parts.join(', ') || 'something'}`;
     }
+    case 'ticket.proposed':
+      return `🗳️ Waiting for approval: ${link}`;
     case 'node.question':
       return `❓ ${slackEscape(s(d.question))}${node ? ` — ${link}` : ''}`;
     case 'ping':
@@ -120,6 +133,27 @@ export function slackChannelPost(p: WebhookPayload, ctx: SlackChannelContext): S
       channel: { sub: ctx.subscriptionId, answerer: s(d.answerer) || null },
     });
     return { message, line: null, key, summary: `${ctx.mapName}: ${title ?? s(d.question)}` };
+  }
+  if (p.event === 'ticket.proposed' && (d as { node?: NodeData }).node?.id) {
+    const t = d as unknown as TicketProposedData;
+    const description = (t.description ?? '').trim();
+    const key = slackChannelApprovalKey(p.mapId, t.node.id);
+    const item: SlackItem = {
+      key,
+      kind: 'approval',
+      ref: { kind: 'approval', mapId: p.mapId, nodeId: t.node.id, revision: t.revision },
+      detail: description ? slackShorten(description, APPROVAL_DETAIL_CHARS) : null,
+      detailCut: description.length > APPROVAL_DETAIL_CHARS,
+      mapId: p.mapId,
+      groupName: ctx.mapName,
+      question: 'Approve this ticket?',
+      title: t.node.text,
+      options: [],
+      since: t.proposedAt ?? p.occurredAt,
+      url: `${ctx.frontendUrl}/?approvals`,
+    };
+    const message = slackItemMessage(item, { interactive: ctx.interactive, channel: { sub: ctx.subscriptionId, answerer: null } });
+    return { message, line: null, key, summary: `${ctx.mapName}: ${t.node.text}` };
   }
   // One line, but node text or a blocker reason can be long: a digest of 20 still has to fit.
   const line = slackShorten(slackEventLine(p, ctx), 600);
