@@ -362,6 +362,8 @@ Settings act on the **open map**, and there are many of them. The setup catalogu
 
 A link like `/?map=<id>&settings=deploy-probe` opens Settings for that map, scrolls to the panel and highlights it for two seconds; a personal anchor (`slack`, `daily-mail`) opens the workspace Settings.
 
+**Ask the AI chat** (web or Slack): "how do I set up Slack for this project?" or "why didn't my channel get the approval?" is answered from `setup_status` — which map the setting belongs to, what is off, the click path and the deep link. The chat changes something only after you say yes, and only what it can undo (estimates, say). Slack app scopes, reinstalling the app, inviting the bot, connecting a repository, Mark deployed and the trust list it only points you to; it never changes another person's settings. Small local models don't get this tool.
+
 ---
 
 ## 12. GitHub integration

@@ -64,7 +64,17 @@ const SHARED_CHAT_TOOL_NAMES = new Set<string>([
   'bulk_set_estimate',
   'bulk_set_progress',
   'read_attachment',
+  'setup_status',
 ]);
+
+/**
+ * Finer gate on shared tools by backend + model; a tool with no entry goes
+ * to every audience. The setup catalogue (#724) goes where the MI suite
+ * goes — the prompt rule that drives it needs a model that can follow it.
+ */
+const SHARED_AUDIENCE: Record<string, (audience: ToolAudience) => boolean> = {
+  setup_status: (a) => hasMiTools(a),
+};
 
 // Cast widens the union of concrete ToolSpec<{...}> shapes back to the
 // homogeneous ToolSpec[]; handler arg variance fails on the union otherwise.
@@ -173,7 +183,9 @@ const extraByName = new Map<string, ChatExtraSpec>(
 export function getChatToolSpecs(audience: ToolAudience): ToolSpec[] {
   const sharedAllowed = sharedChatSpecs.filter((s) => {
     const allow = PROVIDER_ALLOWLIST[s.name];
-    return !allow || allow.includes(audience.name);
+    if (allow && !allow.includes(audience.name)) return false;
+    const gate = SHARED_AUDIENCE[s.name];
+    return !gate || gate(audience);
   });
   const extrasAllowed = chatExtras
     .filter((x) => !x.providers || x.providers.includes(audience.name))

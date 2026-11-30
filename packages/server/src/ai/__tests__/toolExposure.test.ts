@@ -45,7 +45,8 @@ describe('getChatToolSpecs', () => {
     const claude = getChatToolSpecs({ name: 'anthropic', model: 'claude-opus-4-7' }).map((s) => s.name);
     expect(small.length).toBeGreaterThan(3);
     expect(claude).toEqual(expect.arrayContaining(small));
-    expect(claude.length - small.length).toBe(1 + MI_CHAT_TOOL_NAMES.length + INTAKE_CHAT_TOOL_NAMES.length);
+    // semantic_search + setup_status + the MI and intake suites.
+    expect(claude.length - small.length).toBe(2 + MI_CHAT_TOOL_NAMES.length + INTAKE_CHAT_TOOL_NAMES.length);
   });
 
   it('offers the management-information tools to Claude and large local models only', () => {
@@ -54,5 +55,11 @@ describe('getChatToolSpecs', () => {
       expect(has({ name: 'ollama', model: 'qwen2.5:32b' }, tool), tool).toBe(true);
       expect(has({ name: 'ollama', model: 'qwen2.5:14b' }, tool), tool).toBe(false);
     }
+  });
+
+  it('offers the setup catalogue (setup_status) where the MI tools go (#724)', () => {
+    expect(has({ name: 'anthropic', model: 'claude-opus-4-7' }, 'setup_status')).toBe(true);
+    expect(has({ name: 'ollama', model: 'qwen2.5:32b' }, 'setup_status')).toBe(true);
+    expect(has({ name: 'ollama', model: 'qwen2.5:14b' }, 'setup_status')).toBe(false);
   });
 });

@@ -645,6 +645,12 @@ New tickets: when the user asks for a new ticket, bug, feature or task to be fil
 
       // Read in Slack, not next to the map: every ticket and map named is a link back (#707).
       const appUrl = (process.env.FRONTEND_URL ?? 'http://localhost:5180').replace(/\/+$/, '');
+
+      // Setup questions are answered from the setup catalogue, not from memory (#724).
+      // Same audience as the MI tools — setup_status is only offered there (ai/tools.ts).
+      const setupRule = hasMiTools(provider)
+        ? `\nSetup: for setup / configuration questions — "how do I set up Slack / a fleet / a repo here?", "why didn't my channel get the approval?", "why did nothing get picked up?" — call setup_status and answer from its output, never from memory. Name the map a map setting belongs to (Settings act on one map; the map part needs admin on it — when that is refused, call setup_status with mapId "" for the user's own settings and say a map admin has to change the map's). For a setting that is missing or mis-set, say why it matters, the exact click path (Settings → the panel) and the deep link ${appUrl}/?map=<mapId>&settings=<anchor> (person settings: ${appUrl}/?settings=<anchor>), with the anchor from the tool output. Change something only after the user has said yes, and only what your tools can undo (e.g. estimates on leaves). Only point to — never do — steps outside MindBlown or with an outside effect: Slack app scopes, reinstalling the Slack app, inviting the bot to a channel, connecting a repository (OAuth), Mark deployed, changing who is trusted. Never change another person's settings.`
+        : '';
       const linkRule =
         body.surface === 'slack'
           ? `\nAlso: actions in earlier turns of this conversation are done (their tool results are above) — never repeat one unless asked again. Your answer is read in Slack, away from the map. Link every node (ticket) you name as a markdown link [its text](${appUrl}/?map=<its mapId>&node=<its id>) and every map you name as [map name](${appUrl}/?map=<mapId>) — the ids are in the tree above and in tool results; a node of this map uses mapId ${body.mapId}. Never link an id you have not seen. Keep the answer short: a few lines or a short list.`
@@ -666,7 +672,7 @@ Rules:
 1. Only use IDs shown in [id:...] above. Never invent an ID.
 2. For move_node: "source" is the node being moved, "destination" is where it goes.
 3. You cannot delete nodes.
-4. ${typoRecoveryHint}${miRule}${linkRule}`;
+4. ${typoRecoveryHint}${miRule}${setupRule}${linkRule}`;
       return systemPrompt;
       };
       let systemPrompt = promptFor(provider);
