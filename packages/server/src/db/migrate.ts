@@ -1850,5 +1850,29 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // Setup suggestions (#723): per person, map and suggestion — the last
+  // sweep's finding, when first shown, Not now (until) and Never.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS setup_suggestions (
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      suggestion_key TEXT NOT NULL,
+      suggestion JSONB NOT NULL,
+      holds BOOLEAN NOT NULL DEFAULT TRUE,
+      detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      shown_at TIMESTAMPTZ,
+      not_now_until TIMESTAMPTZ,
+      never BOOLEAN NOT NULL DEFAULT FALSE,
+      PRIMARY KEY (user_id, map_id, suggestion_key)
+    )
+  `);
+  // The last forecast read of a map (#723): the estimate-drafts suggestion's "somebody relies on it".
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS forecast_reads (
+      map_id UUID PRIMARY KEY REFERENCES maps(id) ON DELETE CASCADE,
+      read_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
   console.log('[db] Migrations complete.');
 }

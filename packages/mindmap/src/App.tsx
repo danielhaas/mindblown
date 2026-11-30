@@ -42,7 +42,7 @@ import { TicketButton } from './TicketButton.js';
 import { HealthListDialog } from './HealthListDialog.js';
 import { TrashDialog } from './TrashDialog.js';
 import type { HealthSignal, SettingsAnchor } from '@mindblown/core';
-import { readSettingsLink, isPersonAnchor } from './settingsLink.js';
+import { readSettingsLink, isPersonAnchor, OPEN_SETTINGS_EVENT } from './settingsLink.js';
 import type { MapSummary } from './api.js';
 import { ROLE_CONFIG, ROLE_ORDER, isTabVisible, isPanelVisible } from './roles.js';
 import { DigestView } from './DigestView.js';
@@ -1676,6 +1676,17 @@ export function App() {
     window.history.replaceState({}, '', link.strip);
     setSettingsAnchor(link.anchor);
     setWorkspaceSettingsOpen(true);
+  }, []);
+
+  // A setup suggestion's Set it up (#723) opens Settings at its panel, like ?settings=<anchor>.
+  useEffect(() => {
+    const open = (e: Event) => {
+      const anchor = (e as CustomEvent<SettingsAnchor>).detail;
+      setSettingsAnchor(anchor);
+      setWorkspaceSettingsOpen(true);
+    };
+    window.addEventListener(OPEN_SETTINGS_EVENT, open);
+    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, open);
   }, []);
 
   // ?lint=1 (the daily mail's hygiene line) opens the plan-health panel of the map in ?map=.

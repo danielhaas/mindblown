@@ -23,6 +23,7 @@ async function slackOrThrow(p: Promise<SlackSettings | slackService.SlackError>)
 }
 import { isFleetUser } from '../db/fleets.js';
 import * as setupService from '../services/setupCatalogue.js';
+import * as suggestionService from '../services/setupSuggestions.js';
 import type { Node as CoreNode, MindMap } from '@mindblown/core';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
@@ -321,6 +322,12 @@ export function createChatBackend(userId: string): ToolBackend {
       const view = await setupService.personSetup(userId);
       if ('status' in view) throw new Error(view.message);
       return view;
+    },
+    listSuggestions: (mapId) => suggestionService.listSuggestions(userId, mapId ? { mapId } : {}),
+    async dismissSuggestion(mapId, key, choice) {
+      const r = await suggestionService.dismissSuggestion(userId, mapId, key, choice);
+      if ('status' in r) throw new Error(r.message);
+      return r;
     },
     async removeLeave(leaveId) {
       if (!/^[0-9a-f-]{36}$/i.test(leaveId) || !(await leaveDb.removeLeave(userId, leaveId))) {
@@ -802,6 +809,9 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   'unlinkSlack',
   // Setup catalogue, person scope: always the user's own settings.
   'getPersonSetup',
+  // Setup suggestions (#723): always the user's own rows; the service checks the map.
+  'listSuggestions',
+  'dismissSuggestion',
 ]);
 
 /**

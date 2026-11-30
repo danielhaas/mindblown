@@ -20,7 +20,8 @@ const { Panel } = vi.hoisted(() => ({ Panel: (name: string) => () => <div data-t
 vi.mock('../RegistrationPolicyPanel.js', () => ({ RegistrationPolicyPanel: Panel('registration') }));
 vi.mock('../ChangePasswordPanel.js', () => ({ ChangePasswordPanel: Panel('password') }));
 vi.mock('../DigestMailPanel.js', () => ({ DigestMailPanel: Panel('daily-mail') }));
-vi.mock('../SlackPanel.js', () => ({ SlackPanel: Panel('slack') }));
+// The Slack panel's member ID field is the one a deep link focuses (setup suggestions, #723).
+vi.mock('../SlackPanel.js', () => ({ SlackPanel: () => <div data-testid="panel-slack"><input aria-label="Slack member ID" data-settings-focus /></div> }));
 vi.mock('../LeavePanel.js', () => ({ LeavePanel: Panel('leave') }));
 vi.mock('../AdminPasswordResetPanel.js', () => ({ AdminPasswordResetPanel: Panel('admin-reset') }));
 vi.mock('../ClaudeConnectPanel.js', () => ({ ClaudeConnectPanel: Panel('claude') }));
@@ -93,5 +94,10 @@ describe('?settings=deploy-probe', () => {
   it('a person anchor scrolls the workspace Settings to its panel', () => {
     const { getByTestId } = render(<WorkspaceSettings onClose={() => {}} anchor="slack" />);
     expect(scrolled).toEqual([getByTestId('panel-slack').closest('[data-settings-anchor]')]);
+  });
+
+  it("focuses the panel's first field when it names one: Slack's member ID", () => {
+    const { getByLabelText } = render(<WorkspaceSettings onClose={() => {}} anchor="slack" />);
+    expect(document.activeElement).toBe(getByLabelText('Slack member ID'));
   });
 });

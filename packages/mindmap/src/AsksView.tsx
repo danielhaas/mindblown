@@ -35,6 +35,7 @@ import {
 } from '@mindblown/core';
 import type { Ask, AskAnswerInput, AskRow, AskWritePlan, Node, StepFollowUp } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
+import { SuggestionsList } from './SuggestionsCard.js';
 import * as api from './api.js';
 import type { AsksResponse } from './api.js';
 import { Card, Muted } from './DigestView.js';
@@ -254,6 +255,8 @@ export function AsksSection() {
         </div>
       )}
       <div style={{ marginTop: 12 }} data-testid="your-steps">
+        {/* Your own setup suggestions (#723): a setting that would have helped you lately. */}
+        {currentMapId && <SuggestionsList mapId={currentMapId} audience="person" />}
         {groups.steps.length === 0 && <Muted>Nothing waiting on a person. 🎉</Muted>}
         {groups.steps.map((r) => (
           <AskCard key={rowKey(r)} row={r} mapId={currentMapId} scope={scope} by={by} readOnly={readOnly} result={results[rowKey(r)] ?? null} onResult={onResult} />

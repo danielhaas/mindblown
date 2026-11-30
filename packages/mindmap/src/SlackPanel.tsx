@@ -84,7 +84,7 @@ export function SlackPanel() {
             </span>
           </span>
           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <input style={input} placeholder="U012AB3CD" value={memberId} onChange={(e) => setMemberId(e.target.value)} aria-label="Slack member ID" />
+            <input style={input} placeholder="U012AB3CD" value={memberId} onChange={(e) => setMemberId(e.target.value)} aria-label="Slack member ID" data-settings-focus />
             <button type="submit" style={primary} disabled={busy || !memberId.trim()}>
               Send code
             </button>

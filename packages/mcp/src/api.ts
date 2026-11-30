@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView } from '@mindblown/core';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ProposeDocEditInput, ProposeDocEditResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
@@ -650,6 +650,20 @@ export function getMapSetup(mapId: string): Promise<MapSetupView> {
 
 export function getPersonSetup(): Promise<PersonSetupView> {
   return request<PersonSetupView>('/api/me/setup');
+}
+
+// ── Setup suggestions (#723): always the caller's own ──
+export function listSuggestions(mapId?: string): Promise<SuggestionList> {
+  return request<SuggestionList>(mapId ? `/api/maps/${mapId}/suggestions` : '/api/me/suggestions');
+}
+
+export function dismissSuggestion(mapId: string, key: string, choice: SuggestionDismissal): Promise<{ ok: true; choice: SuggestionDismissal; until: string | null }> {
+  return request(`/api/maps/${mapId}/suggestions/${encodeURIComponent(key)}/dismiss`, { method: 'POST', body: JSON.stringify({ choice }) });
+}
+
+/** A forecast was read here (the MCP computes it itself, so the server would not know). */
+export function noteForecastRead(mapId: string): Promise<{ ok: true }> {
+  return request(`/api/maps/${mapId}/forecast-read`, { method: 'POST', body: JSON.stringify({}) });
 }
 
 export function getSlackSettings(): Promise<SlackSettings> {

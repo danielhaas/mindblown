@@ -448,6 +448,8 @@ server.tool(
   async ({ mapId, nodeId, versionId, phaseId }) => {
     try {
       const data = await api.getMap(mapId);
+      // The server cannot see this read (computed here): tell it (#723, setup suggestions).
+      api.noteForecastRead(mapId).catch(() => {});
       const scope = scopedLeaves(data, { nodeId, versionId, phaseId });
       if (!scope.ok) return toolError(scope.error);
       const { leaves, scopeLabel } = scope;
@@ -941,6 +943,8 @@ server.tool(
   async ({ mapId, nodeId, versionId, phaseId }) => {
     try {
       const data = await api.getMap(mapId);
+      // The server cannot see this read (computed here): tell it (#723, setup suggestions).
+      api.noteForecastRead(mapId).catch(() => {});
       const scope = scopedLeaves(data, { nodeId, versionId, phaseId });
       if (!scope.ok) return toolError(scope.error);
       const { leaves, scopeLabel } = scope;

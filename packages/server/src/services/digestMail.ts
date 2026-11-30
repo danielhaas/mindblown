@@ -13,7 +13,8 @@
  * (services/deployProbe.ts) — and, per map they administer, one
  * plan-hygiene line from the daily self-check (lint/daily.ts):
  * "Navy App: 24 without estimate, 3 oversized", linking to the map's lint
- * panel. Nothing open and no hygiene line, no mail.
+ * panel — and one line per open setup suggestion (#723,
+ * services/setupSuggestions). Nothing open and no hygiene line, no mail.
  * Fleet service users get none; a person can switch it off
  * (routes/digestMail.ts).
  *
@@ -32,7 +33,7 @@
  * of it. Without SLACK_BOT_TOKEN no DM goes.
  */
 import { isNoQuestion, lintDigestLine, notLiveLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
-import type { AskRow, LintRun, PendingApproval, SlackMessage } from '@mindblown/core';
+import type { AskRow, LintRun, PendingApproval, SlackMessage, SuggestionView } from '@mindblown/core';
 import { paginateGitHub } from '@mindblown/integrations';
 import * as digestDb from '../db/digestMails.js';
 import * as slackDb from '../db/slack.js';
@@ -48,6 +49,7 @@ import { listFleetsForUser } from './fleets.js';
 import { latestProbeResult, overThreshold } from './deployProbe.js';
 import type { DeployDrift } from './deployDrift.js';
 import { waitingMaps } from '../lib/waitingMaps.js';
+import { listSuggestions } from './setupSuggestions.js';
 import { localDay, localHour } from '../lib/localDay.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
@@ -338,6 +340,23 @@ async function notLiveItemsForUser(userId: string, liveMaps: Array<{ id: string;
   return items;
 }
 
+/**
+ * One line per open setup suggestion (#723), under its map: the Fleet tab
+ * has the Set it up / Not now / Never buttons.
+ */
+export function suggestionItems(list: SuggestionView[], maps: Map<string, string>): DigestItem[] {
+  return list
+    .filter((s) => maps.has(s.mapId))
+    .map((s) => ({
+      groupId: s.mapId,
+      groupName: maps.get(s.mapId)!,
+      question: `Suggestion: ${s.message}`,
+      title: null,
+      since: null,
+      url: fleetTab(s.mapId),
+    }));
+}
+
 export interface DigestGroup {
   name: string;
   items: DigestItem[];
@@ -449,6 +468,9 @@ export async function openItemsForUser(
   if (!('status' in approvals)) items.push(...approvalItems(approvals.items, live));
   items.push(...(await stalePrItemsForUser(userId, liveMaps, now, cache)));
   items.push(...(await notLiveItemsForUser(userId, liveMaps, now)));
+  // Best effort: a failed read of the suggestions leaves them out, not the mail.
+  const suggestions = await listSuggestions(userId, {}, now).catch(() => ({ items: [] }));
+  items.push(...suggestionItems(suggestions.items, live));
   return items;
 }
 

@@ -5,7 +5,7 @@
  * claim; the inbox and approvals are stubbed per user.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { AskRow, LintRun, PendingApproval } from '@mindblown/core';
+import type { AskRow, LintRun, PendingApproval, SuggestionView } from '@mindblown/core';
 
 const state = vi.hoisted(() => ({
   smtp: true,
@@ -34,7 +34,10 @@ const state = vi.hoisted(() => ({
   lintRuns: {} as Record<string, LintRun>,
   /** map id → its deploy probe's drift (services/deployProbe). */
   drift: {} as Record<string, { sha: string; repo: string | null; undeployed: Array<{ sha: string; at: string; subject: string }>; checkedAt: string }>,
+  /** user id → their open setup suggestions (#723). */
+  suggestions: {} as Record<string, SuggestionView[]>,
 }));
+vi.mock('../setupSuggestions.js', () => ({ listSuggestions: async (u: string) => ({ items: state.suggestions[u] ?? [] }) }));
 vi.mock('../deployProbe.js', () => ({
   latestProbeResult: (mapId: string) => (state.drift[mapId] ? { drift: state.drift[mapId] } : undefined),
   overThreshold: (d: { undeployed: Array<{ at: string }> }, now: Date) => d.undeployed.length > 0 && now.getTime() - Date.parse(d.undeployed[0].at) >= 2 * 3_600_000,
@@ -216,6 +219,7 @@ beforeEach(() => {
   slack.postDm.mockReset();
   slack.postDm.mockImplementation(async () => ({ ok: true }));
   state.lintRuns = {};
+  state.suggestions = {};
   sendEmail.mockReset();
   sendEmail.mockImplementation(async () => ({ ok: true }));
   state.smtp = true;
@@ -760,5 +764,38 @@ describe('buildDigestSlack', () => {
     const sections = (buildDigestSlack(one, MORNING).blocks as Block[]).filter((b) => b.type === 'section');
     expect(sections.length).toBeGreaterThan(1);
     expect(sections[1].text!.text.startsWith('*Big* (cont.)')).toBe(true);
+  });
+});
+
+describe('setup suggestions (#723)', () => {
+  const suggestion = (mapId: string): SuggestionView => ({
+    key: 'mark-deployed',
+    id: 'mark-deployed',
+    mapId,
+    mapName: 'ignored',
+    audience: 'admin',
+    message: '2 finished tickets wait for a deploy. Mark deployed?',
+    actionLabel: 'Mark deployed',
+    action: { kind: 'mark-deployed' },
+    confirm: 'Mark this map deployed?',
+    shownAt: null,
+  });
+
+  it('one line per open suggestion, under its map, linked to the Fleet tab — in the mail and the Slack DM', async () => {
+    slack.configured = true;
+    slack.links = [{ userId: 'u1', slackUserId: 'U012AB3CD', mutedMapIds: [], verified: true, digest: true, lastSentOn: null }];
+    state.suggestions.u1 = [suggestion('m2')];
+    const r = await runDigestMails(MORNING, CFG);
+    expect(r).toMatchObject({ sent: 1, slackSent: 1 });
+    const mail = (sendEmail.mock.calls[0] as unknown as [{ subject: string; text: string }])[0];
+    expect(mail.subject).toBe('1 open item in MindBlown');
+    expect(mail.text).toContain('## Beta\n- Suggestion: 2 finished tickets wait for a deploy. Mark deployed?\n  http://localhost:5180/?map=m2&view=fleet');
+    const dm = slack.postDm.mock.calls[0] as unknown as [string, { blocks: Array<{ text?: { text: string } }> }];
+    expect(dm[1].blocks.map((b) => b.text?.text ?? '').join('\n')).toContain('<http://localhost:5180/?map=m2&view=fleet|Suggestion: 2 finished tickets wait for a deploy. Mark deployed?>');
+  });
+
+  it('a suggestion on a map no longer visible is left out', async () => {
+    state.suggestions.u1 = [suggestion('m9')];
+    expect(await openItemsForUser('u1', MORNING)).toEqual([]);
   });
 });
