@@ -141,4 +141,29 @@ describe('Slack DMs on PGlite', () => {
     await db.update(users).set({ kind: 'fleet' }).where(eq(users.id, s.owner.id));
     expect(await slackDb.linkedPerson('U012AB3CD')).toBeNull();
   });
+
+  it('daily digest in Slack (#712): off by default; verified + on = recipient; the day is taken once; a failure gives it back below the cap', async () => {
+    const u = s.owner.id;
+    await slackDb.startLink(u, 'U012AB3CD', 'h', new Date());
+    expect((await slackDb.getLink(u))!.digest).toBe(false);
+    await slackDb.setDigest(u, true);
+    expect(await slackDb.listDigestRecipients()).toEqual([]); // not verified yet
+    expect(await slackDb.claimDigestDay(u, '2026-11-30')).toBe(false);
+    await slackDb.markVerified(u);
+    expect(await slackDb.listDigestRecipients()).toEqual([{ userId: u, slackUserId: 'U012AB3CD', mutedMapIds: [], lastSentOn: null }]);
+
+    expect(await slackDb.claimDigestDay(u, '2026-11-30')).toBe(true);
+    expect(await slackDb.claimDigestDay(u, '2026-11-30')).toBe(false); // second tick / restart
+    expect((await slackDb.listDigestRecipients())[0].lastSentOn).toBe('2026-11-30');
+
+    expect(await slackDb.releaseDigestDay(u, '2026-11-30', null, 2)).toEqual({ attempts: 1, released: true });
+    expect(await slackDb.claimDigestDay(u, '2026-11-30')).toBe(true);
+    expect(await slackDb.releaseDigestDay(u, '2026-11-30', null, 2)).toEqual({ attempts: 2, released: false });
+    expect(await slackDb.claimDigestDay(u, '2026-11-30')).toBe(false);
+    expect(await slackDb.claimDigestDay(u, '2026-12-01')).toBe(true);
+
+    await slackDb.setDigest(u, false);
+    expect(await slackDb.listDigestRecipients()).toEqual([]);
+    expect(await slackDb.claimDigestDay(u, '2026-12-02')).toBe(false);
+  });
 });

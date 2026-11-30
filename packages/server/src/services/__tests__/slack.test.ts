@@ -16,6 +16,7 @@ interface Link {
   mutedMapIds: string[];
   seededAt: Date | null;
   createdAt: Date;
+  digest: boolean;
 }
 
 const mem = vi.hoisted(() => ({
@@ -43,7 +44,7 @@ vi.mock('../../db/slack.js', () => ({
     const prev = mem.links.get(userId);
     mem.links.set(userId, {
       userId, slackUserId, codeHash, codeExpiresAt, codeAttempts: 0, verifiedAt: null, seededAt: null,
-      mutedMapIds: prev?.mutedMapIds ?? [], createdAt: new Date(),
+      mutedMapIds: prev?.mutedMapIds ?? [], createdAt: new Date(), digest: prev?.digest ?? false,
     });
     mem.sent.delete(userId);
   },
@@ -64,6 +65,9 @@ vi.mock('../../db/slack.js', () => ({
   },
   setMuted: async (u: string, ids: string[]) => {
     mem.links.get(u)!.mutedMapIds = ids;
+  },
+  setDigest: async (u: string, on: boolean) => {
+    mem.links.get(u)!.digest = on;
   },
   deleteLink: async (u: string) => mem.links.delete(u),
   listRecipients: async () =>
@@ -118,7 +122,7 @@ vi.mock('../approvals.js', () => ({ listPendingApprovals: async () => ({ items: 
 vi.mock('../asksInbox.js', () => ({ fleetInbox: async () => ({ items: [] }) }));
 vi.mock('../fleets.js', () => ({ listFleetsForUser: async () => [] }));
 
-import { MAX_CODE_ATTEMPTS, MAX_STARTS_PER_WINDOW, runSlackRound, setSlackMuted, startSlackLink, unlinkSlack, verifySlackLink } from '../slack.js';
+import { MAX_CODE_ATTEMPTS, MAX_STARTS_PER_WINDOW, getSlackSettings, runSlackRound, setSlackDigest, setSlackMuted, startSlackLink, unlinkSlack, verifySlackLink } from '../slack.js';
 
 const MAP = '11111111-1111-4111-8111-111111111111';
 
@@ -211,6 +215,17 @@ describe('linking', () => {
     expect(await startSlackLink('u1', '@dan')).toMatchObject({ status: 400 });
     mem.configured = false;
     expect(await startSlackLink('u1', 'U012AB3CD')).toMatchObject({ status: 409, code: 'SLACK_NOT_CONFIGURED' });
+  });
+
+  it('daily digest in Slack (#712): off by default, a boolean only, needs a link', async () => {
+    expect(await setSlackDigest('u1', true)).toMatchObject({ status: 404, code: 'NOT_LINKED' });
+    await linked();
+    expect(await getSlackSettings('u1')).toMatchObject({ link: { digest: false } });
+    expect(await setSlackDigest('u1', 'yes')).toMatchObject({ status: 400 });
+    expect(await setSlackDigest('u1', true)).toMatchObject({ link: { digest: true } });
+    expect(await getSlackSettings('u1')).toMatchObject({ link: { digest: true } });
+    mem.fleetUsers.add('u1');
+    expect(await setSlackDigest('u1', false)).toMatchObject({ status: 403 });
   });
 
   it('mute list is validated and deduped; unlink removes the link', async () => {

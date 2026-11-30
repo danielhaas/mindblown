@@ -10,7 +10,7 @@
 
 import { useEffect, useState } from 'react';
 import type { SlackSettings } from '@mindblown/core';
-import { fetchMaps, getSlackSettings, setSlackMuted, startSlackLink, unlinkSlack, verifySlackLink, type MapSummary } from './api.js';
+import { fetchMaps, getSlackSettings, setSlackDigest, setSlackMuted, startSlackLink, unlinkSlack, verifySlackLink, type MapSummary } from './api.js';
 
 const input = { fontSize: 13, padding: '6px 10px', border: '1px solid #cbd5e1', borderRadius: 6, width: 160 } as const;
 const button = { fontSize: 12, padding: '6px 12px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' } as const;
@@ -127,6 +127,22 @@ export function SlackPanel() {
               Unlink
             </button>
           </div>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, marginTop: 12, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              style={{ marginTop: 3 }}
+              checked={link.digest}
+              disabled={busy}
+              onChange={(e) => {
+                const on = e.target.checked;
+                void run(() => setSlackDigest(on));
+              }}
+            />
+            <span>
+              Daily digest in Slack
+              <span style={hint}>The daily mail&apos;s content as one DM each morning — on its own or next to the mail. Muted maps are left out.</span>
+            </span>
+          </label>
           {maps.length > 0 && (
             <div style={{ marginTop: 12 }}>
               <div style={{ fontSize: 12, color: '#64748b', marginBottom: 4 }}>DM me about these maps</div>

@@ -1801,6 +1801,12 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`
     CREATE INDEX IF NOT EXISTS slack_link_starts_user_idx ON slack_link_starts (user_id, at)
   `);
+  // The daily digest as one DM (#712): the opt-in, and the day of the last
+  // round + failures today — the same once-a-day bookkeeping as digest_mails.
+  await db.execute(sql`ALTER TABLE slack_links ADD COLUMN IF NOT EXISTS digest BOOLEAN NOT NULL DEFAULT FALSE`);
+  await db.execute(sql`ALTER TABLE slack_links ADD COLUMN IF NOT EXISTS digest_sent_on DATE`);
+  await db.execute(sql`ALTER TABLE slack_links ADD COLUMN IF NOT EXISTS digest_failed_on DATE`);
+  await db.execute(sql`ALTER TABLE slack_links ADD COLUMN IF NOT EXISTS digest_failures INTEGER NOT NULL DEFAULT 0`);
   await db.execute(sql`
     CREATE INDEX IF NOT EXISTS slack_link_starts_slack_user_idx ON slack_link_starts (slack_user_id, at)
   `);

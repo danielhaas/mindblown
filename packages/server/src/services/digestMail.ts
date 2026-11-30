@@ -22,12 +22,21 @@
  * sends nothing, and a question arriving later waits for tomorrow's mail.
  * A send that fails gives the day back (releaseDigestDay) so the next tick
  * tries again, up to DIGEST_MAX_ATTEMPTS per day (#602).
- * Without SMTP_HOST the round does nothing.
+ * Without SMTP_HOST no mail goes.
+ *
+ * Slack (#712): a person with a verified Slack link and "Daily digest in
+ * Slack" on gets the same content as one DM (buildDigestSlack), from the
+ * same tick at the same hour — whether their mail is on or off. Its day
+ * is taken on slack_links (db/slack claimDigestDay), separately from the
+ * mail's, with the same retry rule; maps muted for Slack DMs are left out
+ * of it. Without SLACK_BOT_TOKEN no DM goes.
  */
-import { isNoQuestion, lintDigestLine, notLiveLabel } from '@mindblown/core';
-import type { AskRow, LintRun, PendingApproval } from '@mindblown/core';
+import { isNoQuestion, lintDigestLine, notLiveLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
+import type { AskRow, LintRun, PendingApproval, SlackMessage } from '@mindblown/core';
 import { paginateGitHub } from '@mindblown/integrations';
 import * as digestDb from '../db/digestMails.js';
+import * as slackDb from '../db/slack.js';
+import { postDm, slackConfigured } from '../lib/slack.js';
 import * as mapDb from '../db/maps.js';
 import * as lintRunsDb from '../db/lintRuns.js';
 import { emailConfigured, escapeHtml, sendEmail } from '../lib/email.js';
@@ -446,40 +455,189 @@ export async function openItemsForUser(
 /** Sends tried per person and day before a failing mail waits for tomorrow (#602). */
 export const DIGEST_MAX_ATTEMPTS = 3;
 
+/** Blocks in the Slack digest (Slack allows 50): header, sections, an overflow line, the footer. */
+export const SLACK_DIGEST_MAX_BLOCKS = 45;
+/** One digest line's question or meta, before escaping. */
+const SLACK_LINE_MAX = 300;
+
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+const slackLink = (url: string, text: string) => {
+  const safe = slackSafeUrl(url);
+  return safe ? `<${safe}|${text}>` : text;
+};
+
+/**
+ * The daily digest as one Slack message (#712): the mail's groups and
+ * hygiene lines in mrkdwn, each question linked to MindBlown. A group's
+ * lines are packed into sections of at most SLACK_TEXT_MAX characters;
+ * past SLACK_DIGEST_MAX_BLOCKS the rest is one "and N more" line.
+ */
+export function buildDigestSlack(items: DigestItem[], now: Date, hygiene: HygieneLine[] = []): SlackMessage {
+  const n = items.length;
+  const head = n > 0 ? `${n} open ${n === 1 ? 'item' : 'items'} in MindBlown` : 'Plan hygiene in MindBlown';
+  // Sections to send, each with how many lines it carries (for the overflow count).
+  const chunks: Array<{ text: string; lines: number }> = [];
+  const pack = (title: string, lines: string[]) => {
+    let cur = title;
+    let count = 0;
+    for (const line of lines) {
+      const next = `${cur}\n${line}`;
+      if (next.length > SLACK_TEXT_MAX && count > 0) {
+        chunks.push({ text: cur, lines: count });
+        cur = `${title} (cont.)\n${line}`;
+        count = 1;
+      } else {
+        cur = next;
+        count++;
+      }
+    }
+    if (count > 0) chunks.push({ text: slackShorten(cur, SLACK_TEXT_MAX), lines: count });
+  };
+  for (const g of groupByMap(items)) {
+    pack(
+      `*${slackEscape(oneLine(g.name))}*`,
+      g.items.map((it) => {
+        const wait = waitingFor(it.since, now);
+        const meta = [it.title ? oneLine(it.title) : null, wait ? `waiting ${wait}` : null].filter(Boolean).join(' · ');
+        const q = slackLink(it.url, slackEscape(slackShorten(oneLine(it.question), SLACK_LINE_MAX)));
+        return `• ${q}${meta ? `\n      _${slackEscape(slackShorten(meta, SLACK_LINE_MAX))}_` : ''}`;
+      }),
+    );
+  }
+  if (hygiene.length > 0) {
+    pack(
+      '*Plan hygiene*',
+      hygiene.map((h) => `• *${slackEscape(oneLine(h.mapName))}:* ${slackEscape(h.line)} ${slackLink(h.url, 'Open')}`),
+    );
+  }
+
+  const room = SLACK_DIGEST_MAX_BLOCKS - 3; // header, overflow line, footer
+  const blocks: unknown[] = [
+    { type: 'header', text: { type: 'plain_text', text: head } },
+    ...chunks.slice(0, room).map((c) => ({ type: 'section', text: { type: 'mrkdwn', text: c.text } })),
+  ];
+  const hidden = chunks.slice(room).reduce((sum, c) => sum + c.lines, 0);
+  if (hidden > 0) {
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `…and ${hidden} more — ${slackLink(`${FRONTEND_URL}/`, 'open MindBlown')}` } });
+  }
+  blocks.push({
+    type: 'context',
+    elements: [{ type: 'mrkdwn', text: `Your daily MindBlown digest. To turn it off: ${slackLink(`${FRONTEND_URL}/?settings=account`, 'Settings → Slack')}` }],
+  });
+  return { text: head, blocks };
+}
+
 export interface DigestRunResult {
+  /** People whose day this tick took (mail, Slack or both). */
   checked: number;
+  /** Mails sent. */
   sent: number;
+  /** Slack digest DMs sent (#712). */
+  slackSent: number;
   errors: string[];
 }
 
-/** One tick (timer in index.ts): today's mail to every person it is due for. */
+interface DigestPerson {
+  mail?: digestDb.DigestRecipient;
+  slack?: slackDb.SlackDigestRecipient;
+}
+
+/**
+ * One tick (timer in index.ts): today's digest to every person it is due
+ * for — by mail, by Slack DM, or both. What is open is read once per person.
+ */
 export async function runDigestMails(now: Date = new Date(), cfg: DigestConfig = digestConfig()): Promise<DigestRunResult> {
-  const out: DigestRunResult = { checked: 0, sent: 0, errors: [] };
-  if (!emailConfigured() || localHour(now, cfg.timeZone) < cfg.hour) return out;
+  const out: DigestRunResult = { checked: 0, sent: 0, slackSent: 0, errors: [] };
+  const mail = emailConfigured();
+  const slack = slackConfigured();
+  if ((!mail && !slack) || localHour(now, cfg.timeZone) < cfg.hour) return out;
   const day = localDay(now, cfg.timeZone);
   const cache = newDigestRunCache();
-  for (const r of await digestDb.listDigestRecipients()) {
-    if (!digestDue(now, r.lastSentOn, cfg)) continue;
-    try {
-      const items = await openItemsForUser(r.id, now, cache);
-      // Best effort: without the daily check's runs the mail still goes.
-      const hygiene = await hygieneForUser(r.id, now).catch(() => []);
-      // Taken even when nothing is open: the day's round is done for them.
-      if (!(await digestDb.claimDigestDay(r.id, day))) continue;
-      out.checked++;
-      if (items.length === 0 && hygiene.length === 0) continue;
-      const res = await sendEmail({ to: r.email, ...buildDigestMail(items, now, hygiene) });
-      if (res.ok) {
-        out.sent++;
-        continue;
-      }
-      const { attempts, released } = await digestDb.releaseDigestDay(r.id, day, r.lastSentOn, DIGEST_MAX_ATTEMPTS);
-      out.errors.push(
-        `user ${r.id}: send failed (attempt ${attempts}/${DIGEST_MAX_ATTEMPTS}${released ? ', retry next tick' : ', giving up for today'}): ${res.error}`,
-      );
-    } catch (err) {
-      out.errors.push(`user ${r.id}: ${err instanceof Error ? err.message : String(err)}`);
+
+  const people = new Map<string, DigestPerson>();
+  if (mail) {
+    for (const r of await digestDb.listDigestRecipients()) if (digestDue(now, r.lastSentOn, cfg)) people.set(r.id, { mail: r });
+  }
+  if (slack) {
+    for (const r of await slackDb.listDigestRecipients()) {
+      if (digestDue(now, r.lastSentOn, cfg)) people.set(r.userId, { ...people.get(r.userId), slack: r });
     }
   }
+
+  for (const [userId, p] of people) {
+    let items: DigestItem[];
+    let hygiene: HygieneLine[];
+    try {
+      items = await openItemsForUser(userId, now, cache);
+      // Best effort: without the daily check's runs the digest still goes.
+      hygiene = await hygieneForUser(userId, now).catch(() => []);
+    } catch (err) {
+      out.errors.push(`user ${userId}: ${err instanceof Error ? err.message : String(err)}`);
+      continue;
+    }
+    const mailTaken = p.mail ? await mailDigest(p.mail, day, items, hygiene, now, out) : false;
+    const slackTaken = p.slack ? await slackDigest(p.slack, day, items, hygiene, now, out) : false;
+    if (mailTaken || slackTaken) out.checked++;
+  }
   return out;
+}
+
+/** The day's mail to one person; true when this call took their day. */
+async function mailDigest(
+  r: digestDb.DigestRecipient,
+  day: string,
+  items: DigestItem[],
+  hygiene: HygieneLine[],
+  now: Date,
+  out: DigestRunResult,
+): Promise<boolean> {
+  try {
+    // Taken even when nothing is open: the day's round is done for them.
+    if (!(await digestDb.claimDigestDay(r.id, day))) return false;
+    if (items.length === 0 && hygiene.length === 0) return true;
+    const res = await sendEmail({ to: r.email, ...buildDigestMail(items, now, hygiene) });
+    if (res.ok) {
+      out.sent++;
+      return true;
+    }
+    const { attempts, released } = await digestDb.releaseDigestDay(r.id, day, r.lastSentOn, DIGEST_MAX_ATTEMPTS);
+    out.errors.push(
+      `user ${r.id}: send failed (attempt ${attempts}/${DIGEST_MAX_ATTEMPTS}${released ? ', retry next tick' : ', giving up for today'}): ${res.error}`,
+    );
+    return true;
+  } catch (err) {
+    out.errors.push(`user ${r.id}: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}
+
+/** The day's Slack digest DM to one person (#712), muted maps left out; true when this call took their day. */
+async function slackDigest(
+  r: slackDb.SlackDigestRecipient,
+  day: string,
+  items: DigestItem[],
+  hygiene: HygieneLine[],
+  now: Date,
+  out: DigestRunResult,
+): Promise<boolean> {
+  try {
+    if (!(await slackDb.claimDigestDay(r.userId, day))) return false;
+    const muted = new Set(r.mutedMapIds);
+    const mine = items.filter((i) => !muted.has(i.groupId));
+    const hy = hygiene.filter((h) => !muted.has(h.mapId));
+    if (mine.length === 0 && hy.length === 0) return true;
+    const res = await postDm(r.slackUserId, buildDigestSlack(mine, now, hy));
+    if (res.ok) {
+      out.slackSent++;
+      return true;
+    }
+    const { attempts, released } = await slackDb.releaseDigestDay(r.userId, day, r.lastSentOn, DIGEST_MAX_ATTEMPTS);
+    out.errors.push(
+      `user ${r.userId}: Slack digest failed (attempt ${attempts}/${DIGEST_MAX_ATTEMPTS}${released ? ', retry next tick' : ', giving up for today'}): ${res.error}`,
+    );
+    return true;
+  } catch (err) {
+    out.errors.push(`user ${r.userId}: Slack digest: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
 }
