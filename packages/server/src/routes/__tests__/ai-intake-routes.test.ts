@@ -336,6 +336,22 @@ describe('POST /api/ai/intake', () => {
     expect(res.statusCode).toBe(400);
   });
 
+  it('a draft is its starter\'s: someone else can neither continue nor accept it (#709, a shared Slack thread)', async () => {
+    const { createIntakeSession } = await import('../../ai/intake.js');
+    const session = createIntakeSession(MAP_ID, 'user-1');
+    const app = await buildApp();
+    const turn = await app.inject({ method: 'POST', url: '/api/ai/intake', headers: { 'x-test-user': 'user-2' }, payload: { mapId: MAP_ID, message: 'yes', intakeId: session.id } });
+    expect(turn.statusCode).toBe(403);
+    expect(turn.json().error.code).toBe('INTAKE_NOT_YOURS');
+    const accept = await app.inject({
+      method: 'POST',
+      url: '/api/ai/intake/accept',
+      headers: { 'x-test-user': 'user-2' },
+      payload: { mapId: MAP_ID, intakeId: session.id, draft: { title: 't', description: 'd', parentId: 'p1' } },
+    });
+    expect(accept.statusCode).toBe(403);
+  });
+
   it('answers 410 for an unknown session so the client can restart', async () => {
     const app = await buildApp();
     const res = await app.inject({

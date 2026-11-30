@@ -701,6 +701,10 @@ Rules:
       }
 
       let hitStepLimit = false;
+      // A draft is shown to the person before it is written (#709): an accept in
+      // the same request as the intake call that drafted it is refused here,
+      // whatever the pacing rules or the tool output nudge the model to do.
+      let draftedThisRequest = false;
       let fellBack = false;
       for (let step = 0; step < MAX_STEPS; step++) {
         let assistantText = '';
@@ -789,11 +793,17 @@ Rules:
 
         let result: string;
         try {
-          result = await executeTool(firstToolCall.name, firstToolCall.args, {
-            userId,
-            mapId: body.mapId,
-            injector: buildMcpInjector(app),
-          });
+          if (firstToolCall.name === 'ticket_intake_accept' && draftedThisRequest) {
+            result =
+              'Refused: the user has not seen this draft yet. Stop here: show them the draft (title, where it goes, estimate, any existing ticket) and ask whether to create it. Accept only on their next message, after they say yes.';
+          } else {
+            if (firstToolCall.name === 'ticket_intake') draftedThisRequest = true;
+            result = await executeTool(firstToolCall.name, firstToolCall.args, {
+              userId,
+              mapId: body.mapId,
+              injector: buildMcpInjector(app),
+            });
+          }
         } catch (err: any) {
       if (policyDenied(reply, err)) return;
           result = `Error: ${err.message}`;
@@ -1171,6 +1181,10 @@ Parent node: "${parentNode.text}"`;
 
     const userId = (req as any).userId ?? 'system';
     let session = body.intakeId ? getIntakeSession(body.intakeId, body.mapId) : null;
+    // A dialog is one person's (#709: a shared Slack thread must not continue someone else's).
+    if (session && session.userId !== userId) {
+      return reply.status(403).send({ error: { code: 'INTAKE_NOT_YOURS', message: 'This ticket draft was started by someone else — start your own.' } });
+    }
     if (body.intakeId && !session) {
       return reply.status(410).send({
         error: {
@@ -1267,6 +1281,10 @@ Parent node: "${parentNode.text}"`;
     const action = body.action ?? 'create';
     const userId = (req as any).userId ?? 'system';
     const intakeSession = body.intakeId ? getIntakeSession(body.intakeId, body.mapId) : null;
+    // Only the person who started the draft acts on it (#709: a shared Slack thread).
+    if (intakeSession && intakeSession.userId !== userId) {
+      return reply.status(403).send({ error: { code: 'INTAKE_NOT_YOURS', message: 'This ticket draft was started by someone else — only they can create it.' } });
+    }
 
     if (action === 'none') {
       if (intakeSession) recordDecision(intakeSession, 'The user decided an existing ticket already covers this — nothing was created.');
