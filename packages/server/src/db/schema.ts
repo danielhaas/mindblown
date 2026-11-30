@@ -883,6 +883,16 @@ export const slackLinks = pgTable('slack_links', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Every code sent, kept a day — the throttle on starting a link (per
+// person and per Slack account). Separate from slack_links so unlinking
+// does not reset it.
+export const slackLinkStarts = pgTable('slack_link_starts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  slackUserId: text('slack_user_id').notNull(),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const slackMessages = pgTable(
   'slack_messages',
   {

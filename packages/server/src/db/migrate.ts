@@ -1789,6 +1789,21 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS slack_links_verified_slack_user_idx
       ON slack_links (slack_user_id) WHERE verified_at IS NOT NULL
   `);
+  // Codes sent, kept a day: the throttle on starting a link (unlinking keeps it).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS slack_link_starts (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      slack_user_id TEXT NOT NULL,
+      at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS slack_link_starts_user_idx ON slack_link_starts (user_id, at)
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS slack_link_starts_slack_user_idx ON slack_link_starts (slack_user_id, at)
+  `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS slack_messages (
       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

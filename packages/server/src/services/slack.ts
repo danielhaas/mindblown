@@ -50,6 +50,9 @@ const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
 export const CODE_TTL_MS = 15 * 60 * 1000;
 export const MAX_CODE_ATTEMPTS = 5;
+/** Codes per hour, per person and per Slack account — counted whether the DM went out or not. */
+export const MAX_STARTS_PER_WINDOW = 3;
+export const START_WINDOW_MS = 60 * 60 * 1000;
 /** Muted maps a person may keep. */
 const MAX_MUTED = 500;
 
@@ -88,6 +91,14 @@ export async function startSlackLink(userId: string, slackUserId: unknown): Prom
   const id = (slackUserId as string).trim();
   const owner = await slackDb.verifiedOwner(id);
   if (owner && owner !== userId) return err(409, 'SLACK_ACCOUNT_TAKEN', 'That Slack account is linked to another MindBlown user');
+  // Each start is a fresh code with fresh tries: without a cap per hour, a
+  // loop of start + 5 guesses would brute-force someone else's account
+  // and DM them a code every round.
+  const starts = await slackDb.recentStarts(userId, id, new Date(Date.now() - START_WINDOW_MS));
+  if (starts.byUser >= MAX_STARTS_PER_WINDOW || starts.bySlackUser >= MAX_STARTS_PER_WINDOW) {
+    return err(429, 'TOO_MANY_CODES', 'Too many link codes requested — try again in an hour');
+  }
+  await slackDb.recordStart(userId, id);
 
   const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
   const sent = await postDm(id, {
@@ -155,6 +166,8 @@ export async function unlinkSlack(userId: string): Promise<SlackSettings | Slack
 /**
  * Everything that waits on this person now, on the live maps they can
  * view — muted maps included (planSlackRound skips posting those).
+ * Throws when a source refuses: a read that failed is not "nothing
+ * waits" — that would mark every DM of it resolved, then re-send them.
  */
 export async function openSlackItemsForUser(userId: string): Promise<SlackItem[]> {
   const live = new Map(waitingMaps(await mapDb.listMapsForUser(userId)).map((m) => [m.id, m.name]));
@@ -162,11 +175,12 @@ export async function openSlackItemsForUser(userId: string): Promise<SlackItem[]
   const items: SlackItem[] = [];
   for (const fleet of await listFleetsForUser(userId)) {
     const inbox = await fleetInbox(userId, fleet.id, { status: 'open' });
-    if ('status' in inbox) continue;
+    if ('status' in inbox) throw new Error(`fleet ${fleet.id} inbox: ${inbox.status} ${inbox.message}`);
     items.push(...askSlackItems(inbox.items, live, fleet, answerer, FRONTEND_URL));
   }
   const approvals = await listPendingApprovals(userId, {});
-  if (!('status' in approvals)) items.push(...approvalSlackItems(approvals.items, live, FRONTEND_URL));
+  if ('status' in approvals) throw new Error(`approvals: ${approvals.status} ${approvals.message}`);
+  items.push(...approvalSlackItems(approvals.items, live, FRONTEND_URL));
   // One ask id may come through two fleets sharing a map: one DM.
   return [...new Map(items.map((i) => [i.key, i])).values()];
 }

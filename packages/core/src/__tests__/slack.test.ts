@@ -78,6 +78,21 @@ describe('askSlackItems', () => {
     expect(items.map((i) => i.key)).toEqual(['ask:fleet:f1:a1', 'ask:m2:a1']);
     expect(items[0].groupName).toBe('claudia');
   });
+
+  it("a fleet-level ask's own URL is used only when it cannot break the Slack link", () => {
+    const urls = askSlackItems(
+      [
+        row('a1', { url: 'https://github.com/o/r/issues/1' }, { mapId: null }),
+        row('a2', { url: 'https://x.example/a|evil' }, { mapId: null }),
+        row('a3', { url: 'javascript:alert(1)' }, { mapId: null }),
+      ],
+      maps,
+      fleet,
+      'Dan',
+      FE,
+    ).map((i) => i.url);
+    expect(urls).toEqual(['https://github.com/o/r/issues/1', `${FE}/`, `${FE}/`]);
+  });
 });
 
 describe('approvalSlackItems', () => {

@@ -49,5 +49,9 @@ export function updateMessage(channel: string, ts: string, msg: SlackMessage, fe
   return slackCall('chat.update', { channel, ts, text: msg.text, blocks: msg.blocks }, fetchImpl);
 }
 
-/** Errors after which editing that message will never work — stop trying. */
-export const SLACK_GONE_ERRORS = new Set(['message_not_found', 'channel_not_found', 'cant_update_message', 'is_archived', 'account_inactive']);
+/**
+ * Errors about that one message after which editing it will never work —
+ * stop trying. Token-level errors (account_inactive, invalid_auth) are not
+ * here: they say nothing about the message and must not close every row.
+ */
+export const SLACK_GONE_ERRORS = new Set(['message_not_found', 'channel_not_found', 'cant_update_message', 'is_archived']);

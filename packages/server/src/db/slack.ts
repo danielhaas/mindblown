@@ -2,10 +2,10 @@
  * slack_links + slack_messages (#690): a person's Slack link and the DM
  * ledger. The rules live in services/slack.ts.
  */
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { SlackSentRow } from '@mindblown/core';
 import { db } from './connection.js';
-import { slackLinks, slackMessages, users } from './schema.js';
+import { slackLinkStarts, slackLinks, slackMessages, users } from './schema.js';
 
 export type SlackLinkRow = typeof slackLinks.$inferSelect;
 
@@ -39,6 +39,24 @@ export async function startLink(userId: string, slackUserId: string, codeHash: s
       });
     await tx.delete(slackMessages).where(eq(slackMessages.userId, userId));
   });
+}
+
+/** Codes sent since `since`: by this person, and to this Slack account by anyone. */
+export async function recentStarts(userId: string, slackUserId: string, since: Date): Promise<{ byUser: number; bySlackUser: number }> {
+  const [row] = await db
+    .select({
+      byUser: sql<number>`count(*) FILTER (WHERE ${slackLinkStarts.userId} = ${userId})::int`,
+      bySlackUser: sql<number>`count(*) FILTER (WHERE ${slackLinkStarts.slackUserId} = ${slackUserId})::int`,
+    })
+    .from(slackLinkStarts)
+    .where(and(gte(slackLinkStarts.at, since), or(eq(slackLinkStarts.userId, userId), eq(slackLinkStarts.slackUserId, slackUserId))));
+  return { byUser: Number(row?.byUser ?? 0), bySlackUser: Number(row?.bySlackUser ?? 0) };
+}
+
+/** Log one code sent; rows older than a day go. */
+export async function recordStart(userId: string, slackUserId: string): Promise<void> {
+  await db.delete(slackLinkStarts).where(lt(slackLinkStarts.at, new Date(Date.now() - 24 * 60 * 60 * 1000)));
+  await db.insert(slackLinkStarts).values({ userId, slackUserId });
 }
 
 /** Count one code attempt; returns the attempts so far. */

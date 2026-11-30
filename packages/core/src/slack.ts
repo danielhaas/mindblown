@@ -65,6 +65,14 @@ export interface SlackItem {
   url: string;
 }
 
+/**
+ * A URL from collector data, fit for a Slack `<url|label>` link: http(s)
+ * and none of the characters that end or split the link. Else null.
+ */
+export function slackSafeUrl(url: string | null | undefined): string | null {
+  return url && /^https?:\/\/[^\s|<>]+$/.test(url) ? url : null;
+}
+
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
@@ -94,7 +102,7 @@ export function askSlackItems(
       title: r.ask.title ?? r.ask.unblocks.node_title,
       options: r.ask.options ?? [],
       since: r.firstSeenAt ?? null,
-      url: mapId ? `${frontendUrl}/?map=${mapId}&view=fleet` : (r.ask.url ?? `${frontendUrl}/`),
+      url: mapId ? `${frontendUrl}/?map=${mapId}&view=fleet` : slackSafeUrl(r.ask.url) ?? `${frontendUrl}/`,
     });
   }
   return out;

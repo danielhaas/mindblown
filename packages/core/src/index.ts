@@ -609,4 +609,5 @@ export {
   slackItemMessage,
   slackResolvedMessage,
   slackLinkedMessage,
+  slackSafeUrl,
 } from './slack.js';

@@ -22,6 +22,7 @@ const mem = vi.hoisted(() => ({
   links: new Map<string, Link>(),
   sent: new Map<string, Map<string, { channel: string | null; ts: string | null; summary: string; resolvedAt: Date | null }>>(),
   fleetUsers: new Set<string>(),
+  starts: [] as Array<{ u: string; s: string }>,
   posts: [] as Array<{ to: string; text: string }>,
   updates: [] as Array<{ channel: string; ts: string; text: string }>,
   postResult: null as null | { ok: boolean; error?: string },
@@ -44,6 +45,13 @@ vi.mock('../../db/slack.js', () => ({
       mutedMapIds: prev?.mutedMapIds ?? [], createdAt: new Date(),
     });
     mem.sent.delete(userId);
+  },
+  recentStarts: async (u: string, s: string) => ({
+    byUser: mem.starts.filter((x) => x.u === u).length,
+    bySlackUser: mem.starts.filter((x) => x.s === s).length,
+  }),
+  recordStart: async (u: string, s: string) => {
+    mem.starts.push({ u, s });
   },
   countAttempt: async (u: string) => ++mem.links.get(u)!.codeAttempts,
   markVerified: async (u: string) => {
@@ -101,7 +109,7 @@ vi.mock('../approvals.js', () => ({ listPendingApprovals: async () => ({ items: 
 vi.mock('../asksInbox.js', () => ({ fleetInbox: async () => ({ items: [] }) }));
 vi.mock('../fleets.js', () => ({ listFleetsForUser: async () => [] }));
 
-import { MAX_CODE_ATTEMPTS, runSlackRound, setSlackMuted, startSlackLink, unlinkSlack, verifySlackLink } from '../slack.js';
+import { MAX_CODE_ATTEMPTS, MAX_STARTS_PER_WINDOW, runSlackRound, setSlackMuted, startSlackLink, unlinkSlack, verifySlackLink } from '../slack.js';
 
 const MAP = '11111111-1111-4111-8111-111111111111';
 
@@ -124,6 +132,7 @@ beforeEach(() => {
   mem.links.clear();
   mem.sent.clear();
   mem.fleetUsers.clear();
+  mem.starts = [];
   mem.posts = [];
   mem.updates = [];
   mem.postResult = null;
@@ -150,6 +159,18 @@ describe('linking', () => {
     expect(await verifySlackLink('u1', wrong)).toMatchObject({ status: 400, code: 'WRONG_CODE' });
     for (let i = 1; i < MAX_CODE_ATTEMPTS; i++) await verifySlackLink('u1', wrong);
     expect(await verifySlackLink('u1', code)).toMatchObject({ status: 429 });
+  });
+
+  it('codes are capped per hour per person and per Slack account — unlinking does not reset it', async () => {
+    for (let i = 0; i < MAX_STARTS_PER_WINDOW; i++) {
+      expect(await startSlackLink('u1', 'U012AB3CD')).toMatchObject({ link: { verifiedAt: null } });
+      await unlinkSlack('u1');
+    }
+    mem.posts = [];
+    expect(await startSlackLink('u1', 'U099ZZ9ZZ')).toMatchObject({ status: 429, code: 'TOO_MANY_CODES' });
+    expect(await startSlackLink('u2', 'U012AB3CD')).toMatchObject({ status: 429, code: 'TOO_MANY_CODES' });
+    expect(mem.posts).toHaveLength(0);
+    expect(await startSlackLink('u2', 'U099ZZ9ZZ')).toMatchObject({ link: { slackUserId: 'U099ZZ9ZZ' } });
   });
 
   it('an expired code is refused', async () => {
