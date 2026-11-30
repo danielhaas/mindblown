@@ -323,6 +323,18 @@ Tickets waiting for approval (the `ticket.proposed` event, *Tickets waiting for 
 
 Channel members do not need MindBlown accounts and see the map's activity, which is why only an admin of the map may connect a channel.
 
+### Trying it out
+
+After setup, one pass through each part:
+
+1. **Link:** Settings → Slack → your member ID → the code the bot DMs you. The bot says "MindBlown is linked".
+2. **Questions:** flag a blocker question on a ticket of a map with a fleet; the DM arrives within a minute. Click an option — the ticket's description gets the decision line and the DM says who answered.
+3. **Channel:** a map's Settings → Slack channels → paste a channel ID (invite the bot first) → *Send test*. Flag another question: it appears in the channel too, and answering it anywhere edits the message.
+4. **Ask:** `@MindBlown what is blocked?` in that channel, or any question in the bot's DM. The answer comes back in a thread; a follow-up in the thread remembers the first.
+5. **Approvals:** tick *Tickets waiting for approval* on the channel; a ticket from someone outside the trusted list arrives with Approve / Reject.
+6. **PRs:** a PR waiting on a person arrives as a DM; *Review & merge…* shows its head and checks and merges exactly that head.
+7. **Digest:** tick *Daily digest in Slack*; it arrives at the mail's hour the next day.
+
 ## Reverse Proxy (nginx)
 
 For production, put MindBlown behind a reverse proxy with SSL.
