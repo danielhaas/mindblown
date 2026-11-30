@@ -639,7 +639,8 @@ Node to break down: "${targetNode.text}"`;
       // Management questions are answered by the MI tools, not by eyeballing
       // the tree dump above — the tree carries no dates, velocity or history.
       const miRule = hasMiTools(provider)
-        ? `\n5. For management questions — "when will V1 / this milestone be done?", "how much is left?", "what is at risk / blocked / slipping?", "what changed?" — call the matching read-only tool (completion_forecast, remaining_work, risk_scan, blocked_digest, status_digest, burnup, change_history, …) and answer from its output. Use scope_simulate for "what if we cut / add X?".`
+        ? `\n5. For management questions — "when will V1 / this milestone be done?", "how much is left?", "what is at risk / blocked / slipping?", "what changed?" — call the matching read-only tool (completion_forecast, remaining_work, risk_scan, blocked_digest, status_digest, burnup, change_history, …) and answer from its output. Use scope_simulate for "what if we cut / add X?".
+New tickets: when the user asks for a new ticket, bug, feature or task to be filed, use ticket_intake — not create_node — with their words as the message, and pass the returned intakeId on every later intake call. Show them the draft (title, where it goes, estimate), the verdict on existing tickets and the questions in a few lines, and ask whether to create it. Call ticket_intake_accept only after the user has said yes to that draft (or chose comment / reopen / nothing for an existing ticket) — never in the same turn as the draft, whatever the tool result suggests. With a connected repo, ask whether to file the issue too.`
         : '';
 
       // Read in Slack, not next to the map: every ticket and map named is a link back (#707).
@@ -700,6 +701,10 @@ Rules:
       }
 
       let hitStepLimit = false;
+      // A draft is shown to the person before it is written (#709): an accept in
+      // the same request as the intake call that drafted it is refused here,
+      // whatever the pacing rules or the tool output nudge the model to do.
+      let draftedThisRequest = false;
       let fellBack = false;
       for (let step = 0; step < MAX_STEPS; step++) {
         let assistantText = '';
@@ -788,11 +793,17 @@ Rules:
 
         let result: string;
         try {
-          result = await executeTool(firstToolCall.name, firstToolCall.args, {
-            userId,
-            mapId: body.mapId,
-            injector: buildMcpInjector(app),
-          });
+          if (firstToolCall.name === 'ticket_intake_accept' && draftedThisRequest) {
+            result =
+              'Refused: the user has not seen this draft yet. Stop here: show them the draft (title, where it goes, estimate, any existing ticket) and ask whether to create it. Accept only on their next message, after they say yes.';
+          } else {
+            if (firstToolCall.name === 'ticket_intake') draftedThisRequest = true;
+            result = await executeTool(firstToolCall.name, firstToolCall.args, {
+              userId,
+              mapId: body.mapId,
+              injector: buildMcpInjector(app),
+            });
+          }
         } catch (err: any) {
       if (policyDenied(reply, err)) return;
           result = `Error: ${err.message}`;
@@ -1170,6 +1181,10 @@ Parent node: "${parentNode.text}"`;
 
     const userId = (req as any).userId ?? 'system';
     let session = body.intakeId ? getIntakeSession(body.intakeId, body.mapId) : null;
+    // A dialog is one person's (#709: a shared Slack thread must not continue someone else's).
+    if (session && session.userId !== userId) {
+      return reply.status(403).send({ error: { code: 'INTAKE_NOT_YOURS', message: 'This ticket draft was started by someone else — start your own.' } });
+    }
     if (body.intakeId && !session) {
       return reply.status(410).send({
         error: {
@@ -1266,6 +1281,10 @@ Parent node: "${parentNode.text}"`;
     const action = body.action ?? 'create';
     const userId = (req as any).userId ?? 'system';
     const intakeSession = body.intakeId ? getIntakeSession(body.intakeId, body.mapId) : null;
+    // Only the person who started the draft acts on it (#709: a shared Slack thread).
+    if (intakeSession && intakeSession.userId !== userId) {
+      return reply.status(403).send({ error: { code: 'INTAKE_NOT_YOURS', message: 'This ticket draft was started by someone else — only they can create it.' } });
+    }
 
     if (action === 'none') {
       if (intakeSession) recordDecision(intakeSession, 'The user decided an existing ticket already covers this — nothing was created.');

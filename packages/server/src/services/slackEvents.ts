@@ -35,6 +35,8 @@ export interface ChatReply {
 }
 /** A kept tool result is cut to this — enough to see what was done. */
 const TOOL_RESULT_CHARS_MAX = 600;
+/** …except an intake draft (#709): its fields are what the accept on the next message writes. */
+const INTAKE_RESULT_CHARS_MAX = 6000;
 
 /** A DM conversation ends after this much quiet; a channel thread is its own conversation. */
 export const DM_CONVERSATION_IDLE_MS = 30 * 60_000;
@@ -194,7 +196,10 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<voi
     const said = r.text.trim();
     out = said ? `*${choice.mapName}* · ${toSlackMrkdwn(said)}` : `*${choice.mapName}* · (no answer)`;
     if (said) {
-      const toolCalls = r.toolCalls.map((c) => ({ ...c, result: c.result.slice(0, TOOL_RESULT_CHARS_MAX) }));
+      const toolCalls = r.toolCalls.map((c) => ({
+        ...c,
+        result: c.result.slice(0, c.name === 'ticket_intake' ? INTAKE_RESULT_CHARS_MAX : TOOL_RESULT_CHARS_MAX),
+      }));
       const kept = [...history, asked, { role: 'assistant' as const, content: said.slice(0, TURN_CHARS_MAX), toolCalls }].slice(-THREAD_TURNS_MAX);
       await slackDb.saveThread(channel, threadKey, choice.mapId, kept).catch((err) => console.warn('[slack] conversation not saved:', err instanceof Error ? err.message : err));
     }

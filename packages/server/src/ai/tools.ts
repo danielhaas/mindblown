@@ -21,7 +21,7 @@ import type { Node as CoreNode } from '@mindblown/core';
 import { createChatBackend } from './backend.js';
 import { semanticSearch } from './embeddings.js';
 import type { ChatProvider, ProviderName } from './providers/types.js';
-import { getMiChatTools } from './miTools.js';
+import { getIntakeChatTools, getMiChatTools } from './miTools.js';
 import type { Injector } from '@mindblown/mcp';
 
 /** What tool exposure is decided on: backend name + model label. */
@@ -148,6 +148,18 @@ for (const mi of getMiChatTools()) {
     schema: mi.schema,
     audience: hasMiTools,
     handler: (args, ctx) => mi.run(args, ctx),
+  });
+}
+
+// Ticket intake (#709): a new ticket the way the web dialog drafts it. Same
+// audience as the MI suite — a small local model can't drive the dialog.
+for (const t of getIntakeChatTools()) {
+  chatExtras.push({
+    name: t.name,
+    description: t.description,
+    schema: t.schema,
+    audience: hasMiTools,
+    handler: (args, ctx) => t.run(args, ctx),
   });
 }
 

@@ -129,3 +129,20 @@ describe('POST /api/ai/chat — Claude outage', () => {
     expect(fake.localTurn).not.toHaveBeenCalled();
   });
 });
+
+describe('POST /api/ai/chat — ticket intake (#709)', () => {
+  it('an accept in the same request as the draft is refused: the person sees the draft first', async () => {
+    const call = (id: string, name: string): ProviderEvent[] => [
+      { type: 'tool_call', toolCall: { id, name, args: {} } },
+      { type: 'turn_end', reason: 'tool_use' },
+    ];
+    fake.claudeTurn
+      .mockImplementationOnce(() => turn(call('t1', 'ticket_intake')))
+      .mockImplementationOnce(() => turn(call('t2', 'ticket_intake_accept')))
+      .mockImplementation(() => turn(say('Here is the draft — create it?')));
+    const body = await chat();
+    expect(vi.mocked(executeTool).mock.calls.map((c) => c[0])).toEqual(['ticket_intake']);
+    expect(body).toContain('Refused: the user has not seen this draft yet');
+    expect(body).toContain('create it?');
+  });
+});

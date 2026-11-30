@@ -7,7 +7,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import jwt from 'jsonwebtoken';
 import type { Injector } from '@mindblown/mcp';
-import { getMiChatTools, MI_CHAT_TOOL_NAMES } from '../miTools.js';
+import { getIntakeChatTools, getMiChatTools, INTAKE_CHAT_TOOL_NAMES, MI_CHAT_TOOL_NAMES } from '../miTools.js';
 
 const tool = (name: string) => {
   const t = getMiChatTools().find((x) => x.name === name);
@@ -54,5 +54,25 @@ describe('getMiChatTools', () => {
       { userId: 'user-1', mapId: 'map-1', injector: vi.fn() },
     );
     expect(out).toMatch(/^Error: invalid arguments for risk_scan: stalledDays/);
+  });
+});
+
+describe('getIntakeChatTools (#709)', () => {
+  it('resolves ticket_intake and ticket_intake_accept and runs them as the person, not the loopback robot', async () => {
+    const tools = getIntakeChatTools();
+    expect(tools.map((t) => t.name)).toEqual([...INTAKE_CHAT_TOOL_NAMES]);
+    const injector = vi.fn<Injector>(async () => ({
+      statusCode: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ intakeId: 'in-1', text: 'One question first.', draft: null, questions: [{ question: 'Which payment provider?', why: '', options: ['Stripe'] }], stepLimit: false, repoConnected: false }),
+    }));
+    const out = await tools[0].run({ message: 'payments fail on expired cards' }, { userId: 'user-1', mapId: 'map-1', injector });
+    expect(out).toContain('intakeId: in-1');
+    expect(out).toContain('Which payment provider?');
+    const req = injector.mock.calls[0][0];
+    expect(req.url).toBe('/api/ai/intake');
+    const claims = jwt.decode(req.headers?.Authorization?.replace(/^Bearer /, '') ?? '') as Record<string, unknown>;
+    expect(claims).toMatchObject({ userId: 'user-1' });
+    expect(claims.kind).toBeUndefined();
   });
 });

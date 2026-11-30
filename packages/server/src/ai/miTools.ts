@@ -39,6 +39,14 @@ export const MI_CHAT_TOOL_NAMES = [
   'requirements_overview',
 ] as const;
 
+/**
+ * Ticket intake (#709): the same draft → questions → existing-ticket check
+ * → accept loop as the web dialog. These write (accept), so they run as the
+ * person — a session token, not the loopback robot — exactly like the
+ * dialog; the chat's prompt holds the accept back until the user says yes.
+ */
+export const INTAKE_CHAT_TOOL_NAMES = ['ticket_intake', 'ticket_intake_accept'] as const;
+
 interface McpToolResult {
   content?: Array<{ type: string; text?: string }>;
   isError?: boolean;
@@ -80,15 +88,30 @@ function toText(result: McpToolResult): string {
     .join('\n');
 }
 
+let registryCache: Record<string, RegisteredMcpTool> | null = null;
+function mcpRegistry(): Record<string, RegisteredMcpTool> {
+  registryCache ??= (createMindblownMcpServer() as unknown as { _registeredTools: Record<string, RegisteredMcpTool> })._registeredTools;
+  return registryCache;
+}
+
 let cache: MiChatTool[] | null = null;
+let intakeCache: MiChatTool[] | null = null;
 
 /** The MI tools, built from the in-process MCP server on first use. */
 export function getMiChatTools(): MiChatTool[] {
-  if (cache) return cache;
-  const server = createMindblownMcpServer();
-  const registry = (server as unknown as { _registeredTools: Record<string, RegisteredMcpTool> })
-    ._registeredTools;
-  cache = MI_CHAT_TOOL_NAMES.flatMap((name): MiChatTool[] => {
+  cache ??= chatToolsFrom(MI_CHAT_TOOL_NAMES, 'loopback');
+  return cache;
+}
+
+/** The ticket intake tools (#709), run as the person. */
+export function getIntakeChatTools(): MiChatTool[] {
+  intakeCache ??= chatToolsFrom(INTAKE_CHAT_TOOL_NAMES, 'person');
+  return intakeCache;
+}
+
+function chatToolsFrom(names: readonly string[], actor: 'loopback' | 'person'): MiChatTool[] {
+  const registry = mcpRegistry();
+  return names.flatMap((name): MiChatTool[] => {
     const tool = registry[name];
     if (!tool?.inputSchema) return [];
     const inputSchema = tool.inputSchema;
@@ -105,9 +128,13 @@ export function getMiChatTools(): MiChatTool[] {
               .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
               .join('; ')}`;
           }
-          // Same loopback identity the /mcp route mints: a robot JWT for the
-          // user, so every route-level permission check still applies.
-          const token = signToken({ userId: ctx.userId, email: 'chat-loopback', kind: 'loopback' });
+          // Read-only MI tools: the loopback identity the /mcp route mints (a
+          // robot JWT for the user). Intake: the person, as in the web dialog.
+          // Either way every route-level permission check still applies.
+          const token =
+            actor === 'loopback'
+              ? signToken({ userId: ctx.userId, email: 'chat-loopback', kind: 'loopback' })
+              : signToken({ userId: ctx.userId, email: 'chat-intake' });
           const result = await runWithApiContext(
             { baseUrl: loopbackBaseUrl(), token, injector: ctx.injector },
             () => tool.handler(parsed.data, {}),
@@ -117,5 +144,4 @@ export function getMiChatTools(): MiChatTool[] {
       },
     ];
   });
-  return cache;
 }
