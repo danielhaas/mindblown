@@ -55,7 +55,7 @@ vi.mock('../../ai/policy.js', async () => {
 
 import { aiRoutes } from '../../routes/ai.js';
 import { __resetClaudeOutage, claudeOutage } from '../providers/fallback.js';
-import { executeTool } from '../../ai/tools.js';
+import { executeTool, hasMiTools } from '../../ai/tools.js';
 
 const CREDIT = Anthropic.APIError.generate(
   400,
@@ -144,5 +144,43 @@ describe('POST /api/ai/chat — ticket intake (#709)', () => {
     expect(vi.mocked(executeTool).mock.calls.map((c) => c[0])).toEqual(['ticket_intake']);
     expect(body).toContain('Refused: the user has not seen this draft yet');
     expect(body).toContain('create it?');
+  });
+});
+
+describe('POST /api/ai/chat — setup guide (#724)', () => {
+  it('answers a setup question from setup_status: the call runs and its result goes back to the model', async () => {
+    vi.mocked(hasMiTools).mockReturnValue(true);
+    const catalogue = 'Map "M" (Settings act on this map): 3/10 on.\n- [ ] Approvals in the channel — no channel gets ticket.proposed\n  How: … Settings: ?settings=slack-channels';
+    vi.mocked(executeTool).mockImplementationOnce(async () => catalogue);
+    const seen: RunTurnOptions[] = [];
+    fake.claudeTurn
+      .mockImplementationOnce((o: RunTurnOptions) => {
+        seen.push({ ...o, messages: [...o.messages] });
+        return turn([
+          { type: 'tool_call', toolCall: { id: 't1', name: 'setup_status', args: { mapId: 'm1' } } },
+          { type: 'turn_end', reason: 'tool_use' },
+        ]);
+      })
+      .mockImplementation((o: RunTurnOptions) => {
+        seen.push({ ...o, messages: [...o.messages] });
+        return turn(say('Approvals are off: open Settings → Slack channels.'));
+      });
+    try {
+      const body = await chat();
+      expect(vi.mocked(executeTool).mock.calls[0].slice(0, 2)).toEqual(['setup_status', { mapId: 'm1' }]);
+      expect(seen[1].messages).toContainEqual({ role: 'tool', toolCallId: 't1', toolName: 'setup_status', content: catalogue });
+      expect(body).toContain('Settings → Slack channels');
+      expect(seen[0].systemPrompt).toContain('call setup_status');
+      expect(seen[0].systemPrompt).toContain('/?map=<mapId>&settings=<anchor>');
+      expect(seen[0].systemPrompt).toContain('Never change another person');
+    } finally {
+      vi.mocked(hasMiTools).mockReturnValue(false);
+    }
+  });
+
+  it('leaves the setup rule out where setup_status is not offered (small local models)', async () => {
+    fake.claudeTurn.mockImplementation(() => turn(say('hi')));
+    await chat();
+    expect((fake.claudeTurn.mock.calls[0][0] as RunTurnOptions).systemPrompt).not.toContain('setup_status');
   });
 });
