@@ -5,7 +5,7 @@
 import { and, eq, gte, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import type { SlackSentRow } from '@mindblown/core';
 import { db } from './connection.js';
-import { slackLinkStarts, slackLinks, slackMessages, users } from './schema.js';
+import { slackLinkStarts, slackLinks, slackMessages, slackThreads, users } from './schema.js';
 
 export type SlackLinkRow = typeof slackLinks.$inferSelect;
 
@@ -211,4 +211,37 @@ export async function reopenItem(userId: string, itemKey: string): Promise<void>
     .update(slackMessages)
     .set({ resolvedAt: null })
     .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey)));
+}
+
+/** One turn of a Slack conversation with the bot (#707). */
+export interface SlackTurn {
+  role: 'user' | 'assistant';
+  content: string;
+  /** An answer's tool calls with their results — replayed so the chat sees what it already did (and does not do it again). */
+  toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown>; result: string }>;
+}
+
+export interface SlackThread {
+  mapId: string | null;
+  messages: SlackTurn[];
+  updatedAt: Date;
+}
+
+export async function getThread(channel: string, threadKey: string): Promise<SlackThread | null> {
+  const [r] = await db.select().from(slackThreads).where(and(eq(slackThreads.channel, channel), eq(slackThreads.threadKey, threadKey)));
+  return r ? { mapId: r.mapId, messages: (r.messages as SlackTurn[]) ?? [], updatedAt: r.updatedAt } : null;
+}
+
+export async function saveThread(channel: string, threadKey: string, mapId: string, messages: SlackTurn[]): Promise<void> {
+  const now = new Date();
+  await db
+    .insert(slackThreads)
+    .values({ channel, threadKey, mapId, messages, updatedAt: now })
+    .onConflictDoUpdate({ target: [slackThreads.channel, slackThreads.threadKey], set: { mapId, messages, updatedAt: now } });
+}
+
+/** Conversations idle this long are dropped (the tick): nobody follows up a week later. */
+export async function pruneThreads(olderThan: Date): Promise<number> {
+  const rows = await db.delete(slackThreads).where(lt(slackThreads.updatedAt, olderThan)).returning({ c: slackThreads.channel });
+  return rows.length;
 }

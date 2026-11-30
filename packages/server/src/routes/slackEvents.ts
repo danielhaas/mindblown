@@ -14,20 +14,21 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { slackInteractive, verifySlackSignature } from '../lib/slack.js';
-import { handleSlackEvent, type SlackChatRunner } from '../services/slackEvents.js';
+import { handleSlackEvent, type ChatReply, type SlackChatRunner } from '../services/slackEvents.js';
 import { signToken } from '../auth.js';
 import { userEmail } from '../db/slack.js';
 
 const fail = (code: string, message: string) => ({ error: { code, message } });
 
-/** The assistant's text out of the chat route's SSE stream; an `error` event throws. */
-export function chatTextFromSse(body: string): string {
+/** The assistant's text and tool calls (with results) out of the chat route's SSE stream; an `error` event throws. */
+export function chatFromSse(body: string): ChatReply {
   let text = '';
+  const calls = new Map<string, { id: string; name: string; args: Record<string, unknown>; result?: string }>();
   for (const block of body.split('\n\n')) {
     const event = /^event: (.+)$/m.exec(block)?.[1];
     const data = /^data: (.*)$/m.exec(block)?.[1];
     if (!event || data === undefined) continue;
-    let parsed: { content?: string; message?: string } = {};
+    let parsed: { content?: string; message?: string; id?: string; name?: string; args?: Record<string, unknown>; result?: unknown } = {};
     try {
       parsed = JSON.parse(data);
     } catch {
@@ -35,22 +36,27 @@ export function chatTextFromSse(body: string): string {
     }
     if (event === 'delta' && typeof parsed.content === 'string') text += parsed.content;
     if (event === 'error') throw new Error(parsed.message ?? 'the AI chat failed');
+    if (event === 'tool_call' && parsed.id && parsed.name) calls.set(parsed.id, { id: parsed.id, name: parsed.name, args: parsed.args ?? {} });
+    if (event === 'tool_result' && parsed.id && calls.has(parsed.id)) {
+      calls.get(parsed.id)!.result = typeof parsed.result === 'string' ? parsed.result : JSON.stringify(parsed.result);
+    }
   }
-  return text;
+  const toolCalls = [...calls.values()].filter((c): c is { id: string; name: string; args: Record<string, unknown>; result: string } => c.result !== undefined);
+  return { text, toolCalls };
 }
 
 export async function slackEventRoutes(app: FastifyInstance): Promise<void> {
   // Scoped to this plugin: the signature covers the exact bytes Slack sent.
   app.addContentTypeParser('application/json', { parseAs: 'string', bodyLimit: 1024 * 1024 }, (_req, body, done) => done(null, body));
 
-  const chat: SlackChatRunner = async (userId, mapId, text) => {
+  const chat: SlackChatRunner = async (userId, mapId, messages) => {
     const email = await userEmail(userId);
     if (!email) throw new Error('your MindBlown account was not found');
     const res = await app.inject({
       method: 'POST',
       url: '/api/ai/chat',
       headers: { authorization: `Bearer ${signToken({ userId, email })}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ mapId, messages: [{ role: 'user', content: text }] }),
+      payload: JSON.stringify({ mapId, messages, surface: 'slack' }),
     });
     if (res.statusCode !== 200) {
       let message = `HTTP ${res.statusCode}`;
@@ -61,7 +67,7 @@ export async function slackEventRoutes(app: FastifyInstance): Promise<void> {
       }
       throw new Error(message);
     }
-    return chatTextFromSse(res.body);
+    return chatFromSse(res.body);
   };
 
   app.post('/api/slack/events', async (req, reply) => {
