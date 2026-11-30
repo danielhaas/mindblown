@@ -32,6 +32,7 @@ import { TicketIntakeModal } from './TicketIntakeModal.js';
 import { useAiCapabilities } from './aiCapabilities.js';
 import { ProjectSetupWizard, takeSetupResume, type SetupWizardStep } from './ProjectSetupWizard.js';
 import { ProjectSetupCard } from './ProjectSetupCard.js';
+import { SetupView, useIsMapAdmin } from './SetupView.js';
 import { MapChatPanel } from './MapChatPanel.js';
 import { useMapChatUnread } from './useMapChatUnread.js';
 import { useUrlState } from './useUrlState.js';
@@ -44,7 +45,7 @@ import { TrashDialog } from './TrashDialog.js';
 import type { HealthSignal, SettingsAnchor } from '@mindblown/core';
 import { readSettingsLink, isPersonAnchor, OPEN_SETTINGS_EVENT } from './settingsLink.js';
 import type { MapSummary } from './api.js';
-import { ROLE_CONFIG, ROLE_ORDER, isTabVisible, isPanelVisible } from './roles.js';
+import { ROLE_CONFIG, ROLE_ORDER, isTabShown, isPanelVisible } from './roles.js';
 import { DigestView } from './DigestView.js';
 import { CockpitView } from './CockpitView.js';
 import { PaceStrip } from './PaceStrip.js';
@@ -936,6 +937,8 @@ const VIEW_TABS: { id: ActiveView; label: string; enabled: boolean }[] = [
   { id: 'calendar', label: 'Calendar', enabled: true },
   { id: 'hill', label: 'Hill Chart', enabled: true },
   { id: 'workload', label: 'Workload', enabled: true },
+  // The setup catalogue for this map (#722) — map admins only (ViewSwitcher).
+  { id: 'setup', label: 'Setup', enabled: true },
 ];
 
 /**
@@ -971,10 +974,19 @@ function RoleSwitcher({ role, onChange }: { role: ViewRole; onChange: (r: ViewRo
   );
 }
 
-function ViewSwitcher({ active, role, onChange }: { active: ActiveView; role: ViewRole; onChange: (v: ActiveView) => void }) {
-  // A tab the role hides stays visible while it is the active view (deep
-  // link, or the role changed under it) so the user can see where they are.
-  const tabs = VIEW_TABS.filter((tab) => isTabVisible(role, tab.id) || tab.id === active);
+function ViewSwitcher({
+  active,
+  role,
+  isMapAdmin,
+  onChange,
+}: {
+  active: ActiveView;
+  role: ViewRole;
+  /** Setup is the map admins' tab — a permission, not a lens. */
+  isMapAdmin: boolean;
+  onChange: (v: ActiveView) => void;
+}) {
+  const tabs = VIEW_TABS.filter((tab) => isTabShown(role, tab.id, active, isMapAdmin));
   return (
     <div
       style={{
@@ -1625,6 +1637,12 @@ export function App() {
     setWorkspaceSettingsOpen(false);
     setSettingsAnchor(null);
   }, []);
+  // The Setup tab's Open links: the same as following ?settings=<anchor>.
+  const openSettingsAt = useCallback((anchor: SettingsAnchor) => {
+    setSettingsAnchor(anchor);
+    setWorkspaceSettingsOpen(true);
+  }, []);
+  const isMapAdmin = useIsMapAdmin();
   const [helpOpen, setHelpOpen] = useState(false);
   const [healthListHealth, setHealthListHealth] = useState<HealthSignal | null>(null);
   const [ghBanner, setGhBanner] = useState<string | null>(null);
@@ -1985,7 +2003,7 @@ export function App() {
           <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
 
           <RoleSwitcher role={viewRole} onChange={setViewRole} />
-          <ViewSwitcher active={activeView} role={viewRole} onChange={setActiveView} />
+          <ViewSwitcher active={activeView} role={viewRole} isMapAdmin={isMapAdmin} onChange={setActiveView} />
         </div>
 
         {/* Right: sprint indicator + stats */}
@@ -2470,6 +2488,7 @@ export function App() {
           {activeView === 'guide' && <GuideView />}
           {activeView === 'files' && <FilesView />}
           {activeView === 'docs' && <DocsView />}
+          {activeView === 'setup' && <SetupView onOpenSettings={openSettingsAt} />}
           {activeView === 'list' && (<div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}><PaceStrip /><div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}><ListView /></div></div>)}
           {activeView === 'calendar' && <CalendarView />}
           {activeView === 'hill' && <HillChart />}

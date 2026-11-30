@@ -62,6 +62,7 @@ export const ALL_VIEWS: ActiveView[] = [
   'workload',
   'files',
   'docs',
+  'setup',
 ];
 
 export const ALL_PANELS: PanelKey[] = [
@@ -96,7 +97,8 @@ export const ROLE_CONFIG: Record<ViewRole, RoleConfig> = {
     // Docs (#550): the repo's specs and READMEs — read by whoever works the plan.
     // Gantt (Dan, 2026-11-19): without it the PM took List — a table with
     // dates — for the Gantt. On screen it sits next to Releases (VIEW_TABS).
-    tabs: ['cockpit', 'fleet', 'gantt', 'releases', 'list', 'kanban', 'mindmap', 'files', 'docs'],
+    // Setup (#722): what the map could still switch on — shown to map admins only (App.tsx).
+    tabs: ['cockpit', 'fleet', 'gantt', 'releases', 'list', 'kanban', 'mindmap', 'files', 'docs', 'setup'],
     panels: ['blocked', 'triage', 'sprint', 'planHealth', 'property', 'mapChat', 'aiChat'],
   },
   developer: {
@@ -134,6 +136,17 @@ export function isViewRole(value: unknown): value is ViewRole {
 
 export function isTabVisible(role: ViewRole, view: ActiveView): boolean {
   return ROLE_CONFIG[role].tabs.includes(view);
+}
+
+/**
+ * Is this tab in the view switcher? The role's tabs, plus the active one
+ * even when the role hides it (deep link, or the role changed under it) so
+ * the user can see where they are. Setup is a permission, not a lens: map
+ * admins only, whatever the role.
+ */
+export function isTabShown(role: ViewRole, view: ActiveView, active: ActiveView, isMapAdmin: boolean): boolean {
+  if (view === 'setup' && !isMapAdmin) return false;
+  return isTabVisible(role, view) || view === active;
 }
 
 export function isPanelVisible(role: ViewRole, panel: PanelKey): boolean {

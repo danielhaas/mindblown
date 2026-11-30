@@ -362,6 +362,10 @@ Settings act on the **open map**, and there are many of them. The setup catalogu
 
 A link like `/?map=<id>&settings=deploy-probe` opens Settings for that map, scrolls to the panel and highlights it for two seconds; a personal anchor (`slack`, `daily-mail`) opens the workspace Settings.
 
+**Ask the AI chat** (web or Slack): "how do I set up Slack for this project?" or "why didn't my channel get the approval?" is answered from `setup_status` — which map the setting belongs to, what is off, the click path and the deep link. The chat changes something only after you say yes, and only what it can undo (estimates, say). Slack app scopes, reinstalling the app, inviting the bot, connecting a repository, Mark deployed and the trust list it only points you to; it never changes another person's settings. Small local models don't get this tool.
+
+**On screen.** Map admins get a **Setup** tab next to the map's views ("Setup for <map>"): one row per map capability — ✓ or ○, what it is for, what is set or missing, and **Open** into its Settings panel. Off ones come first, on ones below in grey. **Your setup** sits at the top of the workspace Settings with the personal entries; its Open links jump to the panels below. Both lists refresh after you save a setting. Once a new project's "Set up this project" card is finished or dismissed, it points at the Setup tab for the rest of the session.
+
 ### Setup suggestions: a nudge when it would have helped
 
 Nobody reads a settings page; a setting matters the day its absence cost you something. So MindBlown suggests one only when the data shows it would have helped — never by schedule. A sweep (every half hour, with the daily-mail timer) checks:

@@ -40,3 +40,14 @@ export const OPEN_SETTINGS_EVENT = 'mindblown:open-settings';
 export function openSettings(anchor: SettingsAnchor): void {
   window.dispatchEvent(new CustomEvent<SettingsAnchor>(OPEN_SETTINGS_EVENT, { detail: anchor }));
 }
+
+/**
+ * The deep link for a panel: `?map=<id>&settings=<anchor>` for a map's
+ * panel (Settings opened on that map), `?settings=<anchor>` for a person's.
+ */
+export function settingsHref(anchor: SettingsAnchor, mapId: string | null): string {
+  const params = new URLSearchParams();
+  if (mapId && !isPersonAnchor(anchor)) params.set('map', mapId);
+  params.set('settings', anchor);
+  return `/?${params.toString()}`;
+}

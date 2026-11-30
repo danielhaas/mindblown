@@ -33,6 +33,7 @@ import { MapFleetPanel } from './MapFleetPanel.js';
 import { MapTrustPolicyPanel } from './MapTrustPolicyPanel.js';
 import { RepoCombobox } from './RepoCombobox.js';
 import { SETTINGS_HIGHLIGHT_MS } from './settingsLink.js';
+import { YourSetup } from './SetupView.js';
 
 /**
  * A Settings panel a `?settings=<anchor>` link can reach (core
@@ -68,17 +69,21 @@ export function WorkspaceSettings({
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [highlighted, setHighlighted] = useState<SettingsAnchor | null>(null);
+  // An Open link in "Your setup" jumps within these Settings; a fresh object
+  // each click so the same link scrolls again.
+  const [jump, setJump] = useState<{ anchor: SettingsAnchor } | null>(null);
+  const target = jump?.anchor ?? anchor;
   useEffect(() => {
-    if (!anchor) return;
-    const el = contentRef.current?.querySelector(`[data-settings-anchor="${anchor}"]`);
+    if (!target) return;
+    const el = contentRef.current?.querySelector(`[data-settings-anchor="${target}"]`);
     if (!el) return;
     el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     // The field to fill first, when the panel names one (Slack: the member ID).
     el.querySelector<HTMLElement>('[data-settings-focus]')?.focus({ preventScroll: true });
-    setHighlighted(anchor);
+    setHighlighted(target);
     const t = window.setTimeout(() => setHighlighted(null), SETTINGS_HIGHLIGHT_MS);
     return () => window.clearTimeout(t);
-  }, [anchor, mapId]);
+  }, [target, jump, mapId]);
   const section = (a: SettingsAnchor, children: ReactNode) => (
     <SettingsSection anchor={a} highlighted={highlighted === a}>{children}</SettingsSection>
   );
@@ -243,6 +248,9 @@ export function WorkspaceSettings({
 
         {/* Content */}
         <div style={{ padding: '20px 24px' }} ref={contentRef}>
+          {/* Your setup (setup catalogue, person half) — workspace-wide view only */}
+          {!mapId && <YourSetup onOpen={(a) => setJump({ anchor: a })} />}
+
           {/* GitHub connection section */}
           <SettingsSection anchor="repository" highlighted={highlighted === 'repository'}>
           <div style={{ marginBottom: mapId && status?.connected ? 0 : 24 }}>

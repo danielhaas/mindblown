@@ -77,6 +77,7 @@ const VIEW_IDS: ReadonlySet<string> = new Set<ActiveView>([
   'fleet',
   'files',
   'docs',
+  'setup',
 ]);
 
 /** Retired view ids that shared links may still carry → where that content lives now. */

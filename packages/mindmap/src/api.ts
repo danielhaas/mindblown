@@ -37,6 +37,8 @@ import type {
   SuggestionList,
   SuggestionDismissal,
   SuggestionActResult,
+  MapSetupView,
+  PersonSetupView,
 } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 
@@ -231,6 +233,18 @@ export interface MapDetail {
 
 // ── Helpers ──────────────────────────────────────────────────────
 
+/**
+ * Fired on `window` after every successful write (POST/PUT/PATCH/DELETE):
+ * a setting saved in any Settings panel, a node edited. Lists derived from
+ * that state (the setup catalogue) refetch on it instead of each panel
+ * having to announce its own saves.
+ */
+export const API_WRITE_EVENT = 'mindblown:api-write';
+
+function notifyApiWrite(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(API_WRITE_EVENT));
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
@@ -265,6 +279,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       body?.error,
     );
   }
+  if (!isGet) notifyApiWrite();
   if (res.status === 204) return undefined as unknown as T;
   const data = await res.json();
   if (isGet) void saveResponse(url, data);
@@ -3099,4 +3114,16 @@ export async function fetchRepoImage(mapId: string, path: string): Promise<Blob>
   });
   if (!res.ok) throw new ApiError(res.status, `Image failed: HTTP ${res.status}`);
   return res.blob();
+}
+
+// ── Setup catalogue ─────────────────────────────────────────────
+
+/** The map's capabilities, on or off (map admins). */
+export function getMapSetup(mapId: string): Promise<MapSetupView> {
+  return request(`/api/maps/${mapId}/setup`);
+}
+
+/** The signed-in person's own capabilities. */
+export function getMySetup(): Promise<PersonSetupView> {
+  return request('/api/me/setup');
 }
