@@ -542,7 +542,9 @@ export { summarizeBoard, BOARD_SUMMARY_DEFAULT_LIMIT } from './boardSummary.js';
 export type { BoardSummary, BoardSummaryItem, BoardSummaryBlocked } from './boardSummary.js';
 
 // Outgoing webhooks: per map/workspace event subscriptions
-export { WEBHOOK_EVENTS, WEBHOOK_PING_EVENT, isWebhookEvent, statusCategory, webhookNodeRef, webhookEventsForNodeUpdate } from './webhooks.js';
+export { WEBHOOK_EVENTS, WEBHOOK_PING_EVENT, isWebhookEvent, statusCategory, webhookNodeRef, webhookEventsForNodeUpdate, SLACK_TARGET_PREFIX, slackChannelOfTarget, validateSlackChannelId } from './webhooks.js';
+export { slackChannelPost, slackEventLine, slackDigestMessage, slackChannelAskKey } from './slackChannel.js';
+export type { SlackChannelContext, SlackChannelPost } from './slackChannel.js';
 export type { WebhookEvent, WebhookEventStat, WebhookSubscription, WebhookPayload, WebhookNodeRef, FleetWaitingOnHumanData } from './webhooks.js';
 
 // Waiting on humans: is a fleet idle, and what do people hold up

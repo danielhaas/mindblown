@@ -92,6 +92,25 @@ describe('webhook routes', () => {
     expect(svc.create).toHaveBeenCalledWith(MAP, body, 'u1');
   });
 
+  it('a Slack channel target (#692): slackChannel forwarded, admin still required', async () => {
+    const app = await buildApp();
+    const slack = { ...sub, url: 'slack:C0123ABCD', slackChannel: 'C0123ABCD' };
+    svc.create.mockResolvedValue({ ...slack, secret: 'x' });
+    const body = { slackChannel: 'C0123ABCD', events: ['node.question'] };
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/webhooks`, payload: body });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().webhook.slackChannel).toBe('C0123ABCD');
+    expect(svc.create).toHaveBeenCalledWith(MAP, body, 'u1');
+
+    svc.create.mockRejectedValueOnce(new service.WebhookValidationError('Slack is not configured on this server'));
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/webhooks`, payload: body })).statusCode).toBe(400);
+
+    state.perm[MAP] = 'edit';
+    svc.create.mockClear();
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/webhooks`, payload: body })).statusCode).toBe(403);
+    expect(svc.create).not.toHaveBeenCalled();
+  });
+
   it('maps validation → 400, forbidden → 403', async () => {
     const app = await buildApp();
     svc.create.mockRejectedValueOnce(new service.WebhookValidationError('url must be http(s)'));

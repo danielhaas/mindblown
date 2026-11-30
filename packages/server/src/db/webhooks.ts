@@ -4,6 +4,7 @@
  * is the one read that hands it out, to the delivery code.
  */
 import { and, asc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { slackChannelOfTarget } from '@mindblown/core';
 import type { WebhookEvent, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 import { db } from './connection.js';
 import { maps, webhookEventStats, webhookSent, webhookSubscriptions, workspaces } from './schema.js';
@@ -18,6 +19,7 @@ export function rowToSubscription(r: Row): WebhookSubscription {
     workspaceId: r.workspaceId,
     mapId: r.mapId,
     url: r.url,
+    slackChannel: slackChannelOfTarget(r.url),
     events: (r.events as WebhookEvent[]) ?? [],
     active: r.active,
     description: r.description,

@@ -18,7 +18,7 @@ export function renderWebhook(w: WebhookSubscription): string {
     ? `last ${w.lastDeliveryAt.slice(0, 16).replace('T', ' ')} → ${w.lastStatus ?? 'no response'}${w.lastError ? ` (${w.lastError})` : ''}`
     : 'never delivered';
   return [
-    `- ${w.id} · ${w.active ? 'active' : 'paused'} · ${scope} · ${w.url}`,
+    `- ${w.id} · ${w.active ? 'active' : 'paused'} · ${scope} · ${w.slackChannel ? `Slack channel ${w.slackChannel}` : w.url}`,
     `  ${events} · ${last}${w.description ? ` · ${w.description}` : ''}`,
   ].join('\n');
 }
@@ -66,34 +66,45 @@ export const createWebhookTool = defineTool({
     'top: { decisions, steps, prs, approvals: [{ ref, title, mapId, nodeId, since, url }] } } (waiting_on_humans reads the same).',
     SIGNING,
     'The answer shows the signing secret ONCE — store it at the receiver.',
+    'Slack channel instead of a URL: pass slackChannel (a channel id like C0123ABCD; Slack: channel name → About →',
+    'Channel ID) and no url. The server posts each event to that channel with its Slack bot — invite the bot first',
+    '(/invite @MindBlown); ping_webhook checks it. Questions get answer buttons (a click acts as the clicking person,',
+    'whose Slack account must be linked in MindBlown) and are edited once answered; bursts of other events arrive as one',
+    'digest message. Channel members need not be MindBlown users — admin on the map decides who reads its activity.',
   ].join('\n'),
   schema: {
     mapId: z.string().describe('The map'),
-    url: z.string().describe('http(s) URL that receives the POSTs'),
+    url: z.string().optional().describe('http(s) URL that receives the POSTs — or give slackChannel instead'),
+    slackChannel: z.string().optional().describe('Slack channel id (C…/G…) to post to instead of a URL'),
     events: z.array(eventEnum).optional().describe('Events to send; omit for all'),
     scope: z.enum(['map', 'workspace']).optional().describe("'map' (default) or 'workspace'"),
     description: z.string().optional().describe('What listens here, e.g. "Tracer session hub"'),
     secret: z.string().min(16).optional().describe('Your own signing secret (≥ 16 chars); omit to have one generated'),
   },
-  handler: async (backend, { mapId, url, events, scope, description, secret }) => {
-    const w = await backend.createWebhook(mapId, { url, events, scope, description, secret });
+  handler: async (backend, { mapId, url, slackChannel, events, scope, description, secret }) => {
+    if ((url === undefined) === (slackChannel === undefined)) throw new Error('Give either url or slackChannel');
+    const w = await backend.createWebhook(mapId, { url, slackChannel, events, scope, description, secret });
+    if (w.slackChannel) {
+      return ['Webhook created — posting to the Slack channel.', renderWebhook(w), '  Invite the bot to the channel, then ping_webhook to check.'].join('\n');
+    }
     return ['Webhook created.', renderWebhook(w), `  secret: ${w.secret}  (shown once — store it at the receiver)`].join('\n');
   },
 });
 
 export const updateWebhookTool = defineTool({
   name: 'update_webhook',
-  description: 'Change a webhook: URL, events (empty array = all), pause/resume (active), description.',
+  description: 'Change a webhook: URL or Slack channel (slackChannel), events (empty array = all), pause/resume (active), description.',
   schema: {
     mapId: z.string().describe('The map the webhook hears'),
     webhookId: z.string().describe('The webhook id'),
     url: z.string().optional(),
+    slackChannel: z.string().optional().describe('Slack channel id — the webhook posts there instead of a URL'),
     events: z.array(eventEnum).optional(),
     active: z.boolean().optional().describe('false pauses deliveries'),
     description: z.string().nullable().optional(),
   },
-  handler: async (backend, { mapId, webhookId, url, events, active, description }) => {
-    const w = await backend.updateWebhook(mapId, webhookId, { url, events, active, description });
+  handler: async (backend, { mapId, webhookId, url, slackChannel, events, active, description }) => {
+    const w = await backend.updateWebhook(mapId, webhookId, { url, slackChannel, events, active, description });
     return ['Webhook updated.', renderWebhook(w)].join('\n');
   },
 });
@@ -110,7 +121,7 @@ export const deleteWebhookTool = defineTool({
 
 export const pingWebhookTool = defineTool({
   name: 'ping_webhook',
-  description: 'Send one signed `ping` event to a webhook now (no retries) and report what the receiver answered.',
+  description: 'Send one signed `ping` event to a webhook now (no retries) and report what the receiver answered. A Slack channel target gets a "MindBlown is connected" message (fails with not_in_channel until the bot is invited).',
   schema: { mapId: z.string().describe('The map the webhook hears'), webhookId: z.string().describe('The webhook id') },
   handler: async (backend, { mapId, webhookId }) => {
     const r = await backend.pingWebhook(mapId, webhookId);

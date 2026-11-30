@@ -794,7 +794,10 @@ export interface ToolBackend {
 // ── Outgoing webhooks ──────────────────────────────────────────────
 
 export interface CreateWebhookInput {
-  url: string;
+  /** http(s) URL — or `slackChannel` instead. */
+  url?: string;
+  /** A Slack channel id (#692): the map's activity is posted to that channel. */
+  slackChannel?: string;
   /** Empty / absent = every event. */
   events?: WebhookEvent[];
   /** 'workspace' = every map of the map's workspace (workspace owner only). Default 'map'. */
@@ -806,6 +809,8 @@ export interface CreateWebhookInput {
 
 export interface UpdateWebhookInput {
   url?: string;
+  /** Point the webhook at a Slack channel instead (#692). */
+  slackChannel?: string;
   events?: WebhookEvent[];
   active?: boolean;
   description?: string | null;

@@ -288,6 +288,18 @@ settings:
     request_url: https://<your host>/api/slack/interactions
 ```
 
+### Team channels (optional)
+
+A map's activity can also go to a team's Slack channel. A channel is a target of the map's outgoing webhooks, so it uses the same events, the same scope (`map`, or `workspace` for the workspace owner), the same once-per-item dedupe and the same retries.
+
+1. Invite the bot to the channel: `/invite @MindBlown`.
+2. Copy the channel ID: open the channel → its name → *About* → *Channel ID* at the bottom.
+3. Subscribe it, as an admin of the map: MCP `create_webhook` with `slackChannel: "C0123ABCD"` (and, for example, `events: ["node.question", "node.blocked", "node.done"]`), or `POST /api/maps/:id/webhooks` with `{ "slackChannel": "C0123ABCD", "events": [...] }`. `ping_webhook` posts a test message; a channel the bot is not in fails with `not_in_channel`.
+
+Questions arrive as messages of their own with the answer buttons. A click acts as the person who clicked: their Slack account must be linked in MindBlown, and they need edit access to the map. When a question is answered anywhere (web, MCP, a DM or the channel), its channel message is edited to say who answered what. Other events are one line each, and several arriving at once are posted as one digest message. Slack allows about one message per second per channel; each channel has its own queue.
+
+Channel members do not need MindBlown accounts and see the map's activity, which is why only an admin of the map may connect a channel.
+
 ## Reverse Proxy (nginx)
 
 For production, put MindBlown behind a reverse proxy with SSL.

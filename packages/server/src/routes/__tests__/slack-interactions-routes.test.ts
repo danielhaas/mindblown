@@ -22,6 +22,9 @@ const m = vi.hoisted(() => ({
   fleetInbox: vi.fn(),
   listPendingApprovals: vi.fn(),
   reopenItem: vi.fn(),
+  postSummary: vi.fn(),
+  resolvePost: vi.fn(),
+  reopenPost: vi.fn(),
   userAnswerer: vi.fn(),
   postEphemeral: vi.fn(),
   updateMessage: vi.fn(),
@@ -38,6 +41,7 @@ vi.mock('../../services/asks.js', () => {
 vi.mock('../../services/asksInbox.js', () => ({ resolveFleetAnswer: m.resolveFleetAnswer, fleetInbox: m.fleetInbox }));
 vi.mock('../../services/approvals.js', () => ({ approveTicket: m.approveTicket, rejectTicket: m.rejectTicket, listPendingApprovals: m.listPendingApprovals }));
 vi.mock('../../db/slack.js', () => ({ linkedPerson: m.linkedPerson, sentSummary: m.sentSummary, markResolved: m.markResolved, reopenItem: m.reopenItem }));
+vi.mock('../../db/slackChannel.js', () => ({ postSummary: m.postSummary, resolvePost: m.resolvePost, reopenPost: m.reopenPost }));
 vi.mock('../../db/answerer.js', () => ({ userAnswerer: m.userAnswerer }));
 vi.mock('../../lib/slack.js', async (orig) => ({
   ...(await orig<typeof import('../../lib/slack.js')>()),
@@ -94,6 +98,8 @@ beforeEach(() => {
   m.resolveFleetAnswer.mockResolvedValue(KEY);
   m.fleetInbox.mockResolvedValue({ items: [{ ask: { id: 'q1' }, mapId: 'm1', status: 'open' }] });
   m.markResolved.mockResolvedValue(true);
+  m.postSummary.mockResolvedValue('Navy: Payments');
+  m.resolvePost.mockResolvedValue(true);
   m.userAnswerer.mockResolvedValue('Dan');
   m.sentSummary.mockResolvedValue('MindBlown: Payments');
   m.answerAsk.mockResolvedValue({ row: { status: 'answered' }, ok: true, node: null, changedFields: [], plan: {} });
@@ -284,6 +290,31 @@ describe('POST /api/slack/interactions', () => {
     await settled();
     expect(m.rejectTicket).toHaveBeenCalledWith('u1', 'm1', 'n1', {});
     expect(m.updateMessage).toHaveBeenCalledWith('D0DM', '111.222', expect.objectContaining({ text: expect.stringMatching(/^Dan rejected the ticket/) }));
+  });
+
+  it('a click in a team channel (#692): acts as the clicker, claims the channel post, not a DM row', async () => {
+    const app = await buildApp();
+    const value = { ...ASK, decision: 'Adyen', sub: 'w1' };
+    const p = clicked(`${SLACK_ACTION.option}1`, value, 'U0RITA01');
+    p.channel = { id: 'C0TEAM01' };
+    await app.inject(signed(p));
+    await settled();
+    expect(m.linkedPerson).toHaveBeenCalledWith('U0RITA01');
+    expect(m.resolvePost).toHaveBeenCalledWith('w1', 'ask:m1:q1');
+    expect(m.markResolved).not.toHaveBeenCalled();
+    expect(m.answerAsk).toHaveBeenCalledWith(KEY, { action: 'answered', decision: 'Adyen', by: 'Dan' }, 'u1');
+    expect(m.updateMessage).toHaveBeenCalledWith('C0TEAM01', '111.222', expect.objectContaining({ text: 'Dan answered: Adyen — Navy: Payments' }));
+  });
+
+  it('a channel click on a post already answered elsewhere: nothing written, reply only to the clicker', async () => {
+    m.resolvePost.mockResolvedValue(false);
+    const app = await buildApp();
+    const p = clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes', sub: 'w1' }, 'U0RITA01');
+    p.channel = { id: 'C0TEAM01' };
+    await app.inject(signed(p));
+    await settled();
+    expect(m.postEphemeral).toHaveBeenCalledWith('C0TEAM01', 'U0RITA01', expect.stringMatching(/Already handled/));
+    expect(m.answerAsk).not.toHaveBeenCalled();
   });
 
   it('a tampered button value (not ours) is acked and ignored', async () => {

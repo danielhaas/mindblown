@@ -227,11 +227,16 @@ export const SLACK_ACTION = {
 /** The modal behind "Answer…". */
 export const SLACK_ANSWER_VIEW = 'mb_ask_answer_view';
 
-/** What a button carries: the item, and for an option button the answer it gives. */
+/**
+ * What a button carries: the item, and for an option button the answer it
+ * gives. `sub` = a channel message of that webhook subscription (#692);
+ * absent = a personal DM.
+ */
 export interface SlackActionValue {
   key: string;
   ref: SlackItemRef;
   decision?: string;
+  sub?: string;
 }
 
 /** Slack caps a button value at 2000 characters, button text at 75. */
@@ -254,15 +259,17 @@ export function decodeSlackAction(raw: unknown): SlackActionValue | null {
     return null;
   }
   if (!v || typeof v !== 'object') return null;
-  const { key, ref, decision } = v as Record<string, unknown>;
+  const { key, ref, decision, sub } = v as Record<string, unknown>;
   if (!str(key) || !ref || typeof ref !== 'object') return null;
   if (decision !== undefined && !str(decision)) return null;
+  if (sub !== undefined && !str(sub)) return null;
+  const extra = sub ? { sub } : {};
   const r = ref as Record<string, unknown>;
   if (r.kind === 'ask' && str(r.fleetId) && str(r.askId) && (r.mapId === null || str(r.mapId))) {
-    return { key, ref: { kind: 'ask', fleetId: r.fleetId, mapId: r.mapId as string | null, askId: r.askId }, ...(decision ? { decision } : {}) };
+    return { key, ref: { kind: 'ask', fleetId: r.fleetId, mapId: r.mapId as string | null, askId: r.askId }, ...(decision ? { decision } : {}), ...extra };
   }
   if (r.kind === 'approval' && str(r.mapId) && str(r.nodeId) && Number.isInteger(r.revision)) {
-    return { key, ref: { kind: 'approval', mapId: r.mapId, nodeId: r.nodeId, revision: r.revision as number } };
+    return { key, ref: { kind: 'approval', mapId: r.mapId, nodeId: r.nodeId, revision: r.revision as number }, ...extra };
   }
   return null;
 }
@@ -280,7 +287,6 @@ function confirm(title: string, text: string, yes: string) {
   };
 }
 
-/** The buttons under a DM: an ask's options + Answer… + Later; an approval's Approve / Reject. */
 /** The option buttons a DM can carry: at most five, each fitting Slack's value limit. */
 function optionButtons(item: SlackItem, base: SlackActionValue) {
   return item.options
@@ -289,8 +295,9 @@ function optionButtons(item: SlackItem, base: SlackActionValue) {
     .slice(0, 5);
 }
 
-function itemActions(item: SlackItem): unknown[] {
-  const base: SlackActionValue = { key: item.key, ref: item.ref };
+/** The buttons under a message: an ask's options + Answer… + Later; an approval's Approve / Reject. `sub` = in a channel (#692). */
+function itemActions(item: SlackItem, sub?: string): unknown[] {
+  const base: SlackActionValue = { key: item.key, ref: item.ref, ...(sub ? { sub } : {}) };
   const name = slackEscape(item.title ?? item.question);
   if (item.ref.kind === 'approval') {
     return [
@@ -315,8 +322,13 @@ function itemActions(item: SlackItem): unknown[] {
  * The DM for one waiting item. `interactive` (the server can verify
  * Slack's clicks) adds the buttons; without it, plain links.
  */
-export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean } = {}): SlackMessage {
-  const head = item.kind === 'approval' ? 'Ticket waiting for your approval' : 'Question for you';
+export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean; channel?: { sub: string; answerer: string | null } } = {}): SlackMessage {
+  // In a team channel (#692) the question is for someone named, not "you".
+  const head = opts.channel
+    ? `Question${opts.channel.answerer ? ` for ${opts.channel.answerer}` : ''}`
+    : item.kind === 'approval'
+      ? 'Ticket waiting for your approval'
+      : 'Question for you';
   const lines = [`*${slackEscape(head)}* · ${slackEscape(item.groupName)}`];
   if (item.title) lines.push(`*${slackEscape(item.title)}*`);
   if (item.kind === 'ask') lines.push(slackEscape(item.question));
@@ -326,7 +338,7 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean 
   if (item.options.length > 0 && !(opts.interactive && allButtons)) lines.push(`Options: ${item.options.map(slackEscape).join(' · ')}`);
   lines.push(`<${item.url}|Open in MindBlown>`);
   const blocks: unknown[] = [{ type: 'section', text: { type: 'mrkdwn', text: lines.join('\n') } }];
-  if (opts.interactive) blocks.push({ type: 'actions', elements: itemActions(item) });
+  if (opts.interactive) blocks.push({ type: 'actions', elements: itemActions(item, opts.channel?.sub) });
   return { text: `${head}: ${slackItemSummary(item)}`, blocks };
 }
 
