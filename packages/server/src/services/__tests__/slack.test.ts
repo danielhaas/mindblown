@@ -173,6 +173,11 @@ describe('linking', () => {
     expect(await startSlackLink('u2', 'U099ZZ9ZZ')).toMatchObject({ link: { slackUserId: 'U099ZZ9ZZ' } });
   });
 
+  it('the per-account cap holds across MindBlown accounts (brute force with many accounts)', async () => {
+    for (const u of ['eve1', 'eve2', 'eve3']) await startSlackLink(u, 'U012AB3CD');
+    expect(await startSlackLink('eve4', 'U012AB3CD')).toMatchObject({ status: 429, code: 'TOO_MANY_CODES' });
+  });
+
   it('an expired code is refused', async () => {
     await startSlackLink('u1', 'U012AB3CD');
     mem.links.get('u1')!.codeExpiresAt = new Date(Date.now() - 1000);

@@ -41,7 +41,13 @@ export async function startLink(userId: string, slackUserId: string, codeHash: s
   });
 }
 
-/** Codes sent since `since`: by this person, and to this Slack account by anyone. */
+/**
+ * Codes sent since `since`: by this person, and to this Slack account by
+ * anyone. The per-account count caps guesses however many MindBlown
+ * accounts try; the price is that someone requesting codes to your account
+ * can hold off your own link for an hour — visible, since each code is a
+ * DM to you.
+ */
 export async function recentStarts(userId: string, slackUserId: string, since: Date): Promise<{ byUser: number; bySlackUser: number }> {
   const [row] = await db
     .select({
