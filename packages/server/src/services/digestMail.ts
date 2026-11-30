@@ -483,7 +483,8 @@ export function buildDigestSlack(items: DigestItem[], now: Date, hygiene: Hygien
     for (const line of lines) {
       const next = `${cur}\n${line}`;
       if (next.length > SLACK_TEXT_MAX && count > 0) {
-        chunks.push({ text: cur, lines: count });
+        // A single over-long line (a long collector URL) is cut too — Slack refuses the whole message for one section over the limit.
+        chunks.push({ text: slackShorten(cur, SLACK_TEXT_MAX), lines: count });
         cur = `${title} (cont.)\n${line}`;
         count = 1;
       } else {
