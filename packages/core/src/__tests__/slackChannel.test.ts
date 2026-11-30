@@ -40,6 +40,32 @@ describe('slackChannelPost', () => {
     });
   });
 
+  it('a ticket waiting for approval: its own message with Approve / Reject at the proposed revision, for the channel', () => {
+    const data = {
+      node: { id: 'n7', text: 'Export <CSV>' }, revision: 3, description: 'Users want a CSV export.', reportedBy: null,
+      proposedAt: '2026-11-30T09:00:00Z', merge: 'pr-only',
+    };
+    const p = slackChannelPost(payload('ticket.proposed', data), ctx);
+    expect(p.key).toBe('approval:n7');
+    expect(p.line).toBeNull();
+    expect(p.summary).toBe('Navy & Co: Export <CSV>');
+    expect(p.message.text).toContain('Ticket waiting for approval:');
+    expect(p.message.text).not.toContain('your approval');
+    const section = (p.message.blocks[0] as { text: { text: string } }).text.text;
+    expect(section).toContain('*Export &lt;CSV&gt;*');
+    expect(section).toContain('>Users want a CSV export.');
+    const buttons = (p.message.blocks[1] as { elements: Array<{ action_id: string; value: string; confirm?: unknown }> }).elements;
+    expect(buttons.map((b) => b.action_id)).toEqual([SLACK_ACTION.approve, SLACK_ACTION.reject]);
+    expect(buttons.every((b) => b.confirm)).toBe(true);
+    expect(decodeSlackAction(buttons[0].value)).toEqual({
+      key: 'approval:n7', ref: { kind: 'approval', mapId: 'm1', nodeId: 'n7', revision: 3 }, sub: 'w1',
+    });
+    // Approvals need no fleet; without a signing secret: no buttons.
+    expect(slackChannelPost(payload('ticket.proposed', data), { ...ctx, fleetId: null }).message.blocks).toHaveLength(2);
+    expect(slackChannelPost(payload('ticket.proposed', data), { ...ctx, interactive: false }).message.blocks).toHaveLength(1);
+    expect(slackEventLine(payload('ticket.proposed', data), ctx)).toContain('Waiting for approval:');
+  });
+
   it('a question on a map without a fleet, or without a signing secret: no buttons', () => {
     const data = { askId: 'q1', question: 'Q?', options: ['a'], answerer: 'Dan' };
     expect(slackChannelPost(payload('node.question', data), { ...ctx, fleetId: null }).message.blocks).toHaveLength(1);

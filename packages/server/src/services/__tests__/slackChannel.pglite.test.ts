@@ -31,7 +31,8 @@ import {
   WebhookValidationError,
 } from '../webhooks.js';
 import { GONE_AFTER_MS, setSlackChannelPauseForTests, slackChannelAnswered, slackChannelQueueLength, sweepChannelPosts } from '../slackChannel.js';
-import type { Ask } from '@mindblown/core';
+import { announceApproval } from '../../routes/approvals.js';
+import type { Ask, Node as CoreNode, NodeApproval } from '@mindblown/core';
 
 interface Call {
   method: string;
@@ -263,6 +264,90 @@ describe('Slack channel targets', () => {
     // Removed: its open question in the channel is closed first.
     await deleteWebhook(paused!, owner.id);
     expect(edits().at(-1)!.body).toMatchObject({ channel: 'C0999ZZZZ', text: 'Channel disconnected from MindBlown — Navy App: Payments' });
+  });
+
+  it('ticket.proposed: posted once with Approve / Reject; edited when decided elsewhere; a re-proposal is news again (#714)', async () => {
+    const { owner, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
+    await createWebhook(map.id, { url: 'https://hub.example/hook', events: ['ticket.proposed'] }, owner.id);
+    const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
+    const proposed: NodeApproval = { state: 'proposed', merge: 'pr-only', by: null, at: new Date().toISOString() };
+    const [row] = await db
+      .insert(nodes)
+      .values({ mapId: map.id, parentId: root.id, text: 'Export CSV', createdBy: owner.id, status: 'todo', approval: proposed })
+      .returning();
+    const n = dbNodeToCore(row as unknown as Record<string, unknown>);
+    const hooks = () => calls.filter((c) => c.method === 'https://hub.example/hook');
+
+    await handleBroadcast(map.id, { type: 'node:created', node: n });
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].body.text).toContain('Ticket waiting for approval: Navy App: Export CSV');
+    const buttons = posts()[0].body.blocks!.find((b) => b.type === 'actions')!.elements!.map((e) => JSON.parse(e.value!));
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]).toEqual({ key: `approval:${n.id}`, ref: { kind: 'approval', mapId: map.id, nodeId: n.id, revision: n.revision }, sub: sub.id });
+    await vi.waitFor(() => expect(hooks()).toHaveLength(1));
+    expect(JSON.parse(JSON.stringify(hooks()[0].body))).toMatchObject({ event: 'ticket.proposed', data: { node: { id: n.id }, revision: n.revision } });
+    await vi.waitFor(async () => {
+      const [p] = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.subscriptionId, sub.id));
+      expect(p).toMatchObject({ itemKey: `approval:${n.id}`, summary: 'Navy App: Export CSV', resolvedAt: null });
+    });
+
+    // Once per proposal: the same node broadcast again (an unrelated edit, a moved card) stays quiet.
+    await handleBroadcast(map.id, { type: 'node:created', node: n });
+    await handleBroadcast(map.id, { type: 'node:updated', nodeId: n.id, fields: ['approval'], node: n });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(posts()).toHaveLength(1);
+    expect(hooks()).toHaveLength(1);
+
+    // Approved on the web (or in a DM): the channel message says who, without buttons.
+    const approved = { ...n, approval: { state: 'approved', merge: 'pr-only', by: owner.id, at: new Date().toISOString() } } as CoreNode;
+    await db.update(nodes).set({ approval: approved.approval }).where(eq(nodes.id, n.id));
+    announceApproval({ node: approved, changedFields: ['approval'], writes: [] });
+    await vi.waitFor(() => expect(calls.filter((c) => c.method === 'chat.update')).toHaveLength(1));
+    const edit = calls.find((c) => c.method === 'chat.update')!.body;
+    const [shown] = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.subscriptionId, sub.id));
+    expect(edit).toMatchObject({ channel: 'C0123ABCD', ts: shown.ts, text: 'Dan approved the ticket — Navy App: Export CSV' });
+    expect(shown.resolvedAt).not.toBeNull();
+    expect(JSON.stringify(edit.blocks)).not.toContain('mb_approve');
+    expect(await sweepChannelPosts()).toBe(0); // already closed
+
+    // The decision broadcast forgets the proposal; sent back for approval later, it is news again.
+    await handleBroadcast(map.id, { type: 'node:updated', nodeId: n.id, fields: ['approval'], node: approved });
+    const back = { ...n, revision: n.revision + 1, approval: { ...proposed, at: new Date().toISOString() } } as CoreNode;
+    await db.update(nodes).set({ approval: back.approval, revision: back.revision }).where(eq(nodes.id, n.id));
+    await handleBroadcast(map.id, { type: 'node:updated', nodeId: n.id, fields: ['approval'], node: back });
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    await vi.waitFor(() => expect(hooks()).toHaveLength(2));
+    const again = posts()[1].body.blocks!.find((b) => b.type === 'actions')!.elements!.map((e) => JSON.parse(e.value!));
+    expect(again[0].ref.revision).toBe(n.revision + 1);
+  });
+
+  it('the sweep closes an approval post whose ticket stopped waiting past announceApproval: decided, finished, deleted (#714)', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
+    const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
+    const proposed: NodeApproval = { state: 'proposed', merge: 'pr-only', by: null, at: new Date().toISOString() };
+    const make = async (text: string) => {
+      const [row] = await db.insert(nodes).values({ mapId: map.id, parentId: root.id, text, createdBy: owner.id, status: 'todo', approval: proposed }).returning();
+      const n = dbNodeToCore(row as unknown as Record<string, unknown>);
+      await handleBroadcast(map.id, { type: 'node:created', node: n });
+      return n;
+    };
+    const [a, b, c, d] = [await make('A'), await make('B'), await make('C'), await make('D')];
+    await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(4));
+
+    expect(await sweepChannelPosts()).toBe(0); // all still waiting
+    await db.update(nodes).set({ approval: { state: 'rejected', merge: 'pr-only', by: owner.id, at: new Date().toISOString() } }).where(eq(nodes.id, a.id));
+    await db.update(nodes).set({ status: 'done' }).where(eq(nodes.id, b.id));
+    await db.update(nodes).set({ deletedAt: new Date() }).where(eq(nodes.id, c.id));
+    expect(await sweepChannelPosts()).toBe(3);
+    expect(calls.filter((c2) => c2.method === 'chat.update').map((c2) => c2.body.text).sort()).toEqual([
+      'Dan rejected the ticket — Navy App: A',
+      'No longer waiting for approval — Navy App: B',
+      'No longer waiting for approval — Navy App: C',
+    ]);
+    const open = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.itemKey, `approval:${d.id}`));
+    expect(open[0].resolvedAt).toBeNull();
   });
 
   it('a very long question still fits Slack\'s 3000-character section', async () => {

@@ -19,12 +19,20 @@
  *     ticket, a person's step — services/derivedAsks) are never pushed: a
  *     one-minute sweep (`runDerivedQuestionSweep`, #696) emits the open
  *     ones of every map a node.question subscription hears.
+ *   ticket.proposed — the same broadcast tap: a `node:created` whose
+ *     approval stamp (#492) is proposed, or a `node:updated` that wrote the
+ *     stamp to proposed (sent back after an untrusted issue edit, #605).
+ *     Once per ticket until a `node:updated` writes it approved or
+ *     rejected (routes/approvals announceApproval) — a later proposal is
+ *     news again. A Slack channel posts it with Approve / Reject and edits
+ *     it once decided (#714, services/slackChannel.ts).
  *
  * The dedupe ledger (`webhook_sent`, db/webhooks claimSends): node.question
- * (key = ask id), node.blocked (node id) and queue.empty (the map) go out
- * at most once per (event, map, key) within 24 h unless the state was reset
- * in between — the ask answered (routes/asks → `forgetAnswered`), the
- * blocker cleared, a ticket granted. It is persisted, so neither an API
+ * (key = ask id), node.blocked and ticket.proposed (node id) and
+ * queue.empty (the map) go out at most once per (event, map, key) within
+ * 24 h unless the state was reset in between — the ask answered
+ * (routes/asks → `forgetAnswered`), the blocker cleared, the ticket
+ * decided, a ticket granted. It is persisted, so neither an API
  * restart nor an ask that drops out of one push and comes back in the next
  * (two orchestrator hosts pushing one map, a collector sweep that failed
  * once) announces it again: in November 2026 that re-sent the same ~50
@@ -65,6 +73,7 @@ import {
   isWebhookEvent,
   leafHealth,
   summarizeWaiting,
+  ticketProposedData,
   waitingAlertDue,
   webhookEventsForNodeUpdate,
   webhookNodeRef,
@@ -535,22 +544,46 @@ export function webhookStats(mapId: string): Promise<WebhookEventStat[]> {
 
 // ── Event sources ───────────────────────────────────────────────
 
-/** ws.ts broadcast tap: node:updated → status / claim / blocker events. */
+/**
+ * ticket.proposed for a node a broadcast carries, if it waits for approval
+ * now (proposed, not done) — keyed by the node: once per proposal.
+ */
+function proposedItems(node: CoreNode, workflow: StatusDef[]): EmitItem[] {
+  if (node.approval?.state !== 'proposed') return [];
+  if (node.status === 'done' || node.status === 'cancelled' || buildIsDonePredicate(workflow)(node.status)) return [];
+  return [{ event: 'ticket.proposed', data: ticketProposedData(node) as unknown as Record<string, unknown>, dedupeKey: node.id }];
+}
+
+/** ws.ts broadcast tap: node:updated → status / claim / blocker / approval events; node:created → approval. */
 export async function handleBroadcast(mapId: string, message: unknown): Promise<void> {
   if (!started) return;
   const m = message as { type?: unknown; fields?: unknown; node?: unknown };
+  if (m?.type === 'node:created' && m.node) {
+    const node = m.node as CoreNode;
+    if (node.approval?.state !== 'proposed') return;
+    try {
+      if (!(await listened(mapId))) return;
+      await emitWebhookEvents(mapId, proposedItems(node, (await mapDb.getStatusWorkflow(mapId)) ?? []));
+    } catch (err) {
+      console.warn(`[webhooks] node:created on map ${mapId} failed:`, err instanceof Error ? err.message : err);
+    }
+    return;
+  }
   if (m?.type !== 'node:updated' || !Array.isArray(m.fields) || !m.node) return;
   try {
     if (!(await listened(mapId))) return;
     const fields = m.fields as string[];
     const node = m.node as CoreNode;
-    const workflow = fields.includes('status') ? ((await mapDb.getStatusWorkflow(mapId)) ?? []) : [];
+    const approval = fields.includes('approval');
+    const workflow = fields.includes('status') || approval ? ((await mapDb.getStatusWorkflow(mapId)) ?? []) : [];
     // A blocker announces once; clearing it makes the next one news.
     if (fields.includes('blockedReason') && !node.blockedReason) await forgetSent('node.blocked', mapId, [node.id]);
-    await emitWebhookEvents(
-      mapId,
-      webhookEventsForNodeUpdate(fields, node, workflow).map((e) => (e.event === 'node.blocked' ? { ...e, dedupeKey: node.id } : e)),
-    );
+    // A proposal announces once; a decision (approved, rejected) makes the next proposal news.
+    if (approval && node.approval?.state !== 'proposed') await forgetSent('ticket.proposed', mapId, [node.id]);
+    await emitWebhookEvents(mapId, [
+      ...webhookEventsForNodeUpdate(fields, node, workflow).map((e) => (e.event === 'node.blocked' ? { ...e, dedupeKey: node.id } : e)),
+      ...(approval ? proposedItems(node, workflow) : []),
+    ]);
   } catch (err) {
     console.warn(`[webhooks] node:updated on map ${mapId} failed:`, err instanceof Error ? err.message : err);
   }

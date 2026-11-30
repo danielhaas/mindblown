@@ -8,7 +8,8 @@
  * mean" rule live here so every surface (server, MCP tools, tests) reads
  * the same list.
  */
-import type { Node, StatusDef } from './types.js';
+import type { Node, NodeApproval, NodeReporter, StatusDef } from './types.js';
+import { proseMirrorToPlainText } from './richtext.js';
 
 export const WEBHOOK_EVENTS = [
   /** The node's status changed (any transition). */
@@ -36,6 +37,14 @@ export const WEBHOOK_EVENTS = [
    * subscription hears; `data` is the person's summary (see FleetWaitingOnHumanData).
    */
   'fleet.waiting_on_human',
+  /**
+   * A ticket entered the approval gate (#492): created as proposed by the
+   * map's trust policy, or sent back for approval after an untrusted edit
+   * (#605). Once per ticket and proposal — approved or rejected, a later
+   * proposal is news again. `data` see TicketProposedData. A Slack channel
+   * target posts it with Approve / Reject buttons (#714).
+   */
+  'ticket.proposed',
 ] as const;
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
@@ -153,6 +162,31 @@ export function webhookNodeRef(n: Node): WebhookNodeRef {
     blockedReason: n.blockedReason,
     dueDate: n.dueDate,
     percentComplete: n.percentComplete,
+  };
+}
+
+/** `data` of a `ticket.proposed` delivery: the ticket as an approver reads it. */
+export interface TicketProposedData {
+  node: WebhookNodeRef;
+  /** The node's revision when proposed — an approval at another revision is refused (TEXT_CHANGED). */
+  revision: number;
+  /** The ticket's description as plain text ('' = none). */
+  description: string;
+  reportedBy: NodeReporter | null;
+  /** When it became proposed (the approval stamp's `at`). */
+  proposedAt: string;
+  /** What the fleet may do once approved. */
+  merge: NodeApproval['merge'];
+}
+
+export function ticketProposedData(n: Node): TicketProposedData {
+  return {
+    node: webhookNodeRef(n),
+    revision: n.revision,
+    description: proseMirrorToPlainText(n.description),
+    reportedBy: n.reportedBy ?? null,
+    proposedAt: n.approval?.at ?? n.updatedAt,
+    merge: n.approval?.merge ?? 'pr-only',
   };
 }
 

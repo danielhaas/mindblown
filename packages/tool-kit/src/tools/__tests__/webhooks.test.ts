@@ -58,6 +58,21 @@ describe('webhook tools', () => {
     expect(calls.at(-1)).toEqual(['update', 'm1', 'w1', { url: undefined, slackChannel: 'C0999ZZZZ', events: undefined, active: undefined, description: undefined }]);
   });
 
+  it('ticket.proposed (#714): in the schema on create and update, forwarded to the backend, described', async () => {
+    expect(z.object(createWebhookTool.schema).safeParse({ mapId: 'm', slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }).success).toBe(true);
+    expect(z.object(updateWebhookTool.schema).safeParse({ mapId: 'm', webhookId: 'w1', events: ['ticket.proposed'] }).success).toBe(true);
+    const calls: unknown[][] = [];
+    const slack = { ...sub, url: 'slack:C0123ABCD', slackChannel: 'C0123ABCD', events: ['ticket.proposed'], secret: 'unused' };
+    const b = { ...backend(calls), createWebhook: async (...a: unknown[]) => (calls.push(['create', ...a]), slack) } as unknown as ToolBackend;
+    const out = await createWebhookTool.handler(b, { mapId: 'm1', slackChannel: 'C0123ABCD', events: ['ticket.proposed'] } as never);
+    expect(calls[0]).toEqual(['create', 'm1', { url: undefined, slackChannel: 'C0123ABCD', events: ['ticket.proposed'], scope: undefined, description: undefined, secret: undefined }]);
+    expect(out).toContain('ticket.proposed');
+    await updateWebhookTool.handler(b, { mapId: 'm1', webhookId: 'w1', events: ['ticket.proposed', 'node.question'] } as never);
+    expect(calls.at(-1)).toEqual(['update', 'm1', 'w1', { url: undefined, slackChannel: undefined, events: ['ticket.proposed', 'node.question'], active: undefined, description: undefined }]);
+    expect(createWebhookTool.description).toMatch(/ticket\.proposed = a ticket entered the approval gate/);
+    expect(createWebhookTool.description).toMatch(/Approve \//);
+  });
+
   it('the schema takes the known events and refuses others', () => {
     const schema = z.object(createWebhookTool.schema);
     expect(schema.safeParse({ mapId: 'm', url: 'https://x', events: ['node.question', 'node.behind'] }).success).toBe(true);
