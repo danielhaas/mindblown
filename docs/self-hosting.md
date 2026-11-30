@@ -282,6 +282,8 @@ oauth_config:
   scopes:
     bot:
       - chat:write
+      - channels:read   # team channels: check that whoever connects a channel is in it
+      - groups:read     # the same for private channels
 settings:
   interactivity:
     is_enabled: true
@@ -292,7 +294,7 @@ settings:
 
 A map's activity can also go to a team's Slack channel. A channel is a target of the map's outgoing webhooks, so it uses the same events, the same scope (`map`, or `workspace` for the workspace owner), the same once-per-item dedupe and the same retries.
 
-1. Invite the bot to the channel: `/invite @MindBlown`.
+1. Give the app the scopes `channels:read` and `groups:read` (OAuth & Permissions → Bot Token Scopes, then reinstall the app), and invite the bot to the channel: `/invite @MindBlown`. The scopes let MindBlown check that whoever connects a channel is a member of it; system admins are not checked.
 2. Copy the channel ID: open the channel → its name → *About* → *Channel ID* at the bottom.
 3. Subscribe it, as an admin of the map: MCP `create_webhook` with `slackChannel: "C0123ABCD"` (and, for example, `events: ["node.question", "node.blocked", "node.done"]`), or `POST /api/maps/:id/webhooks` with `{ "slackChannel": "C0123ABCD", "events": [...] }`. `ping_webhook` posts a test message; a channel the bot is not in fails with `not_in_channel`.
 

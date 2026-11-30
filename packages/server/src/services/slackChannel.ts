@@ -152,7 +152,7 @@ export async function slackChannelAnswered(mapId: string | null, askId: string, 
   if (!mapId || !line) return;
   try {
     for (const p of await channelDb.openPosts(`ask:${mapId}:${askId}`)) {
-      if (!(await channelDb.resolvePost(p.subscriptionId, p.itemKey))) continue;
+      if (!(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
       const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
       if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: edit in ${p.channel} failed: ${res.error}`);
     }
@@ -183,7 +183,7 @@ export async function sweepChannelPosts(now = new Date()): Promise<number> {
       let line: string | null;
       if (row) line = row.status !== 'open' ? answeredLine(row) : row.ask.moot ? 'No longer open' : null;
       else line = now.getTime() - p.postedAt.getTime() > GONE_AFTER_MS ? 'No longer open' : null;
-      if (!line || !(await channelDb.resolvePost(p.subscriptionId, p.itemKey))) continue;
+      if (!line || !(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
       const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
       if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);
       closed++;

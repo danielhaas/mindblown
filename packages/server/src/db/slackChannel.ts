@@ -39,8 +39,8 @@ export async function openPosts(itemKey: string): Promise<ChannelPost[]> {
     .where(and(eq(slackChannelPosts.itemKey, itemKey), isNull(slackChannelPosts.resolvedAt)));
 }
 
-/** Live posts of every channel, oldest first — for the sweep that closes those whose question went away. */
-export async function listOpenPosts(limit = 200): Promise<Array<ChannelPost & { postedAt: Date }>> {
+/** Live posts of every channel — for the sweep that closes those whose question went away. All of them: a cap would stall on the oldest. */
+export async function listOpenPosts(): Promise<Array<ChannelPost & { postedAt: Date }>> {
   return db
     .select({
       subscriptionId: slackChannelPosts.subscriptionId,
@@ -52,8 +52,7 @@ export async function listOpenPosts(limit = 200): Promise<Array<ChannelPost & { 
     })
     .from(slackChannelPosts)
     .where(isNull(slackChannelPosts.resolvedAt))
-    .orderBy(asc(slackChannelPosts.postedAt))
-    .limit(limit);
+    .orderBy(asc(slackChannelPosts.postedAt));
 }
 
 export async function postSummary(subscriptionId: string, itemKey: string): Promise<string | null> {
@@ -64,12 +63,23 @@ export async function postSummary(subscriptionId: string, itemKey: string): Prom
   return row?.summary ?? null;
 }
 
-/** Close a live post; true when this caller closed it — the lock between a click and an answer elsewhere. */
-export async function resolvePost(subscriptionId: string, itemKey: string): Promise<boolean> {
+/**
+ * Close a live post; true when this caller closed it — the lock between a
+ * click and an answer elsewhere. With `ts`: only that message (the sweep —
+ * the question may have been posted anew since it read the row).
+ */
+export async function resolvePost(subscriptionId: string, itemKey: string, ts?: string): Promise<boolean> {
   const rows = await db
     .update(slackChannelPosts)
     .set({ resolvedAt: new Date() })
-    .where(and(eq(slackChannelPosts.subscriptionId, subscriptionId), eq(slackChannelPosts.itemKey, itemKey), isNull(slackChannelPosts.resolvedAt)))
+    .where(
+      and(
+        eq(slackChannelPosts.subscriptionId, subscriptionId),
+        eq(slackChannelPosts.itemKey, itemKey),
+        isNull(slackChannelPosts.resolvedAt),
+        ...(ts ? [eq(slackChannelPosts.ts, ts)] : []),
+      ),
+    )
     .returning({ key: slackChannelPosts.itemKey });
   return rows.length > 0;
 }
