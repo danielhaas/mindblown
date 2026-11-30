@@ -1,0 +1,242 @@
+/**
+ * Slack DMs for what waits on a person (#690). Pure rules: core slack.ts.
+ *
+ * Linking. A person names their Slack member ID; the bot DMs that account a
+ * six-digit code, and the link counts once the code comes back (15 min, 5
+ * tries). So nobody can route their MindBlown items to someone else's
+ * Slack, and a Slack account links exactly one person — what #691's
+ * buttons rely on to know who clicked.
+ *
+ * The sweep (timer in index.ts, every minute, only with SLACK_BOT_TOKEN).
+ * Per verified person: everything that waits on them now, on every map
+ * they can view at this moment — open asks filed under their answerer name
+ * and tickets they may approve, read through the same inbox and approvals
+ * list as the daily mail, so access lost means no more DMs. Then core
+ * `planSlackRound`: new items get a DM (oldest first, at most
+ * SLACK_POSTS_PER_ROUND, the rest a minute later), items that stopped
+ * waiting get their DM edited. The first sweep after linking only records
+ * what is already open and sends one "linked" DM — a fresh link must not
+ * unload 50 old questions into Slack.
+ *
+ * The ledger (slack_messages) claims an item before its DM goes out, so a
+ * second API process or an overlapping tick does not post it twice; a
+ * failed post gives the claim back and the next sweep tries again.
+ */
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import {
+  approvalSlackItems,
+  askSlackItems,
+  planSlackRound,
+  slackItemMessage,
+  slackItemSummary,
+  slackLinkedMessage,
+  slackResolvedMessage,
+  validateSlackCode,
+  validateSlackUserId,
+  type SlackItem,
+  type SlackSettings,
+} from '@mindblown/core';
+import * as slackDb from '../db/slack.js';
+import * as mapDb from '../db/maps.js';
+import { userAnswerer } from '../db/answerer.js';
+import { isFleetUser } from '../db/fleets.js';
+import { postDm, slackConfigured, updateMessage, SLACK_GONE_ERRORS } from '../lib/slack.js';
+import { waitingMaps } from '../lib/waitingMaps.js';
+import { listPendingApprovals } from './approvals.js';
+import { fleetInbox } from './asksInbox.js';
+import { listFleetsForUser } from './fleets.js';
+
+const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
+
+export const CODE_TTL_MS = 15 * 60 * 1000;
+export const MAX_CODE_ATTEMPTS = 5;
+/** Muted maps a person may keep. */
+const MAX_MUTED = 500;
+
+export interface SlackError {
+  status: number;
+  code: string;
+  message: string;
+}
+
+const err = (status: number, code: string, message: string): SlackError => ({ status, code, message });
+
+const hashCode = (userId: string, code: string) => createHash('sha256').update(`${userId}:${code}`).digest('hex');
+
+function view(row: slackDb.SlackLinkRow | null): SlackSettings['link'] {
+  return row ? { slackUserId: row.slackUserId, verifiedAt: row.verifiedAt?.toISOString() ?? null, mutedMapIds: row.mutedMapIds } : null;
+}
+
+async function guard(userId: string): Promise<SlackError | null> {
+  if (await isFleetUser(userId)) return err(403, 'FORBIDDEN', 'Fleet users get no Slack DMs');
+  return null;
+}
+
+export async function getSlackSettings(userId: string): Promise<SlackSettings | SlackError> {
+  const denied = await guard(userId);
+  if (denied) return denied;
+  return { configured: slackConfigured(), link: view(await slackDb.getLink(userId)) };
+}
+
+/** Name a Slack account and DM it the code. */
+export async function startSlackLink(userId: string, slackUserId: unknown): Promise<SlackSettings | SlackError> {
+  const denied = await guard(userId);
+  if (denied) return denied;
+  if (!slackConfigured()) return err(409, 'SLACK_NOT_CONFIGURED', 'Slack is not set up on this server (SLACK_BOT_TOKEN)');
+  const invalid = validateSlackUserId(slackUserId);
+  if (invalid) return err(400, 'VALIDATION_ERROR', invalid);
+  const id = (slackUserId as string).trim();
+  const owner = await slackDb.verifiedOwner(id);
+  if (owner && owner !== userId) return err(409, 'SLACK_ACCOUNT_TAKEN', 'That Slack account is linked to another MindBlown user');
+
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  const sent = await postDm(id, {
+    text: `Your MindBlown link code: ${code}`,
+    blocks: [
+      {
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: `Your MindBlown link code: *${code}*\nEnter it in MindBlown → Settings → Slack within 15 minutes. If you did not ask for this, ignore this message.`,
+        },
+      },
+    ],
+  });
+  if (!sent.ok) return err(400, 'SLACK_SEND_FAILED', `Slack did not take the message (${sent.error ?? 'unknown error'}) — check the member ID`);
+  await slackDb.startLink(userId, id, hashCode(userId, code), new Date(Date.now() + CODE_TTL_MS));
+  return { configured: true, link: view(await slackDb.getLink(userId)) };
+}
+
+/** The code back: the link counts from now on. */
+export async function verifySlackLink(userId: string, code: unknown): Promise<SlackSettings | SlackError> {
+  const denied = await guard(userId);
+  if (denied) return denied;
+  const invalid = validateSlackCode(code);
+  if (invalid) return err(400, 'VALIDATION_ERROR', invalid);
+  const link = await slackDb.getLink(userId);
+  if (!link) return err(404, 'NOT_LINKED', 'No Slack link started — send a code first');
+  if (link.verifiedAt) return { configured: slackConfigured(), link: view(link) };
+  if (!link.codeHash || !link.codeExpiresAt || link.codeExpiresAt.getTime() < Date.now()) {
+    return err(410, 'CODE_EXPIRED', 'The code expired — send a new one');
+  }
+  if ((await slackDb.countAttempt(userId)) > MAX_CODE_ATTEMPTS) return err(429, 'TOO_MANY_ATTEMPTS', 'Too many wrong codes — send a new one');
+  const given = Buffer.from(hashCode(userId, (code as string).trim()));
+  if (!timingSafeEqual(given, Buffer.from(link.codeHash))) return err(400, 'WRONG_CODE', 'That is not the code Slack sent you');
+  try {
+    await slackDb.markVerified(userId);
+  } catch (e) {
+    if ((e as { code?: string }).code === '23505') return err(409, 'SLACK_ACCOUNT_TAKEN', 'That Slack account is linked to another MindBlown user');
+    throw e;
+  }
+  return { configured: slackConfigured(), link: view(await slackDb.getLink(userId)) };
+}
+
+/** Replace the muted-map list. */
+export async function setSlackMuted(userId: string, mapIds: unknown): Promise<SlackSettings | SlackError> {
+  const denied = await guard(userId);
+  if (denied) return denied;
+  if (!Array.isArray(mapIds) || mapIds.some((m) => typeof m !== 'string' || !/^[0-9a-f-]{36}$/i.test(m))) {
+    return err(400, 'VALIDATION_ERROR', 'mutedMapIds must be a list of map ids');
+  }
+  const ids = [...new Set(mapIds as string[])];
+  if (ids.length > MAX_MUTED) return err(400, 'VALIDATION_ERROR', `At most ${MAX_MUTED} muted maps`);
+  if (!(await slackDb.getLink(userId))) return err(404, 'NOT_LINKED', 'No Slack link');
+  await slackDb.setMuted(userId, ids);
+  return { configured: slackConfigured(), link: view(await slackDb.getLink(userId)) };
+}
+
+export async function unlinkSlack(userId: string): Promise<SlackSettings | SlackError> {
+  const denied = await guard(userId);
+  if (denied) return denied;
+  await slackDb.deleteLink(userId);
+  return { configured: slackConfigured(), link: null };
+}
+
+/**
+ * Everything that waits on this person now, on the live maps they can
+ * view — muted maps included (planSlackRound skips posting those).
+ */
+export async function openSlackItemsForUser(userId: string): Promise<SlackItem[]> {
+  const live = new Map(waitingMaps(await mapDb.listMapsForUser(userId)).map((m) => [m.id, m.name]));
+  const answerer = await userAnswerer(userId);
+  const items: SlackItem[] = [];
+  for (const fleet of await listFleetsForUser(userId)) {
+    const inbox = await fleetInbox(userId, fleet.id, { status: 'open' });
+    if ('status' in inbox) continue;
+    items.push(...askSlackItems(inbox.items, live, fleet, answerer, FRONTEND_URL));
+  }
+  const approvals = await listPendingApprovals(userId, {});
+  if (!('status' in approvals)) items.push(...approvalSlackItems(approvals.items, live, FRONTEND_URL));
+  // One ask id may come through two fleets sharing a map: one DM.
+  return [...new Map(items.map((i) => [i.key, i])).values()];
+}
+
+export interface SlackRoundResult {
+  people: number;
+  posted: number;
+  resolved: number;
+  deferred: number;
+  errors: string[];
+}
+
+export interface SlackRoundDeps {
+  openItems: (userId: string) => Promise<SlackItem[]>;
+  /** Pause between two DMs to one person (Slack: ~1 message/s per channel). */
+  pause: () => Promise<void>;
+}
+
+const defaultDeps: SlackRoundDeps = {
+  openItems: openSlackItemsForUser,
+  pause: () => new Promise((r) => setTimeout(r, 1100)),
+};
+
+/** One sweep: DM new items, edit resolved ones, for every verified person. */
+export async function runSlackRound(deps: SlackRoundDeps = defaultDeps): Promise<SlackRoundResult> {
+  const out: SlackRoundResult = { people: 0, posted: 0, resolved: 0, deferred: 0, errors: [] };
+  if (!slackConfigured()) return out;
+  for (const r of await slackDb.listRecipients()) {
+    out.people++;
+    try {
+      const open = await deps.openItems(r.userId);
+      if (!r.seededAt) {
+        // Linked since the last sweep: record what is open, say hello once.
+        await slackDb.seed(r.userId, open.map((i) => ({ key: i.key, summary: slackItemSummary(i) })));
+        const hello = await postDm(r.slackUserId, slackLinkedMessage(open.length, FRONTEND_URL));
+        if (!hello.ok) out.errors.push(`user ${r.userId}: linked DM failed: ${hello.error}`);
+        continue;
+      }
+      const plan = planSlackRound(open, await slackDb.listSent(r.userId), r.mutedMapIds);
+      out.deferred += plan.deferred;
+      let first = true;
+      for (const item of plan.post) {
+        const summary = slackItemSummary(item);
+        if (!(await slackDb.claimItem(r.userId, item.key, summary))) continue;
+        if (!first) await deps.pause();
+        first = false;
+        const res = await postDm(r.slackUserId, slackItemMessage(item));
+        if (res.ok && res.channel && res.ts) {
+          await slackDb.setPosted(r.userId, item.key, res.channel, res.ts);
+          out.posted++;
+        } else {
+          await slackDb.releaseItem(r.userId, item.key);
+          out.errors.push(`user ${r.userId}: DM for ${item.key} failed: ${res.error}`);
+          if (res.error === 'ratelimited') break;
+        }
+      }
+      for (const row of plan.resolve) {
+        if (row.channel && row.ts) {
+          const res = await updateMessage(row.channel, row.ts, slackResolvedMessage(row.summary));
+          if (!res.ok && !SLACK_GONE_ERRORS.has(res.error ?? '')) {
+            out.errors.push(`user ${r.userId}: edit of ${row.key} failed, retry next sweep: ${res.error}`);
+            continue;
+          }
+        }
+        await slackDb.markResolved(r.userId, row.key);
+        out.resolved++;
+      }
+    } catch (e) {
+      out.errors.push(`user ${r.userId}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return out;
+}

@@ -58,6 +58,9 @@ import { prMergeRoutes } from './routes/prMerge.js';
 import { digestMailRoutes } from './routes/digestMail.js';
 import { leaveRoutes } from './routes/leave.js';
 import { answererRoutes } from './routes/answerer.js';
+import { slackRoutes } from './routes/slack.js';
+import { runSlackRound } from './services/slack.js';
+import { slackConfigured } from './lib/slack.js';
 import { fleetJournalRoutes, fleetJournalByFleetRoutes } from './routes/fleetJournal.js';
 import { repoDocsRoutes } from './routes/repoDocs.js';
 import { prRoutes } from './routes/prs.js';
@@ -182,6 +185,7 @@ async function main(): Promise<void> {
   await app.register(digestMailRoutes);
   await app.register(leaveRoutes);
   await app.register(answererRoutes);
+  await app.register(slackRoutes);
   await app.register(fleetJournalRoutes);
   await app.register(fleetJournalByFleetRoutes);
   await app.register(repoDocsRoutes);
@@ -518,6 +522,31 @@ async function main(): Promise<void> {
     }
   };
   setInterval(approvalPushTick, APPROVAL_PUSH_INTERVAL_MS);
+
+  // ── Slack DMs (#690) ─────────────────────────────────────────
+  // Every minute: each person with a verified Slack link gets a DM per
+  // new item waiting on them; DMs of items that stopped waiting are
+  // edited. No-op without SLACK_BOT_TOKEN. Not reentrant: a slow round
+  // (rate-limit pauses) skips the next tick instead of overlapping it.
+  if (slackConfigured()) {
+    console.log('[slack] bot token configured — DM sweep on');
+    const SLACK_ROUND_INTERVAL_MS = 60 * 1000;
+    let slackBusy = false;
+    const slackTick = async (): Promise<void> => {
+      if (slackBusy) return;
+      slackBusy = true;
+      try {
+        const r = await runSlackRound();
+        if (r.posted > 0 || r.resolved > 0) console.log(`[slack] posted=${r.posted} resolved=${r.resolved} deferred=${r.deferred}`);
+        for (const e of r.errors.slice(0, 5)) console.warn(`[slack] ${e}`);
+      } catch (e) {
+        console.error('[slack] tick caught unexpected error:', e);
+      } finally {
+        slackBusy = false;
+      }
+    };
+    setInterval(slackTick, SLACK_ROUND_INTERVAL_MS);
+  }
 
   // ── AI read of proposed tickets ──────────────────────────────
   // Every 2 min: up to 3 proposed tickets without a current verdict get

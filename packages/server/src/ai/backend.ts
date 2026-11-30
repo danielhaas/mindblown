@@ -12,6 +12,15 @@ import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mind
 import { computeTree, parseTickWindow, validateLeaveInput, validateAnswererName } from '@mindblown/core';
 import * as leaveDb from '../db/leave.js';
 import * as answererDb from '../db/answerer.js';
+import * as slackService from '../services/slack.js';
+import type { SlackSettings } from '@mindblown/core';
+
+/** A Slack service result as the chat tool loop wants it: the settings, or a thrown refusal. */
+async function slackOrThrow(p: Promise<SlackSettings | slackService.SlackError>): Promise<SlackSettings> {
+  const r = await p;
+  if ('status' in r) throw new Error(r.message);
+  return r;
+}
 import { isFleetUser } from '../db/fleets.js';
 import type { Node as CoreNode, MindMap } from '@mindblown/core';
 import * as mapDb from '../db/maps.js';
@@ -290,6 +299,11 @@ export function createChatBackend(userId: string): ToolBackend {
       if (!s) throw new Error('User not found');
       return s;
     },
+    getSlackSettings: () => slackOrThrow(slackService.getSlackSettings(userId)),
+    startSlackLink: (slackUserId) => slackOrThrow(slackService.startSlackLink(userId, slackUserId)),
+    verifySlackLink: (code) => slackOrThrow(slackService.verifySlackLink(userId, code)),
+    setSlackMuted: (mapIds) => slackOrThrow(slackService.setSlackMuted(userId, mapIds)),
+    unlinkSlack: () => slackOrThrow(slackService.unlinkSlack(userId)),
     async removeLeave(leaveId) {
       if (!/^[0-9a-f-]{36}$/i.test(leaveId) || !(await leaveDb.removeLeave(userId, leaveId))) {
         throw new Error(`Leave ${leaveId} not found`);
@@ -759,6 +773,12 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   // Answerer name: always the user's own.
   'getAnswererName',
   'setAnswererName',
+  // Slack DMs (#690): always the user's own link (services/slack.ts).
+  'getSlackSettings',
+  'startSlackLink',
+  'verifySlackLink',
+  'setSlackMuted',
+  'unlinkSlack',
 ]);
 
 /**

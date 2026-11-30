@@ -596,3 +596,17 @@ export {
   buildDeployProbeAsk,
   deployProbeFromAnswer,
 } from './deployProbe.js';
+export type { SlackLinkView, SlackSettings, SlackItem, SlackSentRow, SlackRoundPlan, SlackMessage } from './slack.js';
+export {
+  validateSlackUserId,
+  validateSlackCode,
+  askSlackItems,
+  approvalSlackItems,
+  planSlackRound,
+  SLACK_POSTS_PER_ROUND,
+  slackEscape,
+  slackItemSummary,
+  slackItemMessage,
+  slackResolvedMessage,
+  slackLinkedMessage,
+} from './slack.js';

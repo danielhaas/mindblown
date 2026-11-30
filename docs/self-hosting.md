@@ -247,6 +247,16 @@ A map can schedule on a working calendar: pick a country or country-region in th
 
 Holiday data © date-holidays contributors, licensed [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) (code: ISC).
 
+## Slack DMs (optional)
+
+Each person can get a Slack DM for every question filed under their answerer name and every ticket they may approve, on every map they can view. The DM is edited once the item no longer waits. This runs alongside Pushover and the daily mail.
+
+1. Create a Slack app in your workspace (api.slack.com/apps → *From scratch*), add the bot scope `chat:write`, and install it. Under *App Home*, allow users to send messages from the Messages tab.
+2. Set `SLACK_BOT_TOKEN=xoxb-…` on the API server and restart it. Without it, nothing is sent and the Slack section is hidden in Settings.
+3. Each person opens **Settings → Slack**, enters their Slack member ID (Slack: profile → ⋮ → Copy member ID) and types back the six-digit code the bot DMs them. One Slack account links one MindBlown user.
+
+What is already open when someone links is not sent. Only items that start waiting after that arrive as DMs. Unticking a map in Settings mutes it. Agents can do the same with the `slack_dm` MCP tool.
+
 ## Reverse Proxy (nginx)
 
 For production, put MindBlown behind a reverse proxy with SSL.

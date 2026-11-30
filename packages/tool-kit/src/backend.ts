@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -582,6 +582,14 @@ export interface ToolBackend {
   getAnswererName(): Promise<AnswererSetting>;
   /** null clears it (back to the first name). */
   setAnswererName(name: string | null): Promise<AnswererSetting>;
+  // ── Slack DMs (#690) — not map-scoped: always the caller's own link ──
+  getSlackSettings(): Promise<SlackSettings>;
+  /** DMs that Slack account a six-digit code; the link counts once verifySlackLink gets it back. */
+  startSlackLink(slackUserId: string): Promise<SlackSettings>;
+  verifySlackLink(code: string): Promise<SlackSettings>;
+  /** Replace the list of maps whose items are not DM'd. */
+  setSlackMuted(mapIds: string[]): Promise<SlackSettings>;
+  unlinkSlack(): Promise<SlackSettings>;
   /** Push the timeline to the workspace's wiki: create the page once, update it after (#637). */
   publishToWiki(mapId: string): Promise<WikiPublishResult>;
 

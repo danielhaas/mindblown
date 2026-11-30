@@ -116,6 +116,10 @@ NODE_ENV=production
 # PUSHOVER_APP_TOKEN=CHANGE-ME
 # PUSHOVER_USER_KEY=CHANGE-ME
 
+# Optional — Slack DMs for what waits on a person (#690): bot token
+# with chat:write. Unset = nothing is sent, Settings → Slack hidden.
+# SLACK_BOT_TOKEN=xoxb-CHANGE-ME
+
 # Optional — Heartbeat-push URLs for GitHub-sync observability.
 # Without these, the API still runs the catchup loop + drift audit,
 # but silent failures have no external alarm. See below.

@@ -1,0 +1,145 @@
+/**
+ * slack_links + slack_messages (#690): a person's Slack link and the DM
+ * ledger. The rules live in services/slack.ts.
+ */
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import type { SlackSentRow } from '@mindblown/core';
+import { db } from './connection.js';
+import { slackLinks, slackMessages, users } from './schema.js';
+
+export type SlackLinkRow = typeof slackLinks.$inferSelect;
+
+export async function getLink(userId: string): Promise<SlackLinkRow | null> {
+  const [row] = await db.select().from(slackLinks).where(eq(slackLinks.userId, userId));
+  return row ?? null;
+}
+
+/** The person a Slack account is verified for, if any. */
+export async function verifiedOwner(slackUserId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ userId: slackLinks.userId })
+    .from(slackLinks)
+    .where(and(eq(slackLinks.slackUserId, slackUserId), isNotNull(slackLinks.verifiedAt)));
+  return row?.userId ?? null;
+}
+
+/**
+ * Start (or restart) a link: unverified, a fresh code, nothing seeded. The
+ * mute list carries over; the old ledger goes — its DMs live in whatever
+ * account was linked before.
+ */
+export async function startLink(userId: string, slackUserId: string, codeHash: string, codeExpiresAt: Date): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(slackLinks)
+      .values({ userId, slackUserId, codeHash, codeExpiresAt })
+      .onConflictDoUpdate({
+        target: slackLinks.userId,
+        set: { slackUserId, codeHash, codeExpiresAt, codeAttempts: 0, verifiedAt: null, seededAt: null },
+      });
+    await tx.delete(slackMessages).where(eq(slackMessages.userId, userId));
+  });
+}
+
+/** Count one code attempt; returns the attempts so far. */
+export async function countAttempt(userId: string): Promise<number> {
+  const [row] = await db
+    .update(slackLinks)
+    .set({ codeAttempts: sql`${slackLinks.codeAttempts} + 1` })
+    .where(eq(slackLinks.userId, userId))
+    .returning({ attempts: slackLinks.codeAttempts });
+  return row?.attempts ?? 0;
+}
+
+/** Verified now. Throws a unique violation (23505) when the Slack account was verified for someone else meanwhile. */
+export async function markVerified(userId: string): Promise<void> {
+  await db
+    .update(slackLinks)
+    .set({ verifiedAt: new Date(), codeHash: null, codeExpiresAt: null, codeAttempts: 0, seededAt: null })
+    .where(eq(slackLinks.userId, userId));
+}
+
+export async function setMuted(userId: string, mapIds: string[]): Promise<void> {
+  await db.update(slackLinks).set({ mutedMapIds: mapIds }).where(eq(slackLinks.userId, userId));
+}
+
+export async function deleteLink(userId: string): Promise<boolean> {
+  const rows = await db.transaction(async (tx) => {
+    await tx.delete(slackMessages).where(eq(slackMessages.userId, userId));
+    return tx.delete(slackLinks).where(eq(slackLinks.userId, userId)).returning({ userId: slackLinks.userId });
+  });
+  return rows.length > 0;
+}
+
+export interface DmRecipient {
+  userId: string;
+  slackUserId: string;
+  mutedMapIds: string[];
+  seededAt: Date | null;
+}
+
+/** Verified links of people (fleet service users get no DMs). */
+export async function listRecipients(): Promise<DmRecipient[]> {
+  return db
+    .select({ userId: slackLinks.userId, slackUserId: slackLinks.slackUserId, mutedMapIds: slackLinks.mutedMapIds, seededAt: slackLinks.seededAt })
+    .from(slackLinks)
+    .innerJoin(users, eq(users.id, slackLinks.userId))
+    .where(and(isNotNull(slackLinks.verifiedAt), eq(users.kind, 'person')));
+}
+
+export async function listSent(userId: string): Promise<SlackSentRow[]> {
+  const rows = await db.select().from(slackMessages).where(eq(slackMessages.userId, userId));
+  return rows.map((r) => ({ key: r.itemKey, channel: r.channel, ts: r.ts, summary: r.summary, resolvedAt: r.resolvedAt?.toISOString() ?? null }));
+}
+
+/** Record what is open at link time without a DM, and mark the link seeded. */
+export async function seed(userId: string, items: Array<{ key: string; summary: string }>): Promise<void> {
+  await db.transaction(async (tx) => {
+    if (items.length > 0) {
+      await tx
+        .insert(slackMessages)
+        .values(items.map((i) => ({ userId, itemKey: i.key, summary: i.summary })))
+        .onConflictDoNothing();
+    }
+    await tx.update(slackLinks).set({ seededAt: new Date() }).where(eq(slackLinks.userId, userId));
+  });
+}
+
+/**
+ * Take an item before its DM goes out: true when this caller may post it
+ * (no row, or a resolved one — the item re-opened). A second API process
+ * or an overlapping tick gets false.
+ */
+export async function claimItem(userId: string, itemKey: string, summary: string): Promise<boolean> {
+  const rows = await db
+    .insert(slackMessages)
+    .values({ userId, itemKey, summary })
+    .onConflictDoUpdate({
+      target: [slackMessages.userId, slackMessages.itemKey],
+      set: { channel: null, ts: null, summary, postedAt: new Date(), resolvedAt: null },
+      setWhere: isNotNull(slackMessages.resolvedAt),
+    })
+    .returning({ key: slackMessages.itemKey });
+  return rows.length > 0;
+}
+
+export async function setPosted(userId: string, itemKey: string, channel: string, ts: string): Promise<void> {
+  await db
+    .update(slackMessages)
+    .set({ channel, ts })
+    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey)));
+}
+
+/** The post failed: give the item back so the next sweep tries again. */
+export async function releaseItem(userId: string, itemKey: string): Promise<void> {
+  await db
+    .delete(slackMessages)
+    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey), isNull(slackMessages.channel)));
+}
+
+export async function markResolved(userId: string, itemKey: string): Promise<void> {
+  await db
+    .update(slackMessages)
+    .set({ resolvedAt: new Date() })
+    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey), isNull(slackMessages.resolvedAt)));
+}

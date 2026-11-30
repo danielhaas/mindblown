@@ -15,6 +15,7 @@ import { useMindmapStore } from './store.js';
 import { RegistrationPolicyPanel } from './RegistrationPolicyPanel.js';
 import { ChangePasswordPanel } from './ChangePasswordPanel.js';
 import { DigestMailPanel } from './DigestMailPanel.js';
+import { SlackPanel } from './SlackPanel.js';
 import { LeavePanel } from './LeavePanel.js';
 import { AdminPasswordResetPanel } from './AdminPasswordResetPanel.js';
 import { ClaudeConnectPanel } from './ClaudeConnectPanel.js';
@@ -432,6 +433,9 @@ export function WorkspaceSettings({
 
           {/* Daily mail with open questions — shown only in workspace-wide view */}
           {!mapId && <DigestMailPanel />}
+
+          {/* Slack DMs (#690) — hidden without a Slack bot token on the server */}
+          {!mapId && <SlackPanel />}
 
           {/* Personal leave (#664) — shown only in workspace-wide view */}
           {!mapId && <LeavePanel />}
