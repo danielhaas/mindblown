@@ -591,6 +591,8 @@ export interface ToolBackend {
   verifySlackLink(code: string): Promise<SlackSettings>;
   /** Replace the list of maps whose items are not DM'd. */
   setSlackMuted(mapIds: string[]): Promise<SlackSettings>;
+  /** The daily digest also as one Slack DM (#712), independent of the mail. */
+  setSlackDigest(digest: boolean): Promise<SlackSettings>;
   unlinkSlack(): Promise<SlackSettings>;
   /** Push the timeline to the workspace's wiki: create the page once, update it after (#637). */
   publishToWiki(mapId: string): Promise<WikiPublishResult>;

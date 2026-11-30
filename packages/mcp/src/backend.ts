@@ -34,6 +34,7 @@ export const httpBackend: ToolBackend = {
   startSlackLink: (slackUserId) => api.startSlackLink(slackUserId),
   verifySlackLink: (code) => api.verifySlackLink(code),
   setSlackMuted: (mapIds) => api.setSlackMuted(mapIds),
+  setSlackDigest: (digest) => api.setSlackDigest(digest),
   unlinkSlack: () => api.unlinkSlack(),
   publishToWiki: (mapId) => api.publishToWiki(mapId),
   createNode: (mapId, parentId, text, fields) => api.createNode(mapId, parentId, text, fields),

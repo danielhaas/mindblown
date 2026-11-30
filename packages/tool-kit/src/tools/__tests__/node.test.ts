@@ -163,6 +163,7 @@ function makeRecordingBackend(): {
     startSlackLink: async () => { throw new Error('not implemented'); },
     verifySlackLink: async () => { throw new Error('not implemented'); },
     setSlackMuted: async () => { throw new Error('not implemented'); },
+    setSlackDigest: async () => { throw new Error('not implemented'); },
     unlinkSlack: async () => { throw new Error('not implemented'); },
   };
   return {

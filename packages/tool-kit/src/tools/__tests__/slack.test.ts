@@ -17,7 +17,7 @@ function memoryBackend(): ToolBackend & { state: SlackSettings } {
     state,
     getSlackSettings: async () => state,
     startSlackLink: async (slackUserId: string) => {
-      state.link = { slackUserId, verifiedAt: null, mutedMapIds: state.link?.mutedMapIds ?? [] };
+      state.link = { slackUserId, verifiedAt: null, mutedMapIds: state.link?.mutedMapIds ?? [], digest: state.link?.digest ?? false };
       return state;
     },
     verifySlackLink: async (code: string) => {
@@ -27,6 +27,10 @@ function memoryBackend(): ToolBackend & { state: SlackSettings } {
     },
     setSlackMuted: async (mapIds: string[]) => {
       state.link!.mutedMapIds = mapIds;
+      return state;
+    },
+    setSlackDigest: async (digest: boolean) => {
+      state.link!.digest = digest;
       return state;
     },
     unlinkSlack: async () => {
@@ -55,6 +59,19 @@ describe('slack_dm', () => {
     expect(await run(backend, { unmute: MAP })).toContain('every map you can view');
     expect(await run(backend, { unlink: true })).toContain('Unlinked');
     expect(backend.state.link).toBeNull();
+  });
+
+  it('daily digest in Slack (#712): off by default, digest true/false round trip', async () => {
+    const backend = memoryBackend();
+    await run(backend, { slackUserId: 'U012AB3CD' });
+    expect(await run(backend, { code: '123456' })).toContain('Daily digest in Slack: off');
+    expect(await run(backend, { digest: true })).toContain('Daily digest in Slack: on');
+    expect(backend.state.link!.digest).toBe(true);
+    expect(await run(backend, {})).toContain('Daily digest in Slack: on');
+    expect(await run(backend, { digest: false })).toContain('Daily digest in Slack: off');
+    expect(backend.state.link!.digest).toBe(false);
+    expect(await run(backend, { digest: true, unlink: true })).toContain('one action at a time');
+    expect(z.object(slackDmTool.schema).safeParse({ digest: 'yes' }).success).toBe(false);
   });
 
   it('one action per call', async () => {

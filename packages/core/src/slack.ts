@@ -30,6 +30,8 @@ export interface SlackLinkView {
   verifiedAt: string | null;
   /** Maps whose items are not DM'd. */
   mutedMapIds: string[];
+  /** The daily digest (the 08:00 mail's content) also comes as one DM (#712). Off by default; independent of the mail. */
+  digest: boolean;
 }
 
 export interface SlackSettings {

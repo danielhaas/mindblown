@@ -309,6 +309,7 @@ export function createChatBackend(userId: string): ToolBackend {
     startSlackLink: (slackUserId) => slackOrThrow(slackService.startSlackLink(userId, slackUserId)),
     verifySlackLink: (code) => slackOrThrow(slackService.verifySlackLink(userId, code)),
     setSlackMuted: (mapIds) => slackOrThrow(slackService.setSlackMuted(userId, mapIds)),
+    setSlackDigest: (digest) => slackOrThrow(slackService.setSlackDigest(userId, digest)),
     unlinkSlack: () => slackOrThrow(slackService.unlinkSlack(userId)),
     async removeLeave(leaveId) {
       if (!/^[0-9a-f-]{36}$/i.test(leaveId) || !(await leaveDb.removeLeave(userId, leaveId))) {
@@ -784,6 +785,7 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   'startSlackLink',
   'verifySlackLink',
   'setSlackMuted',
+  'setSlackDigest',
   'unlinkSlack',
 ]);
 

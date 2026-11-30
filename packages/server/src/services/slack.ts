@@ -69,7 +69,9 @@ const err = (status: number, code: string, message: string): SlackError => ({ st
 const hashCode = (userId: string, code: string) => createHash('sha256').update(`${userId}:${code}`).digest('hex');
 
 function view(row: slackDb.SlackLinkRow | null): SlackSettings['link'] {
-  return row ? { slackUserId: row.slackUserId, verifiedAt: row.verifiedAt?.toISOString() ?? null, mutedMapIds: row.mutedMapIds } : null;
+  return row
+    ? { slackUserId: row.slackUserId, verifiedAt: row.verifiedAt?.toISOString() ?? null, mutedMapIds: row.mutedMapIds, digest: row.digest }
+    : null;
 }
 
 async function guard(userId: string): Promise<SlackError | null> {
@@ -155,6 +157,16 @@ export async function setSlackMuted(userId: string, mapIds: unknown): Promise<Sl
   if (ids.length > MAX_MUTED) return err(400, 'VALIDATION_ERROR', `At most ${MAX_MUTED} muted maps`);
   if (!(await slackDb.getLink(userId))) return err(404, 'NOT_LINKED', 'No Slack link');
   await slackDb.setMuted(userId, ids);
+  return { configured: slackConfigured(), link: view(await slackDb.getLink(userId)) };
+}
+
+/** The daily digest as one DM (#712), on or off — independent of the mail. */
+export async function setSlackDigest(userId: string, digest: unknown): Promise<SlackSettings | SlackError> {
+  const denied = await guard(userId);
+  if (denied) return denied;
+  if (typeof digest !== 'boolean') return err(400, 'VALIDATION_ERROR', 'digest must be true or false');
+  if (!(await slackDb.getLink(userId))) return err(404, 'NOT_LINKED', 'No Slack link');
+  await slackDb.setDigest(userId, digest);
   return { configured: slackConfigured(), link: view(await slackDb.getLink(userId)) };
 }
 
