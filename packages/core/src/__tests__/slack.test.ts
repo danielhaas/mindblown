@@ -305,3 +305,30 @@ describe('PRs waiting on a person (#711)', () => {
     expect(parseSlackMergeContext((view as { private_metadata: string }).private_metadata)).toEqual(ctx);
   });
 });
+
+import { deploySlackItems } from '../slack.js';
+
+describe('deploy items for a map\'s admins (#713)', () => {
+  const maps = new Map([['m1', 'Navy']]);
+  const now = new Date('2026-11-30T12:00:00Z');
+
+  it('merged-not-live: keyed by the oldest commit, no button (the deploy settles it); waiting tickets: Mark deployed', () => {
+    const [drift, mark] = deploySlackItems(
+      [
+        { mapId: 'm1', undeployed: [{ sha: 'aaaaaaa1', at: '2026-11-29T17:00:00Z', subject: 'Fix <login>' }, { sha: 'bbbbbbb2', at: '2026-11-30T09:00:00Z', subject: 'Docs' }] },
+        { mapId: 'm1', waitingDeploy: 3 },
+        { mapId: 'other', waitingDeploy: 1 },
+      ],
+      maps,
+      'https://mb',
+      now,
+    );
+    expect(drift).toMatchObject({ key: 'deploy:drift:m1:aaaaaaa1', title: '2 merged commits are not live', question: 'Waiting 19 h — oldest: Fix <login>' });
+    expect(mark).toMatchObject({ key: 'deploy:mark:m1', markable: true, title: '3 finished tickets wait for a deploy' });
+    const actions = (i: typeof drift) => itemMessage(i, { interactive: true }).blocks.find((b) => (b as { type: string }).type === 'actions');
+    expect(actions(drift)).toBeUndefined();
+    expect(JSON.stringify(actions(mark))).toContain(ACTION.deployed);
+    expect(JSON.stringify(itemMessage(drift, { interactive: true }).blocks)).toContain('Fix &lt;login&gt;');
+    expect(decodeAction(encodeAction({ key: mark.key, ref: mark.ref }))).toEqual({ key: 'deploy:mark:m1', ref: { kind: 'deploy', mapId: 'm1' } });
+  });
+});

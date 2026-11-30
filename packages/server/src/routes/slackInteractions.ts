@@ -16,6 +16,13 @@ import { handleSlackInteraction } from '../services/slackInteractions.js';
 import { slackInteractive, verifySlackSignature } from '../lib/slack.js';
 import { announceAnswer } from './asks.js';
 import { announceApproval } from './approvals.js';
+import { broadcast } from '../ws.js';
+import type { DeployedResult } from '@mindblown/core';
+
+/** As the web "Deployed" button's route does (#713): the map's open views refresh their asks. */
+function announceDeployed(mapId: string, out: DeployedResult): void {
+  if (out.asked.length > 0) broadcast(mapId, { type: 'asks:updated', kind: 'reporter-check' });
+}
 
 const fail = (code: string, message: string) => ({ error: { code, message } });
 
@@ -41,7 +48,7 @@ export async function slackInteractionRoutes(app: FastifyInstance): Promise<void
     } catch {
       return reply.status(400).send(fail('VALIDATION_ERROR', 'payload must be JSON'));
     }
-    const { ack, after } = handleSlackInteraction(payload, { announceAnswer, announceApproval });
+    const { ack, after } = handleSlackInteraction(payload, { announceAnswer, announceApproval, announceDeployed });
     if (after) {
       // After the reply is on its way: Slack gives up on an ack after three seconds.
       // 'close' fires after the response is sent, and also when Slack hung up early.
