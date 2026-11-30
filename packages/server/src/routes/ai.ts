@@ -639,7 +639,8 @@ Node to break down: "${targetNode.text}"`;
       // Management questions are answered by the MI tools, not by eyeballing
       // the tree dump above — the tree carries no dates, velocity or history.
       const miRule = hasMiTools(provider)
-        ? `\n5. For management questions — "when will V1 / this milestone be done?", "how much is left?", "what is at risk / blocked / slipping?", "what changed?" — call the matching read-only tool (completion_forecast, remaining_work, risk_scan, blocked_digest, status_digest, burnup, change_history, …) and answer from its output. Use scope_simulate for "what if we cut / add X?".`
+        ? `\n5. For management questions — "when will V1 / this milestone be done?", "how much is left?", "what is at risk / blocked / slipping?", "what changed?" — call the matching read-only tool (completion_forecast, remaining_work, risk_scan, blocked_digest, status_digest, burnup, change_history, …) and answer from its output. Use scope_simulate for "what if we cut / add X?".
+New tickets: when the user asks for a new ticket, bug, feature or task to be filed, use ticket_intake — not create_node — with their words as the message, and pass the returned intakeId on every later intake call. Show them the draft (title, where it goes, estimate), the verdict on existing tickets and the questions in a few lines, and ask whether to create it. Call ticket_intake_accept only after the user has said yes to that draft (or chose comment / reopen / nothing for an existing ticket) — never in the same turn as the draft, whatever the tool result suggests. With a connected repo, ask whether to file the issue too.`
         : '';
 
       // Read in Slack, not next to the map: every ticket and map named is a link back (#707).
