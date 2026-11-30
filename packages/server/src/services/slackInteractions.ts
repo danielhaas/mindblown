@@ -38,6 +38,9 @@ import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome 
 import { fleetInbox, resolveFleetAnswer } from './asksInbox.js';
 import { approverRefusal, approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
 import { mergePr, mergerRefusal, prSummary } from './prMerge.js';
+import { markDeployed } from './reporterCheck.js';
+import * as permDb from '../db/permissions.js';
+import type { DeployedResult } from '@mindblown/core';
 import { forgetSlackPrReads } from './slack.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
@@ -46,6 +49,8 @@ const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 export interface SlackInteractionHooks {
   announceAnswer: (key: asksDb.AskKey, out: AnswerAskOutcome) => Promise<void>;
   announceApproval: (out: ApprovalOutcome) => void;
+  /** After "Mark deployed" (#713): what the web button's route does next (the map's viewers refresh their asks). */
+  announceDeployed?: (mapId: string, out: DeployedResult) => void;
 }
 
 export interface SlackInteractionResult {
@@ -55,7 +60,7 @@ export interface SlackInteractionResult {
   after: (() => Promise<void>) | null;
 }
 
-type Act = 'option' | 'text' | 'later' | 'approve' | 'reject';
+type Act = 'option' | 'text' | 'later' | 'approve' | 'reject' | 'deployed';
 
 export const NOT_LINKED =
   "This Slack account isn't linked to a MindBlown account, so nothing was written. Link it under MindBlown → Settings → Slack.";
@@ -94,6 +99,8 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
           ? 'approve'
           : actionId === SLACK_ACTION.reject
             ? 'reject'
+            : actionId === SLACK_ACTION.deployed
+              ? 'deployed'
             : null;
     if (!act) return NOTHING;
     return { ack: '', after: () => perform(hooks, slackUser, channel, ts, value, act, value.decision) };
@@ -247,6 +254,10 @@ function ledgerFor(userId: string, value: SlackActionValue) {
 async function refusal(userId: string, value: SlackActionValue): Promise<string | null> {
   if (value.ref.kind === 'approval') return (await approverRefusal(userId, value.ref.mapId))?.message ?? null;
   if (value.ref.kind === 'pr') return 'That button does not fit this item.';
+  if (value.ref.kind === 'deploy') {
+    // The web button's rule (route guard): edit on the map.
+    return permDb.hasPermission(await permDb.getPermission(value.ref.mapId, userId), 'edit') ? null : 'Edit access to the map required to mark it deployed.';
+  }
   const key = await resolveFleetAnswer(userId, value.ref.fleetId, value.ref.askId, value.ref.mapId ?? '');
   return 'status' in key ? key.message : null;
 }
@@ -305,6 +316,19 @@ async function writeApproval(hooks: SlackInteractionHooks, userId: string, value
   return { line: `${by} ${act === 'approve' ? 'approved' : 'rejected'} the ticket` };
 }
 
+/** "Mark deployed" (#713): the web button's call, as the clicking person. */
+async function writeDeployed(hooks: SlackInteractionHooks, userId: string, value: SlackActionValue): Promise<Outcome> {
+  if (value.ref.kind !== 'deploy') return { refused: 'That button does not fit this item.' };
+  const out = await markDeployed(value.ref.mapId);
+  hooks.announceDeployed?.(value.ref.mapId, out);
+  const by = await userAnswerer(userId);
+  const parts = [`${by} marked it deployed`];
+  if (out.asked.length) parts.push(`${out.asked.length} reporter${out.asked.length === 1 ? '' : 's'} asked to check`);
+  if (out.notLanded.length) parts.push(`${out.notLanded.length} not in the deploy yet`);
+  if (out.failed.length) parts.push(`${out.failed.length} could not be asked — see MindBlown`);
+  return { line: parts.join(' · ') };
+}
+
 /**
  * One click (or modal submit), start to end. The DM's ledger row is closed
  * first — the lock: a second click (a double tap) or the sweep finds it
@@ -349,7 +373,12 @@ async function perform(
       return;
     }
     claimed = userId;
-    const out = act === 'approve' || act === 'reject' ? await writeApproval(hooks, userId, value, act) : await writeAsk(hooks, userId, value, act, decision);
+    const out =
+      act === 'deployed'
+        ? await writeDeployed(hooks, userId, value)
+        : act === 'approve' || act === 'reject'
+          ? await writeApproval(hooks, userId, value, act)
+          : await writeAsk(hooks, userId, value, act, decision);
     if ('refused' in out) {
       await ledger.reopen();
       claimed = null;

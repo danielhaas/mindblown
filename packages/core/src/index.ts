@@ -598,13 +598,14 @@ export {
   buildDeployProbeAsk,
   deployProbeFromAnswer,
 } from './deployProbe.js';
-export type { SlackLinkView, SlackSettings, SlackItem, SlackItemRef, SlackSentRow, SlackRoundPlan, SlackMessage, SlackActionValue, SlackAnswerContext, SlackMergeContext } from './slack.js';
+export type { SlackLinkView, SlackSettings, SlackItem, SlackItemRef, SlackSentRow, SlackRoundPlan, SlackMessage, SlackActionValue, SlackAnswerContext, SlackMergeContext, DeployState } from './slack.js';
 export {
   validateSlackUserId,
   validateSlackCode,
   askSlackItems,
   approvalSlackItems,
   prSlackItems,
+  deploySlackItems,
   slackMergeView,
   parseSlackMergeContext,
   SLACK_MERGE_VIEW,

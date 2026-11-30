@@ -37,6 +37,9 @@ const m = vi.hoisted(() => ({
   mergerRefusal: vi.fn(),
   prSummary: vi.fn(),
   forgetSlackPrReads: vi.fn(),
+  markDeployed: vi.fn(),
+  getPermission: vi.fn(),
+  broadcast: vi.fn(),
 }));
 
 vi.mock('../../services/asks.js', () => {
@@ -58,6 +61,9 @@ vi.mock('../../lib/slack.js', async (orig) => ({
 }));
 vi.mock('../../services/prMerge.js', () => ({ mergePr: m.mergePr, mergerRefusal: m.mergerRefusal, prSummary: m.prSummary }));
 vi.mock('../../services/slack.js', () => ({ forgetSlackPrReads: m.forgetSlackPrReads }));
+vi.mock('../../services/reporterCheck.js', () => ({ markDeployed: m.markDeployed }));
+vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasPermission: (p: string | null, need: string) => !!p && (need !== 'edit' || p !== 'view') }));
+vi.mock('../../ws.js', () => ({ broadcast: m.broadcast }));
 vi.mock('../asks.js', () => ({ announceAnswer: m.announceAnswer }));
 vi.mock('../approvals.js', () => ({ announceApproval: m.announceApproval }));
 
@@ -390,5 +396,29 @@ describe('merging a PR from a DM (#711)', () => {
     expect(m.reopenItem).toHaveBeenCalledWith('u1', 'pr:n1:12');
     expect(m.postEphemeral.mock.calls[0][2]).toBe("Not merged: PR #12's head moved since you looked.");
     expect(m.updateMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('Mark deployed from a DM (#713)', () => {
+  const DEPLOY: SlackActionValue = { key: 'deploy:mark:m1', ref: { kind: 'deploy', mapId: 'm1' } };
+
+  it('marks the map deployed as the person, says who and how many reporters were asked, refreshes the map', async () => {
+    m.getPermission.mockResolvedValue('admin');
+    m.markDeployed.mockResolvedValue({ asked: [{ nodeId: 'n1', issue: 'o/r#1' }, { nodeId: 'n2', issue: 'o/r#2' }], notLanded: [], failed: [] });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.deployed, DEPLOY)));
+    await settled();
+    expect(m.markDeployed).toHaveBeenCalledWith('m1');
+    expect(m.updateMessage.mock.calls[0][2]).toMatchObject({ text: 'Dan marked it deployed · 2 reporters asked to check — MindBlown: Payments' });
+    expect(m.broadcast).toHaveBeenCalledWith('m1', { type: 'asks:updated', kind: 'reporter-check' });
+  });
+
+  it('without edit on the map nothing is marked', async () => {
+    m.getPermission.mockResolvedValue('view');
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.deployed, DEPLOY)));
+    await settled();
+    expect(m.markDeployed).not.toHaveBeenCalled();
+    expect(m.postEphemeral.mock.calls[0][2]).toMatch(/Edit access/);
   });
 });
