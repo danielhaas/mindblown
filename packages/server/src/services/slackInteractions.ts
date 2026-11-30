@@ -326,6 +326,7 @@ async function writeDeployed(hooks: SlackInteractionHooks, userId: string, value
   if (value.ref.kind !== 'deploy') return { refused: 'That button does not fit this item.' };
   const r = await markDeployedLanded(value.ref.mapId);
   if ('unknown' in r) return { refused: r.unknown };
+  if ('failed' in r) return { refused: r.failed };
   const out = r.result;
   hooks.announceDeployed?.(value.ref.mapId, out);
   const by = await userAnswerer(userId);

@@ -18,7 +18,7 @@ const s = vi.hoisted(() => ({
   forgeCtx: true,
   probe: { landed: { number: 5 }, inFlight: false } as { landed: unknown; inFlight: boolean },
   closeReason: 'completed' as string,
-  pulls: {} as Record<number, { merged?: boolean; merged_at: string | null; merge_commit_sha?: string | null }>,
+  pulls: {} as Record<number, { merged?: boolean; merged_at: string | null; merge_commit_sha?: string | null; head?: { sha: string } }>,
 }));
 const comment = vi.hoisted(() => vi.fn());
 const reopen = vi.hoisted(() => vi.fn());
@@ -270,11 +270,33 @@ describe('markDeployed', () => {
   it('with no merge on the link, the closing PR the forge reports is checked against the deploy', async () => {
     s.candidates = [node()];
     s.probe = { landed: { number: 5, mergeCommitSha: 'def5678' }, inFlight: false };
+    s.pulls = { 5: { merged: true, merged_at: '2026-11-19T00:00:00Z', merge_commit_sha: 'def5678', head: { sha: 'pr5head' } } };
     const seen: string[] = [];
     const notIn = async (sha: string): Promise<boolean> => (seen.push(sha), false);
     expect((await markDeployed(MAP, NOW, { contains: notIn })).notLanded).toHaveLength(1);
-    expect(seen).toEqual(['def5678']);
+    expect(seen).toEqual(['def5678', 'pr5head']);
     expect(reopen).not.toHaveBeenCalled();
+  });
+
+  it("a fast-forward merge: the merge commit is not on the branch, the PR's head is — landed", async () => {
+    s.candidates = [node()];
+    s.probe = { landed: { number: 5, mergeCommitSha: 'ghostmerge' }, inFlight: false };
+    s.pulls = { 5: { merged: true, merged_at: '2026-11-19T00:00:00Z', merge_commit_sha: 'ghostmerge', head: { sha: 'pr5head' } } };
+    const seen: string[] = [];
+    const onBranch = async (sha: string): Promise<boolean> => (seen.push(sha), sha === 'pr5head');
+    expect((await markDeployed(MAP, NOW, { contains: onBranch })).asked).toHaveLength(1);
+    expect(seen).toEqual(['ghostmerge', 'pr5head']);
+  });
+
+  it('a recorded merge sha falls back to the head of the PR recorded with it; neither on the branch = not landed', async () => {
+    s.candidates = [node({ externalLinks: [{ ...node().externalLinks[0], mergeCommitSha: 'ghostmerge', mergedPrNumber: 77 }] })];
+    s.nodes.set('n1', s.candidates[0]);
+    s.pulls = { 77: { merged: true, merged_at: '2026-11-19T00:00:00Z', merge_commit_sha: 'ghostmerge', head: { sha: 'pr77head' } } };
+    const seen: string[] = [];
+    expect((await markDeployed(MAP, NOW, { contains: async (sha) => (seen.push(sha), false) })).notLanded).toHaveLength(1);
+    expect(seen).toEqual(['ghostmerge', 'pr77head']);
+    expect(reopen).not.toHaveBeenCalled();
+    expect((await markDeployed(MAP, NOW, { contains: async (sha) => sha === 'pr77head' })).asked).toHaveLength(1);
   });
 
   it('a Refs PR merged before the node was done left only its number on the link — that counts too', async () => {

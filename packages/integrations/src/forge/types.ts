@@ -98,6 +98,8 @@ export interface ForgePullRequest {
   created_at: string;
   updated_at: string;
   base: { ref: string };
+  /** The PR's head commit. Both forges send it on a single-PR fetch. */
+  head?: { sha: string } | null;
 }
 
 export interface CreateIssueInput {

@@ -92,14 +92,29 @@ describe('landedCheckFor', () => {
     expect((await landedCheckFor('m1', undefined, deps({ probe: () => ({ drift: drift() }), context: async () => null }))).kind).toBe('unknown');
   });
 
-  it('a running checkout that cannot be read is no signal: the probe decides, else none (as without a checkout)', async () => {
-    const broken: Git = { head: async () => { throw new Error('not a git repository'); }, origin: async () => 'x', contains: async () => false };
-    expect(await landedCheckFor('m1', undefined, deps({ running: () => broken, probe: () => ({ drift: drift() }) }))).toMatchObject({
-      kind: 'deployed-commit',
-      source: 'probe',
-      sha: 'deployed',
-    });
-    expect(await landedCheckFor('m1', { ...shop, deployProbe: null }, deps({ running: () => broken }))).toEqual({ kind: 'none' });
+  it('no checkout here (not a git repository, no git binary) is no signal: the probe decides, else none', async () => {
+    const notRepo = Object.assign(new Error('Command failed: git remote get-url origin'), { code: 128, stderr: 'fatal: not a git repository (or any of the parent directories): .git' });
+    const noGit = Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' });
+    for (const err of [notRepo, noGit, new Error('fatal: not a git repository')]) {
+      const broken: Git = { head: async () => 'running', origin: async () => { throw err; }, contains: async () => false };
+      expect(await landedCheckFor('m1', undefined, deps({ running: () => broken, probe: () => ({ drift: drift() }) }))).toMatchObject({
+        kind: 'deployed-commit',
+        source: 'probe',
+        sha: 'deployed',
+      });
+      expect(await landedCheckFor('m1', { ...shop, deployProbe: null }, deps({ running: () => broken }))).toEqual({ kind: 'none' });
+    }
+  });
+
+  it('any other git error is unknown — with no probe it refuses rather than ask every reporter', async () => {
+    const flaky = Object.assign(new Error('Command failed: git remote get-url origin'), { code: 128, stderr: "fatal: unable to read config file '.git/config': Resource temporarily unavailable" });
+    const broken: Git = { head: async () => 'running', origin: async () => { throw flaky; }, contains: async () => false };
+    const c = await landedCheckFor('m1', { ...shop, deployProbe: null }, deps({ running: () => broken }));
+    expect(c).toMatchObject({ kind: 'unknown', error: expect.stringContaining('the running checkout cannot be read') });
+    expect((await landedCheckFor('m1', undefined, deps({ running: () => broken, probe: () => ({ drift: drift() }) }))).kind).toBe('unknown');
+    const mark = vi.fn();
+    expect(await markDeployedLanded('m1', new Date(), async () => c, mark)).toHaveProperty('unknown');
+    expect(mark).not.toHaveBeenCalled();
   });
 
   it('fresh (a click): the probe URL is read now and its commit used — a deploy after the last tick counts', async () => {
@@ -199,5 +214,11 @@ describe('markDeployedLanded', () => {
     const out = await markDeployedLanded('m1', NOW, async () => { throw new Error('connection reset'); }, mark);
     expect(out).toEqual({ unknown: 'Not marked deployed: what is live on this map is not known (connection reset).' });
     expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('markDeployed that throws (the database): failed, not a throw', async () => {
+    const mark = vi.fn(async () => { throw new Error('connection terminated'); });
+    const out = await markDeployedLanded('m1', NOW, async () => ({ kind: 'none' }), mark);
+    expect(out).toEqual({ failed: expect.stringContaining('connection terminated') });
   });
 });

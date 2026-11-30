@@ -29,7 +29,8 @@ vi.mock('../../db/reporterChecks.js', () => ({
   listOpenChecks: async () => [{ mapId: MAP, state: 'waiting-deploy' }, { mapId: MAP, state: 'waiting-deploy' }],
 }));
 
-import { deployItemsFor } from '../slack.js';
+import { deployItemsFor, roundLandedCheck } from '../slack.js';
+import { landedCheckFor } from '../landedCheck.js';
 
 const live = new Map([[MAP, 'Shop']]);
 const NOW = new Date('2026-11-30T12:00:00Z');
@@ -59,5 +60,20 @@ describe('deployItemsFor: Mark deployed', () => {
     vi.spyOn(reporterChecks, 'listOpenChecks').mockResolvedValueOnce([]);
     expect(await deployItemsFor('u1', live, NOW, check)).toEqual([]);
     expect(check).not.toHaveBeenCalled();
+  });
+
+  it("the DM reads what is live as the click does: the probe read fresh, not the last tick", async () => {
+    vi.mocked(landedCheckFor).mockResolvedValue({ kind: 'none' });
+    await deployItemsFor('u1', live, NOW);
+    expect(landedCheckFor).toHaveBeenCalledWith(MAP, undefined, undefined, { fresh: true });
+  });
+
+  it('roundLandedCheck: one check per map per round, whoever asks', async () => {
+    const check = vi.fn(async () => ({ kind: 'none' as const }));
+    const round = roundLandedCheck(check);
+    await deployItemsFor('u1', live, NOW, round);
+    await deployItemsFor('u2', live, NOW, round);
+    await round('other-map');
+    expect(check.mock.calls).toEqual([[MAP], ['other-map']]);
   });
 });

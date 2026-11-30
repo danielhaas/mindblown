@@ -195,7 +195,7 @@ export async function unlinkSlack(userId: string): Promise<SlackSettings | Slack
  * the forge, so the list is read at most every PR_READ_EVERY_MS per person;
  * a read that fails keeps the last list.
  */
-export async function openSlackItemsForUser(userId: string): Promise<SlackItem[]> {
+export async function openSlackItemsForUser(userId: string, landedCheck: (mapId: string) => Promise<LandedCheck> = freshLandedCheck): Promise<SlackItem[]> {
   const live = new Map(waitingMaps(await mapDb.listMapsForUser(userId)).map((m) => [m.id, m.name]));
   const answerer = await userAnswerer(userId);
   const items: SlackItem[] = [];
@@ -208,7 +208,7 @@ export async function openSlackItemsForUser(userId: string): Promise<SlackItem[]
   if ('status' in approvals) throw new Error(`approvals: ${approvals.status} ${approvals.message}`);
   items.push(...approvalSlackItems(approvals.items, live, FRONTEND_URL));
   items.push(...(await prItemsFor(userId, live)));
-  items.push(...(await deployItemsFor(userId, live)));
+  items.push(...(await deployItemsFor(userId, live, new Date(), landedCheck)));
   // One ask id may come through two fleets sharing a map: one DM.
   return [...new Map(items.map((i) => [i.key, i])).values()];
 }
@@ -257,6 +257,24 @@ async function prItemsFor(userId: string, live: Map<string, string>): Promise<Sl
   return items;
 }
 
+/** The click's landed check (services/landedCheck.ts): the probe read fresh (3 s, the last tick as fallback). */
+const freshLandedCheck = (mapId: string): Promise<LandedCheck> => landedCheckFor(mapId, undefined, undefined, { fresh: true });
+
+/**
+ * One landed check per map for a whole Slack round, shared by everyone it
+ * DMs: the same fresh read as the click (a DM offers Mark deployed only
+ * when the click would ask), at most once per map per round — one probe
+ * read and one forge context per map, not per person.
+ */
+export function roundLandedCheck(check: (mapId: string) => Promise<LandedCheck> = freshLandedCheck): (mapId: string) => Promise<LandedCheck> {
+  const memo = new Map<string, Promise<LandedCheck>>();
+  return (mapId) => {
+    let p = memo.get(mapId);
+    if (!p) memo.set(mapId, (p = check(mapId)));
+    return p;
+  };
+}
+
 /**
  * Deploy state for the maps this person administers (#713) — what goes to
  * Pushover and the daily mail today: merged work not live past the alert
@@ -269,7 +287,7 @@ export async function deployItemsFor(
   userId: string,
   live: Map<string, string>,
   now: Date = new Date(),
-  landedCheck: (mapId: string) => Promise<LandedCheck> = (id) => landedCheckFor(id),
+  landedCheck: (mapId: string) => Promise<LandedCheck> = freshLandedCheck,
 ): Promise<SlackItem[]> {
   const admin = new Map<string, string>();
   for (const [mapId, name] of live) if (permDb.hasPermission(await permDb.getPermission(mapId, userId), 'admin')) admin.set(mapId, name);
@@ -313,7 +331,8 @@ export interface SlackRoundResult {
 }
 
 export interface SlackRoundDeps {
-  openItems: (userId: string) => Promise<SlackItem[]>;
+  /** `landedCheck`: the round's one landed check per map (roundLandedCheck). */
+  openItems: (userId: string, landedCheck: (mapId: string) => Promise<LandedCheck>) => Promise<SlackItem[]>;
   /** Pause between two DMs to one person (Slack: ~1 message/s per channel). */
   pause: () => Promise<void>;
 }
@@ -327,10 +346,11 @@ const defaultDeps: SlackRoundDeps = {
 export async function runSlackRound(deps: SlackRoundDeps = defaultDeps): Promise<SlackRoundResult> {
   const out: SlackRoundResult = { people: 0, posted: 0, resolved: 0, deferred: 0, errors: [] };
   if (!slackConfigured()) return out;
+  const landedCheck = roundLandedCheck();
   for (const r of await slackDb.listRecipients()) {
     out.people++;
     try {
-      const open = await deps.openItems(r.userId);
+      const open = await deps.openItems(r.userId, landedCheck);
       if (!r.seededAt) {
         // Linked since the last sweep: record what is open, say hello once.
         const real = open.filter((i) => !i.holdPrefix);

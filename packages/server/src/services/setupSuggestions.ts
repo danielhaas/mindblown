@@ -384,6 +384,7 @@ export async function actOnSuggestion(
     // Only work whose merge is live; refused while what is live is unknown.
     const out = await deps.markDeployed(mapId);
     if ('unknown' in out) return fail(409, 'DEPLOY_UNKNOWN', out.unknown);
+    if ('failed' in out) return fail(503, 'DEPLOY_FAILED', out.failed);
     const r = out.result;
     changed = `Marked deployed: ${plural(r.asked.length, 'reporter')} asked to check their fix` +
       (r.notLanded.length ? `, ${r.notLanded.length} not asked (not merged or not live yet)` : '') +
