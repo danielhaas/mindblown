@@ -366,6 +366,21 @@ A link like `/?map=<id>&settings=deploy-probe` opens Settings for that map, scro
 
 **On screen.** Map admins get a **Setup** tab next to the map's views ("Setup for <map>"): one row per map capability — ✓ or ○, what it is for, what is set or missing, and **Open** into its Settings panel. Off ones come first, on ones below in grey. **Your setup** sits at the top of the workspace Settings with the personal entries; its Open links jump to the panels below. Both lists refresh after you save a setting. Once a new project's "Set up this project" card is finished or dismissed, it points at the Setup tab for the rest of the session.
 
+### Setup suggestions: a nudge when it would have helped
+
+Nobody reads a settings page; a setting matters the day its absence cost you something. So MindBlown suggests one only when the data shows it would have helped — never by schedule. A sweep (every half hour, with the daily-mail timer) checks:
+
+| Suggestion | When | Set it up | For |
+|---|---|---|---|
+| "N questions waited over a day. Get them in Slack?" | a question waited over 24 h for you and you have no verified Slack link (Slack set up on the server) | opens Settings → Slack, member ID field focused | you |
+| "Merged work sat N h undeployed. Let MindBlown see what's live?" | finished outside tickets waited for a deploy past the deploy-drift alert threshold (`DEPLOY_DRIFT_ALERT_HOURS`, 2 h) and the map has no deploy probe | opens the Deploy probe setting | map admins |
+| "N finished tickets wait for a deploy. Mark deployed?" | finished outside tickets have waited over 3 days in the reporter's check (`waiting-deploy`) | Mark deployed — asks first, same as the Fleet tab button | map admins |
+| "Tickets wait for approval. Post them to the team channel?" | a ticket waited over 24 h for approval and the map's Slack channel does not hear `ticket.proposed` | ticks `ticket.proposed` on that channel | map admins |
+| "This question waits until the branch is un-parked." | a blocker question sits on a parked branch (the Questions card skips those) | un-parks the branch | the map owner |
+| "Forecasts guess blind on N tickets. Draft estimates with AI?" | over half of the open leaves have no estimate, a forecast (`completion_forecast`, `remaining_work`, the forecast panel) was read in the last 7 days, and AI estimate drafts are off | switches AI estimate drafts on | map admins |
+
+They show on the **Fleet tab** (a *Suggestions* card with the admins' ones) and on the **Your steps** card (your own), and as one line each in the daily mail and the Slack digest. Each has **Set it up**, **Not now** (hidden 7 days; it comes back only if the data still shows it) and **Never**. Nothing changes until you click Set it up, and the card then says what changed. Agents: `list_suggestions` / `dismiss_suggestion`; REST: `GET /api/maps/:id/suggestions` (or `/api/me/suggestions`), `POST /api/maps/:id/suggestions/:key/dismiss` `{ choice: "not-now" | "never" }`, `POST /api/maps/:id/suggestions/:key/act`.
+
 ---
 
 ## 12. GitHub integration

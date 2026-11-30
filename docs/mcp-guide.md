@@ -204,6 +204,8 @@ Once connected, the AI can fully manage your projects through natural conversati
 | `delete_map` | Permanently delete a map and its nodes | `mapId` |
 | `project_setup_status` | The new-project checklist (describe → repo → plan → fleet → start) with the tool that finishes each open step; `update_map(setupCompleted: true)` closes it | `mapId` |
 | `setup_status` | The setup catalogue: every capability of the map (admins) and of you, on or off by its rule, with why, the tool that switches it on and the `?settings=<anchor>` link (see the user guide, *Setup catalogue*) | `mapId?` (omit = only your own) |
+| `list_suggestions` | Your setup suggestions: a setting nudged only when real data showed it would have helped (see the user guide, *Setup suggestions*), each with the tool that sets it up | `mapId?` (omit = every map) |
+| `dismiss_suggestion` | Not now (7 days; back only if the data still shows it) or Never for one of your suggestions | `mapId`, `key`, `choice` (`not-now` \| `never`) |
 
 ### Node Tools
 

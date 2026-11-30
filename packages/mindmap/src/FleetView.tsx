@@ -39,6 +39,7 @@ import { FleetTelemetry } from './FleetTelemetry.js';
 import { FleetScopeContext } from './fleetScope.js';
 import { PairMachine } from './PairMachine.js';
 import { DeployDriftBanner } from './DeployDriftBanner.js';
+import { SuggestionsCard } from './SuggestionsCard.js';
 import { WebhookTraffic } from './WebhookTraffic.js';
 import type { FleetScope } from './fleetScope.js';
 
@@ -114,6 +115,8 @@ export function FleetView() {
         <MapFleetPanel variant="tab" readOnly={readOnly} />
         {/* Merged work prod doesn't run yet (MindBlown's own map only). */}
         <DeployDriftBanner mapId={currentMap.id} />
+        {/* Setup suggestions for the map's admins (#723): only when the data showed a setting would have helped. */}
+        <SuggestionsCard mapId={currentMap.id} />
         {fleet && <FleetOverview fleet={fleet} mapId={currentMap.id} all={all} onAll={setAll} onRenamed={renamed} />}
         {/* The pull queue needs a status workflow; Questions do not (the push
             route never checks it), so only the cards sit behind the gate. */}

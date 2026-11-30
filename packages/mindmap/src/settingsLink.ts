@@ -34,6 +34,13 @@ export function isPersonAnchor(anchor: SettingsAnchor | null): boolean {
 /** How long a deep-linked panel stays highlighted. */
 export const SETTINGS_HIGHLIGHT_MS = 2000;
 
+/** A window event that opens Settings at a panel without a reload (a setup suggestion's Set it up, #723). */
+export const OPEN_SETTINGS_EVENT = 'mindblown:open-settings';
+
+export function openSettings(anchor: SettingsAnchor): void {
+  window.dispatchEvent(new CustomEvent<SettingsAnchor>(OPEN_SETTINGS_EVENT, { detail: anchor }));
+}
+
 /**
  * The deep link for a panel: `?map=<id>&settings=<anchor>` for a map's
  * panel (Settings opened on that map), `?settings=<anchor>` for a person's.

@@ -59,6 +59,8 @@ import { digestMailRoutes } from './routes/digestMail.js';
 import { leaveRoutes } from './routes/leave.js';
 import { answererRoutes } from './routes/answerer.js';
 import { setupCatalogueRoutes } from './routes/setupCatalogue.js';
+import { setupSuggestionRoutes } from './routes/setupSuggestions.js';
+import { sweepSuggestions } from './services/setupSuggestions.js';
 import { slackRoutes } from './routes/slack.js';
 import { slackInteractionRoutes } from './routes/slackInteractions.js';
 import { slackEventRoutes } from './routes/slackEvents.js';
@@ -191,6 +193,7 @@ async function main(): Promise<void> {
   await app.register(leaveRoutes);
   await app.register(answererRoutes);
   await app.register(setupCatalogueRoutes);
+  await app.register(setupSuggestionRoutes);
   await app.register(slackRoutes);
   await app.register(slackInteractionRoutes);
   await app.register(slackEventRoutes);
@@ -717,7 +720,21 @@ async function main(): Promise<void> {
   // No-op without SMTP_HOST and SLACK_BOT_TOKEN.
   const DIGEST_MAIL_INTERVAL_MS = 10 * 60 * 1000;
   const digestCfg = digestConfig();
+  // Setup suggestions (#723) ride the same tick, at most every half hour and
+  // before the digest, so the mail lists what holds now.
+  const SUGGESTION_SWEEP_EVERY_MS = 30 * 60 * 1000;
+  let suggestionsSweptAt = 0;
   const digestMailTick = async (): Promise<void> => {
+    if (Date.now() - suggestionsSweptAt >= SUGGESTION_SWEEP_EVERY_MS) {
+      suggestionsSweptAt = Date.now();
+      try {
+        const r = await sweepSuggestions();
+        if (r.found > 0 || r.gone > 0 || r.errors.length > 0) console.log(`[suggestions] found=${r.found} gone=${r.gone} errors=${r.errors.length}`);
+        for (const err of r.errors.slice(0, 5)) console.warn(`[suggestions] ${err}`);
+      } catch (err) {
+        console.error('[suggestions] sweep caught unexpected error:', err);
+      }
+    }
     try {
       const r = await runDigestMails(new Date(), digestCfg);
       if (r.checked > 0) console.log(`[digest-mail] checked=${r.checked} sent=${r.sent} slack=${r.slackSent} errors=${r.errors.length}`);

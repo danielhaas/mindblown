@@ -188,6 +188,8 @@ function makeRecorder(): Recorder {
     unlinkSlack: async () => { throw new Error('not used'); },
     getMapSetup: async () => { throw new Error('not used'); },
     getPersonSetup: async () => { throw new Error('not used'); },
+    listSuggestions: async () => { throw new Error('not used'); },
+    dismissSuggestion: async () => { throw new Error('not used'); },
   };
   return state;
 }

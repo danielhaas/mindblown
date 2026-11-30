@@ -78,6 +78,8 @@ export function WorkspaceSettings({
     const el = contentRef.current?.querySelector(`[data-settings-anchor="${target}"]`);
     if (!el) return;
     el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    // The field to fill first, when the panel names one (Slack: the member ID).
+    el.querySelector<HTMLElement>('[data-settings-focus]')?.focus({ preventScroll: true });
     setHighlighted(target);
     const t = window.setTimeout(() => setHighlighted(null), SETTINGS_HIGHLIGHT_MS);
     return () => window.clearTimeout(t);

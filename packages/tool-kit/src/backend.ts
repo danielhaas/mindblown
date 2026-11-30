@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -599,6 +599,11 @@ export interface ToolBackend {
   getMapSetup(mapId: string): Promise<MapSetupView>;
   /** The caller's own capabilities (REST GET /api/me/setup); not map-scoped. */
   getPersonSetup(): Promise<PersonSetupView>;
+  // ── Setup suggestions (#723) — always the caller's own ──
+  /** Open suggestions (REST GET /api/maps/:id/suggestions, or /api/me/suggestions without a mapId). */
+  listSuggestions(mapId?: string): Promise<SuggestionList>;
+  /** Not now (7 days) / Never (REST POST /api/maps/:id/suggestions/:key/dismiss). */
+  dismissSuggestion(mapId: string, key: string, choice: SuggestionDismissal): Promise<{ ok: true; choice: SuggestionDismissal; until: string | null }>;
   /** Push the timeline to the workspace's wiki: create the page once, update it after (#637). */
   publishToWiki(mapId: string): Promise<WikiPublishResult>;
 

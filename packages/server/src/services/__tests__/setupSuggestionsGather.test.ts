@@ -1,0 +1,128 @@
+/**
+ * Setup suggestions (#723): what the sweep reads for each trigger, and to
+ * whom each finding goes — map admins, the map owner, or the person the
+ * questions waited for. Every source is stubbed.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const NOW = new Date('2026-11-30T12:00:00Z');
+const hoursAgo = (h: number) => new Date(NOW.getTime() - h * 3_600_000);
+
+const s = vi.hoisted(() => ({
+  map: {} as Record<string, unknown>,
+  nodes: [] as Array<Record<string, unknown>>,
+  checks: [] as Array<{ mapId: string; state: string; createdAt: Date }>,
+  hooks: [] as Array<Record<string, unknown>>,
+  approvals: [] as Array<{ approval: { at: string } }>,
+  forecastReads: new Map<string, string>(),
+  slack: false,
+  people: [] as Array<{ id: string }>,
+  links: {} as Record<string, { verifiedAt: Date | null } | null>,
+  asks: [] as unknown[],
+  ownRepo: null as string | null,
+}));
+
+vi.mock('../../db/connection.js', () => ({
+  db: { select: () => ({ from: () => ({ where: async () => s.people }) }) },
+}));
+vi.mock('../../db/maps.js', () => ({
+  listMaps: async () => [{ id: 'm1', name: 'Shop', archivedAt: null }, { id: 'm2', name: 'Old', archivedAt: '2026-01-01' }],
+  getMap: async (id: string) => (id === 'm1' ? { map: s.map, nodes: s.nodes } : null),
+  listMapsForUser: async () => [{ id: 'm1', name: 'Shop', archivedAt: null }],
+}));
+vi.mock('../../db/permissions.js', () => ({
+  listPermissions: async () => [
+    { userId: 'admin2', permission: 'admin', userKind: 'person' },
+    { userId: 'editor', permission: 'edit', userKind: 'person' },
+    { userId: 'fleetbot', permission: 'admin', userKind: 'fleet' },
+  ],
+}));
+vi.mock('../../db/reporterChecks.js', () => ({ listOpenChecks: async () => s.checks }));
+vi.mock('../../db/setupSuggestions.js', () => ({ forecastReadsOf: async () => s.forecastReads }));
+vi.mock('../../db/slack.js', () => ({ getLink: async (u: string) => s.links[u] ?? null }));
+vi.mock('../../db/answerer.js', () => ({ userAnswerer: async () => 'Dan' }));
+vi.mock('../../lib/slack.js', () => ({ slackConfigured: () => s.slack }));
+vi.mock('../webhooks.js', () => ({ listWebhooks: async () => s.hooks }));
+vi.mock('../approvals.js', () => ({ listPendingApprovals: async () => ({ items: s.approvals }) }));
+vi.mock('../deployDrift.js', () => ({
+  driftAlertConfig: () => ({ afterMs: 2 * 3_600_000, repeatMs: 86_400_000 }),
+  latestDeployDrift: () => (s.ownRepo ? { repo: s.ownRepo } : null),
+}));
+vi.mock('../fleets.js', () => ({ listFleetsForUser: async () => [{ id: 'f1', name: 'Fleet' }] }));
+vi.mock('../asksInbox.js', () => ({ fleetInbox: async () => ({ items: s.asks }) }));
+vi.mock('../reporterCheck.js', () => ({ markDeployed: vi.fn() }));
+
+import { gatherFindings } from '../setupSuggestions.js';
+
+const leaf = (id: string, over: Record<string, unknown> = {}) => ({ id, parentId: 'root', text: id, status: 'todo', effortEstimate: null, blockedReason: null, ...over });
+
+beforeEach(() => {
+  s.map = { id: 'm1', name: 'Shop', createdBy: 'owner', githubRepoOwner: 'o', githubRepoName: 'r', deployProbe: null, statusWorkflow: [], aiEstimateDrafts: true };
+  s.nodes = [{ id: 'root', parentId: null, text: 'Shop', status: null, effortEstimate: null, blockedReason: null }, leaf('a', { effortEstimate: 1 })];
+  s.checks = [];
+  s.hooks = [];
+  s.approvals = [];
+  s.forecastReads = new Map();
+  s.slack = false;
+  s.people = [];
+  s.links = {};
+  s.asks = [];
+  s.ownRepo = null;
+});
+
+const found = async () => (await gatherFindings(NOW)).found.map((f) => `${f.userId}:${f.suggestion.key}`).sort();
+
+describe('gatherFindings', () => {
+  it('nothing in the data, nothing suggested', async () => {
+    expect(await found()).toEqual([]);
+  });
+
+  it('waiting-deploy checks: deploy probe and Mark deployed to the admins who are people', async () => {
+    s.checks = [{ mapId: 'm1', state: 'waiting-deploy', createdAt: hoursAgo(80) }, { mapId: 'm1', state: 'asked', createdAt: hoursAgo(200) }];
+    expect(await found()).toEqual(['admin2:deploy-probe', 'admin2:mark-deployed', 'owner:deploy-probe', 'owner:mark-deployed']);
+  });
+
+  it('no deploy-probe suggestion for the map of the repo this server runs from', async () => {
+    s.checks = [{ mapId: 'm1', state: 'waiting-deploy', createdAt: hoursAgo(10) }];
+    s.ownRepo = 'O/R';
+    expect(await found()).toEqual([]);
+  });
+
+  it("approvals waiting a day and a map's channel that does not hear them", async () => {
+    s.hooks = [
+      { id: 'w1', mapId: 'm1', slackChannel: 'C1', events: ['node.question'], active: true },
+      { id: 'w2', mapId: null, slackChannel: 'CW', events: ['ticket.proposed'], active: true },
+    ];
+    s.approvals = [{ approval: { at: hoursAgo(30).toISOString() } }];
+    const f = await gatherFindings(NOW);
+    expect(f.found.map((x) => `${x.userId}:${x.suggestion.key}`).sort()).toEqual(['admin2:slack-approvals', 'owner:slack-approvals']);
+    expect(f.found[0].suggestion.action).toEqual({ kind: 'slack-approvals', webhookId: 'w1', channel: 'C1' });
+  });
+
+  it('a blocker question on a parked branch goes to the map owner', async () => {
+    s.nodes.push(leaf('p', { parked: true, blockedReason: 'Which API?', blockerInfo: { kind: 'question' } }));
+    expect(await found()).toEqual(['owner:parked-question:p']);
+  });
+
+  it('forecast read lately, most leaves blind, drafts off: estimate drafts to the admins', async () => {
+    s.map.aiEstimateDrafts = false;
+    s.nodes.push(leaf('b'), leaf('c'));
+    s.forecastReads = new Map([['m1', hoursAgo(5).toISOString()]]);
+    expect(await found()).toEqual(['admin2:estimate-drafts', 'owner:estimate-drafts']);
+  });
+
+  it('questions that waited a day: Slack link for each unlinked person, per map', async () => {
+    s.slack = true;
+    s.people = [{ id: 'u1' }, { id: 'u2' }];
+    s.links = { u2: { verifiedAt: hoursAgo(100) } };
+    s.asks = [
+      {
+        status: 'open',
+        mapId: 'm1',
+        firstSeenAt: hoursAgo(30).toISOString(),
+        ask: { id: 'a1', question: 'Which?', answerer: 'Dan', hint: 'decision', options: [], title: 'T', unblocks: { node_title: null } },
+      },
+    ];
+    expect(await found()).toEqual(['u1:slack-link']);
+  });
+});

@@ -1048,3 +1048,31 @@ export const lintRuns = pgTable(
   },
   (t) => [primaryKey({ columns: [t.mapId, t.day] })],
 );
+
+// ── Setup suggestions (#723) ──────────────────────────────────────
+// One row per (person, map, suggestion key): what the last sweep found
+// (`suggestion`, `holds`), when it was first shown, and the person's
+// Not now (until) / Never. A row whose trigger stopped holding stays, so
+// a Never is kept and a Not now is re-shown only if the trigger holds again.
+export const setupSuggestions = pgTable(
+  'setup_suggestions',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    suggestionKey: text('suggestion_key').notNull(),
+    suggestion: jsonb('suggestion').notNull(),
+    holds: boolean('holds').notNull().default(true),
+    detectedAt: timestamp('detected_at', { withTimezone: true }).notNull().defaultNow(),
+    shownAt: timestamp('shown_at', { withTimezone: true }),
+    notNowUntil: timestamp('not_now_until', { withTimezone: true }),
+    never: boolean('never').notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.mapId, t.suggestionKey] })],
+);
+
+// The last completion_forecast / remaining_work read of a map (#723): a
+// forecast somebody reads is one the estimates should feed.
+export const forecastReads = pgTable('forecast_reads', {
+  mapId: uuid('map_id').primaryKey().references(() => maps.id, { onDelete: 'cascade' }),
+  readAt: timestamp('read_at', { withTimezone: true }).notNull().defaultNow(),
+});

@@ -34,6 +34,9 @@ import type {
   WebhookEvent,
   WebhookSubscription,
   SlackSettings,
+  SuggestionList,
+  SuggestionDismissal,
+  SuggestionActResult,
   MapSetupView,
   PersonSetupView,
 } from '@mindblown/core';
@@ -1486,6 +1489,21 @@ export function rejectTicket(mapId: string, nodeId: string, input: RejectInput):
 
 export function fetchReporterChecks(target: FleetTarget): Promise<ReporterCheckList> {
   return request<ReporterCheckList>(`${fleetBase(target)}/reporter-checks`);
+}
+
+// ── Setup suggestions (#723): always the signed-in person's own ──────
+
+export function fetchSuggestions(mapId: string): Promise<SuggestionList> {
+  return request<SuggestionList>(`/api/maps/${mapId}/suggestions`);
+}
+
+export function dismissSuggestion(mapId: string, key: string, choice: SuggestionDismissal): Promise<{ ok: true; choice: SuggestionDismissal; until: string | null }> {
+  return request(`/api/maps/${mapId}/suggestions/${encodeURIComponent(key)}/dismiss`, { method: 'POST', body: JSON.stringify({ choice }) });
+}
+
+/** Set it up: the one change the suggestion names, or which Settings panel to open. */
+export function actOnSuggestion(mapId: string, key: string): Promise<SuggestionActResult> {
+  return request<SuggestionActResult>(`/api/maps/${mapId}/suggestions/${encodeURIComponent(key)}/act`, { method: 'POST', body: JSON.stringify({}) });
 }
 
 /** The project was deployed: reopen the waiting issues and ask their reporters. */

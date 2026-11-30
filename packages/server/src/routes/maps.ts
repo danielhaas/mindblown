@@ -774,6 +774,9 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
+    // A forecast somebody reads is one the estimates should feed (#723, setup
+    // suggestions). Loaded lazily: best effort, it never holds up the forecast.
+    void import('../services/setupSuggestions.js').then((m) => m.noteForecastRead(req.params.id)).catch(() => {});
     const { nodeId, versionId } = req.query;
     const nodeById = new Map(data.nodes.map((n) => [n.id, n]));
 
