@@ -16,7 +16,8 @@
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { ReopenAfterCheckInput } from '@mindblown/core';
-import { closeAfterCheck, listReporterChecks, markDeployed, reopenAfterCheck } from '../services/reporterCheck.js';
+import { closeAfterCheck, listReporterChecks, reopenAfterCheck } from '../services/reporterCheck.js';
+import { markDeployedLanded } from '../services/landedCheck.js';
 import type { CheckOutcome } from '../services/reporterCheck.js';
 import type { ApprovalError } from '../services/approvals.js';
 import * as nodeDb from '../db/nodes.js';
@@ -62,7 +63,10 @@ export async function reporterChecksRoutes(app: FastifyInstance): Promise<void> 
   // Edit on the map (the route guard). No body needed.
   app.post<{ Params: { id: string } }>('/api/maps/:id/deployed', async (req, reply) => {
     if (!req.userId) return unauthorized(reply);
-    const out = await markDeployed(req.params.id);
+    // Only merges that are live (services/landedCheck.ts); refused while what is live is unknown.
+    const r = await markDeployedLanded(req.params.id);
+    if ('unknown' in r) return reply.status(409).send({ error: { code: 'DEPLOY_UNKNOWN', message: r.unknown } });
+    const out = r.result;
     if (out.asked.length > 0) broadcast(req.params.id, { type: 'asks:updated', kind: 'reporter-check' });
     return reply.send({ ...out, ok: out.failed.length === 0 });
   });

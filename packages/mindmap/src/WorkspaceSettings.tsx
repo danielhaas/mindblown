@@ -104,6 +104,8 @@ export function WorkspaceSettings({
   useEffect(() => {
     const root = contentRef.current;
     if (!target || !root) return;
+    // A map's panel waits for its map: until then the panel shows the previously open one.
+    if (mapId && SETTINGS_ANCHORS[target] === 'map' && !mapReady) return;
     // Scroll once the panel has its content; again while panels above it
     // load and push it down, for SETTINGS_SETTLE_MS after the first scroll.
     let first: number | null = null;

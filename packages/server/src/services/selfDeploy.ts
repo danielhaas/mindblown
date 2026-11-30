@@ -59,6 +59,17 @@ export function pinnedGit(): Git {
   return { ...realGit, head: () => head };
 }
 
+let running: Git | null = null;
+
+/** The checkout this production process runs (pinned at startup, index.ts); null elsewhere. */
+export function runningGit(): Git | null {
+  return running;
+}
+
+export function setRunningGit(git: Git | null): void {
+  running = git;
+}
+
 export interface SelfDeployResult {
   sha: string;
   repo: string;

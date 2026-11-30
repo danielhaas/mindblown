@@ -38,7 +38,7 @@ import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome 
 import { fleetInbox, resolveFleetAnswer } from './asksInbox.js';
 import { approverRefusal, approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
 import { mergePr, mergerRefusal, prSummary } from './prMerge.js';
-import { markDeployed } from './reporterCheck.js';
+import { markDeployedLanded } from './landedCheck.js';
 import * as permDb from '../db/permissions.js';
 import type { DeployedResult } from '@mindblown/core';
 import { forgetSlackPrReads } from './slack.js';
@@ -324,7 +324,9 @@ async function writeApproval(hooks: SlackInteractionHooks, userId: string, value
 /** "Mark deployed" (#713): the web button's call, as the clicking person. */
 async function writeDeployed(hooks: SlackInteractionHooks, userId: string, value: SlackActionValue): Promise<Outcome> {
   if (value.ref.kind !== 'deploy') return { refused: 'That button does not fit this item.' };
-  const out = await markDeployed(value.ref.mapId);
+  const r = await markDeployedLanded(value.ref.mapId);
+  if ('unknown' in r) return { refused: r.unknown };
+  const out = r.result;
   hooks.announceDeployed?.(value.ref.mapId, out);
   const by = await userAnswerer(userId);
   const parts = [`${by} marked it deployed`];

@@ -65,7 +65,7 @@ describe('deploy-probe', () => {
 });
 
 describe('mark-deployed', () => {
-  const base = { mapId: 'm1', waitingDeploySince: [hoursAgo(80), hoursAgo(73), hoursAgo(10)], notLive: null, forge: 'GitHub' };
+  const base = { mapId: 'm1', waitingDeploySince: [hoursAgo(80), hoursAgo(73), hoursAgo(10)], notLive: null, forge: 'GitHub', landedCheck: true, selfDeploy: false };
 
   it('fires for finished tickets waiting for a deploy over 3 days, with a confirm that says what it does', () => {
     const s = markDeployedSuggestion(base, now)!;
@@ -73,6 +73,19 @@ describe('mark-deployed', () => {
     expect(s.action).toEqual({ kind: 'mark-deployed' });
     expect(s.confirm).toBe('Mark this map deployed?\n\nThis asks 3 reporters on GitHub to check their fix — only for work whose merge is live.');
     expect(markDeployedSuggestion({ ...base, notLive: 0 }, now)!.action).toEqual({ kind: 'mark-deployed' });
+  });
+
+  it('with no deploy signal (no landed check) the confirm says every reporter is asked on your word (#731)', () => {
+    const s = markDeployedSuggestion({ ...base, landedCheck: false }, now)!;
+    expect(s.confirm).toBe('Mark this map deployed?\n\nThis asks all 3 reporters on GitHub to check their fix — you are saying it is live.');
+    expect(s.confirm).not.toContain('only for work whose merge is live');
+  });
+
+  it('the not-live notice says reporters are asked by the deploy itself only on the own-repo map (#731)', () => {
+    expect(markDeployedSuggestion({ ...base, notLive: 4, selfDeploy: true }, now)!.actionLabel).toBe('Nothing to click: deploy, and the reporters are asked then.');
+    const probe = markDeployedSuggestion({ ...base, notLive: 4, selfDeploy: false }, now)!;
+    expect(probe.actionLabel).toBe('Nothing to click yet: once it is deployed, Mark deployed asks the reporters.');
+    expect(probe.actionLabel).not.toMatch(/asked then/);
   });
 
   it('where merged commits are known not live: says so, with nothing to click', () => {

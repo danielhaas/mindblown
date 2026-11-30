@@ -61,7 +61,8 @@ vi.mock('../../lib/slack.js', async (orig) => ({
 }));
 vi.mock('../../services/prMerge.js', () => ({ mergePr: m.mergePr, mergerRefusal: m.mergerRefusal, prSummary: m.prSummary }));
 vi.mock('../../services/slack.js', () => ({ forgetSlackPrReads: m.forgetSlackPrReads }));
-vi.mock('../../services/reporterCheck.js', () => ({ markDeployed: m.markDeployed }));
+// Every Mark deployed goes through the one landed check (#731).
+vi.mock('../../services/landedCheck.js', () => ({ markDeployedLanded: m.markDeployed }));
 vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasPermission: (p: string | null, need: string) => !!p && (need !== 'edit' || p !== 'view') }));
 vi.mock('../../ws.js', () => ({ broadcast: m.broadcast }));
 vi.mock('../asks.js', () => ({ announceAnswer: m.announceAnswer }));
@@ -452,7 +453,7 @@ describe('Mark deployed from a DM (#713)', () => {
 
   it('marks the map deployed as the person, says who and how many reporters were asked, refreshes the map', async () => {
     m.getPermission.mockResolvedValue('admin');
-    m.markDeployed.mockResolvedValue({ asked: [{ nodeId: 'n1', issue: 'o/r#1' }, { nodeId: 'n2', issue: 'o/r#2' }], notLanded: [], failed: [] });
+    m.markDeployed.mockResolvedValue({ result: { asked: [{ nodeId: 'n1', issue: 'o/r#1' }, { nodeId: 'n2', issue: 'o/r#2' }], notLanded: [], failed: [] }, check: { kind: 'none' } });
     const app = await buildApp();
     await app.inject(signed(clicked(SLACK_ACTION.deployed, DEPLOY)));
     await settled();
@@ -468,5 +469,17 @@ describe('Mark deployed from a DM (#713)', () => {
     await settled();
     expect(m.markDeployed).not.toHaveBeenCalled();
     expect(m.postEphemeral.mock.calls[0][2]).toMatch(/Edit access/);
+  });
+
+  it('while what is live is unknown (the probe failed): refused, the DM row opened again, nobody asked', async () => {
+    m.getPermission.mockResolvedValue('admin');
+    m.markDeployed.mockResolvedValue({ unknown: 'Not marked deployed: what is live on this map is not known (the deploy probe failed: HTTP 502).' });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.deployed, DEPLOY)));
+    await settled();
+    expect(m.postEphemeral.mock.calls[0][2]).toMatch(/^Nothing written: Not marked deployed: .*the deploy probe failed/);
+    expect(m.reopenItem).toHaveBeenCalled();
+    expect(m.updateMessage).not.toHaveBeenCalled();
+    expect(m.broadcast).not.toHaveBeenCalled();
   });
 });

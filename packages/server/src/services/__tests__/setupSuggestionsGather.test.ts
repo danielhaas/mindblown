@@ -22,7 +22,9 @@ const s = vi.hoisted(() => ({
   ownRepo: null as string | null,
   ownUndeployed: 0,
   ownFailed: false,
-  probe: {} as Record<string, { drift: { sha: string; undeployed: Array<{ sha: string }> } }>,
+  probe: {} as Record<string, { drift: { sha: string; undeployed: Array<{ sha: string }> } } | { error: string; checkedAt: string }>,
+  /** The running checkout's origin (production); null = no running checkout. */
+  running: null as string | null,
   /** user id → kind; absent = person. */
   kinds: {} as Record<string, string>,
   existing: [] as Array<{ mapId: string; key: string }>,
@@ -61,7 +63,12 @@ vi.mock('../deployDrift.js', () => ({
   deployDriftFailed: () => s.ownFailed,
 }));
 vi.mock('../deployProbe.js', () => ({ latestProbeResult: (id: string) => s.probe[id] }));
-vi.mock('../selfDeploy.js', () => ({ gitContains: async () => true }));
+vi.mock('../selfDeploy.js', async (orig) => ({
+  parseGitHubRemote: (await orig<typeof import('../selfDeploy.js')>()).parseGitHubRemote,
+  runningGit: () => (s.running ? { head: async () => 'head', origin: async () => s.running, contains: async () => true } : null),
+}));
+vi.mock('../../db/connection.js', () => ({ db: {} }));
+vi.mock('../../lib/githubContext.js', () => ({ getGitHubContextForMap: async () => ({ owner: 'o', repo: 'r', token: 't', forge: {} }) }));
 vi.mock('../../db/versions.js', () => ({ listVersions: async () => [] }));
 // What the drafts would draft: the real rule lives in sync/estimateDrafts (draftCandidates); the count is what matters here.
 vi.mock('../../sync/estimateDrafts.js', () => ({ draftCandidates: () => Array.from({ length: s.candidates }, () => ({})) }));
@@ -94,6 +101,7 @@ beforeEach(() => {
   s.ownUndeployed = 0;
   s.ownFailed = false;
   s.probe = {};
+  s.running = null;
   s.kinds = {};
   s.existing = [];
   s.ai = true;
@@ -238,19 +246,59 @@ describe('gatherFindings', () => {
       expect(f[0].suggestion.message).toBe('2 merged commits are not live yet: 1 finished ticket waits for that deploy.');
     });
 
-    it("the own checkout's drift for the bound repo does the same", async () => {
+    it('the deploy probe notice does not promise the reporters are asked by the deploy (#731)', async () => {
+      s.probe = { m1: { drift: { sha: 'd', undeployed: [{ sha: 'x' }] } } };
+      const [x] = (await gatherFindings(NOW)).found.filter((y) => y.userId === 'owner');
+      expect(x.suggestion.actionLabel).toBe('Nothing to click yet: once it is deployed, Mark deployed asks the reporters.');
+    });
+
+    it("the own checkout's drift for the bound repo does the same — and there the deploy asks by itself", async () => {
       s.map.deployProbe = null;
       s.ownRepo = 'O/R';
       s.ownUndeployed = 1;
+      s.running = 'git@github.com:O/R.git';
       const f = (await gatherFindings(NOW)).found.filter((x) => x.userId === 'owner');
       expect(f.map((x) => x.suggestion.action)).toEqual([{ kind: 'none' }]);
+      expect(f[0].suggestion.actionLabel).toBe('Nothing to click: deploy, and the reporters are asked then.');
     });
 
     it('everything live: Mark deployed, the confirm saying whom it asks', async () => {
       s.probe = { m1: { drift: { sha: 'd', undeployed: [] } } };
       const [x] = (await gatherFindings(NOW)).found.filter((y) => y.userId === 'owner');
       expect(x.suggestion.action).toEqual({ kind: 'mark-deployed' });
-      expect(x.suggestion.confirm).toContain('This asks 1 reporter on GitHub to check their fix');
+      expect(x.suggestion.confirm).toContain('This asks 1 reporter on GitHub to check their fix — only for work whose merge is live.');
+    });
+  });
+
+  describe('Mark deployed when what is live is not known (#731)', () => {
+    beforeEach(() => {
+      s.checks = [{ mapId: 'm1', state: 'waiting-deploy', createdAt: hoursAgo(80) }];
+    });
+
+    it('the probe failed: no Mark deployed at all — and the stored one stops holding (not in the failed set)', async () => {
+      s.map.deployProbe = 'https://shop.example/version';
+      s.probe = { m1: { error: 'probe answered HTTP 502', checkedAt: NOW.toISOString() } };
+      const f = await gatherFindings(NOW);
+      expect(f.found.filter((x) => x.suggestion.key === 'mark-deployed')).toEqual([]);
+      expect(f.failed.has('mark-deployed')).toBe(false);
+    });
+
+    it('a probe set but not read yet: no Mark deployed', async () => {
+      s.map.deployProbe = 'https://shop.example/version';
+      expect((await gatherFindings(NOW)).found.filter((x) => x.suggestion.key === 'mark-deployed')).toEqual([]);
+    });
+
+    it('the own-repo map while the own drift check failed: Mark deployed against the running commit', async () => {
+      s.ownFailed = true;
+      s.running = 'https://github.com/o/r.git';
+      const [x] = (await gatherFindings(NOW)).found.filter((y) => y.userId === 'owner' && y.suggestion.key === 'mark-deployed');
+      expect(x.suggestion.action).toEqual({ kind: 'mark-deployed' });
+      expect(x.suggestion.confirm).toContain('only for work whose merge is live');
+    });
+
+    it('no probe, not the own repo: Mark deployed, the confirm saying the clicker vouches for every reporter', async () => {
+      const [x] = (await gatherFindings(NOW)).found.filter((y) => y.userId === 'owner' && y.suggestion.key === 'mark-deployed');
+      expect(x.suggestion.confirm).toBe('Mark this map deployed?\n\nThis asks all 1 reporter on GitHub to check their fix — you are saying it is live.');
     });
   });
 });
