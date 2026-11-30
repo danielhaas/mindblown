@@ -254,7 +254,7 @@ async function askOne(row: ReporterCheckRow, now: Date, isDone: (n: CoreNode) =>
         // this merge (the "pr#N" key, the recorded PR, else the closing PR). Neither = not landed.
         const pr = recorded?.startsWith('pr#') ? Number(recorded.slice(3)) : recorded ? (issueLink?.mergedPrNumber ?? null) : (landed?.number ?? null);
         const head = pr ? await mergedHeadOf(pr, t) : null;
-        if (!head || head.toLowerCase() === sha.toLowerCase() || !(await opts.contains(head))) return { kind: 'not-landed' };
+        if (!head || head.toLowerCase() === sha.toLowerCase() || !(await opts.contains(head, { offBranch: true }))) return { kind: 'not-landed' };
       }
     } catch (err) {
       return { kind: 'failed', error: `could not check the deployed commit: ${errText(err)}` };
@@ -282,9 +282,14 @@ async function askOne(row: ReporterCheckRow, now: Date, isDone: (n: CoreNode) =>
   return { kind: 'asked' };
 }
 
+/** `offBranch`: the commit may never have been on the branch (a PR head) — only a direct answer counts, no list fallback. */
+export interface ContainsOpts {
+  offBranch?: boolean;
+}
+
 export interface DeployedOptions {
   /** True when the deployed code contains this merge commit. Unset: every recorded merge counts. */
-  contains?: (sha: string) => Promise<boolean>;
+  contains?: (sha: string, opts?: ContainsOpts) => Promise<boolean>;
 }
 
 /**

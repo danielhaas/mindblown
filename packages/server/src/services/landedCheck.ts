@@ -25,11 +25,11 @@ import { maps } from '../db/schema.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
 import { latestProbeResult, readProbe, type ProbeResult } from './deployProbe.js';
 import type { DeployDrift } from './deployDrift.js';
-import { markDeployed, type DeployedOptions } from './reporterCheck.js';
+import { markDeployed, type ContainsOpts, type DeployedOptions } from './reporterCheck.js';
 import { parseGitHubRemote, runningGit, type Git } from './selfDeploy.js';
 
 export type LandedCheck =
-  | { kind: 'deployed-commit'; source: 'running' | 'probe'; sha: string; contains: (sha: string) => Promise<boolean> }
+  | { kind: 'deployed-commit'; source: 'running' | 'probe'; sha: string; contains: (sha: string, opts?: ContainsOpts) => Promise<boolean> }
   | { kind: 'unknown'; error: string }
   | { kind: 'none' };
 
@@ -90,8 +90,10 @@ interface CompareAnswer {
  * already saw (committed before its tick) and only when the list is whole —
  * and only when that tick read the same deployed commit (`deployed`, a
  * fresh read at click time, may be newer): otherwise not landed.
+ * `offBranch`: a commit that may never have been on the branch (a PR head):
+ * the list says nothing about it, so only the compare can answer.
  */
-export async function probeContains(ctx: ForgeMapContext, drift: DeployDrift | null, sha: string, deployed: string = drift?.sha ?? ''): Promise<boolean> {
+export async function probeContains(ctx: ForgeMapContext, drift: DeployDrift | null, sha: string, deployed: string = drift?.sha ?? '', opts: ContainsOpts = {}): Promise<boolean> {
   const base = `/repos/${ctx.owner}/${ctx.repo}`;
   try {
     const res = await ctx.forge.requestJson<CompareAnswer>(`${base}/compare/${encodeURIComponent(deployed)}...${encodeURIComponent(sha)}`);
@@ -100,6 +102,7 @@ export async function probeContains(ctx: ForgeMapContext, drift: DeployDrift | n
   } catch {
     // fall through to the probe's list
   }
+  if (opts.offBranch) return false;
   if (!drift || drift.sha.toLowerCase() !== deployed.toLowerCase()) return false;
   if (drift.undeployed.length >= COMPARE_COMMIT_CAP) return false;
   if (drift.undeployed.some((c) => c.sha.toLowerCase() === sha.toLowerCase())) return false;
@@ -158,7 +161,7 @@ export async function landedCheckFor(
       const ctx = await deps.context(mapId);
       if (!ctx) return { kind: 'unknown', error: "the map's repo is not reachable — no forge binding" };
       const snapshot = probe?.drift ?? null;
-      return { kind: 'deployed-commit', source: 'probe', sha: now, contains: (sha) => probeContains(ctx, snapshot, sha, now) };
+      return { kind: 'deployed-commit', source: 'probe', sha: now, contains: (sha, o) => probeContains(ctx, snapshot, sha, now, o) };
     }
   }
   if (probe?.error) return { kind: 'unknown', error: `the deploy probe failed: ${probe.error}` };
@@ -166,7 +169,7 @@ export async function landedCheckFor(
     const drift = probe.drift;
     const ctx = await deps.context(mapId);
     if (!ctx) return { kind: 'unknown', error: "the map's repo is not reachable — no forge binding" };
-    return { kind: 'deployed-commit', source: 'probe', sha: drift.sha, contains: (sha) => probeContains(ctx, drift, sha) };
+    return { kind: 'deployed-commit', source: 'probe', sha: drift.sha, contains: (sha, o) => probeContains(ctx, drift, sha, drift.sha, o) };
   }
   if (isProbeUrl(m.deployProbe)) return { kind: 'unknown', error: 'the deploy probe has not been read yet' };
   return { kind: 'none' };

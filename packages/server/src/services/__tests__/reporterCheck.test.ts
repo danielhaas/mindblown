@@ -283,9 +283,11 @@ describe('markDeployed', () => {
     s.probe = { landed: { number: 5, mergeCommitSha: 'ghostmerge' }, inFlight: false };
     s.pulls = { 5: { merged: true, merged_at: '2026-11-19T00:00:00Z', merge_commit_sha: 'ghostmerge', head: { sha: 'pr5head' } } };
     const seen: string[] = [];
-    const onBranch = async (sha: string): Promise<boolean> => (seen.push(sha), sha === 'pr5head');
+    const flags: (boolean | undefined)[] = [];
+    const onBranch = async (sha: string, o?: { offBranch?: boolean }): Promise<boolean> => (seen.push(sha), flags.push(o?.offBranch), sha === 'pr5head');
     expect((await markDeployed(MAP, NOW, { contains: onBranch })).asked).toHaveLength(1);
     expect(seen).toEqual(['ghostmerge', 'pr5head']);
+    expect(flags).toEqual([undefined, true]); // the head is asked without the list fallback
   });
 
   it('a recorded merge sha falls back to the head of the PR recorded with it; neither on the branch = not landed', async () => {

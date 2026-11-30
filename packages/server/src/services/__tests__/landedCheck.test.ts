@@ -156,6 +156,12 @@ describe('landedCheckFor', () => {
 });
 
 describe('probeContains when the forge cannot answer the compare', () => {
+  it('a PR head (offBranch) gets no list fallback: not in the undeployed list does not mean deployed', async () => {
+    const ctx = forge({}, { early: '2026-11-30T09:00:00Z' });
+    expect(await probeContains(ctx, drift(), 'early')).toBe(true);
+    expect(await probeContains(ctx, drift(), 'early', drift().sha, { offBranch: true })).toBe(false);
+  });
+
   it('a merge newer than the probe tick is not landed', async () => {
     const ctx = forge({}, { late: '2026-11-30T10:05:00Z' });
     expect(await probeContains(ctx, drift(), 'late')).toBe(false);
