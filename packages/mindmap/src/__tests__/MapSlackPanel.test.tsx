@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('../api.js', () => api);
 vi.mock('../store.js', () => ({
-  useMindmapStore: (sel: (s: unknown) => unknown) => sel({ currentMap: { id: 'm1' } }),
+  useMindmapStore: (sel: (s: unknown) => unknown) => sel({ currentMap: { id: 'm1', name: 'Navy App' } }),
 }));
 
 import { MapSlackPanel } from '../MapSlackPanel.js';
@@ -40,6 +40,8 @@ describe('MapSlackPanel', () => {
   it('lists the map\'s Slack channels — not its URL webhooks — with their events', async () => {
     setup([hook(), hook({ id: 'w2', url: 'https://hub.example', slackChannel: null })]);
     await screen.findByTestId('map-slack-row-C0CNR0PRZBJ');
+    // Settings acts on the open map: the section names it.
+    expect(screen.getByTestId('map-slack-title').textContent).toBe('Slack channels for Navy App');
     expect(screen.getAllByTestId(/^map-slack-row-/)).toHaveLength(1);
     expect((screen.getByTestId('map-slack-events-C0CNR0PRZBJ-node.question') as HTMLInputElement).checked).toBe(true);
     expect((screen.getByTestId('map-slack-events-C0CNR0PRZBJ-node.blocked') as HTMLInputElement).checked).toBe(false);
