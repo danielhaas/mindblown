@@ -88,7 +88,7 @@ import { wikiRoutes } from './routes/wiki.js';
 import { deployDriftRoutes } from './routes/deployDrift.js';
 import { buildInfoRoutes } from './routes/buildInfo.js';
 import { buildInfo } from './services/buildInfo.js';
-import { driftGit, runDeployDriftCheck, setLatestDeployDrift } from './services/deployDrift.js';
+import { driftGit, runDeployDriftCheck, markDeployDriftFailed } from './services/deployDrift.js';
 import { runProbeChecks } from './services/deployProbe.js';
 import { handleBroadcast, startWebhooks } from './services/webhooks.js';
 
@@ -684,8 +684,8 @@ async function main(): Promise<void> {
         console.log(`[deploy-drift] ${drift.undeployed.length} undeployed since ${drift.undeployed[0].at}${pushed ? ' (pushed)' : ''}`);
       }
     } catch (err) {
-      // No stale numbers on the Fleet tab: a failed check shows nothing.
-      setLatestDeployDrift(null);
+      // No stale numbers on the Fleet tab: a failed check shows nothing (and counts as unknown).
+      markDeployDriftFailed();
       console.warn('[deploy-drift] check failed:', err instanceof Error ? err.message : err);
     } finally {
       deployDriftRunning = false;

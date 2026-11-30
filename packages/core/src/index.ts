@@ -537,8 +537,8 @@ export type { PrSummary, PrCheck, PrCheckState, PrCiResult, PrFileStat, MergeRef
 export { projectSetup } from './setup.js';
 export type { SetupStepId, SetupStep, ProjectSetup } from './setup.js';
 // Setup catalogue: every capability with its "counts as on" rule
-export { mapSetupCatalogue, personSetupCatalogue, SETTINGS_ANCHORS, isSettingsAnchor } from './setupCatalogue.js';
-export type { SetupScope, SetupEntry, MapSetupEntryId, PersonSetupEntryId, SettingsAnchor, SetupSlackChannel, MapSetupInput, PersonSetupInput, MapSetupView, PersonSetupView } from './setupCatalogue.js';
+export { mapSetupCatalogue, personSetupCatalogue, SETTINGS_ANCHORS, isSettingsAnchor, settingsHref } from './setupCatalogue.js';
+export type { SetupScope, SetupState, SetupEntry, MapSetupEntryId, PersonSetupEntryId, SettingsAnchor, SetupSlackChannel, MapSetupInput, PersonSetupInput, MapSetupView, PersonSetupView } from './setupCatalogue.js';
 
 // The kanban board at a glance (home-screen widget, #589)
 export { summarizeBoard, BOARD_SUMMARY_DEFAULT_LIMIT } from './boardSummary.js';
@@ -662,5 +662,6 @@ export type {
   SlackLinkInput,
   DeployProbeInput,
   SlackApprovalsInput,
+  MarkDeployedInput,
   EstimateDraftsInput,
 } from './setupSuggestions.js';

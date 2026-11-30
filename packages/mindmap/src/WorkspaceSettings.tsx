@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { SETTINGS_ANCHORS } from '@mindblown/core';
 import type { SettingsAnchor } from '@mindblown/core';
 import {
   getGitHubInstallStatus,
@@ -32,8 +33,27 @@ import { MapArchivePanel } from './MapArchivePanel.js';
 import { MapFleetPanel } from './MapFleetPanel.js';
 import { MapTrustPolicyPanel } from './MapTrustPolicyPanel.js';
 import { RepoCombobox } from './RepoCombobox.js';
-import { SETTINGS_HIGHLIGHT_MS } from './settingsLink.js';
+import { SETTINGS_HIGHLIGHT_MS, SETTINGS_SETTLE_MS } from './settingsLink.js';
 import { YourSetup } from './SetupView.js';
+
+/** Panel names for the "this is a map setting" notice. */
+const ANCHOR_LABELS: Record<SettingsAnchor, string> = {
+  repository: 'Repository',
+  fleet: 'Fleet',
+  'trust-policy': 'Who may run the fleet',
+  'deploy-probe': 'Deploy probe',
+  'slack-channels': 'Slack channels',
+  slack: 'Slack',
+  'daily-mail': 'Daily mail',
+};
+
+/**
+ * Has the panel rendered its content? A panel that is still loading renders
+ * nothing (most return null until their data is in) or marks itself busy.
+ */
+function panelReady(el: Element): boolean {
+  return el.childElementCount > 0 && !el.querySelector('[aria-busy="true"]');
+}
 
 /**
  * A Settings panel a `?settings=<anchor>` link can reach (core
@@ -59,7 +79,7 @@ function SettingsSection({ anchor, highlighted, children }: { anchor: SettingsAn
 
 export function WorkspaceSettings({
   onClose,
-  mapId,
+  mapId: mapIdProp,
   anchor = null,
 }: {
   onClose: () => void;
@@ -69,21 +89,52 @@ export function WorkspaceSettings({
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [highlighted, setHighlighted] = useState<SettingsAnchor | null>(null);
+  // "Your setup →" in a map's Settings switches these to the workspace's.
+  const [personal, setPersonal] = useState(false);
+  const mapId = personal ? null : mapIdProp ?? null;
   // An Open link in "Your setup" jumps within these Settings; a fresh object
   // each click so the same link scrolls again.
   const [jump, setJump] = useState<{ anchor: SettingsAnchor } | null>(null);
   const target = jump?.anchor ?? anchor;
+  const map = useMindmapStore((s) => s.currentMap);
+  // A map's panels read the open map: they wait until it is the one these Settings are for.
+  const mapReady = !!mapId && map?.id === mapId;
+  // A map's panel asked for with no map to show it on — say so instead of doing nothing.
+  const needsMap = !!target && SETTINGS_ANCHORS[target] === 'map' && !mapId;
   useEffect(() => {
-    if (!target) return;
-    const el = contentRef.current?.querySelector(`[data-settings-anchor="${target}"]`);
-    if (!el) return;
-    el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-    // The field to fill first, when the panel names one (Slack: the member ID).
-    el.querySelector<HTMLElement>('[data-settings-focus]')?.focus({ preventScroll: true });
-    setHighlighted(target);
-    const t = window.setTimeout(() => setHighlighted(null), SETTINGS_HIGHLIGHT_MS);
-    return () => window.clearTimeout(t);
-  }, [target, jump, mapId]);
+    const root = contentRef.current;
+    if (!target || !root) return;
+    // Scroll once the panel has its content; again while panels above it
+    // load and push it down, for SETTINGS_SETTLE_MS after the first scroll.
+    let first: number | null = null;
+    let highlightTimer: number | undefined;
+    const scroll = (force = false) => {
+      const el = root.querySelector(`[data-settings-anchor="${target}"]`);
+      if (!el || (!force && !panelReady(el))) return;
+      if (first === null) {
+        first = Date.now();
+        el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        // The field to fill first, when the panel names one (Slack: the member ID).
+        el.querySelector<HTMLElement>('[data-settings-focus]')?.focus({ preventScroll: true });
+        setHighlighted(target);
+        highlightTimer = window.setTimeout(() => setHighlighted(null), SETTINGS_HIGHLIGHT_MS);
+      } else if (Date.now() - first <= SETTINGS_SETTLE_MS) {
+        el.scrollIntoView?.({ block: 'start' });
+      }
+    };
+    scroll();
+    const observer = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => scroll());
+    observer?.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-busy'] });
+    // A panel that never fills (Slack not set up on the server) is scrolled to as it is.
+    const fallback = window.setTimeout(() => first === null && scroll(true), SETTINGS_SETTLE_MS);
+    const stop = window.setTimeout(() => observer?.disconnect(), SETTINGS_SETTLE_MS * 3);
+    return () => {
+      observer?.disconnect();
+      window.clearTimeout(fallback);
+      window.clearTimeout(stop);
+      window.clearTimeout(highlightTimer);
+    };
+  }, [target, jump, mapId, mapReady]);
   const section = (a: SettingsAnchor, children: ReactNode) => (
     <SettingsSection anchor={a} highlighted={highlighted === a}>{children}</SettingsSection>
   );
@@ -96,8 +147,7 @@ export function WorkspaceSettings({
   const [disconnecting, setDisconnecting] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Current map's GitHub repo from the store
-  const map = useMindmapStore((s) => s.currentMap);
+  // Current map's GitHub repo from the store (`map` above)
   const currentRepo = map
     ? (map.githubRepoOwner && map.githubRepoName
         ? `${map.githubRepoOwner}/${map.githubRepoName}`
@@ -248,8 +298,45 @@ export function WorkspaceSettings({
 
         {/* Content */}
         <div style={{ padding: '20px 24px' }} ref={contentRef}>
+          {/* A map's panel linked without a map open: say where it lives */}
+          {needsMap && (
+            <div
+              data-testid="settings-needs-map"
+              style={{ marginBottom: 16, padding: '10px 12px', borderRadius: 8, background: '#fffbeb', border: '1px solid #fde68a', fontSize: 12, color: '#92400e' }}
+            >
+              {ANCHOR_LABELS[target!]} is a setting of one map: open the map, then Settings (the map's Setup tab links straight to it).
+            </div>
+          )}
+
+          {/* A map's Settings: the person's own are one click away */}
+          {mapId && (
+            <div style={{ marginBottom: 16, fontSize: 12, color: '#64748b' }}>
+              These settings act on this map.{' '}
+              <a
+                href="/?settings=account"
+                data-testid="settings-your-setup"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setPersonal(true);
+                  setJump(null);
+                }}
+                style={{ color: '#3b82f6', textDecoration: 'none' }}
+              >
+                Your setup →
+              </a>
+            </div>
+          )}
+
           {/* Your setup (setup catalogue, person half) — workspace-wide view only */}
           {!mapId && <YourSetup onOpen={(a) => setJump({ anchor: a })} />}
+
+          {/* The map these Settings are for is still opening */}
+          {mapId && !mapReady && (
+            <div data-testid="settings-waiting-map" aria-busy="true" style={{ marginBottom: 16, fontSize: 12, color: '#64748b' }}>
+              Opening the map… (if it does not open, you may not have access to it)
+            </div>
+          )}
 
           {/* GitHub connection section */}
           <SettingsSection anchor="repository" highlighted={highlighted === 'repository'}>
@@ -505,22 +592,22 @@ export function WorkspaceSettings({
           {!mapId && <AiProviderPanel />}
 
           {/* Fleet connection (#480) — shown only for a map */}
-          {mapId && section('fleet', <MapFleetPanel />)}
+          {mapReady && section('fleet', <MapFleetPanel />)}
 
           {/* Who may run the fleet (#491) — shown only for a map, to its admins */}
-          {mapId && section('trust-policy', <MapTrustPolicyPanel />)}
+          {mapReady && section('trust-policy', <MapTrustPolicyPanel />)}
 
           {/* Per-map AI policy (#375) — shown only for a map */}
-          {mapId && <MapAiPolicyPanel />}
+          {mapReady && <MapAiPolicyPanel />}
 
           {/* How the map's project is deployed — merged, not live */}
-          {mapId && section('deploy-probe', <MapDeployProbePanel />)}
+          {mapReady && section('deploy-probe', <MapDeployProbePanel />)}
 
           {/* Slack channels (#698) — map admins, hidden without a Slack bot token */}
-          {mapId && section('slack-channels', <MapSlackPanel />)}
+          {mapReady && section('slack-channels', <MapSlackPanel />)}
 
           {/* Archive switch — last, it is the "stop everything" lever */}
-          {mapId && <MapArchivePanel />}
+          {mapReady && <MapArchivePanel />}
         </div>
       </div>
     </div>

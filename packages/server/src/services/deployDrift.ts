@@ -76,15 +76,29 @@ export function parseLog(stdout: string): UndeployedCommit[] {
 }
 
 let latest: DeployDrift | null = null;
+/** The last tick failed: the drift is unknown (not "none"). */
+let lastFailed = false;
 
 /** The last tick's result, for the Fleet tab; null before the first and after a failed one. */
 export function latestDeployDrift(): DeployDrift | null {
   return latest;
 }
 
+/** Did the last tick fail? Then `latestDeployDrift()` is null because nothing is known. */
+export function deployDriftFailed(): boolean {
+  return lastFailed;
+}
+
+/** A tick failed: no stale numbers, and readers know it is unknown. */
+export function markDeployDriftFailed(): void {
+  latest = null;
+  lastFailed = true;
+}
+
 /** Test hook. */
-export function setLatestDeployDrift(d: DeployDrift | null): void {
+export function setLatestDeployDrift(d: DeployDrift | null, failed = false): void {
   latest = d;
+  lastFailed = failed;
 }
 
 export async function checkDeployDrift(git: DriftGit, now: Date = new Date()): Promise<DeployDrift> {
@@ -97,6 +111,7 @@ export async function checkDeployDrift(git: DriftGit, now: Date = new Date()): P
     checkedAt: now.toISOString(),
   };
   latest = drift;
+  lastFailed = false;
   return drift;
 }
 

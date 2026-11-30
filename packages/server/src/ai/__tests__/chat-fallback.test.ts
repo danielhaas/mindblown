@@ -150,7 +150,7 @@ describe('POST /api/ai/chat — ticket intake (#709)', () => {
 describe('POST /api/ai/chat — setup guide (#724)', () => {
   it('answers a setup question from setup_status: the call runs and its result goes back to the model', async () => {
     vi.mocked(hasMiTools).mockReturnValue(true);
-    const catalogue = 'Map "M" (Settings act on this map): 3/10 on.\n- [ ] Approvals in the channel — no channel gets ticket.proposed\n  How: … Settings: ?settings=slack-channels';
+    const catalogue = 'Map "M" (Settings act on this map): 3/10 on.\n- [ ] Approvals in the channel — no channel gets ticket.proposed\n  How: Settings → Slack channels: on the channel, tick the ticket.proposed event. Link: /?map=m1&settings=slack-channels';
     vi.mocked(executeTool).mockImplementationOnce(async () => catalogue);
     const seen: RunTurnOptions[] = [];
     fake.claudeTurn
@@ -171,7 +171,8 @@ describe('POST /api/ai/chat — setup guide (#724)', () => {
       expect(seen[1].messages).toContainEqual({ role: 'tool', toolCallId: 't1', toolName: 'setup_status', content: catalogue });
       expect(body).toContain('Settings → Slack channels');
       expect(seen[0].systemPrompt).toContain('call setup_status');
-      expect(seen[0].systemPrompt).toContain('/?map=<mapId>&settings=<anchor>');
+      // The deep link comes from the tool output, already map-qualified (#727).
+      expect(seen[0].systemPrompt).toContain('followed by the tool output\'s "Link" (it already names the map');
       expect(seen[0].systemPrompt).toContain('Never change another person');
     } finally {
       vi.mocked(hasMiTools).mockReturnValue(false);

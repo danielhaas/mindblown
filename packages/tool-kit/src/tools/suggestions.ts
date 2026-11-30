@@ -18,13 +18,15 @@ function how(a: SuggestionAction, mapId: string): string {
         ? 'slack_dm(slackUserId), then slack_dm(code) — the person\'s own Slack member ID.'
         : a.anchor === 'deploy-probe'
           ? `update_map(${mapId}, deployProbe: "<URL that returns the deployed commit>" or "none").`
-          : `Settings: ?settings=${a.anchor}`;
+          : `Settings: ${a.href}`;
     case 'mark-deployed':
       return `mark_deployed(${mapId}) — asks every waiting reporter on their issue: only once the work is really live.`;
+    case 'none':
+      return 'Nothing to set up: a notice.';
     case 'slack-approvals':
       return `update_webhook(${mapId}, ${a.webhookId}, events: … + "ticket.proposed") — channel ${a.channel}.`;
     case 'unpark':
-      return a.holderIds.map((id) => `update_node(${mapId}, ${id}, parked: false)`).join('; ') + '.';
+      return a.holderIds.map((id) => `update_node(${mapId}, ${id}, parked: false)`).join('; ') + ' — releases the whole branch to the fleet: ask first.';
     case 'estimate-drafts':
       return `update_map(${mapId}, aiEstimateDrafts: true).`;
   }

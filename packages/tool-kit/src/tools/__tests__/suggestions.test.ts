@@ -25,15 +25,15 @@ const list: SuggestionList = {
       shownAt: '2026-11-30T10:00:00.000Z',
     },
     {
-      key: 'parked-question:n1',
+      key: 'parked-question:b1',
       id: 'parked-question',
       mapId: 'm1',
       mapName: 'Shop',
       audience: 'person',
-      message: '"Pick API": this question waits until the branch is un-parked.',
-      actionLabel: 'Un-park the branch',
-      action: { kind: 'unpark', nodeId: 'n1', holderIds: ['b1'] },
-      confirm: null,
+      message: '1 question waits on the parked branch «Later» until it is un-parked: "Pick API". Un-parking it: 3 tickets become pullable by the fleet.',
+      actionLabel: 'Un-park «Later»',
+      action: { kind: 'unpark', nodeId: 'b1', holderIds: ['b1'], questionIds: ['n1'] },
+      confirm: 'Un-park «Later» — 3 tickets become pullable by the fleet?',
       shownAt: null,
     },
   ],
@@ -63,7 +63,7 @@ describe('list_suggestions', () => {
     expect(out).toContain('[Shop] 2 finished tickets wait for a deploy. Mark deployed?');
     expect(out).toContain('key: mark-deployed · for: map admins');
     expect(out).toContain('mark_deployed(m1)');
-    expect(out).toContain('update_node(m1, b1, parked: false)');
+    expect(out).toContain('update_node(m1, b1, parked: false) — releases the whole branch to the fleet: ask first.');
   });
 
   it('says so when nothing is open', async () => {

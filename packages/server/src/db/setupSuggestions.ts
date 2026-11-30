@@ -6,7 +6,7 @@
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Suggestion } from '@mindblown/core';
 import { db } from './connection.js';
-import { forecastReads, maps, setupSuggestions } from './schema.js';
+import { forecastReads, maps, setupSuggestions, users } from './schema.js';
 
 export interface SuggestionRow {
   userId: string;
@@ -105,4 +105,16 @@ export async function forecastReadsOf(mapIds: string[]): Promise<Map<string, str
   if (mapIds.length === 0) return new Map();
   const rows = await db.select().from(forecastReads).where(inArray(forecastReads.mapId, mapIds));
   return new Map(rows.map((r) => [r.mapId, r.readAt.toISOString()]));
+}
+
+/** Is this user a person? Suggestions go to people only — never to fleet, agent or service users. */
+export async function isPerson(userId: string): Promise<boolean> {
+  const [row] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, userId));
+  return row?.kind === 'person';
+}
+
+/** Every person's id. */
+export async function listPersonIds(): Promise<string[]> {
+  const rows = await db.select({ id: users.id }).from(users).where(eq(users.kind, 'person'));
+  return rows.map((r) => r.id);
 }

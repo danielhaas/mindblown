@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mapSetupCatalogue, personSetupCatalogue, isSettingsAnchor, SETTINGS_ANCHORS } from '../setupCatalogue.js';
+import { mapSetupCatalogue, personSetupCatalogue, isSettingsAnchor, settingsHref, SETTINGS_ANCHORS } from '../setupCatalogue.js';
 import type { MapSetupInput, PersonSetupInput } from '../setupCatalogue.js';
 
 const workflow = [
@@ -9,6 +9,7 @@ const workflow = [
 
 const bare: MapSetupInput = {
   map: {
+    id: 'm1',
     description: null,
     rootNodeId: 'root',
     fleetId: null,
@@ -26,6 +27,7 @@ const bare: MapSetupInput = {
   versions: [],
   nodes: [{ id: 'root', parentId: null, status: null, effortEstimate: null }],
   slackChannels: [],
+  slackConfigured: true,
 };
 
 function get(input: Omit<Partial<MapSetupInput>, 'map'> & { map?: Partial<MapSetupInput['map']> }, id: string) {
@@ -44,44 +46,87 @@ describe('mapSetupCatalogue', () => {
       expect(e.scope).toBe('map');
       expect(e.why).not.toBe('');
       if (e.settingsAnchor) expect(SETTINGS_ANCHORS[e.settingsAnchor]).toBe('map');
+      expect(e.how).not.toBe('');
+      // Worded for a person: a click path, not an MCP tool name.
+      expect(e.how).not.toMatch(/\b[a-z]+_[a-z_]+\(/);
     }
   });
 
+  it("links each Settings entry to the map's own Settings: ?map=<id>&settings=<anchor>", () => {
+    const entries = mapSetupCatalogue(bare);
+    const e = Object.fromEntries(entries.map((x) => [x.id, x]));
+    expect(e['deploy-probe'].href).toBe('/?map=m1&settings=deploy-probe');
+    expect(e.repository.href).toBe('/?map=m1&settings=repository');
+    expect(e['slack-approvals'].href).toBe('/?map=m1&settings=slack-channels');
+    expect(e.description.href).toBeNull();
+    expect(settingsHref('slack', 'm1')).toBe('/?settings=slack');
+  });
+
+  it('unavailable: Slack without a bot token, auto-check without a fleet, estimates without open leaves', () => {
+    expect(get({ slackConfigured: false }, 'slack-channel')).toMatchObject({ state: 'unavailable', unavailableReason: expect.stringContaining('no bot token') });
+    expect(get({ slackConfigured: false }, 'slack-approvals').state).toBe('unavailable');
+    expect(get({}, 'fleet-auto-check')).toMatchObject({ state: 'unavailable', unavailableReason: expect.stringContaining('fleet') });
+    expect(get({}, 'estimates')).toMatchObject({ state: 'unavailable', detail: 'No open leaves.' });
+    // Off and on carry no reason.
+    expect(get({}, 'slack-channel')).toMatchObject({ state: 'off', unavailableReason: null });
+  });
+
   it('description: on with text, off for empty markup', () => {
-    expect(get({}, 'description')).toMatchObject({ on: false, detail: expect.stringContaining('No description') });
-    expect(get({ map: { description: '<p> </p>' } }, 'description').on).toBe(false);
-    expect(get({ map: { description: '<p>A CRM</p>' } }, 'description')).toMatchObject({ on: true, detail: 'Description set.' });
+    expect(get({}, 'description')).toMatchObject({ state: 'off', detail: expect.stringContaining('No description') });
+    expect(get({ map: { description: '<p> </p>' } }, 'description').state).toBe('off');
+    expect(get({ map: { description: '<p>A CRM</p>' } }, 'description')).toMatchObject({ state: 'on', detail: 'Description set.' });
   });
 
   it('repository: on when connected and reachable', () => {
-    expect(get({}, 'repository')).toMatchObject({ on: false, settingsAnchor: 'repository' });
+    expect(get({}, 'repository')).toMatchObject({ state: 'off', settingsAnchor: 'repository' });
     const bound = { forgeKind: 'github' as const, githubRepoOwner: 'o', githubRepoName: 'r' };
-    expect(get({ map: bound }, 'repository')).toMatchObject({ on: true, detail: 'Connected to o/r.' });
+    expect(get({ map: bound }, 'repository')).toMatchObject({ state: 'on', detail: 'Connected to o/r.' });
     const broken = get({ map: { ...bound, forgeProblem: { kind: 'refused', repo: 'o/r', message: 'App not installed' } } }, 'repository');
-    expect(broken).toMatchObject({ on: false, detail: expect.stringContaining('App not installed') });
+    expect(broken).toMatchObject({ state: 'off', detail: expect.stringContaining('App not installed') });
   });
 
   it('fleet: on when connected with a claim cap above 0', () => {
-    expect(get({}, 'fleet')).toMatchObject({ on: false, detail: expect.stringContaining('No fleet') });
+    expect(get({}, 'fleet')).toMatchObject({ state: 'off', detail: expect.stringContaining('No fleet') });
     const fleet = { name: 'claudia', autoCheckBlockers: true };
-    expect(get({ fleet, map: { fleetId: 'f' } }, 'fleet')).toMatchObject({ on: false, detail: 'Fleet "claudia" is connected but on hold (claim cap 0).' });
-    expect(get({ fleet, map: { fleetId: 'f', maxActiveClaims: 2 } }, 'fleet')).toMatchObject({ on: true, detail: 'Fleet "claudia" takes up to 2 tickets at a time.' });
+    expect(get({ fleet, map: { fleetId: 'f' } }, 'fleet')).toMatchObject({ state: 'off', detail: 'Fleet "claudia" is connected but on hold (claim cap 0).' });
+    expect(get({ fleet, map: { fleetId: 'f', maxActiveClaims: 2 } }, 'fleet')).toMatchObject({ state: 'on', detail: 'Fleet "claudia" takes up to 2 tickets at a time.' });
+  });
+
+  it("fleet: not running when the fleet's own cap is 0 or the map is archived", () => {
+    const map = { fleetId: 'f', maxActiveClaims: 2 };
+    expect(get({ fleet: { name: 'claudia', autoCheckBlockers: true, maxActiveClaims: 0 }, map }, 'fleet'))
+      .toMatchObject({ state: 'off', detail: expect.stringContaining('the fleet itself is on hold') });
+    expect(get({ fleet: { name: 'claudia', autoCheckBlockers: true, maxActiveClaims: 3 }, map: { ...map, archivedAt: '2026-11-01T00:00:00Z' } }, 'fleet'))
+      .toMatchObject({ state: 'off', detail: expect.stringContaining('archived') });
+    expect(get({ fleet: { name: 'claudia', autoCheckBlockers: true, maxActiveClaims: 3 }, map }, 'fleet').state).toBe('on');
   });
 
   it('trusted people: on with at least one on the list', () => {
-    expect(get({}, 'trusted-people')).toMatchObject({ on: false, detail: expect.stringContaining('Nobody') });
-    expect(get({ trust: { trustedUserIds: ['u1'], isDefault: true } }, 'trusted-people')).toMatchObject({ on: true, detail: "1 person trusted (the default: the map's creator)." });
-    expect(get({ trust: { trustedUserIds: ['u1', 'u2'], isDefault: false } }, 'trusted-people').detail).toBe('2 people trusted.');
+    expect(get({}, 'trusted-people')).toMatchObject({ state: 'off', detail: expect.stringContaining('Nobody') });
+    expect(get({ trust: { trustedUserIds: ['u1'], isDefault: true } }, 'trusted-people'))
+      .toMatchObject({ state: 'on', detail: "1 person or login trusted (the default: the map's creator and the repository's login)." });
+    expect(get({ trust: { trustedUserIds: ['u1', 'u2'], isDefault: false } }, 'trusted-people').detail).toBe('2 people or logins trusted.');
+  });
+
+  it('trusted people: forge logins count; no "everyone else waits" when the policy asks no approval', () => {
+    expect(get({ trust: { trustedUserIds: [], trustedForgeLogins: ['octocat'], isDefault: false } }, 'trusted-people'))
+      .toMatchObject({ state: 'on', detail: '1 person or login trusted.' });
+    const ask = { known: { dispatch: 'approval' as const }, external: { dispatch: 'approval' as const } };
+    expect(get({ trust: { trustedUserIds: [], levels: ask, isDefault: false } }, 'trusted-people').why).toContain('everyone else waits');
+    const auto = { known: { dispatch: 'auto' as const }, external: { dispatch: 'auto' as const } };
+    const e = get({ trust: { trustedUserIds: [], levels: auto, isDefault: false } }, 'trusted-people');
+    expect(e.why).not.toContain('waits');
+    expect(e.detail).not.toContain('waits for an approval');
   });
 
   it('versions: on when an active version is named in the dispatch gate', () => {
-    expect(get({}, 'versions')).toMatchObject({ on: false, detail: 'No versions yet.' });
+    expect(get({}, 'versions')).toMatchObject({ state: 'off', detail: 'No versions yet.' });
     const v1 = { id: 'v1', name: 'V1', status: 'active' as const };
     const v2 = { id: 'v2', name: 'V2', status: 'planning' as const };
-    expect(get({ versions: [{ ...v1, status: 'planning' }, v2] }, 'versions')).toMatchObject({ on: false, detail: '2 versions, none active.' });
-    expect(get({ versions: [v1, v2] }, 'versions')).toMatchObject({ on: false, detail: expect.stringContaining('does not name it') });
-    expect(get({ versions: [v1, v2], map: { dispatchGate: ['version:v2'] } }, 'versions').on).toBe(false);
-    expect(get({ versions: [v1, v2], map: { dispatchGate: ['version:v1'] } }, 'versions')).toMatchObject({ on: true, detail: expect.stringContaining('"V1"') });
+    expect(get({ versions: [{ ...v1, status: 'planning' }, v2] }, 'versions')).toMatchObject({ state: 'off', detail: '2 versions, none active.' });
+    expect(get({ versions: [v1, v2] }, 'versions')).toMatchObject({ state: 'off', detail: expect.stringContaining('does not name it') });
+    expect(get({ versions: [v1, v2], map: { dispatchGate: ['version:v2'] } }, 'versions').state).toBe('off');
+    expect(get({ versions: [v1, v2], map: { dispatchGate: ['version:v1'] } }, 'versions')).toMatchObject({ state: 'on', detail: expect.stringContaining('"V1"') });
   });
 
   it('estimates: on when most open leaves are estimated; done leaves and parents do not count', () => {
@@ -92,42 +137,42 @@ describe('mapSetupCatalogue', () => {
       { id: 'b', parentId: 'p', status: 'todo', effortEstimate: null },
       { id: 'c', parentId: 'p', status: 'done', effortEstimate: null },
     ];
-    expect(get({}, 'estimates')).toMatchObject({ on: true, detail: 'No open leaves.' });
-    expect(get({ nodes }, 'estimates')).toMatchObject({ on: false, detail: '1 of 2 open leaves estimated.' });
+    expect(get({}, 'estimates')).toMatchObject({ state: 'unavailable', detail: 'No open leaves.' });
+    expect(get({ nodes }, 'estimates')).toMatchObject({ state: 'off', detail: '1 of 2 open leaves estimated.' });
     expect(get({ nodes: [...nodes, { id: 'd', parentId: 'p', status: null, effortEstimate: 1 }] }, 'estimates'))
-      .toMatchObject({ on: true, detail: '2 of 3 open leaves estimated.' });
+      .toMatchObject({ state: 'on', detail: '2 of 3 open leaves estimated.' });
   });
 
   it('fleet auto-check: on when the map\'s fleet checks blockers', () => {
-    expect(get({}, 'fleet-auto-check')).toMatchObject({ on: false, detail: 'No fleet connected.' });
+    expect(get({}, 'fleet-auto-check')).toMatchObject({ state: 'unavailable', detail: 'No fleet connected.' });
     expect(get({ map: { fleetId: 'f' }, fleet: { name: 'claudia', autoCheckBlockers: true } }, 'fleet-auto-check'))
-      .toMatchObject({ on: true, detail: 'On for fleet "claudia".' });
-    expect(get({ map: { fleetId: 'f' }, fleet: { name: 'claudia', autoCheckBlockers: false } }, 'fleet-auto-check').on).toBe(false);
+      .toMatchObject({ state: 'on', detail: 'On for fleet "claudia".' });
+    expect(get({ map: { fleetId: 'f' }, fleet: { name: 'claudia', autoCheckBlockers: false } }, 'fleet-auto-check').state).toBe('off');
   });
 
   it('deploy probe: on with a URL or "not deployed"', () => {
-    expect(get({}, 'deploy-probe')).toMatchObject({ on: false, settingsAnchor: 'deploy-probe', detail: expect.stringContaining('Not set') });
-    expect(get({ map: { deployProbe: 'none' } }, 'deploy-probe')).toMatchObject({ on: true, detail: 'Not deployed anywhere.' });
-    expect(get({ map: { deployProbe: 'https://x.example/v' } }, 'deploy-probe')).toMatchObject({ on: true, detail: 'Reads https://x.example/v.' });
+    expect(get({}, 'deploy-probe')).toMatchObject({ state: 'off', settingsAnchor: 'deploy-probe', detail: expect.stringContaining('Not set') });
+    expect(get({ map: { deployProbe: 'none' } }, 'deploy-probe')).toMatchObject({ state: 'on', detail: 'Not deployed anywhere.' });
+    expect(get({ map: { deployProbe: 'https://x.example/v' } }, 'deploy-probe')).toMatchObject({ state: 'on', detail: 'Reads https://x.example/v.' });
   });
 
   it('slack channel: on with an active channel; approvals need ticket.proposed named', () => {
-    expect(get({}, 'slack-channel')).toMatchObject({ on: false, detail: 'No Slack channel connected.' });
-    expect(get({}, 'slack-approvals')).toMatchObject({ on: false, detail: 'Needs a Slack channel first.' });
+    expect(get({}, 'slack-channel')).toMatchObject({ state: 'off', detail: 'No Slack channel connected.' });
+    expect(get({}, 'slack-approvals')).toMatchObject({ state: 'off', detail: 'Needs a Slack channel first.' });
     const all = { channel: 'C0123ABCD', events: [], active: true };
     const paused = { channel: 'C9999ZZZZ', events: ['ticket.proposed' as const], active: false };
-    expect(get({ slackChannels: [paused] }, 'slack-channel').on).toBe(false);
-    expect(get({ slackChannels: [all, paused] }, 'slack-channel')).toMatchObject({ on: true, detail: 'Posts to C0123ABCD.' });
-    expect(get({ slackChannels: [all] }, 'slack-approvals')).toMatchObject({ on: false, detail: expect.stringContaining('opt-in') });
+    expect(get({ slackChannels: [paused] }, 'slack-channel').state).toBe('off');
+    expect(get({ slackChannels: [all, paused] }, 'slack-channel')).toMatchObject({ state: 'on', detail: 'Posts to C0123ABCD.' });
+    expect(get({ slackChannels: [all] }, 'slack-approvals')).toMatchObject({ state: 'off', detail: expect.stringContaining('opt-in') });
     const approvals = { channel: 'C0123ABCD', events: ['ticket.proposed' as const], active: true };
-    expect(get({ slackChannels: [approvals] }, 'slack-approvals')).toMatchObject({ on: true, detail: 'C0123ABCD hears ticket.proposed.' });
+    expect(get({ slackChannels: [approvals] }, 'slack-approvals')).toMatchObject({ state: 'on', detail: 'C0123ABCD hears ticket.proposed.' });
   });
 });
 
 const person: PersonSetupInput = {
   slack: { configured: true, link: null },
   digestMail: false,
-  answerer: { answererName: null, effective: 'Dan' },
+  answerer: { answererName: null, effective: 'Robin' },
   mapNames: { m1: 'Shop' },
 };
 const verified = { slackUserId: 'U012AB3CD', verifiedAt: '2026-11-01T00:00:00Z', mutedMapIds: [] as string[], digest: false };
@@ -143,37 +188,40 @@ describe('personSetupCatalogue', () => {
     for (const e of entries) {
       expect(e.scope).toBe('person');
       if (e.settingsAnchor) expect(SETTINGS_ANCHORS[e.settingsAnchor]).toBe('person');
+      expect(e.href).toBe(e.settingsAnchor ? `/?settings=${e.settingsAnchor}` : null);
     }
   });
 
   it('slack link: on once verified', () => {
-    expect(pget({ slack: { configured: false, link: null } }, 'slack-link')).toMatchObject({ on: false, detail: 'Slack is not set up on this server.' });
-    expect(pget({}, 'slack-link')).toMatchObject({ on: false, detail: 'Not linked.' });
+    expect(pget({ slack: { configured: false, link: null } }, 'slack-link')).toMatchObject({ state: 'unavailable', detail: 'Slack is not set up on this server.' });
+    for (const id of ['slack-digest', 'muted-maps']) expect(pget({ slack: { configured: false, link: null } }, id).state).toBe('unavailable');
+    expect(pget({}, 'slack-link')).toMatchObject({ state: 'off', detail: 'Not linked.' });
     expect(pget({ slack: { configured: true, link: { ...verified, verifiedAt: null } } }, 'slack-link'))
-      .toMatchObject({ on: false, detail: 'Code sent to U012AB3CD, not entered yet.' });
-    expect(pget({ slack: { configured: true, link: verified } }, 'slack-link')).toMatchObject({ on: true, detail: 'Linked to U012AB3CD.', settingsAnchor: 'slack' });
+      .toMatchObject({ state: 'off', detail: 'Code sent to U012AB3CD, not entered yet.' });
+    expect(pget({ slack: { configured: true, link: verified } }, 'slack-link')).toMatchObject({ state: 'on', detail: 'Linked to U012AB3CD.', settingsAnchor: 'slack' });
   });
 
   it('daily digest in Slack: on with a verified link and the switch on', () => {
-    expect(pget({}, 'slack-digest')).toMatchObject({ on: false, detail: 'Needs a verified Slack link first.' });
-    expect(pget({ slack: { configured: true, link: verified } }, 'slack-digest')).toMatchObject({ on: false, detail: 'Off.' });
-    expect(pget({ slack: { configured: true, link: { ...verified, digest: true } } }, 'slack-digest')).toMatchObject({ on: true, detail: 'On.' });
+    expect(pget({}, 'slack-digest')).toMatchObject({ state: 'off', detail: 'Needs a verified Slack link first.' });
+    expect(pget({ slack: { configured: true, link: verified } }, 'slack-digest')).toMatchObject({ state: 'off', detail: 'Off.' });
+    expect(pget({ slack: { configured: true, link: { ...verified, digest: true } } }, 'slack-digest')).toMatchObject({ state: 'on', detail: 'On.' });
   });
 
   it('daily mail: on with the switch', () => {
-    expect(pget({}, 'daily-mail')).toMatchObject({ on: false, detail: 'Off.', settingsAnchor: 'daily-mail' });
-    expect(pget({ digestMail: true }, 'daily-mail')).toMatchObject({ on: true, detail: 'On.' });
+    expect(pget({}, 'daily-mail')).toMatchObject({ state: 'off', detail: 'Off.', settingsAnchor: 'daily-mail' });
+    expect(pget({ digestMail: true }, 'daily-mail')).toMatchObject({ state: 'on', detail: 'On.' });
   });
 
   it('answerer name: on when set', () => {
-    expect(pget({}, 'answerer-name')).toMatchObject({ on: false, detail: expect.stringContaining('"Dan"') });
-    expect(pget({ answerer: { answererName: 'Danny', effective: 'Danny' } }, 'answerer-name')).toMatchObject({ on: true, detail: 'Set: "Danny".' });
+    // No one's name stands in as "the default": it is the person's own first name.
+    expect(pget({}, 'answerer-name')).toMatchObject({ state: 'off', detail: 'Not set: your questions are filed under your first name.' });
+    expect(pget({ answerer: { answererName: 'Rob', effective: 'Rob' } }, 'answerer-name')).toMatchObject({ state: 'on', detail: 'Set: "Rob".' });
   });
 
   it('muted maps: on with a muted map, named', () => {
-    expect(pget({ slack: { configured: true, link: verified } }, 'muted-maps')).toMatchObject({ on: false, detail: expect.stringContaining('None muted') });
+    expect(pget({ slack: { configured: true, link: verified } }, 'muted-maps')).toMatchObject({ state: 'off', detail: expect.stringContaining('None muted') });
     expect(pget({ slack: { configured: true, link: { ...verified, mutedMapIds: ['m1', 'gone'] } } }, 'muted-maps'))
-      .toMatchObject({ on: true, detail: 'Muted: Shop, gone.' });
+      .toMatchObject({ state: 'on', detail: 'Muted: Shop, gone.' });
   });
 });
 

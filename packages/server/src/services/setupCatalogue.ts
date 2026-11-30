@@ -17,6 +17,7 @@ import * as digestDb from '../db/digestMails.js';
 import * as answererDb from '../db/answerer.js';
 import { getMapForgeKind } from '../lib/githubContext.js';
 import { forgeProblemForMap } from '../lib/forgeProblem.js';
+import { slackConfigured } from '../lib/slack.js';
 import * as trustService from './trustPolicy.js';
 import * as webhookService from './webhooks.js';
 import * as slackService from './slack.js';
@@ -37,13 +38,19 @@ export async function mapSetup(mapId: string): Promise<MapSetupView | null> {
   ]);
   const entries = mapSetupCatalogue({
     map: { ...map, forgeKind, forgeProblem },
-    fleet: fleet ? { name: fleet.name, autoCheckBlockers: fleet.autoCheckBlockers } : null,
-    trust: { trustedUserIds: trust?.policy.trustedUserIds ?? [], isDefault: trust?.isDefault ?? true },
+    fleet: fleet ? { name: fleet.name, autoCheckBlockers: fleet.autoCheckBlockers, maxActiveClaims: fleet.maxActiveClaims } : null,
+    trust: {
+      trustedUserIds: trust?.policy.trustedUserIds ?? [],
+      trustedForgeLogins: trust?.policy.trustedForgeLogins ?? [],
+      levels: trust?.policy.levels,
+      isDefault: trust?.isDefault ?? true,
+    },
     versions,
     nodes,
     slackChannels: hooks
       .filter((h) => h.slackChannel)
       .map((h) => ({ channel: h.slackChannel!, events: h.events, active: h.active })),
+    slackConfigured: slackConfigured(),
   });
   return { mapId, mapName: map.name, entries };
 }

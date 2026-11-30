@@ -333,38 +333,38 @@ The map's own pull-queue knobs on the Fleet tab -- its cap, gate and policy -- s
 
 ### Setup catalogue: what is switched on
 
-Settings act on the **open map**, and there are many of them. The setup catalogue lists every capability, whether it counts as on, and links straight to its panel. Ask for it with the `setup_status` tool (MCP or the AI chat; with a map id for the map and you, without one only you), or read it over REST: `GET /api/maps/:id/setup` (map admins) and `GET /api/me/setup`.
+Settings act on the **open map**, and there are many of them. The setup catalogue lists every capability, whether it is **on**, **off**, or **not available yet** (something else has to come first — the entry says what), how to switch it on (the click path) and a link straight to its panel. Ask for it with the `setup_status` tool (MCP or the AI chat; with a map id for the map and you, without one only you — each part you may read comes back, the other is named with why), or read it over REST: `GET /api/maps/:id/setup` (map admins; any other map, a missing one included, is a 403) and `GET /api/me/setup`. Each entry carries `state`, `unavailableReason`, `how` and `href` — the deep link, `/?map=<id>&settings=<anchor>` for a map's panel.
 
 **For a map** (Settings of that map):
 
 | Capability | Counts as on when | Settings link |
 |---|---|---|
-| Description | the map has a description | — (`update_map`) |
-| Repository | a repository is connected and reachable | `?settings=repository` |
-| Fleet | a fleet is connected and the map's claim cap is above 0 | `?settings=fleet` |
-| Trusted people | at least one person is on the trust list | `?settings=trust-policy` |
+| Description | the map has a description | — (the "Set up this project" card) |
+| Repository | a repository is connected and reachable | `?map=<id>&settings=repository` |
+| Fleet | a fleet is connected, the map's claim cap and the fleet's own cap are above 0, and the map is not archived | `?map=<id>&settings=fleet` |
+| Trusted people | at least one person or forge login is on the trust list ("everyone else waits for an approval" only when the policy asks for one) | `?map=<id>&settings=trust-policy` |
 | Versions + active-version gate | a version is active and the dispatch gate names it | — (Releases view, Fleet tab) |
-| Estimates | more than half of the open leaves have an estimate | — (on the nodes) |
-| Fleet auto-check | the map's fleet checks blockers automatically | — (Fleet view) |
-| Deploy probe | a probe URL is set, or "not deployed" | `?settings=deploy-probe` |
-| Slack channel | at least one active Slack channel is connected | `?settings=slack-channels` |
-| Approvals in the channel | a channel hears `ticket.proposed` | `?settings=slack-channels` |
+| Estimates | more than half of the open leaves have an estimate; not available without open leaves | — (on the nodes) |
+| Fleet auto-check | the map's fleet checks blockers automatically; not available without a fleet | — (Fleet view) |
+| Deploy probe | a probe URL is set, or "not deployed" | `?map=<id>&settings=deploy-probe` |
+| Slack channel | at least one active Slack channel is connected; not available without a Slack bot token on the server | `?map=<id>&settings=slack-channels` |
+| Approvals in the channel | a channel hears `ticket.proposed`; not available without a Slack bot token | `?map=<id>&settings=slack-channels` |
 
 **For you** (workspace Settings):
 
 | Capability | Counts as on when | Settings link |
 |---|---|---|
-| Slack link | your Slack account is linked and verified | `?settings=slack` |
+| Slack link | your Slack account is linked and verified (not available without Slack on the server, like the two below) | `?settings=slack` |
 | Daily digest in Slack | the digest DM is on (needs the link) | `?settings=slack` |
 | Daily mail | the 08:00 mail is on | `?settings=daily-mail` |
-| Answerer name | you set one (`answerer_name`) | — |
+| Answerer name | you set one (an MCP client, `answerer_name`); unset, your questions go under your first name | — |
 | Muted maps | at least one map is muted for Slack DMs | `?settings=slack` |
 
-A link like `/?map=<id>&settings=deploy-probe` opens Settings for that map, scrolls to the panel and highlights it for two seconds; a personal anchor (`slack`, `daily-mail`) opens the workspace Settings.
+A link like `/?map=<id>&settings=deploy-probe` opens Settings for that map — waiting for that map to open, not whichever map was open before — scrolls to the panel once it has loaded, follows it while panels above it load (about 1.5 s) and highlights it for two seconds; a personal anchor (`slack`, `daily-mail`) opens the workspace Settings. A map's anchor without `?map=` and no map open says which map setting it is instead of doing nothing. In a map's Settings, **Your setup →** switches to your own.
 
 **Ask the AI chat** (web or Slack): "how do I set up Slack for this project?" or "why didn't my channel get the approval?" is answered from `setup_status` — which map the setting belongs to, what is off, the click path and the deep link. The chat changes something only after you say yes, and only what it can undo (estimates, say). Slack app scopes, reinstalling the app, inviting the bot, connecting a repository, Mark deployed and the trust list it only points you to; it never changes another person's settings. Small local models don't get this tool.
 
-**On screen.** Map admins get a **Setup** tab next to the map's views ("Setup for <map>"): one row per map capability — ✓ or ○, what it is for, what is set or missing, and **Open** into its Settings panel. Off ones come first, on ones below in grey. **Your setup** sits at the top of the workspace Settings with the personal entries; its Open links jump to the panels below. Both lists refresh after you save a setting. Once a new project's "Set up this project" card is finished or dismissed, it points at the Setup tab for the rest of the session.
+**On screen.** Map admins get a **Setup** tab next to the map's views, in every role lens ("Setup for <map>"): one row per map capability — ✓, ○ or – (not available yet, greyed, with the reason), what it is for, what is set or missing, how to switch it on, and **Open** into its Settings panel. Off ones come first, then the unavailable ones, on ones below in grey. A co-admin sees "Loading…" while the map's members load, and **Try again** if that fails. **Your setup** sits at the top of the workspace Settings with the personal entries; its Open links jump to the panels below. Both lists refresh after you save a setting. Once a new project's setup is finished or dismissed — in the New-map wizard or on the "Set up this project" card — a small card points at the Setup tab for a week, until you close it.
 
 ### Setup suggestions: a nudge when it would have helped
 
@@ -372,12 +372,15 @@ Nobody reads a settings page; a setting matters the day its absence cost you som
 
 | Suggestion | When | Set it up | For |
 |---|---|---|---|
-| "N questions waited over a day. Get them in Slack?" | a question waited over 24 h for you and you have no verified Slack link (Slack set up on the server) | opens Settings → Slack, member ID field focused | you |
-| "Merged work sat N h undeployed. Let MindBlown see what's live?" | finished outside tickets waited for a deploy past the deploy-drift alert threshold (`DEPLOY_DRIFT_ALERT_HOURS`, 2 h) and the map has no deploy probe | opens the Deploy probe setting | map admins |
-| "N finished tickets wait for a deploy. Mark deployed?" | finished outside tickets have waited over 3 days in the reporter's check (`waiting-deploy`) | Mark deployed — asks first, same as the Fleet tab button | map admins |
-| "Tickets wait for approval. Post them to the team channel?" | a ticket waited over 24 h for approval and the map's Slack channel does not hear `ticket.proposed` | ticks `ticket.proposed` on that channel | map admins |
-| "This question waits until the branch is un-parked." | a blocker question sits on a parked branch (the Questions card skips those) | un-parks the branch | the map owner |
-| "Forecasts guess blind on N tickets. Draft estimates with AI?" | over half of the open leaves have no estimate, a forecast (`completion_forecast`, `remaining_work`, the forecast panel) was read in the last 7 days, and AI estimate drafts are off | switches AI estimate drafts on | map admins |
+| "N questions waited over a day for you. Get them in Slack?" | questions waited over 24 h for you — on any of your maps, one suggestion per person — and you have no verified Slack link (Slack set up on the server) | opens Settings → Slack, member ID field focused | you |
+| "Merged work sat N h undeployed. Let MindBlown see what's live?" | finished outside tickets waited for a deploy past the deploy-drift alert threshold (`DEPLOY_DRIFT_ALERT_HOURS`, 2 h) and the map has no deploy probe. Not while the server's own deploy-drift check is failing (unknown is not "no drift") | opens the Deploy probe setting | map admins |
+| "N finished tickets wait for a deploy. Mark deployed?" | finished outside tickets have waited over 3 days in the reporter's check (`waiting-deploy`) | Mark deployed — asks first ("asks N reporters on GitHub to check their fix"); where the deployed commit is known, only reporters whose merge is in it are asked | map admins |
+| "N merged commits are not live yet" | as above, but the deploy probe or the server's own deploy drift shows merged commits not live | nothing to click — a notice | map admins |
+| "Tickets wait for approval. Post them to the team channel?" | a ticket waited over 24 h for approval, Slack is set up on the server, and neither the map's channel nor a workspace-wide one hears `ticket.proposed` | ticks `ticket.proposed` on the map's channel | map admins |
+| "N questions wait on the parked branch «X» … N tickets become pullable by the fleet." | blocker questions sit on a parked branch (the Questions card skips those) — one per parked branch | un-parks the branch — asks first, naming it and how many tickets it releases | the map owner |
+| "Forecasts guess blind: N committed tickets have no estimate. Draft estimates with AI?" | over half of the open leaves have no estimate, the drafts would have committed work to estimate (todo / in progress, or in the active version), a forecast was read in the last 7 days, AI estimate drafts are off — and could run (a local model reachable) | switches AI estimate drafts on | map admins |
+
+Suggestions go to people only — a fleet or agent user who created a map gets none.
 
 They show on the **Fleet tab** (a *Suggestions* card with the admins' ones) and on the **Your steps** card (your own), and as one line each in the daily mail and the Slack digest. Each has **Set it up**, **Not now** (hidden 7 days; it comes back only if the data still shows it) and **Never**. Nothing changes until you click Set it up, and the card then says what changed. Agents: `list_suggestions` / `dismiss_suggestion`; REST: `GET /api/maps/:id/suggestions` (or `/api/me/suggestions`), `POST /api/maps/:id/suggestions/:key/dismiss` `{ choice: "not-now" | "never" }`, `POST /api/maps/:id/suggestions/:key/act`.
 

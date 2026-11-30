@@ -16,6 +16,7 @@ const mapView: MapSetupView = {
   mapName: 'Shop',
   entries: mapSetupCatalogue({
     map: {
+      id: 'm1',
       description: '<p>A shop</p>',
       rootNodeId: 'root',
       fleetId: null,
@@ -33,20 +34,27 @@ const mapView: MapSetupView = {
     versions: [],
     nodes: [{ id: 'root', parentId: null, status: null, effortEstimate: null }],
     slackChannels: [],
+    slackConfigured: true,
   }),
 };
 const personView: PersonSetupView = {
   entries: personSetupCatalogue({
     slack: { configured: true, link: null },
     digestMail: true,
-    answerer: { answererName: 'Dan', effective: 'Dan' },
+    answerer: { answererName: 'Robin', effective: 'Robin' },
     mapNames: {},
   }),
 };
 
-function backend() {
-  const getMapSetup = vi.fn(async (_mapId: string) => mapView);
-  const getPersonSetup = vi.fn(async () => personView);
+function backend(fail: { map?: string; person?: string } = {}) {
+  const getMapSetup = vi.fn(async (_mapId: string) => {
+    if (fail.map) throw new Error(fail.map);
+    return mapView;
+  });
+  const getPersonSetup = vi.fn(async () => {
+    if (fail.person) throw new Error(fail.person);
+    return personView;
+  });
   return { b: { getMapSetup, getPersonSetup } as unknown as ToolBackend, getMapSetup, getPersonSetup };
 }
 
@@ -63,15 +71,37 @@ describe('setup_status', () => {
     const out = await setupStatusTool.handler(b, { mapId: 'm1' });
     expect(getMapSetup).toHaveBeenCalledWith('m1');
     expect(getPersonSetup).toHaveBeenCalled();
-    expect(out).toContain('Map "Shop" (Settings act on this map): 3/10 on.');
+    expect(out).toContain('Map "Shop" (Settings act on this map): 2/10 on, 2 not available yet.');
     expect(out).toContain('- [x] Description — Description set.');
     expect(out).toContain('- [ ] Deploy probe — Not set');
-    expect(out).toContain('How: update_map(deployProbe: "<URL that returns the deployed commit>" or "none"). Settings: ?settings=deploy-probe');
+    // A click path for a person, and the map-qualified link.
+    expect(out).toContain('How: Settings → Deploy probe: enter the URL that returns the deployed commit, or choose "not deployed". Link: /?map=m1&settings=deploy-probe');
+    expect(out).toContain('- [-] Fleet auto-check — No fleet connected.\n  Not available yet: Needs a fleet connected');
+    expect(out).not.toMatch(/update_map|create_webhook|slack_dm|answerer_name|bulk_set_estimate/);
     expect(out).toContain('Why: Shows what is merged but not live');
     expect(out).toContain('You: 2/5 on.');
     expect(out).toContain('- [x] Daily mail — On.');
     expect(out).toContain('- [ ] Slack link — Not linked.');
-    expect(out).toContain('Settings: ?settings=slack');
+    expect(out).toContain('Link: /?settings=slack');
+  });
+
+  it('a fleet user: the map half, and the person half named as not readable', async () => {
+    const { b } = backend({ person: 'Fleet service users have no personal settings' });
+    const out = await setupStatusTool.handler(b, { mapId: 'm1' });
+    expect(out).toContain('Map "Shop" (Settings act on this map)');
+    expect(out).toContain('You: not readable — Fleet service users have no personal settings.');
+  });
+
+  it('a member who is not a map admin: their own half, and the map half named as not readable', async () => {
+    const { b } = backend({ map: "Only map admins can see the map's setup" });
+    const out = await setupStatusTool.handler(b, { mapId: 'm1' });
+    expect(out).toContain("Map m1: not readable — Only map admins can see the map's setup");
+    expect(out).toContain('You: 2/5 on.');
+  });
+
+  it('nothing readable: an error', async () => {
+    const { b } = backend({ map: 'no', person: 'no either' });
+    await expect(setupStatusTool.handler(b, { mapId: 'm1' })).rejects.toThrow(/not readable/);
   });
 
   it('without a mapId: only the person', async () => {

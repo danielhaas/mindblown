@@ -3,20 +3,25 @@
  * would have helped. Built on the setup catalogue (setupCatalogue.ts): each
  * trigger here is one "this is off, and it just cost you something" rule.
  *
- *   slack-link        a question waited > 24 h for a person without a
- *                     verified Slack link → Settings → Slack (that person)
+ *   slack-link        questions waited > 24 h for a person without a
+ *                     verified Slack link → Settings → Slack. One per
+ *                     person, across their maps.
  *   deploy-probe      merged work sat past the deploy-drift threshold on a
  *                     map without a deploy probe → the Deploy probe setting
  *   mark-deployed     finished outside tickets wait in `waiting-deploy`
- *                     > 3 days → Mark deployed (with a confirm)
- *   slack-approvals   tickets wait for approval > 24 h and the map has a
- *                     Slack channel that does not hear `ticket.proposed`
- *                     → tick that event on the channel
- *   parked-question   a blocker question on a parked branch (the Questions
- *                     card skips parked branches) → un-park it
- *   estimate-drafts   over half of the open leaves unestimated, a forecast
- *                     read in the last 7 days, AI estimate drafts off
- *                     → switch the drafts on
+ *                     > 3 days → Mark deployed (with a confirm); where
+ *                     MindBlown knows merged commits are not live yet, only
+ *                     says so (no action)
+ *   slack-approvals   tickets wait for approval > 24 h, Slack is set up and
+ *                     the map has a channel, and no channel (the map's or a
+ *                     workspace-wide one) hears `ticket.proposed` → tick
+ *                     that event on the map's channel
+ *   parked-question   blocker questions on a parked branch (the Questions
+ *                     card skips parked branches) → un-park it, one per
+ *                     parked branch, with a confirm naming what it releases
+ *   estimate-drafts   over half of the open leaves unestimated, committed
+ *                     work the drafts would estimate, a forecast read in the
+ *                     last 7 days, drafts off but able to run → switch them on
  *
  * Pure: the server gathers the inputs and keeps the per-person state
  * (services/setupSuggestions.ts). Nothing here changes anything — a
@@ -26,6 +31,7 @@ import { buildIsDonePredicate } from './statusWorkflow.js';
 import { parkedHolders, parkedNodeIds } from './parked.js';
 import { webhookHears } from './webhooks.js';
 import type { WebhookEvent } from './webhooks.js';
+import { settingsHref } from './setupCatalogue.js';
 import type { SettingsAnchor } from './setupCatalogue.js';
 import type { AiPolicy, MindMap, Node } from './types.js';
 
@@ -39,16 +45,21 @@ export const SUGGESTION_IDS: readonly SuggestionId[] = ['slack-link', 'deploy-pr
  */
 export type SuggestionAudience = 'person' | 'admin';
 
-/** What "Set it up" does. Only `mark-deployed` reaches outside MindBlown; it asks first. */
+/**
+ * What "Set it up" does. Only `mark-deployed` reaches outside MindBlown; it
+ * and `unpark` (which hands a branch to the fleet) ask first. `none` = a
+ * notice only: there is nothing to click.
+ */
 export type SuggestionAction =
-  | { kind: 'open-settings'; anchor: SettingsAnchor }
+  | { kind: 'open-settings'; anchor: SettingsAnchor; /** The deep link (map-qualified for a map panel). */ href: string }
   | { kind: 'mark-deployed' }
   | { kind: 'slack-approvals'; webhookId: string; channel: string }
-  | { kind: 'unpark'; nodeId: string; holderIds: string[] }
-  | { kind: 'estimate-drafts' };
+  | { kind: 'unpark'; /** The parked branch it is about. */ nodeId: string; /** Every parked node holding its questions. */ holderIds: string[]; questionIds: string[] }
+  | { kind: 'estimate-drafts' }
+  | { kind: 'none' };
 
 export interface Suggestion {
-  /** Unique per (person, map): the id, or `parked-question:<nodeId>`. */
+  /** Unique per (person, map): the id, or `parked-question:<parked branch id>`. */
   key: string;
   id: SuggestionId;
   mapId: string;
@@ -58,7 +69,7 @@ export interface Suggestion {
   /** The Set it up button's words. */
   actionLabel: string;
   action: SuggestionAction;
-  /** Asked before the action runs; null = no confirm (opens Settings, or a change inside the map). */
+  /** Asked before the action runs; null = no confirm (opens Settings, or a small change inside the map). */
   confirm: string | null;
 }
 
@@ -95,30 +106,35 @@ const DAY_MS = 86_400_000;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const olderThan = (iso: string | null | undefined, ms: number, now: Date) => !!iso && now.getTime() - Date.parse(iso) > ms;
 
-// ── 1. A question waited > 24 h for a person without a verified Slack link ──
+// ── 1. Questions waited > 24 h for a person without a verified Slack link ──
 
 export interface SlackLinkInput {
+  /** The map the person-wide suggestion is stored under (where most questions wait). */
   mapId: string;
   /** Slack is set up on this server. */
   slackConfigured: boolean;
   /** The person has a verified link. */
   verified: boolean;
-  /** When each open question for this person on this map started waiting. */
+  /** When each open question for this person started waiting, on every map. */
   questionsSince: ReadonlyArray<string | null>;
+  /** The maps those questions are on, by name. */
+  mapNames?: readonly string[];
 }
 
 export function slackLinkSuggestion(input: SlackLinkInput, now: Date): Suggestion | null {
   if (!input.slackConfigured || input.verified) return null;
   const n = input.questionsSince.filter((s) => olderThan(s, SUGGESTION_WAIT_MS, now)).length;
   if (n === 0) return null;
+  const names = input.mapNames ?? [];
+  const where = names.length > 1 ? ` (on ${names.join(', ')})` : '';
   return {
     key: 'slack-link',
     id: 'slack-link',
     mapId: input.mapId,
     audience: 'person',
-    message: `${plural(n, 'question')} waited over a day for you. Get them in Slack?`,
+    message: `${plural(n, 'question')} waited over a day for you${where}. Get them in Slack?`,
     actionLabel: 'Open Settings → Slack',
-    action: { kind: 'open-settings', anchor: 'slack' },
+    action: { kind: 'open-settings', anchor: 'slack', href: settingsHref('slack', null) },
     confirm: null,
   };
 }
@@ -149,25 +165,48 @@ export function deployProbeSuggestion(input: DeployProbeInput, now: Date): Sugge
     audience: 'admin',
     message: `Merged work sat ${hours} h undeployed. Let MindBlown see what's live?`,
     actionLabel: 'Open the deploy probe setting',
-    action: { kind: 'open-settings', anchor: 'deploy-probe' },
+    action: { kind: 'open-settings', anchor: 'deploy-probe', href: settingsHref('deploy-probe', input.mapId) },
     confirm: null,
   };
 }
 
 // ── 3. Finished outside tickets wait for a deploy > 3 days ──
 
-export function markDeployedSuggestion(input: { mapId: string; waitingDeploySince: ReadonlyArray<string> }, now: Date): Suggestion | null {
+export interface MarkDeployedInput {
+  mapId: string;
+  /** When each finished outside ticket still waiting for a deploy was merged. */
+  waitingDeploySince: ReadonlyArray<string>;
+  /**
+   * Merged commits MindBlown knows are not live yet (the own-checkout drift
+   * of the bound repo, or the deploy probe); 0 = known all live, null = not known.
+   */
+  notLive: number | null;
+  /** Where the reporters are asked: "GitHub", "Gitea". */
+  forge?: string;
+}
+
+export function markDeployedSuggestion(input: MarkDeployedInput, now: Date): Suggestion | null {
   const n = input.waitingDeploySince.filter((s) => olderThan(s, SUGGESTION_DEPLOY_WAIT_DAYS * DAY_MS, now)).length;
   if (n === 0) return null;
+  const base = { key: 'mark-deployed', id: 'mark-deployed' as const, mapId: input.mapId, audience: 'admin' as const };
+  if (input.notLive !== null && input.notLive > 0) {
+    // Not deployed — and MindBlown can see it: asking reporters now would ask about work that is not live.
+    return {
+      ...base,
+      message: `${plural(input.notLive, 'merged commit')} ${input.notLive === 1 ? 'is' : 'are'} not live yet: ${plural(n, 'finished ticket')} ${n === 1 ? 'waits' : 'wait'} for that deploy.`,
+      actionLabel: 'Nothing to click: deploy, and the reporters are asked then.',
+      action: { kind: 'none' },
+      confirm: null,
+    };
+  }
+  const reporters = input.waitingDeploySince.length;
+  const forge = input.forge ?? 'GitHub';
   return {
-    key: 'mark-deployed',
-    id: 'mark-deployed',
-    mapId: input.mapId,
-    audience: 'admin',
+    ...base,
     message: `${plural(n, 'finished ticket')} ${n === 1 ? 'waits' : 'wait'} for a deploy. Mark deployed?`,
     actionLabel: 'Mark deployed',
     action: { kind: 'mark-deployed' },
-    confirm: 'Mark this map deployed?\n\nMindBlown asks the reporter of every finished outside ticket, on its issue, whether the fix works.',
+    confirm: `Mark this map deployed?\n\nThis asks ${plural(reporters, 'reporter')} on ${forge} to check their fix — only for work whose merge is live.`,
   };
 }
 
@@ -175,6 +214,10 @@ export function markDeployedSuggestion(input: { mapId: string; waitingDeploySinc
 
 export interface SlackApprovalsInput {
   mapId: string;
+  /** Slack is set up on this server (a bot token). */
+  slackConfigured: boolean;
+  /** A workspace-wide Slack subscription already hears `ticket.proposed` for this map. */
+  workspaceHears: boolean;
   /** When each ticket still waiting for approval was proposed. */
   approvalsSince: ReadonlyArray<string | null>;
   /** The map's own Slack channel subscriptions (not workspace-wide ones). */
@@ -182,6 +225,7 @@ export interface SlackApprovalsInput {
 }
 
 export function slackApprovalsSuggestion(input: SlackApprovalsInput, now: Date): Suggestion | null {
+  if (!input.slackConfigured || input.workspaceHears) return null;
   const active = input.channels.filter((c) => c.active);
   if (active.length === 0 || active.some((c) => webhookHears(c.events, 'ticket.proposed'))) return null;
   if (!input.approvalsSince.some((s) => olderThan(s, SUGGESTION_WAIT_MS, now))) return null;
@@ -205,13 +249,20 @@ export function withTicketProposed(events: readonly WebhookEvent[], all: readonl
   return [...base, 'ticket.proposed'];
 }
 
-// ── 5. A blocker question on a parked branch ──
+// ── 5. Blocker questions on a parked branch ──
 
 type ParkedQuestionNode = Pick<Node, 'id' | 'parentId' | 'text' | 'status' | 'blockedReason'> & {
   parked?: boolean;
   blockerInfo?: Node['blockerInfo'];
 };
 
+const titleOf = (n: { text: string }) => n.text.trim() || 'Untitled';
+
+/**
+ * One per parked branch holding open questions (keyed by its outermost
+ * parked node), listing them. Un-parking hands the branch to the fleet, so
+ * the card and the confirm say how many tickets that releases.
+ */
 export function parkedQuestionSuggestions(
   input: { mapId: string; nodes: readonly ParkedQuestionNode[]; statusWorkflow: MindMap['statusWorkflow'] | null | undefined },
 ): Suggestion[] {
@@ -219,22 +270,51 @@ export function parkedQuestionSuggestions(
   const parked = parkedNodeIds(nodes);
   if (parked.size === 0) return [];
   const isDone = buildIsDonePredicate(input.statusWorkflow ?? []);
+  const open = (n: ParkedQuestionNode) => !isDone(n.status) && n.status !== 'cancelled';
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const out: Suggestion[] = [];
+
+  // Questions, grouped by the outermost parked node that holds them.
+  const groups = new Map<string, { holderIds: Set<string>; questions: ParkedQuestionNode[] }>();
   for (const n of nodes) {
-    if (!parked.has(n.id) || isDone(n.status) || n.status === 'cancelled') continue;
+    if (!parked.has(n.id) || !open(n)) continue;
     if (!n.blockedReason?.trim() || n.blockerInfo?.kind !== 'question') continue;
     const holders = parkedHolders(n, byId);
-    const title = n.text.trim() || 'Untitled';
+    if (holders.length === 0) continue;
+    const top = holders[holders.length - 1].id;
+    const g = groups.get(top) ?? { holderIds: new Set<string>(), questions: [] };
+    for (const h of holders) g.holderIds.add(h.id);
+    g.questions.push(n);
+    groups.set(top, g);
+  }
+
+  const parents = new Set(nodes.map((n) => n.parentId).filter((p): p is string => p !== null));
+  const out: Suggestion[] = [];
+  for (const [topId, g] of groups) {
+    const top = byId.get(topId)!;
+    // What un-parking releases: open leaves in the branch that are parked now and not after.
+    const after = parkedNodeIds(nodes.map((n) => (g.holderIds.has(n.id) ? { ...n, parked: false } : n)));
+    const inBranch = (n: ParkedQuestionNode) => {
+      const seen = new Set<string>();
+      for (let c: ParkedQuestionNode | undefined = n; c && !seen.has(c.id); c = c.parentId ? byId.get(c.parentId) : undefined) {
+        if (c.id === topId) return true;
+        seen.add(c.id);
+      }
+      return false;
+    };
+    const released = nodes.filter((n) => !parents.has(n.id) && open(n) && parked.has(n.id) && !after.has(n.id) && inBranch(n)).length;
+    const name = `«${titleOf(top)}»`;
+    const nested = g.holderIds.size > 1 ? ` (and ${plural(g.holderIds.size - 1, 'parked branch', 'parked branches')} inside it)` : '';
+    const qs = g.questions.map((q) => `"${titleOf(q)}"`).join(', ');
+    const releases = `${plural(released, 'ticket')} become${released === 1 ? 's' : ''} pullable by the fleet`;
     out.push({
-      key: `parked-question:${n.id}`,
+      key: `parked-question:${topId}`,
       id: 'parked-question',
       mapId: input.mapId,
       audience: 'person',
-      message: `"${title}": this question waits until the branch is un-parked.`,
-      actionLabel: holders.length === 1 && holders[0].id === n.id ? 'Un-park it' : 'Un-park the branch',
-      action: { kind: 'unpark', nodeId: n.id, holderIds: holders.map((h) => h.id) },
-      confirm: null,
+      message: `${plural(g.questions.length, 'question')} ${g.questions.length === 1 ? 'waits' : 'wait'} on the parked branch ${name} until it is un-parked: ${qs}. Un-parking it: ${releases}.`,
+      actionLabel: `Un-park ${name}`,
+      action: { kind: 'unpark', nodeId: topId, holderIds: [...g.holderIds], questionIds: g.questions.map((q) => q.id) },
+      confirm: `Un-park ${name}${nested} — ${releases}?`,
     });
   }
   return out;
@@ -244,6 +324,10 @@ export function parkedQuestionSuggestions(
 
 export interface EstimateDraftsInput {
   mapId: string;
+  /** The drafts can run on this server (AI on, the local model reachable). */
+  available: boolean;
+  /** Leaves the drafts would estimate (server draftCandidates: committed work without an estimate). */
+  candidates: number;
   map: { aiEstimateDrafts?: boolean; aiPolicy?: AiPolicy; statusWorkflow?: MindMap['statusWorkflow'] };
   nodes: ReadonlyArray<Pick<Node, 'id' | 'parentId' | 'status' | 'effortEstimate'> & { parked?: boolean }>;
   /** The last completion_forecast / remaining_work read on this map; null = none known. */
@@ -253,7 +337,7 @@ export interface EstimateDraftsInput {
 export function estimateDraftsSuggestion(input: EstimateDraftsInput, now: Date): Suggestion | null {
   const { map } = input;
   // Already drafting, or no AI allowed on the map: nothing to switch on.
-  if (map.aiEstimateDrafts !== false || map.aiPolicy === 'none') return null;
+  if (!input.available || map.aiEstimateDrafts !== false || map.aiPolicy === 'none' || input.candidates === 0) return null;
   if (!input.forecastReadAt || olderThan(input.forecastReadAt, SUGGESTION_FORECAST_READ_DAYS * DAY_MS, now)) return null;
   const nodes = [...input.nodes];
   const isDone = buildIsDonePredicate(map.statusWorkflow ?? []);
@@ -269,7 +353,7 @@ export function estimateDraftsSuggestion(input: EstimateDraftsInput, now: Date):
     id: 'estimate-drafts',
     mapId: input.mapId,
     audience: 'admin',
-    message: `Forecasts guess blind on ${plural(blind, 'ticket')}. Draft estimates with AI?`,
+    message: `Forecasts guess blind: ${plural(input.candidates, 'committed ticket')} ${input.candidates === 1 ? 'has' : 'have'} no estimate. Draft estimates with AI?`,
     actionLabel: 'Draft estimates with AI',
     action: { kind: 'estimate-drafts' },
     confirm: null,
