@@ -38,7 +38,7 @@ function needsSession(reply: FastifyReply) {
 }
 
 /**
- * Tell open clients; the body both surfaces return. An edited description
+ * Tell open clients (and the Slack channels showing the ticket); the body both surfaces return. An edited description
  * is not pushed to the forge: the issue body is the reporter's text, and
  * the edit is the approver's brief for the fleet.
  */
@@ -46,6 +46,8 @@ export function announceApproval(out: ApprovalOutcome) {
   broadcast(out.node.mapId, { type: 'node:updated', nodeId: out.node.id, fields: out.changedFields, node: out.node });
   // The approvals list refetches on asks:updated — the row leaves it.
   broadcast(out.node.mapId, { type: 'asks:updated', kind: 'approval', nodeId: out.node.id });
+  // Team channels that show the ticket with Approve / Reject (#714) say who decided. Loaded on use, like webhooks.ts.
+  void import('../services/slackChannel.js').then((m) => m.slackChannelDecided(out.node)).catch(() => {});
   return { approval: out.node.approval, writes: out.writes, ok: out.writes.every((w) => w.done) };
 }
 

@@ -13,18 +13,24 @@
  * single digest message. A question is always its own message — with the
  * answer buttons (#691; a click acts as the person who clicked) — and is
  * recorded in slack_channel_posts so it can be rewritten to "Dan answered:
- * …" once answered, from the web, MCP, a DM or this channel.
+ * …" once answered, from the web, MCP, a DM or this channel. A ticket
+ * waiting for approval (#714, `ticket.proposed`) likewise: its own message
+ * with Approve / Reject — a click needs the clicker's approval right —
+ * rewritten to "Dan approved the ticket" once decided anywhere.
  *
  * Who decides who reads it: the channel's members are not MindBlown
  * users, so only an admin of the map (a workspace-wide channel: the
  * workspace owner) may point a map at a channel — the webhook rules.
  */
-import { isDerivedAsk, slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMessage } from '@mindblown/core';
-import type { AskRow, SlackChannelPost, SlackMessage, WebhookPayload } from '@mindblown/core';
+import { buildIsDonePredicate, isDerivedAsk, slackChannelApprovalKey, slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMessage } from '@mindblown/core';
+import type { AskRow, Node as CoreNode, SlackChannelPost, SlackMessage, WebhookPayload } from '@mindblown/core';
 import * as channelDb from '../db/slackChannel.js';
 import * as hookDb from '../db/webhooks.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as asksDb from '../db/asks.js';
+import * as nodeDb from '../db/nodes.js';
+import * as mapDb from '../db/maps.js';
+import { userAnswerer } from '../db/answerer.js';
 import { isChannelMember, slackCall, slackInteractive, updateMessage, type SlackResult } from '../lib/slack.js';
 import { DERIVED_GONE_MS, WebhookForbiddenError, type AttemptResult } from './webhooks.js';
 import * as slackDb from '../db/slack.js';
@@ -185,6 +191,46 @@ export async function slackChannelAnswered(mapId: string | null, askId: string, 
   }
 }
 
+/** The line a decided ticket's channel message is rewritten to; null while it still waits. */
+export async function decidedLine(approval: CoreNode['approval']): Promise<string | null> {
+  if (!approval || approval.state === 'proposed') return null;
+  const by = approval.by ? await userAnswerer(approval.by) : 'The trust policy';
+  return `${by} ${approval.state === 'approved' ? 'approved' : 'rejected'} the ticket`;
+}
+
+/**
+ * A ticket was approved or rejected (any surface — routes/approvals
+ * announceApproval): rewrite its approval message in every channel it went
+ * to, without buttons. A post a click in that channel already closed is
+ * left to the click. Never throws.
+ */
+export async function slackChannelDecided(node: Pick<CoreNode, 'id' | 'approval'>): Promise<void> {
+  try {
+    const line = await decidedLine(node.approval);
+    if (!line) return;
+    for (const p of await channelDb.openPosts(slackChannelApprovalKey(node.id))) {
+      if (!(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
+      const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
+      if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: edit in ${p.channel} failed: ${res.error}`);
+    }
+  } catch (err) {
+    console.warn(`[slack-channel] decided ${node.id}: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
+/**
+ * Why an approval post no longer waits, or null while its ticket is still
+ * proposed and open: decided past announceApproval, deleted, finished.
+ */
+async function approvalPostClosing(nodeId: string): Promise<string | null> {
+  const gone = 'No longer waiting for approval';
+  const node = await nodeDb.getNode(nodeId);
+  if (!node) return gone;
+  if (node.approval?.state !== 'proposed') return (await decidedLine(node.approval)) ?? gone;
+  const isDone = buildIsDonePredicate((await mapDb.getStatusWorkflow(node.mapId)) ?? []);
+  return node.status === 'done' || node.status === 'cancelled' || isDone(node.status) ? gone : null;
+}
+
 /** A question gone from the inbox may come back with the next push; the dedupe ledger would not post it again within 24 h. */
 export const GONE_AFTER_MS = 24 * 60 * 60 * 1000;
 
@@ -218,6 +264,8 @@ export async function closeChannelPosts(subscriptionId: string, channel: string,
  * without an answer passing through announceAnswer: answered by a path
  * that writes the row directly, deferred, moot — at once; gone from the
  * collector's push — after GONE_AFTER_MS. Runs with the Slack DM sweep.
+ * An approval post (#714) closes once its ticket is no longer proposed
+ * (decided, deleted) or is finished.
  *
  * A derived ask (a blocker question, a step — services/derivedAsks, #696)
  * has no row while open and keeps its id when it opens again: it waits
@@ -241,6 +289,15 @@ export async function sweepChannelPosts(now = new Date()): Promise<number> {
       return ids;
     };
     for (const p of posts) {
+      const approval = /^approval:(.+)$/.exec(p.itemKey);
+      if (approval) {
+        const line = await approvalPostClosing(approval[1]);
+        if (!line || !(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
+        const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
+        if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);
+        closed++;
+        continue;
+      }
       const m = /^ask:([^:]+):(.+)$/.exec(p.itemKey);
       if (!m) continue;
       const [, mapId, askId] = m;

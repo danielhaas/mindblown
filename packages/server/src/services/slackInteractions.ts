@@ -1,6 +1,6 @@
 /**
- * Clicks in the Slack DMs (#691): answer an ask, put it off, approve or
- * reject a ticket — without opening MindBlown.
+ * Clicks in the Slack DMs (#691) and team channels (#692, #714): answer an
+ * ask, put it off, approve or reject a ticket — without opening MindBlown.
  *
  * A click acts as the MindBlown person the clicking Slack account is
  * verified for (slack_links, #690), with that person's rights at click
@@ -172,13 +172,17 @@ async function writeAsk(hooks: SlackInteractionHooks, userId: string, value: Sla
   return { line: out.ok ? line : `${line} (not every write landed — check MindBlown)` };
 }
 
-/** The approval DM as it would be sent now — current text, current revision — or null when it no longer waits on this person. */
-async function freshApproval(userId: string, mapId: string, nodeId: string): Promise<SlackMessage | null> {
+/**
+ * The approval message as it would be sent now — current text, current
+ * revision — or null when it no longer waits on this person. `sub` = a
+ * team channel's message (#714): it stays the channel's, for everyone there.
+ */
+async function freshApproval(userId: string, mapId: string, nodeId: string, sub: string | undefined): Promise<SlackMessage | null> {
   const list = await listPendingApprovals(userId, { mapId });
   if ('status' in list) return null;
   const maps = new Map(list.items.map((p) => [p.mapId, p.mapName]));
   const item = approvalSlackItems(list.items, maps, FRONTEND_URL).find((i) => i.ref.kind === 'approval' && i.ref.nodeId === nodeId);
-  return item ? slackItemMessage(item, { interactive: true }) : null;
+  return item ? slackItemMessage(item, { interactive: true, ...(sub ? { channel: { sub, answerer: null } } : {}) }) : null;
 }
 
 async function writeApproval(hooks: SlackInteractionHooks, userId: string, value: SlackActionValue, act: Act): Promise<Outcome> {
@@ -188,7 +192,7 @@ async function writeApproval(hooks: SlackInteractionHooks, userId: string, value
   const out = act === 'approve' ? await approveTicket(userId, mapId, nodeId, { expectedRevision: revision }) : await rejectTicket(userId, mapId, nodeId, {});
   if ('status' in out) {
     if (out.code !== 'TEXT_CHANGED') return { refused: out.message };
-    const refresh = await freshApproval(userId, mapId, nodeId);
+    const refresh = await freshApproval(userId, mapId, nodeId, value.sub);
     return refresh
       ? { refused: 'The ticket changed since this message was sent. The message now shows it as it is — read it, then decide again.', refresh }
       : { refused: out.message };

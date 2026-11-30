@@ -65,6 +65,21 @@ describe('MapSlackPanel', () => {
     expect(api.connectSlackChannel).toHaveBeenCalledWith('m1', 'C0123ABCD', ['node.question', 'node.blocked']);
   });
 
+  it('offers tickets waiting for approval (#714): off by default, sent when ticked', async () => {
+    setup([]);
+    await screen.findByText('No channel connected yet.');
+    const box = screen.getByTestId('map-slack-new-ticket.proposed') as HTMLInputElement;
+    expect(box.parentElement!.textContent).toBe('Tickets waiting for approval (with Approve / Reject)');
+    expect(box.checked).toBe(false);
+    api.connectSlackChannel.mockResolvedValue(hook({ id: 'w9', slackChannel: 'C0123ABCD', url: 'slack:C0123ABCD', events: ['node.question', 'ticket.proposed', 'node.done'] }));
+    fireEvent.click(box);
+    fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: 'C0123ABCD' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect channel' }));
+    await screen.findByTestId('map-slack-row-C0123ABCD');
+    expect(api.connectSlackChannel).toHaveBeenCalledWith('m1', 'C0123ABCD', ['node.question', 'ticket.proposed', 'node.done']);
+    expect((screen.getByTestId('map-slack-events-C0123ABCD-ticket.proposed') as HTMLInputElement).checked).toBe(true);
+  });
+
   it('shows the server\'s refusal (who may connect) as is', async () => {
     setup([]);
     await screen.findByText('No channel connected yet.');

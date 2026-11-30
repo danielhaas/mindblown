@@ -27,6 +27,7 @@ import { useMindmapStore } from './store.js';
 /** The events a channel can carry, in the order offered. */
 export const SLACK_EVENT_CHOICES: Array<{ event: WebhookEvent; label: string }> = [
   { event: 'node.question', label: 'Questions (with answer buttons)' },
+  { event: 'ticket.proposed', label: 'Tickets waiting for approval (with Approve / Reject)' },
   { event: 'node.done', label: 'Done' },
   { event: 'node.blocked', label: 'Blocked' },
   { event: 'node.behind', label: 'Behind schedule' },

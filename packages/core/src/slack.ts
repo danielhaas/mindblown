@@ -331,12 +331,15 @@ function itemActions(item: SlackItem, sub?: string): unknown[] {
  * Slack's clicks) adds the buttons; without it, plain links.
  */
 export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean; channel?: { sub: string; answerer: string | null } } = {}): SlackMessage {
-  // In a team channel (#692) the question is for someone named, not "you".
-  const head = opts.channel
-    ? `Question${opts.channel.answerer ? ` for ${opts.channel.answerer}` : ''}`
-    : item.kind === 'approval'
-      ? 'Ticket waiting for your approval'
-      : 'Question for you';
+  // In a team channel (#692) the question is for someone named, not "you"; an approval (#714) for whoever may decide.
+  const head =
+    item.kind === 'approval'
+      ? opts.channel
+        ? 'Ticket waiting for approval'
+        : 'Ticket waiting for your approval'
+      : opts.channel
+        ? `Question${opts.channel.answerer ? ` for ${opts.channel.answerer}` : ''}`
+        : 'Question for you';
   const lines = [`*${slackEscape(head)}* · ${slackEscape(item.groupName)}`];
   if (item.title) lines.push(`*${slackEscape(item.title)}*`);
   if (item.kind === 'ask') lines.push(slackEscape(item.question));
