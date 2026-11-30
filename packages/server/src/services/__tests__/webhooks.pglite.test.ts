@@ -236,17 +236,19 @@ describe('outgoing webhooks', () => {
     expect(sent[0].json.data).toMatchObject({ question: 'Which DB?', options: ['pg', 'sqlite'], node: { id: asked.id } });
     const askId = sent[0].json.data.askId as string;
 
-    // Still open: the next minute stays quiet, a restart too (the ledger holds it).
+    // Still open: the next minute stays quiet; so does a restart two days on —
+    // each sweep keeps an open ask's ledger key inside the 24 h window.
+    expect(await runDerivedQuestionSweep()).toBe(0);
+    await db.update(webhookSent).set({ sentAt: new Date(Date.now() - 2 * 86_400_000) }).where(eq(webhookSent.dedupeKey, askId));
     expect(await runDerivedQuestionSweep()).toBe(0);
     resetWebhooksForTests();
     startWebhooks({ sweepMs: 0 });
-    await runDerivedQuestionSweep();
+    expect(await runDerivedQuestionSweep()).toBe(0);
     await new Promise((r) => setTimeout(r, 20));
     expect(questions()).toHaveLength(1);
 
-    // Answered (the blocker cleared, the ledger reset), then asked again: news.
+    // Closed without an answer (the blocker cleared by hand), then asked again: news.
     await db.update(nodes).set({ blockedReason: null, blockerInfo: null }).where(eq(nodes.id, asked.id));
-    await forgetAnswered(map.id, askId);
     expect(await runDerivedQuestionSweep()).toBe(0);
     await db.update(nodes).set({ blockedReason: 'Which DB, really?', blockerInfo: { kind: 'question' } }).where(eq(nodes.id, asked.id));
     expect(await runDerivedQuestionSweep()).toBe(1);

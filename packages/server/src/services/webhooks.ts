@@ -61,6 +61,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import {
   buildIsDonePredicate,
+  isDerivedAsk,
   isWebhookEvent,
   leafHealth,
   summarizeWaiting,
@@ -132,7 +133,6 @@ export function resetWebhooksForTests(): void {
   if (questionTimer) clearInterval(questionTimer);
   questionTimer = null;
   scopeCache = null;
-  announcedDerived.clear();
   emptyQueues.clear();
   behindByMap.clear();
   waitingAlerts.clear();
@@ -553,15 +553,6 @@ export async function emitOpenedAsks(opened: Array<{ mapId: string | null; ask: 
   for (const [mapId, items] of byMap) await emitWebhookEvents(mapId, items);
 }
 
-/**
- * Per map: the derived asks already handed to the ledger while they stay
- * open. Spares the ledger (and its suppressed count) a write per open ask
- * every minute; an ask that closes leaves the set, so when it opens again
- * the ledger decides (forgetAnswered reset it on the answer). A restart
- * starts empty — the ledger holds what was sent.
- */
-const announcedDerived = new Map<string, Set<string>>();
-
 /** Unarchived maps a subscription hears this event on. */
 async function watchedMaps(event: WebhookEvent): Promise<Set<string>> {
   const scopes = (await hookDb.activeScopes()).filter((s) => wantsEvent(s.events, event));
@@ -570,29 +561,41 @@ async function watchedMaps(event: WebhookEvent): Promise<Set<string>> {
   return mapIds;
 }
 
-/** One pass: the open derived asks of every map heard for node.question → node.question (#696). Exported for tests. */
+/**
+ * One pass: the open derived asks of every map heard for node.question →
+ * node.question (#696). Exported for tests.
+ *
+ * A derived ask has no row while open and keeps its id when it opens
+ * again, so the ledger itself tracks it, restart-proof: a key still open
+ * is touched (it never ages past the 24 h window into a repeat), a key
+ * no longer open is forgotten (closed by an answer or not, its next
+ * opening is news), only a key not in the ledger is sent.
+ */
 export async function runDerivedQuestionSweep(now = new Date()): Promise<number> {
   if (!started) return 0;
   const mapIds = await watchedMaps('node.question');
-  for (const id of [...announcedDerived.keys()]) if (!mapIds.has(id)) announcedDerived.delete(id);
   if (mapIds.size === 0) return 0;
   // Lazy: derivedAsks pulls in the node / ask stores, which webhook-only importers (and their test mocks) don't need.
   const { openDerivedAsks } = await import('./derivedAsks.js');
   let sent = 0;
   for (const mapId of mapIds) {
-    const fleetId = await fleetEntityDb.getMapFleetId(mapId);
-    // A map without a fleet has no inbox (asksInbox.mapInbox): nothing to ask from.
-    if (!fleetId) {
-      announcedDerived.delete(mapId);
-      continue;
+    try {
+      const fleetId = await fleetEntityDb.getMapFleetId(mapId);
+      // A map without a fleet has no inbox (asksInbox.mapInbox): nothing to ask from.
+      if (!fleetId) continue;
+      const open = (await openDerivedAsks({ fleetId, mapId }, [mapId], now)).map((r) => r.ask).filter((a) => !a.moot);
+      const openIds = new Set(open.map((a) => a.id));
+      const known = (await hookDb.sentKeys('node.question', mapId)).filter((k) => isDerivedAsk({ id: k }));
+      await hookDb.forgetSends('node.question', mapId, known.filter((k) => !openIds.has(k)));
+      await hookDb.touchSends('node.question', mapId, known.filter((k) => openIds.has(k)), now);
+      const knownSet = new Set(known);
+      const fresh = open.filter((a) => !knownSet.has(a.id));
+      if (fresh.length === 0) continue;
+      await emitWebhookEvents(mapId, fresh.map(questionItem));
+      sent += fresh.length;
+    } catch (err) {
+      console.warn(`[webhooks] question sweep on map ${mapId} failed:`, err instanceof Error ? err.message : err);
     }
-    const open = (await openDerivedAsks({ fleetId, mapId }, [mapId], now)).map((r) => r.ask).filter((a) => !a.moot);
-    const seen = announcedDerived.get(mapId) ?? new Set<string>();
-    const fresh = open.filter((a) => !seen.has(a.id));
-    announcedDerived.set(mapId, new Set(open.map((a) => a.id)));
-    if (fresh.length === 0) continue;
-    await emitWebhookEvents(mapId, fresh.map(questionItem));
-    sent += fresh.length;
   }
   return sent;
 }

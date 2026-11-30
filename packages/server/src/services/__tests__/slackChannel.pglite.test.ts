@@ -22,6 +22,7 @@ import {
   listWebhooks,
   pingWebhook,
   resetWebhooksForTests,
+  runDerivedQuestionSweep,
   startWebhooks,
   updateWebhook,
   WebhookForbiddenError,
@@ -200,6 +201,31 @@ describe('Slack channel targets', () => {
     expect(calls.filter((c) => c.method === 'chat.update').at(-1)!.body.text).toBe('No longer open — Navy App: Payments');
     const left = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.subscriptionId, sub.id));
     expect(left.every((r) => r.resolvedAt !== null)).toBe(true);
+  });
+
+  it('a blocker question MindBlown derives: posted, kept past 24 h and past an older answer, closed at once when it stops waiting (#696)', async () => {
+    const { owner, fleet, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
+    const [n] = await db
+      .insert(nodes)
+      .values({ mapId: map.id, parentId: root.id, text: 'Pick a DB', createdBy: owner.id, status: 'todo', blockedReason: 'Which DB?', blockedAt: new Date(), blockerInfo: { kind: 'question', options: ['pg'] } })
+      .returning();
+    const askId = `question-${n.id}`;
+    // An answer from an earlier time this question was open.
+    await setAnswer({ fleetId: fleet.id, mapId: map.id, askId }, {
+      status: 'answered', answer: { action: 'answered', decision: 'sqlite' }, answeredBy: 'Dan', answeredAt: new Date(Date.now() - 3_600_000), writes: [], workerPending: false,
+    });
+
+    expect(await runDerivedQuestionSweep()).toBe(1);
+    await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(1));
+    expect(JSON.stringify(posts()[0].body.blocks)).toContain('Which DB?');
+    expect(await sweepChannelPosts()).toBe(0);
+    expect(await sweepChannelPosts(new Date(Date.now() + GONE_AFTER_MS + 60_000))).toBe(0);
+
+    await db.update(nodes).set({ blockedReason: null, blockerInfo: null }).where(eq(nodes.id, n.id));
+    expect(await sweepChannelPosts()).toBe(1);
+    expect(calls.filter((c) => c.method === 'chat.update').map((c) => c.body.text)).toEqual(['No longer open — Navy App: Pick a DB']);
   });
 
   it('a very long question still fits Slack\'s 3000-character section', async () => {

@@ -19,7 +19,7 @@
  * users, so only an admin of the map (a workspace-wide channel: the
  * workspace owner) may point a map at a channel — the webhook rules.
  */
-import { slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMessage } from '@mindblown/core';
+import { isDerivedAsk, slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMessage } from '@mindblown/core';
 import type { AskRow, SlackChannelPost, SlackMessage, WebhookPayload } from '@mindblown/core';
 import * as channelDb from '../db/slackChannel.js';
 import * as fleetEntityDb from '../db/fleets.js';
@@ -169,19 +169,42 @@ export const GONE_AFTER_MS = 24 * 60 * 60 * 1000;
  * without an answer passing through announceAnswer: answered by a path
  * that writes the row directly, deferred, moot — at once; gone from the
  * collector's push — after GONE_AFTER_MS. Runs with the Slack DM sweep.
+ *
+ * A derived ask (a blocker question, a step — services/derivedAsks, #696)
+ * has no row while open and keeps its id when it opens again: it waits
+ * while the live derived set holds it, whatever an older answer's row
+ * says; out of that set it is closed at once.
  * Returns how many were closed. Never throws.
  */
 export async function sweepChannelPosts(now = new Date()): Promise<number> {
   let closed = 0;
   try {
-    for (const p of await channelDb.listOpenPosts()) {
+    const posts = await channelDb.listOpenPosts();
+    const derivedOpen = new Map<string, Set<string>>();
+    const openDerived = async (fleetId: string, mapId: string): Promise<Set<string>> => {
+      let ids = derivedOpen.get(mapId);
+      if (!ids) {
+        // Lazy, like webhooks.ts: derivedAsks pulls in the node and ask stores.
+        const { openDerivedAsks } = await import('./derivedAsks.js');
+        ids = new Set((await openDerivedAsks({ fleetId, mapId }, [mapId], now)).filter((r) => !r.ask.moot).map((r) => r.ask.id));
+        derivedOpen.set(mapId, ids);
+      }
+      return ids;
+    };
+    for (const p of posts) {
       const m = /^ask:([^:]+):(.+)$/.exec(p.itemKey);
       if (!m) continue;
       const [, mapId, askId] = m;
       const fleetId = await fleetEntityDb.getMapFleetId(mapId);
+      const derived = isDerivedAsk({ id: askId });
+      if (derived && fleetId && (await openDerived(fleetId, mapId)).has(askId)) continue;
       const row = fleetId ? await asksDb.getAsk({ fleetId, mapId, askId }) : null;
+      // An answer from before this post belongs to an earlier time the ask was open.
+      const answeredNow = row && row.status !== 'open' && (!row.answeredAt || new Date(row.answeredAt).getTime() >= p.postedAt.getTime());
       let line: string | null;
-      if (row) line = row.status !== 'open' ? answeredLine(row) : row.ask.moot ? 'No longer open' : null;
+      if (answeredNow) line = answeredLine(row);
+      else if (derived) line = 'No longer open';
+      else if (row && row.status === 'open') line = row.ask.moot ? 'No longer open' : null;
       else line = now.getTime() - p.postedAt.getTime() > GONE_AFTER_MS ? 'No longer open' : null;
       if (!line || !(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
       const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
