@@ -362,6 +362,8 @@ Settings act on the **open map**, and there are many of them. The setup catalogu
 
 A link like `/?map=<id>&settings=deploy-probe` opens Settings for that map, scrolls to the panel and highlights it for two seconds; a personal anchor (`slack`, `daily-mail`) opens the workspace Settings.
 
+**On screen.** Map admins get a **Setup** tab next to the map's views ("Setup for <map>"): one row per map capability — ✓ or ○, what it is for, what is set or missing, and **Open** into its Settings panel. Off ones come first, on ones below in grey. **Your setup** sits at the top of the workspace Settings with the personal entries; its Open links jump to the panels below. Both lists refresh after you save a setting. Once a new project's "Set up this project" card is finished or dismissed, it points at the Setup tab for the rest of the session.
+
 ---
 
 ## 12. GitHub integration

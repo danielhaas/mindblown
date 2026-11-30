@@ -4,18 +4,75 @@
  * dismisses the card. Shown only to the map's creator, who owns the setup,
  * and only while `setupCompletedAt` is null — maps from before the
  * checklist were stamped by the migration.
+ *
+ * Finished or dismissed, the card does not just vanish: for the rest of the
+ * session it shrinks to a pointer at the Setup tab (#722), where the map's
+ * remaining capabilities live, until closed.
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { projectSetup, type SetupStepId } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
+
+/**
+ * Maps whose card was open this session — the ones that get the pointer to
+ * the Setup tab once setup is completed or dismissed. Module-level: the
+ * card unmounts while the wizard is open, which is when setup completes.
+ */
+const pendingThisSession = new Set<string>();
+
+/** Test hook: forget which cards were open. */
+export function resetSetupCardSession(): void {
+  pendingThisSession.clear();
+}
 
 export function ProjectSetupCard({ onContinue }: { onContinue: (step: SetupStepId) => void }) {
   const map = useMindmapStore((s) => s.currentMap);
   const user = useMindmapStore((s) => s.user);
   const nodes = useMindmapStore((s) => s.nodes);
   const updateMapSettings = useMindmapStore((s) => s.updateMapSettings);
+  const setActiveView = useMindmapStore((s) => s.setActiveView);
+  const [, rerender] = useState(0);
   const setup = useMemo(() => (map ? projectSetup(map, Object.values(nodes)) : null), [map, nodes]);
-  if (!map || !setup || map.setupCompletedAt !== null || map.archivedAt || map.createdBy !== user?.id) return null;
+  if (!map || !setup || map.archivedAt || map.createdBy !== user?.id) return null;
+  if (map.setupCompletedAt === null) pendingThisSession.add(map.id);
+  else if (pendingThisSession.has(map.id)) {
+    const close = () => {
+      pendingThisSession.delete(map.id);
+      rerender((n) => n + 1);
+    };
+    return (
+      <div
+        data-testid="project-setup-pointer"
+        style={{
+          position: 'fixed', left: 16, top: 64, zIndex: 50, width: 260,
+          background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '8px 12px',
+          boxShadow: '0 8px 24px rgba(15,23,42,0.12)', fontSize: 12, color: '#475569',
+          display: 'flex', alignItems: 'center', gap: 8,
+        }}
+      >
+        <span style={{ flex: 1 }}>What else this map can switch on lives in the Setup tab.</span>
+        <button
+          type="button"
+          data-testid="project-setup-open-tab"
+          onClick={() => {
+            setActiveView('setup');
+            close();
+          }}
+          style={{ padding: '4px 10px', borderRadius: 6, border: 'none', background: '#3b82f6', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}
+        >
+          Setup
+        </button>
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={close}
+          style={{ border: 'none', background: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 14, padding: 0 }}
+        >
+          ×
+        </button>
+      </div>
+    );
+  } else return null;
 
   const done = setup.steps.filter((s) => s.done).length;
   return (
