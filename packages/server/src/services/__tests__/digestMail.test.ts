@@ -65,6 +65,42 @@ vi.mock('../../db/digestMails.js', () => ({
     return { attempts: r.failures, released: r.lastSentOn !== day };
   },
 }));
+// Slack digest (#712): in-memory slack_links with the same once-per-day claim.
+interface SlackLinkRow {
+  userId: string;
+  slackUserId: string;
+  mutedMapIds: string[];
+  verified: boolean;
+  digest: boolean;
+  lastSentOn: string | null;
+  failedOn?: string | null;
+  failures?: number;
+}
+const slack = vi.hoisted(() => ({
+  configured: false,
+  links: [] as SlackLinkRow[],
+  postDm: vi.fn(async (_to: string, _msg: { text: string; blocks: unknown[] }): Promise<{ ok: boolean; error?: string }> => ({ ok: true })),
+}));
+vi.mock('../../lib/slack.js', () => ({ slackConfigured: () => slack.configured, postDm: slack.postDm }));
+vi.mock('../../db/slack.js', () => ({
+  listDigestRecipients: async () =>
+    slack.links
+      .filter((l) => l.verified && l.digest)
+      .map((l) => ({ userId: l.userId, slackUserId: l.slackUserId, mutedMapIds: l.mutedMapIds, lastSentOn: l.lastSentOn })),
+  claimDigestDay: async (userId: string, day: string) => {
+    const l = slack.links.find((x) => x.userId === userId);
+    if (!l || !l.verified || !l.digest || l.lastSentOn === day) return false;
+    l.lastSentOn = day;
+    return true;
+  },
+  releaseDigestDay: async (userId: string, day: string, previous: string | null, max: number) => {
+    const l = slack.links.find((x) => x.userId === userId)!;
+    l.failures = l.failedOn === day ? (l.failures ?? 0) + 1 : 1;
+    l.failedOn = day;
+    if (l.failures < max) l.lastSentOn = previous;
+    return { attempts: l.failures, released: l.lastSentOn !== day };
+  },
+}));
 vi.mock('../../db/maps.js', () => ({ listMapsForUser: async (u: string) => state.maps[u] ?? [] }));
 vi.mock('../fleets.js', () => ({ listFleetsForUser: async (u: string) => state.fleets[u] ?? [] }));
 vi.mock('../asksInbox.js', () => ({
@@ -106,6 +142,8 @@ import {
   approvalItems,
   notLiveItem,
   buildDigestMail,
+  buildDigestSlack,
+  SLACK_DIGEST_MAX_BLOCKS,
   digestConfig,
   hygieneLines,
   digestDue,
@@ -173,6 +211,10 @@ function approval(nodeId: string, mapId: string): PendingApproval {
 }
 
 beforeEach(() => {
+  slack.configured = false;
+  slack.links = [];
+  slack.postDm.mockReset();
+  slack.postDm.mockImplementation(async () => ({ ok: true }));
   state.lintRuns = {};
   sendEmail.mockReset();
   sendEmail.mockImplementation(async () => ({ ok: true }));
@@ -393,7 +435,7 @@ describe('once a day', () => {
   it('no SMTP: nothing sent, nothing fails, the day is not used up', async () => {
     state.smtp = false;
     state.asks['u1|f1'] = [ask('a', 'm1')];
-    expect(await runDigestMails(MORNING, CFG)).toEqual({ checked: 0, sent: 0, errors: [] });
+    expect(await runDigestMails(MORNING, CFG)).toEqual({ checked: 0, sent: 0, slackSent: 0, errors: [] });
     expect(sendEmail).not.toHaveBeenCalled();
     expect(state.recipients[0].lastSentOn).toBeNull();
   });
@@ -570,5 +612,153 @@ describe('merged, not live (deploy probe)', () => {
     expect((await openItemsForUser('u1', NOW)).map((i) => i.question)).toEqual(['2 merges not live on Navy for 19 h — deploy?']);
     expect(await openItemsForUser('u2', NOW)).toEqual([]);
     state.drift = {};
+  });
+});
+
+describe('daily digest in Slack (#712)', () => {
+  const link = (over: Partial<SlackLinkRow> = {}): SlackLinkRow => ({
+    userId: 'u1', slackUserId: 'U012AB3CD', mutedMapIds: [], verified: true, digest: true, lastSentOn: null, ...over,
+  });
+  type Block = { type: string; text?: { text: string }; elements?: Array<{ text: string }> };
+  const dm = (i = 0) => slack.postDm.mock.calls[i] as unknown as [string, { text: string; blocks: Block[] }];
+  const body = (i = 0) => dm(i)[1].blocks.map((b) => b.text?.text ?? b.elements?.map((e) => e.text).join(' ') ?? '').join('\n');
+
+  beforeEach(() => {
+    slack.configured = true;
+    slack.links = [link()];
+  });
+
+  it('mail off, Slack on: one DM with the open items linked to MindBlown; nothing twice that day, again tomorrow', async () => {
+    state.recipients[0].enabled = false;
+    state.asks['u1|f1'] = [ask('a', 'm1'), ask('b', 'm2')];
+    const r = await runDigestMails(MORNING, CFG);
+    expect(r).toMatchObject({ checked: 1, sent: 0, slackSent: 1, errors: [] });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(slack.postDm).toHaveBeenCalledTimes(1);
+    expect(dm()[0]).toBe('U012AB3CD');
+    expect(dm()[1].text).toBe('2 open items in MindBlown');
+    expect(body()).toContain('*Alpha*');
+    expect(body()).toContain('<http://localhost:5180/?map=m1&view=fleet|Question a?>');
+    expect(body()).toContain('Question b?');
+    expect(body()).toContain('?settings=account|Settings → Slack>');
+
+    // A later tick, or a restart (the day lives on slack_links), sends nothing.
+    expect(await runDigestMails(new Date(MORNING.getTime() + 10 * 60_000), CFG)).toMatchObject({ checked: 0, slackSent: 0 });
+    expect(slack.postDm).toHaveBeenCalledTimes(1);
+    await runDigestMails(new Date(MORNING.getTime() + 24 * 3_600_000), CFG);
+    expect(slack.postDm).toHaveBeenCalledTimes(2);
+  });
+
+  it('mail and Slack both on: one mail and one DM, same items, the person counted once', async () => {
+    state.asks['u1|f1'] = [ask('a', 'm1')];
+    state.approvals.u1 = [approval('n1', 'm2')];
+    const r = await runDigestMails(MORNING, CFG);
+    expect(r).toMatchObject({ checked: 1, sent: 1, slackSent: 1 });
+    const mail = (sendEmail.mock.calls[0] as unknown as [{ subject: string }])[0];
+    expect(dm()[1].text).toBe(mail.subject);
+    expect(body()).toContain('Proposed n1');
+    expect(body()).toContain('/?approvals|Approve this ticket?>');
+  });
+
+  it('nobody else gets it: digest off, link unverified; before the hour nothing', async () => {
+    state.asks['u1|f1'] = [ask('a', 'm1')];
+    slack.links = [link({ digest: false })];
+    await runDigestMails(MORNING, CFG);
+    slack.links = [link({ verified: false })];
+    await runDigestMails(MORNING, CFG);
+    expect(slack.postDm).not.toHaveBeenCalled();
+
+    slack.links = [link()];
+    expect(await runDigestMails(EARLY, CFG)).toMatchObject({ slackSent: 0 });
+    expect(slack.postDm).not.toHaveBeenCalled();
+  });
+
+  it('without a bot token no DM and the day is not used up; Slack alone works without SMTP', async () => {
+    state.asks['u1|f1'] = [ask('a', 'm1')];
+    slack.configured = false;
+    await runDigestMails(MORNING, CFG);
+    expect(slack.postDm).not.toHaveBeenCalled();
+    expect(slack.links[0].lastSentOn).toBeNull();
+
+    slack.configured = true;
+    state.smtp = false;
+    expect(await runDigestMails(new Date(MORNING.getTime() + 10 * 60_000), CFG)).toMatchObject({ sent: 0, slackSent: 1 });
+  });
+
+  it('maps muted for Slack DMs are left out; only muted items → no DM, the day still taken', async () => {
+    state.asks['u1|f1'] = [ask('a', 'm1'), ask('b', 'm2')];
+    slack.links = [link({ mutedMapIds: ['m2'] })];
+    await runDigestMails(MORNING, CFG);
+    expect(dm()[1].text).toBe('1 open item in MindBlown');
+    expect(body()).not.toContain('Question b?');
+    // The mail keeps both.
+    expect((sendEmail.mock.calls[0] as unknown as [{ text: string }])[0].text).toContain('Question b?');
+
+    slack.postDm.mockClear();
+    slack.links = [link({ mutedMapIds: ['m1', 'm2'] })];
+    expect(await runDigestMails(new Date(MORNING.getTime() + 24 * 3_600_000), CFG)).toMatchObject({ slackSent: 0 });
+    expect(slack.postDm).not.toHaveBeenCalled();
+    expect(slack.links[0].lastSentOn).toBe('2026-11-01');
+  });
+
+  it('a failed DM is an error and retried next tick; the mail is not affected', async () => {
+    state.asks['u1|f1'] = [ask('a', 'm1')];
+    slack.postDm.mockResolvedValueOnce({ ok: false, error: 'ratelimited' });
+    const first = await runDigestMails(MORNING, CFG);
+    expect(first).toMatchObject({ sent: 1, slackSent: 0 });
+    expect(first.errors).toHaveLength(1);
+    expect(first.errors[0]).toContain('Slack digest failed (attempt 1/3, retry next tick): ratelimited');
+    expect(slack.links[0].lastSentOn).toBeNull();
+
+    const second = await runDigestMails(new Date(MORNING.getTime() + 10 * 60_000), CFG);
+    expect(second).toMatchObject({ sent: 0, slackSent: 1, errors: [] });
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('hygiene lines come along', async () => {
+    state.lintRuns.m1 = { mapId: 'm1', day: '2026-10-31', ranAt: '2026-10-31T05:00:00Z', fixed: [], asked: [], digest: { 'unestimated-leaf': 4 }, error: null };
+    await runDigestMails(MORNING, CFG);
+    expect(dm()[1].text).toBe('Plan hygiene in MindBlown');
+    expect(body()).toContain('*Plan hygiene*');
+    expect(body()).toContain('*Alpha:* 4 without estimate <http://localhost:5180/?map=m1&lint=1|Open>');
+  });
+});
+
+describe('buildDigestSlack', () => {
+  type Block = { type: string; text?: { text: string } };
+  const item = (i: number, over: Partial<DigestItem> = {}): DigestItem => ({
+    groupId: `g${i % 60}`, groupName: `Group ${String(i % 60).padStart(2, '0')}`, question: `Question ${i}?`, title: `Title ${i}`,
+    since: '2026-10-29T07:00:00Z', url: `https://mind.example/?map=g${i}`, ...over,
+  });
+
+  it('escapes text from data; a link only for a safe URL', () => {
+    const msg = buildDigestSlack(
+      [item(1, { groupName: 'A&B', question: 'Use <script> & co?', title: 'x > y', url: 'javascript:alert(1)' })],
+      MORNING,
+    );
+    const text = JSON.stringify(msg.blocks);
+    expect(text).toContain('*A&amp;B*');
+    expect(text).toContain('Use &lt;script&gt; &amp; co?');
+    expect(text).toContain('x &gt; y');
+    expect(text).not.toContain('javascript:');
+  });
+
+  it('stays inside Slack limits: at most 45 blocks, each section at most 3000 characters, the rest counted', () => {
+    const many = Array.from({ length: 600 }, (_, i) => item(i, { question: `${'Long question text '.repeat(10)}${i}?` }));
+    const blocks = buildDigestSlack(many, MORNING).blocks as Block[];
+    expect(blocks.length).toBeLessThanOrEqual(SLACK_DIGEST_MAX_BLOCKS);
+    for (const b of blocks) if (b.type === 'section') expect(b.text!.text.length).toBeLessThanOrEqual(3000);
+    const overflow = blocks[blocks.length - 2].text!.text;
+    expect(overflow).toMatch(/^…and \d+ more — <http:\/\/localhost:5180\/\|open MindBlown>$/);
+    // Every item is either shown or counted.
+    const shown = blocks.filter((b) => b.type === 'section').reduce((n, b) => n + (b.text!.text.match(/^• /gm)?.length ?? 0), 0);
+    expect(shown + Number(/and (\d+) more/.exec(overflow)![1])).toBe(600);
+  });
+
+  it('a long group splits into several sections', () => {
+    const one = Array.from({ length: 40 }, (_, i) => item(i, { groupId: 'g', groupName: 'Big', question: 'q'.repeat(200) }));
+    const sections = (buildDigestSlack(one, MORNING).blocks as Block[]).filter((b) => b.type === 'section');
+    expect(sections.length).toBeGreaterThan(1);
+    expect(sections[1].text!.text.startsWith('*Big* (cont.)')).toBe(true);
   });
 });

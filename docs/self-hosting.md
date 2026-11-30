@@ -257,6 +257,8 @@ Each person can get a Slack DM for every question filed under their answerer nam
 
 What is already open when someone links is not sent. Only items that start waiting after that arrive as DMs. Unticking a map in Settings mutes it. Agents can do the same with the `slack_dm` MCP tool.
 
+**Daily digest in Slack.** A linked person can also tick **Daily digest in Slack** (off by default; MCP `slack_dm` with `digest: true`). They then get the daily mail's content — open questions, approvals, stale pull requests, merged-not-live, plan hygiene — as one DM, at the same hour (`DIGEST_MAIL_HOUR` in `DIGEST_MAIL_TZ`, default 08:00 Europe/Zurich). It is independent of the mail: either, both or neither can be on, and it works without SMTP. Muted maps are left out of it. Each person gets it at most once a day, also across restarts; a failed send is retried on the next 10-minute tick, up to three times that day.
+
 ### Answering from Slack (optional)
 
 With a signing secret, the DMs carry buttons: one per offered answer, **Answer…** (free text) and **Later** on a question; **Approve** / **Reject** on a ticket waiting for approval.

@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   startSlackLink: vi.fn(),
   verifySlackLink: vi.fn(),
   setSlackMuted: vi.fn(),
+  setSlackDigest: vi.fn(),
   unlinkSlack: vi.fn(),
   fetchMaps: vi.fn(async () => [
     { id: 'm1', name: 'Navy', archivedAt: null },
@@ -20,9 +21,9 @@ vi.mock('../api.js', () => api);
 
 import { SlackPanel } from '../SlackPanel.js';
 
-const linked = (muted: string[] = []): SlackSettings => ({
+const linked = (muted: string[] = [], digest = false): SlackSettings => ({
   configured: true,
-  link: { slackUserId: 'U012AB3CD', verifiedAt: '2026-11-30T01:00:00Z', mutedMapIds: muted },
+  link: { slackUserId: 'U012AB3CD', verifiedAt: '2026-11-30T01:00:00Z', mutedMapIds: muted, digest },
 });
 
 afterEach(() => {
@@ -40,7 +41,7 @@ describe('SlackPanel', () => {
 
   it('member ID → Send code → code → Link', async () => {
     api.getSlackSettings.mockResolvedValue({ configured: true, link: null });
-    api.startSlackLink.mockResolvedValue({ configured: true, link: { slackUserId: 'U012AB3CD', verifiedAt: null, mutedMapIds: [] } });
+    api.startSlackLink.mockResolvedValue({ configured: true, link: { slackUserId: 'U012AB3CD', verifiedAt: null, mutedMapIds: [], digest: false } });
     api.verifySlackLink.mockResolvedValue(linked());
     render(<SlackPanel />);
     fireEvent.change(await screen.findByLabelText('Slack member ID'), { target: { value: ' U012AB3CD ' } });
@@ -53,7 +54,7 @@ describe('SlackPanel', () => {
   });
 
   it('shows the server refusal', async () => {
-    api.getSlackSettings.mockResolvedValue({ configured: true, link: { slackUserId: 'U012AB3CD', verifiedAt: null, mutedMapIds: [] } });
+    api.getSlackSettings.mockResolvedValue({ configured: true, link: { slackUserId: 'U012AB3CD', verifiedAt: null, mutedMapIds: [], digest: false } });
     api.verifySlackLink.mockRejectedValue(new Error('That is not the code Slack sent you'));
     render(<SlackPanel />);
     fireEvent.change(await screen.findByLabelText('Code from Slack'), { target: { value: '000000' } });
@@ -71,5 +72,26 @@ describe('SlackPanel', () => {
     expect(screen.queryByText('Old')).toBeNull();
     fireEvent.click(navy);
     await vi.waitFor(() => expect(api.setSlackMuted).toHaveBeenCalledWith(['m2', 'm1']));
+  });
+
+  it('Daily digest in Slack (#712): off by default; ticking it saves it on, unticking off', async () => {
+    api.getSlackSettings.mockResolvedValue(linked());
+    api.setSlackDigest.mockResolvedValueOnce(linked([], true)).mockResolvedValueOnce(linked([], false));
+    render(<SlackPanel />);
+    const box = (await screen.findByText('Daily digest in Slack')).closest('label')!.querySelector('input') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    await vi.waitFor(() => expect(api.setSlackDigest).toHaveBeenCalledWith(true));
+    await vi.waitFor(() => expect(box.checked).toBe(true));
+    fireEvent.click(box);
+    await vi.waitFor(() => expect(api.setSlackDigest).toHaveBeenLastCalledWith(false));
+    await vi.waitFor(() => expect(box.checked).toBe(false));
+  });
+
+  it('no digest checkbox before the link is verified', async () => {
+    api.getSlackSettings.mockResolvedValue({ configured: true, link: { slackUserId: 'U012AB3CD', verifiedAt: null, mutedMapIds: [], digest: false } });
+    render(<SlackPanel />);
+    await screen.findByLabelText('Code from Slack');
+    expect(screen.queryByText('Daily digest in Slack')).toBeNull();
   });
 });

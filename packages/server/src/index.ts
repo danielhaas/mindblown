@@ -711,13 +711,14 @@ async function main(): Promise<void> {
   // ── Daily mail with open questions (#597) ─────────────────────
   // Every 10 min: from DIGEST_MAIL_HOUR (default 08:00 in DIGEST_MAIL_TZ,
   // default Europe/Zurich) each person gets the day's mail once
-  // (digest_mails). No-op without SMTP_HOST.
+  // (digest_mails), and — opted in — as one Slack DM (#712, slack_links).
+  // No-op without SMTP_HOST and SLACK_BOT_TOKEN.
   const DIGEST_MAIL_INTERVAL_MS = 10 * 60 * 1000;
   const digestCfg = digestConfig();
   const digestMailTick = async (): Promise<void> => {
     try {
       const r = await runDigestMails(new Date(), digestCfg);
-      if (r.checked > 0) console.log(`[digest-mail] checked=${r.checked} sent=${r.sent} errors=${r.errors.length}`);
+      if (r.checked > 0) console.log(`[digest-mail] checked=${r.checked} sent=${r.sent} slack=${r.slackSent} errors=${r.errors.length}`);
       for (const err of r.errors.slice(0, 5)) console.warn(`[digest-mail] ${err}`);
     } catch (err) {
       console.error('[digest-mail] tick caught unexpected error:', err);

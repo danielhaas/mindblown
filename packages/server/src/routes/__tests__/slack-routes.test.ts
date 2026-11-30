@@ -6,13 +6,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 
-const SETTINGS = { configured: true, link: { slackUserId: 'U012AB3CD', verifiedAt: null, mutedMapIds: [] } };
+const SETTINGS = { configured: true, link: { slackUserId: 'U012AB3CD', verifiedAt: null, mutedMapIds: [], digest: false } };
 
 const svc = vi.hoisted(() => ({
   getSlackSettings: vi.fn(),
   startSlackLink: vi.fn(),
   verifySlackLink: vi.fn(),
   setSlackMuted: vi.fn(),
+  setSlackDigest: vi.fn(),
   unlinkSlack: vi.fn(),
 }));
 vi.mock('../../services/slack.js', () => svc);
@@ -47,6 +48,9 @@ describe('/api/me/slack', () => {
     await app.inject({ method: 'PUT', url: '/api/me/slack/muted', payload: { mutedMapIds: ['m1'] } });
     expect(svc.setSlackMuted).toHaveBeenCalledWith('u1', ['m1']);
 
+    await app.inject({ method: 'PUT', url: '/api/me/slack/digest', payload: { digest: true } });
+    expect(svc.setSlackDigest).toHaveBeenCalledWith('u1', true);
+
     const del = await app.inject({ method: 'DELETE', url: '/api/me/slack' });
     expect(del.statusCode).toBe(200);
     expect(svc.unlinkSlack).toHaveBeenCalledWith('u1');
@@ -63,6 +67,22 @@ describe('/api/me/slack', () => {
     expect((await app.inject({ method: 'POST', url: '/api/me/slack/link', payload: { slackUserId: 'U012AB3CD' } })).statusCode).toBe(409);
   });
 
+  it('daily digest in Slack (#712): the round trip returns the saved setting; a refusal keeps its status', async () => {
+    const app = await buildApp('u1');
+    const on = { configured: true, link: { slackUserId: 'U012AB3CD', verifiedAt: '2026-11-30T01:00:00Z', mutedMapIds: [], digest: true } };
+    svc.setSlackDigest.mockResolvedValue(on);
+    svc.getSlackSettings.mockResolvedValue(on);
+    const put = await app.inject({ method: 'PUT', url: '/api/me/slack/digest', payload: { digest: true } });
+    expect(put.statusCode).toBe(200);
+    expect(put.json().link.digest).toBe(true);
+    expect((await app.inject({ method: 'GET', url: '/api/me/slack' })).json().link.digest).toBe(true);
+
+    svc.setSlackDigest.mockResolvedValue({ status: 400, code: 'VALIDATION_ERROR', message: 'digest must be true or false' });
+    const bad = await app.inject({ method: 'PUT', url: '/api/me/slack/digest', payload: { digest: 'yes' } });
+    expect(bad.statusCode).toBe(400);
+    expect(svc.setSlackDigest).toHaveBeenLastCalledWith('u1', 'yes');
+  });
+
   it('a missing body passes undefined through — the service validates', async () => {
     const app = await buildApp('u1');
     await app.inject({ method: 'POST', url: '/api/me/slack/link' });
@@ -76,6 +96,7 @@ describe('/api/me/slack', () => {
       ['POST', '/api/me/slack/link'],
       ['POST', '/api/me/slack/verify'],
       ['PUT', '/api/me/slack/muted'],
+      ['PUT', '/api/me/slack/digest'],
       ['DELETE', '/api/me/slack'],
     ] as const) {
       expect((await app.inject({ method, url })).statusCode).toBe(401);

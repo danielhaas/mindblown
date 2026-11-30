@@ -184,6 +184,7 @@ function makeRecorder(): Recorder {
     startSlackLink: async () => { throw new Error('not used'); },
     verifySlackLink: async () => { throw new Error('not used'); },
     setSlackMuted: async () => { throw new Error('not used'); },
+    setSlackDigest: async () => { throw new Error('not used'); },
     unlinkSlack: async () => { throw new Error('not used'); },
   };
   return state;

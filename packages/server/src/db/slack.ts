@@ -106,6 +106,73 @@ export async function setMuted(userId: string, mapIds: string[]): Promise<void> 
   await db.update(slackLinks).set({ mutedMapIds: mapIds }).where(eq(slackLinks.userId, userId));
 }
 
+export async function setDigest(userId: string, digest: boolean): Promise<void> {
+  await db.update(slackLinks).set({ digest }).where(eq(slackLinks.userId, userId));
+}
+
+export interface SlackDigestRecipient {
+  userId: string;
+  slackUserId: string;
+  mutedMapIds: string[];
+  /** Local day of the last digest round (YYYY-MM-DD). */
+  lastSentOn: string | null;
+}
+
+/** Verified links of people with the daily digest in Slack switched on (#712). */
+export async function listDigestRecipients(): Promise<SlackDigestRecipient[]> {
+  return db
+    .select({ userId: slackLinks.userId, slackUserId: slackLinks.slackUserId, mutedMapIds: slackLinks.mutedMapIds, lastSentOn: slackLinks.digestSentOn })
+    .from(slackLinks)
+    .innerJoin(users, eq(users.id, slackLinks.userId))
+    .where(and(isNotNull(slackLinks.verifiedAt), eq(slackLinks.digest, true), eq(users.kind, 'person')));
+}
+
+/**
+ * Take `day` for this person's Slack digest: true once per day, false for
+ * every later call that day (a second tick, a restart, a second API
+ * process), or when the digest is off / the link is gone or unverified.
+ */
+export async function claimDigestDay(userId: string, day: string): Promise<boolean> {
+  const rows = await db
+    .update(slackLinks)
+    .set({ digestSentOn: day })
+    .where(
+      and(
+        eq(slackLinks.userId, userId),
+        eq(slackLinks.digest, true),
+        isNotNull(slackLinks.verifiedAt),
+        sql`${slackLinks.digestSentOn} IS DISTINCT FROM ${day}::date`,
+      ),
+    )
+    .returning({ userId: slackLinks.userId });
+  return rows.length > 0;
+}
+
+/**
+ * The day's digest DM failed: count it, and below `maxAttempts` give the
+ * day back (digest_sent_on → `previous`) so the next tick tries again —
+ * the rule of db/digestMails releaseDigestDay.
+ */
+export async function releaseDigestDay(
+  userId: string,
+  day: string,
+  previous: string | null,
+  maxAttempts: number,
+): Promise<{ attempts: number; released: boolean }> {
+  const attempts = sql`CASE WHEN ${slackLinks.digestFailedOn} = ${day}::date THEN ${slackLinks.digestFailures} + 1 ELSE 1 END`;
+  const [row] = await db
+    .update(slackLinks)
+    .set({
+      digestFailures: attempts,
+      digestFailedOn: day,
+      digestSentOn: sql`CASE WHEN ${attempts} < ${maxAttempts} THEN ${previous}::date ELSE ${slackLinks.digestSentOn} END`,
+    })
+    .where(eq(slackLinks.userId, userId))
+    .returning({ attempts: slackLinks.digestFailures, lastSentOn: slackLinks.digestSentOn });
+  if (!row) return { attempts: 0, released: false };
+  return { attempts: row.attempts, released: row.lastSentOn !== day };
+}
+
 export async function deleteLink(userId: string): Promise<boolean> {
   const rows = await db.transaction(async (tx) => {
     await tx.delete(slackMessages).where(eq(slackMessages.userId, userId));

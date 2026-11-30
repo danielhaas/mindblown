@@ -881,6 +881,11 @@ export const slackLinks = pgTable('slack_links', {
   mutedMapIds: jsonb('muted_map_ids').$type<string[]>().notNull().default([]),
   seededAt: timestamp('seeded_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // The daily digest as one DM (#712): opt-in, and its once-a-day bookkeeping (like digest_mails).
+  digest: boolean('digest').notNull().default(false),
+  digestSentOn: date('digest_sent_on', { mode: 'string' }),
+  digestFailedOn: date('digest_failed_on', { mode: 'string' }),
+  digestFailures: integer('digest_failures').notNull().default(0),
 });
 
 // Every code sent, kept a day — the throttle on starting a link (per

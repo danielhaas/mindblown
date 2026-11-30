@@ -660,6 +660,10 @@ export function setSlackMuted(mutedMapIds: string[]): Promise<SlackSettings> {
   return request<SlackSettings>('/api/me/slack/muted', { method: 'PUT', body: JSON.stringify({ mutedMapIds }) });
 }
 
+export function setSlackDigest(digest: boolean): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack/digest', { method: 'PUT', body: JSON.stringify({ digest }) });
+}
+
 export function unlinkSlack(): Promise<SlackSettings> {
   return request<SlackSettings>('/api/me/slack', { method: 'DELETE' });
 }
