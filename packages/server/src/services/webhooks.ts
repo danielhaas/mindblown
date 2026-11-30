@@ -15,6 +15,10 @@
  *     the queue runs dry, again only after a grant from that map.
  *   node.question — an ask that is new (or re-opened) in a collector push
  *     (routes/asks → `emitOpenedAsks`), once per ask until it is answered.
+ *     Asks MindBlown derives from the nodes (a blocker question, a stalled
+ *     ticket, a person's step — services/derivedAsks) are never pushed: a
+ *     one-minute sweep (`runDerivedQuestionSweep`, #696) emits the open
+ *     ones of every map a node.question subscription hears.
  *
  * The dedupe ledger (`webhook_sent`, db/webhooks claimSends): node.question
  * (key = ask id), node.blocked (node id) and queue.empty (the map) go out
@@ -92,13 +96,22 @@ import { slackConfigured } from '../lib/slack.js';
 export const RETRY_DELAYS_MS = [10_000, 60_000, 5 * 60_000, 30 * 60_000];
 const ATTEMPT_TIMEOUT_MS = 10_000;
 const BEHIND_SWEEP_MS = 5 * 60_000;
+const QUESTION_SWEEP_MS = 60_000;
 
 let started = false;
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
+let questionTimer: ReturnType<typeof setInterval> | null = null;
 
 /** Turn delivery on (index.ts, once the server listens). */
-export function startWebhooks(opts: { sweepMs?: number } = {}): void {
+export function startWebhooks(opts: { sweepMs?: number; questionSweepMs?: number } = {}): void {
   started = true;
+  const qms = opts.questionSweepMs ?? QUESTION_SWEEP_MS;
+  if (!questionTimer && qms > 0) {
+    questionTimer = setInterval(() => {
+      runDerivedQuestionSweep().catch((err) => console.warn('[webhooks] question sweep failed:', err instanceof Error ? err.message : err));
+    }, qms);
+    questionTimer.unref?.();
+  }
   if (sweepTimer) return;
   const ms = opts.sweepMs ?? BEHIND_SWEEP_MS;
   if (ms > 0) {
@@ -116,7 +129,10 @@ export function resetWebhooksForTests(): void {
   started = false;
   if (sweepTimer) clearInterval(sweepTimer);
   sweepTimer = null;
+  if (questionTimer) clearInterval(questionTimer);
+  questionTimer = null;
   scopeCache = null;
+  announcedDerived.clear();
   emptyQueues.clear();
   behindByMap.clear();
   waitingAlerts.clear();
@@ -505,32 +521,80 @@ export async function noteQueueState(mapId: string, empty: boolean, data: Record
  * on a map — through the ledger, so an ask a push "opens" again without
  * an answer in between (it dropped out of the last push) stays quiet.
  */
+function questionItem(ask: Ask): EmitItem {
+  return {
+    event: 'node.question',
+    dedupeKey: ask.id,
+    data: {
+      askId: ask.id,
+      question: ask.question,
+      author: ask.question_author,
+      options: ask.options ?? [],
+      answerer: ask.answerer,
+      hint: ask.hint,
+      title: ask.title,
+      url: ask.url,
+      ticket: ask.ticket,
+      sources: ask.sources ?? [],
+      node: ask.unblocks?.node_id ? { id: ask.unblocks.node_id, text: ask.unblocks.node_title, claimedBySession: ask.unblocks.claimed_by } : null,
+    },
+  };
+}
+
 export async function emitOpenedAsks(opened: Array<{ mapId: string | null; ask: Ask }>): Promise<void> {
   if (!started) return;
   const byMap = new Map<string, EmitItem[]>();
   for (const { mapId, ask } of opened) {
     if (!mapId || ask.moot) continue;
     const list = byMap.get(mapId) ?? [];
-    list.push({
-      event: 'node.question',
-      dedupeKey: ask.id,
-      data: {
-        askId: ask.id,
-        question: ask.question,
-        author: ask.question_author,
-        options: ask.options ?? [],
-        answerer: ask.answerer,
-        hint: ask.hint,
-        title: ask.title,
-        url: ask.url,
-        ticket: ask.ticket,
-        sources: ask.sources ?? [],
-        node: ask.unblocks?.node_id ? { id: ask.unblocks.node_id, text: ask.unblocks.node_title, claimedBySession: ask.unblocks.claimed_by } : null,
-      },
-    });
+    list.push(questionItem(ask));
     byMap.set(mapId, list);
   }
   for (const [mapId, items] of byMap) await emitWebhookEvents(mapId, items);
+}
+
+/**
+ * Per map: the derived asks already handed to the ledger while they stay
+ * open. Spares the ledger (and its suppressed count) a write per open ask
+ * every minute; an ask that closes leaves the set, so when it opens again
+ * the ledger decides (forgetAnswered reset it on the answer). A restart
+ * starts empty — the ledger holds what was sent.
+ */
+const announcedDerived = new Map<string, Set<string>>();
+
+/** Unarchived maps a subscription hears this event on. */
+async function watchedMaps(event: WebhookEvent): Promise<Set<string>> {
+  const scopes = (await hookDb.activeScopes()).filter((s) => wantsEvent(s.events, event));
+  const mapIds = new Set(scopes.filter((s) => s.mapId).map((s) => s.mapId!));
+  for (const id of await hookDb.mapsOfWorkspaces([...new Set(scopes.filter((s) => !s.mapId).map((s) => s.workspaceId))])) mapIds.add(id);
+  return mapIds;
+}
+
+/** One pass: the open derived asks of every map heard for node.question → node.question (#696). Exported for tests. */
+export async function runDerivedQuestionSweep(now = new Date()): Promise<number> {
+  if (!started) return 0;
+  const mapIds = await watchedMaps('node.question');
+  for (const id of [...announcedDerived.keys()]) if (!mapIds.has(id)) announcedDerived.delete(id);
+  if (mapIds.size === 0) return 0;
+  // Lazy: derivedAsks pulls in the node / ask stores, which webhook-only importers (and their test mocks) don't need.
+  const { openDerivedAsks } = await import('./derivedAsks.js');
+  let sent = 0;
+  for (const mapId of mapIds) {
+    const fleetId = await fleetEntityDb.getMapFleetId(mapId);
+    // A map without a fleet has no inbox (asksInbox.mapInbox): nothing to ask from.
+    if (!fleetId) {
+      announcedDerived.delete(mapId);
+      continue;
+    }
+    const open = (await openDerivedAsks({ fleetId, mapId }, [mapId], now)).map((r) => r.ask).filter((a) => !a.moot);
+    const seen = announcedDerived.get(mapId) ?? new Set<string>();
+    const fresh = open.filter((a) => !seen.has(a.id));
+    announcedDerived.set(mapId, new Set(open.map((a) => a.id)));
+    if (fresh.length === 0) continue;
+    await emitWebhookEvents(mapId, fresh.map(questionItem));
+    sent += fresh.length;
+  }
+  return sent;
 }
 
 /** Per watched map: the leaves that read `behind` at the last sweep. */

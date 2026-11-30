@@ -29,6 +29,7 @@ import {
   listWebhooks,
   resetWebhooksForTests,
   runBehindSweep,
+  runDerivedQuestionSweep,
   startWebhooks,
   updateWebhook,
   webhookStats,
@@ -217,6 +218,40 @@ describe('outgoing webhooks', () => {
 
     const again = await replaceAsks(fleet.id, map.id, [{ ask, mapId: map.id }], meta);
     expect(again.opened).toEqual([]);
+  });
+
+  it('node.question for a blocker question MindBlown derives — once while open, again after an answer (#696)', async () => {
+    const { owner, map, map2, leaf } = await seed();
+    const [fleet] = await db.insert(fleets).values({ name: 'F', ownerId: owner.id }).returning();
+    await db.update(maps).set({ fleetId: fleet.id }).where(eq(maps.id, map.id));
+    await createWebhook(map.id, { url: 'https://hub.example/ask', events: ['node.question'] }, owner.id);
+    // A fleetless map's blocker question has no inbox and no event.
+    await createWebhook(map2.id, { url: 'https://hub.example/ask2', events: ['node.question'] }, owner.id);
+    const asked = await leaf({ text: 'Pick a DB', blockedReason: 'Which DB?', blockedAt: new Date(), blockerInfo: { kind: 'question', options: ['pg', 'sqlite'] } });
+    const questions = () => sent.filter((d) => d.json.event === 'node.question');
+
+    expect(await runDerivedQuestionSweep()).toBe(1);
+    await vi.waitFor(() => expect(questions()).toHaveLength(1));
+    expect(sent[0].url).toBe('https://hub.example/ask');
+    expect(sent[0].json.data).toMatchObject({ question: 'Which DB?', options: ['pg', 'sqlite'], node: { id: asked.id } });
+    const askId = sent[0].json.data.askId as string;
+
+    // Still open: the next minute stays quiet, a restart too (the ledger holds it).
+    expect(await runDerivedQuestionSweep()).toBe(0);
+    resetWebhooksForTests();
+    startWebhooks({ sweepMs: 0 });
+    await runDerivedQuestionSweep();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(questions()).toHaveLength(1);
+
+    // Answered (the blocker cleared, the ledger reset), then asked again: news.
+    await db.update(nodes).set({ blockedReason: null, blockerInfo: null }).where(eq(nodes.id, asked.id));
+    await forgetAnswered(map.id, askId);
+    expect(await runDerivedQuestionSweep()).toBe(0);
+    await db.update(nodes).set({ blockedReason: 'Which DB, really?', blockerInfo: { kind: 'question' } }).where(eq(nodes.id, asked.id));
+    expect(await runDerivedQuestionSweep()).toBe(1);
+    await vi.waitFor(() => expect(questions()).toHaveLength(2));
+    expect(questions()[1].json.data).toMatchObject({ askId, question: 'Which DB, really?' });
   });
 
   it('node.behind: the first sweep seeds, a later one announces a leaf that turned behind', async () => {
