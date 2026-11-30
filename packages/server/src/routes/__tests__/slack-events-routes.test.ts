@@ -1,0 +1,151 @@
+/**
+ * POST /api/slack/events (#705) on the real route and the real
+ * services/slackEvents. Mocked below it: the Slack link, map and
+ * permission stores and the Slack Web API. The chat is a stub
+ * /api/ai/chat on the same app — the route injects into it like the real one.
+ * The signature check runs for real.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createHmac } from 'node:crypto';
+import Fastify, { type FastifyInstance } from 'fastify';
+
+const SECRET = 'test-signing-secret';
+
+const m = vi.hoisted(() => ({
+  linkedPerson: vi.fn(),
+  userEmail: vi.fn(),
+  channelMapIds: vi.fn(),
+  listMapsForUser: vi.fn(),
+  getPermission: vi.fn(),
+  slackCall: vi.fn(),
+  chatBodies: [] as unknown[],
+  chatReply: 'event: delta\ndata: {"content":"**2 blocked**: see [Pay](https://x.example/p)"}\n\nevent: done\ndata: {}\n\n',
+}));
+
+vi.mock('../../db/slack.js', () => ({ linkedPerson: m.linkedPerson, userEmail: m.userEmail }));
+vi.mock('../../db/slackChannel.js', () => ({ channelMapIds: m.channelMapIds }));
+vi.mock('../../db/maps.js', () => ({ listMapsForUser: m.listMapsForUser }));
+vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasPermission: (p: string | null) => !!p }));
+vi.mock('../../lib/slack.js', async (orig) => ({ ...(await orig<typeof import('../../lib/slack.js')>()), slackCall: m.slackCall }));
+
+import { slackEventRoutes, chatTextFromSse } from '../slackEvents.js';
+import { resetSlackEventsForTests, toSlackMrkdwn } from '../../services/slackEvents.js';
+
+const LOKE = { id: 'm-loke', name: 'Loke-Support', createdBy: 'u1', archivedAt: null };
+const NAVY = { id: 'm-navy', name: 'Navy App', createdBy: 'u1', archivedAt: null };
+
+function signed(body: unknown, opts: { secret?: string; headers?: Record<string, string> } = {}) {
+  const raw = JSON.stringify(body);
+  const ts = String(Math.floor(Date.now() / 1000));
+  const sig = `v0=${createHmac('sha256', opts.secret ?? SECRET).update(`v0:${ts}:${raw}`).digest('hex')}`;
+  return {
+    method: 'POST' as const,
+    url: '/api/slack/events',
+    headers: { 'content-type': 'application/json', 'x-slack-request-timestamp': ts, 'x-slack-signature': sig, ...opts.headers },
+    payload: raw,
+  };
+}
+
+const mention = (text: string, over: Record<string, unknown> = {}) => ({
+  type: 'event_callback',
+  event_id: `Ev${Math.random()}`,
+  event: { type: 'app_mention', user: 'U0DAN', text, channel: 'C0LOKE', ts: '100.1', ...over },
+});
+
+const posts = () => m.slackCall.mock.calls.filter((c) => c[0] === 'chat.postMessage').map((c) => c[1] as Record<string, string>);
+const updates = () => m.slackCall.mock.calls.filter((c) => c[0] === 'chat.update').map((c) => c[1] as Record<string, string>);
+
+let app: FastifyInstance;
+beforeEach(async () => {
+  vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
+  vi.stubEnv('SLACK_SIGNING_SECRET', SECRET);
+  resetSlackEventsForTests();
+  for (const f of [m.linkedPerson, m.userEmail, m.channelMapIds, m.listMapsForUser, m.getPermission, m.slackCall]) f.mockReset();
+  m.chatBodies = [];
+  m.linkedPerson.mockResolvedValue('u1');
+  m.userEmail.mockResolvedValue('dan@example.com');
+  m.channelMapIds.mockResolvedValue(['m-loke']);
+  m.listMapsForUser.mockResolvedValue([LOKE, NAVY]);
+  m.getPermission.mockResolvedValue('edit');
+  m.slackCall.mockImplementation(async (method: string, body: { channel: string }) => ({ ok: true, channel: body.channel, ts: `${method}-ts` }));
+  app = Fastify();
+  app.post('/api/ai/chat', async (req, reply) => {
+    m.chatBodies.push({ auth: req.headers.authorization, body: req.body });
+    reply.raw.writeHead(200, { 'content-type': 'text/event-stream' });
+    reply.raw.end(m.chatReply);
+  });
+  await app.register(slackEventRoutes);
+});
+afterEach(async () => {
+  await app.close();
+  vi.unstubAllEnvs();
+});
+
+const settle = () => vi.waitFor(() => expect(updates().length + posts().length).toBeGreaterThan(0));
+
+describe('POST /api/slack/events', () => {
+  it('answers the url_verification challenge; a bad signature is a 401; no Slack setup is a 404', async () => {
+    const ok = await app.inject(signed({ type: 'url_verification', challenge: 'abc' }));
+    expect(ok.json()).toEqual({ challenge: 'abc' });
+    expect((await app.inject(signed({ type: 'url_verification', challenge: 'x' }, { secret: 'wrong' }))).statusCode).toBe(401);
+    vi.stubEnv('SLACK_SIGNING_SECRET', '');
+    expect((await app.inject(signed({ type: 'url_verification', challenge: 'x' }))).statusCode).toBe(404);
+  });
+
+  it('an @mention in a channel connected to one map: the chat runs as the person on that map, the answer replaces the placeholder in the thread', async () => {
+    const res = await app.inject(signed(mention('<@U0BOT> what is blocked?')));
+    expect(res.statusCode).toBe(200);
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    expect(posts()[0]).toMatchObject({ channel: 'C0LOKE', thread_ts: '100.1', text: '_Looking at Loke-Support…_' });
+    expect(m.chatBodies[0]).toMatchObject({ body: { mapId: 'm-loke', messages: [{ role: 'user', content: 'what is blocked?' }] } });
+    expect((m.chatBodies[0] as { auth: string }).auth).toMatch(/^Bearer ey/);
+    expect(updates()[0]).toMatchObject({ channel: 'C0LOKE', ts: 'chat.postMessage-ts', text: '*Loke-Support* · *2 blocked*: see <https://x.example/p|Pay>' });
+  });
+
+  it('a DM: the map named in the message; without one and nothing to go on, it asks which', async () => {
+    await app.inject(signed(mention('navy app: what is the status?', { type: 'message', channel_type: 'im', channel: 'D0DM', user: 'U0NEW' })));
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    expect(m.chatBodies[0]).toMatchObject({ body: { mapId: 'm-navy' } });
+
+    m.slackCall.mockClear();
+    await app.inject(signed(mention('what is the status?', { type: 'message', channel_type: 'im', channel: 'D0DM', user: 'U0OTHER' })));
+    await settle();
+    expect(posts()[0].text).toMatch(/^Which map\? Start with its name/);
+    expect(m.chatBodies).toHaveLength(1);
+  });
+
+  it('an unlinked Slack user is told how to link; the bot\'s own messages, edits and Slack retries are ignored', async () => {
+    m.linkedPerson.mockResolvedValue(null);
+    await app.inject(signed(mention('<@U0BOT> hi')));
+    await settle();
+    expect(posts()[0].text).toMatch(/Settings → Slack/);
+
+    m.slackCall.mockClear();
+    await app.inject(signed(mention('x', { bot_id: 'B1' })));
+    await app.inject(signed(mention('x', { subtype: 'message_changed' })));
+    await app.inject(signed(mention('x'), { headers: { 'x-slack-retry-num': '1' } }));
+    const twice = mention('<@U0BOT> again');
+    await app.inject(signed(twice));
+    await app.inject(signed(twice));
+    await settle();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(posts()).toHaveLength(1); // only the one new event, once
+  });
+
+  it('a chat error is said in the thread', async () => {
+    m.chatReply = 'event: error\ndata: {"message":"AI is disabled for this map by its AI policy."}\n\n';
+    await app.inject(signed(mention('<@U0BOT> status?')));
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    expect(updates()[0].text).toBe('Could not answer on Loke-Support: AI is disabled for this map by its AI policy.');
+    m.chatReply = 'event: delta\ndata: {"content":"ok"}\n\n';
+  });
+});
+
+describe('helpers', () => {
+  it('chatTextFromSse joins the deltas', () => {
+    expect(chatTextFromSse('event: delta\ndata: {"content":"a"}\n\n: hb\n\nevent: tool_call\ndata: {}\n\nevent: delta\ndata: {"content":"b"}\n\n')).toBe('ab');
+  });
+  it('toSlackMrkdwn', () => {
+    expect(toSlackMrkdwn('## Status\n- **one**\n- two')).toBe('*Status*\n• *one*\n• two');
+  });
+});

@@ -60,6 +60,7 @@ import { leaveRoutes } from './routes/leave.js';
 import { answererRoutes } from './routes/answerer.js';
 import { slackRoutes } from './routes/slack.js';
 import { slackInteractionRoutes } from './routes/slackInteractions.js';
+import { slackEventRoutes } from './routes/slackEvents.js';
 import { runSlackRound } from './services/slack.js';
 import { sweepChannelPosts } from './services/slackChannel.js';
 import { slackConfigured, slackInteractive } from './lib/slack.js';
@@ -189,6 +190,7 @@ async function main(): Promise<void> {
   await app.register(answererRoutes);
   await app.register(slackRoutes);
   await app.register(slackInteractionRoutes);
+  await app.register(slackEventRoutes);
   await app.register(fleetJournalRoutes);
   await app.register(fleetJournalByFleetRoutes);
   await app.register(repoDocsRoutes);

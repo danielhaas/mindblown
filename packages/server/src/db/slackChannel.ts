@@ -2,9 +2,18 @@
  * slack_channel_posts (#692): a question posted to a Slack channel target.
  * The rules live in services/slackChannel.ts.
  */
-import { and, asc, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm';
 import { db } from './connection.js';
-import { maps, slackChannelPosts } from './schema.js';
+import { maps, slackChannelPosts, webhookSubscriptions } from './schema.js';
+
+/** Maps connected to this Slack channel (active map-scoped targets) — the context of a question asked there (#705). */
+export async function channelMapIds(channel: string): Promise<string[]> {
+  const rows = await db
+    .select({ mapId: webhookSubscriptions.mapId })
+    .from(webhookSubscriptions)
+    .where(and(eq(webhookSubscriptions.url, `slack:${channel}`), eq(webhookSubscriptions.active, true), isNotNull(webhookSubscriptions.mapId)));
+  return [...new Set(rows.map((r) => r.mapId!))];
+}
 
 export interface ChannelPost {
   subscriptionId: string;
