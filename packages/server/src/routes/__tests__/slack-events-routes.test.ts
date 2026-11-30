@@ -132,6 +132,19 @@ describe('POST /api/slack/events', () => {
     expect(posts()).toHaveLength(1); // only the one new event, once
   });
 
+  it('in a channel only its connected maps — another map, or a channel with none, is refused (the answer would be read by everyone there)', async () => {
+    await app.inject(signed(mention('<@U0BOT> Navy App: what is the status?')));
+    await settle();
+    expect(posts()[0].text).toBe('In this channel I only talk about Loke-Support — ask me about Navy App in a DM.');
+
+    m.slackCall.mockClear();
+    m.channelMapIds.mockResolvedValue([]);
+    await app.inject(signed(mention('<@U0BOT> status?')));
+    await settle();
+    expect(posts()[0].text).toMatch(/^This channel is not connected to a map/);
+    expect(m.chatBodies).toHaveLength(0);
+  });
+
   it('a chat error is said in the thread', async () => {
     m.chatReply = 'event: error\ndata: {"message":"AI is disabled for this map by its AI policy."}\n\n';
     await app.inject(signed(mention('<@U0BOT> status?')));

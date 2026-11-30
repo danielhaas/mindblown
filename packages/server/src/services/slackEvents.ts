@@ -4,12 +4,13 @@
  * person who wrote it (their linked MindBlown account, their rights), and
  * the answer comes back in a thread under the message.
  *
- * Which map the chat works on:
- *   1. a map whose name the message mentions ("Loke-Support: what's open?"),
- *      among the maps the person can view;
- *   2. in a channel: the one map connected to that channel (#692);
- *   3. the map this person last asked about from Slack;
- *   4. their only map.
+ * Which maps may be asked about: in a DM, every map the person can view;
+ * in a channel only the maps connected to it (#692) — the answer is read by
+ * everyone there, who already get those maps' activity; another map is
+ * refused there ("ask me in a DM"). Among those:
+ *   1. the map the message names ("Loke-Support: what's open?");
+ *   2. the only one;
+ *   3. the map this person last asked about from Slack.
  * Otherwise the reply asks them to name one.
  *
  * Each message stands alone: the chat sees no earlier messages of the
@@ -85,18 +86,24 @@ export async function chooseMap(userId: string, slackUserId: string, text: strin
     .filter((m) => m.name.trim().length >= 3 && lower.includes(m.name.trim().toLowerCase()))
     .sort((a, b) => b.name.length - a.name.length)[0];
   const pick = (id: string | undefined) => (id ? mine.find((m) => m.id === id) : undefined);
-  let map: (typeof mine)[number] | undefined = named;
-  if (!map && channel) {
-    const connected = (await channelMapIds(channel)).map(pick).filter((m): m is NonNullable<typeof m> => !!m);
-    if (connected.length === 1) map = connected[0];
+  // In a channel the answer is posted where everyone in it reads along, and
+  // they need not be MindBlown users: only the maps connected to that channel
+  // (whose activity it gets already) — any other map in a DM.
+  const allowed = channel ? (await channelMapIds(channel)).map(pick).filter((m): m is NonNullable<typeof m> => !!m) : mine;
+  if (channel && allowed.length === 0) {
+    return { ask: 'This channel is not connected to a map you can see. Ask me in a DM, or connect the channel in the map\'s Settings → Slack channels.' };
   }
-  map ??= pick(lastMap.get(slackUserId));
-  if (!map && mine.length === 1) map = mine[0];
+  if (channel && named && !allowed.includes(named)) {
+    return { ask: `In this channel I only talk about ${allowed.map((m) => m.name).join(', ')} — ask me about ${named.name} in a DM.` };
+  }
+  let map: (typeof mine)[number] | undefined = named;
+  if (!map && allowed.length === 1) map = allowed[0];
+  map ??= allowed.find((m) => m.id === lastMap.get(slackUserId));
   if (!map) {
-    const names = mine.slice(0, 10).map((m) => `• ${m.name}`).join('\n');
+    const names = allowed.slice(0, 10).map((m) => `• ${m.name}`).join('\n');
     return {
-      ask: mine.length
-        ? `Which map? Start with its name, e.g. "${mine[0].name}: what's the status?"\n${names}`
+      ask: allowed.length
+        ? `Which map? Start with its name, e.g. "${allowed[0].name}: what's the status?"\n${names}`
         : 'You have no map in MindBlown yet.',
     };
   }
