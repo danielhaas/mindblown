@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { WebhookSubscription } from '@mindblown/core';
+
+const api = vi.hoisted(() => ({
+  getSlackSettings: vi.fn(),
+  listMapWebhooks: vi.fn(),
+  connectSlackChannel: vi.fn(),
+  updateMapWebhook: vi.fn(),
+  deleteMapWebhook: vi.fn(),
+  pingMapWebhook: vi.fn(),
+}));
+vi.mock('../api.js', () => api);
+vi.mock('../store.js', () => ({
+  useMindmapStore: (sel: (s: unknown) => unknown) => sel({ currentMap: { id: 'm1' } }),
+}));
+
+import { MapSlackPanel } from '../MapSlackPanel.js';
+
+const hook = (over: Partial<WebhookSubscription> = {}): WebhookSubscription => ({
+  id: 'w1', workspaceId: 'ws', mapId: 'm1', url: 'slack:C0CNR0PRZBJ', slackChannel: 'C0CNR0PRZBJ',
+  events: ['node.question', 'node.done'], active: true, description: null, createdAt: '2026-11-30T00:00:00Z',
+  lastDeliveryAt: '2026-11-30T06:00:00Z', lastStatus: 200, lastError: null,
+  ...over,
+} as WebhookSubscription);
+
+function setup(list: WebhookSubscription[], configured = true) {
+  api.getSlackSettings.mockResolvedValue({ configured, link: null });
+  api.listMapWebhooks.mockResolvedValue(list);
+  render(<MapSlackPanel />);
+}
+
+afterEach(() => {
+  cleanup();
+  for (const f of Object.values(api)) f.mockReset();
+});
+
+describe('MapSlackPanel', () => {
+  it('lists the map\'s Slack channels — not its URL webhooks — with their events', async () => {
+    setup([hook(), hook({ id: 'w2', url: 'https://hub.example', slackChannel: null })]);
+    await screen.findByTestId('map-slack-row-C0CNR0PRZBJ');
+    expect(screen.getAllByTestId(/^map-slack-row-/)).toHaveLength(1);
+    expect((screen.getByTestId('map-slack-events-C0CNR0PRZBJ-node.question') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId('map-slack-events-C0CNR0PRZBJ-node.blocked') as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByText('last post OK')).toBeTruthy();
+  });
+
+  it('connects a channel with the picked events; a bad id is refused before any call', async () => {
+    setup([]);
+    await screen.findByText('No channel connected yet.');
+    fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: '#general' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect channel' }));
+    expect(screen.getByTestId('map-slack-error').textContent).toMatch(/Channel ID/);
+    expect(api.connectSlackChannel).not.toHaveBeenCalled();
+
+    api.connectSlackChannel.mockResolvedValue(hook({ id: 'w9', slackChannel: 'C0123ABCD', url: 'slack:C0123ABCD', events: ['node.question', 'node.blocked'] }));
+    fireEvent.click(screen.getByTestId('map-slack-new-node.done')); // off
+    fireEvent.click(screen.getByTestId('map-slack-new-node.blocked')); // on
+    fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: ' c0123abcd ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect channel' }));
+    await screen.findByTestId('map-slack-row-C0123ABCD');
+    expect(api.connectSlackChannel).toHaveBeenCalledWith('m1', 'C0123ABCD', ['node.question', 'node.blocked']);
+  });
+
+  it('shows the server\'s refusal (who may connect) as is', async () => {
+    setup([]);
+    await screen.findByText('No channel connected yet.');
+    api.connectSlackChannel.mockRejectedValue(new Error('Your linked Slack account is not a member of channel C0123ABCD — only its members may connect it'));
+    fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: 'C0123ABCD' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect channel' }));
+    expect((await screen.findByTestId('map-slack-error')).textContent).toMatch(/not a member/);
+  });
+
+  it('changes events, pauses, tests and removes a connection', async () => {
+    setup([hook()]);
+    await screen.findByTestId('map-slack-row-C0CNR0PRZBJ');
+    api.updateMapWebhook.mockResolvedValueOnce(hook({ events: ['node.question', 'node.done', 'node.blocked'] }));
+    fireEvent.click(screen.getByTestId('map-slack-events-C0CNR0PRZBJ-node.blocked'));
+    await vi.waitFor(() => expect(api.updateMapWebhook).toHaveBeenCalledWith('m1', 'w1', { events: ['node.done', 'node.question', 'node.blocked'] }));
+
+    api.updateMapWebhook.mockResolvedValueOnce(hook({ active: false }));
+    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Pause' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await screen.findByText('paused');
+    expect(api.updateMapWebhook).toHaveBeenLastCalledWith('m1', 'w1', { active: false });
+
+    api.pingMapWebhook.mockResolvedValue({ delivered: false, status: 200, error: 'not_in_channel' });
+    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Send test' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+    await screen.findByText('Slack refused: not_in_channel');
+
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Remove' }) as HTMLButtonElement).disabled).toBe(false));
+    api.deleteMapWebhook.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await screen.findByText('No channel connected yet.');
+    expect(api.deleteMapWebhook).toHaveBeenCalledWith('m1', 'w1');
+  });
+
+  it('a box changed keeps the events the panel does not offer; "all" opens up to every event', async () => {
+    setup([hook({ events: ['queue.empty', 'node.question'] }), hook({ id: 'w3', slackChannel: 'C0ALLALL01', url: 'slack:C0ALLALL01', events: [] })]);
+    await screen.findByTestId('map-slack-row-C0ALLALL01');
+    api.updateMapWebhook.mockResolvedValue(hook());
+    fireEvent.click(screen.getByTestId('map-slack-events-C0CNR0PRZBJ-node.done'));
+    await vi.waitFor(() => expect(api.updateMapWebhook).toHaveBeenCalledWith('m1', 'w1', { events: ['node.done', 'node.question', 'queue.empty'] }));
+    await vi.waitFor(() => expect((screen.getByTestId('map-slack-events-C0ALLALL01-node.behind') as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('map-slack-events-C0ALLALL01-node.behind'));
+    await vi.waitFor(() => expect(api.updateMapWebhook).toHaveBeenCalledTimes(2));
+    const sent = api.updateMapWebhook.mock.calls[1][2].events as string[];
+    expect(sent).toContain('queue.empty');
+    expect(sent).toContain('node.released');
+    expect(sent).not.toContain('node.behind');
+  });
+
+  it('a test refreshes the row\'s last-post status', async () => {
+    setup([hook({ lastStatus: null, lastError: 'slack: not_in_channel' })]);
+    await screen.findByText(/last post failed/);
+    api.pingMapWebhook.mockResolvedValue({ delivered: true, status: 200, error: null });
+    api.listMapWebhooks.mockResolvedValue([hook()]);
+    fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+    await screen.findByText('last post OK');
+  });
+
+  it('hidden for a non-admin (403) and without a Slack bot token', async () => {
+    api.getSlackSettings.mockResolvedValue({ configured: true, link: null });
+    api.listMapWebhooks.mockRejectedValue(new Error('Forbidden'));
+    const { container } = render(<MapSlackPanel />);
+    await vi.waitFor(() => expect(api.listMapWebhooks).toHaveBeenCalled());
+    expect(container.innerHTML).toBe('');
+    cleanup();
+    setup([hook()], false);
+    await vi.waitFor(() => expect(api.listMapWebhooks).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('map-slack-panel')).toBeNull();
+  });
+});

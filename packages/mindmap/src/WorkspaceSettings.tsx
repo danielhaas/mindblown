@@ -25,6 +25,7 @@ import { forgeLabel } from '@mindblown/core';
 import { ForgeIcon } from './icons/ForgeIcon.js';
 import { MapAiPolicyPanel } from './MapAiPolicyPanel.js';
 import { MapDeployProbePanel } from './MapDeployProbePanel.js';
+import { MapSlackPanel } from './MapSlackPanel.js';
 import { MapArchivePanel } from './MapArchivePanel.js';
 import { MapFleetPanel } from './MapFleetPanel.js';
 import { MapTrustPolicyPanel } from './MapTrustPolicyPanel.js';
@@ -460,6 +461,9 @@ export function WorkspaceSettings({
 
           {/* How the map's project is deployed — merged, not live */}
           {mapId && <MapDeployProbePanel />}
+
+          {/* Slack channels (#698) — map admins, hidden without a Slack bot token */}
+          {mapId && <MapSlackPanel />}
 
           {/* Archive switch — last, it is the "stop everything" lever */}
           {mapId && <MapArchivePanel />}
