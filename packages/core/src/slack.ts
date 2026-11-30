@@ -11,6 +11,10 @@
  * and the daily mail keep running; this is another channel, not a
  * replacement.
  *
+ * With a signing secret the DMs carry buttons (#691): an ask's options,
+ * Answer… and Later; Approve / Reject on a ticket. A click acts as the
+ * MindBlown user the clicking Slack account is linked to.
+ *
  * Server side: services/slack.ts (the sweep, linking), lib/slack.ts (the
  * Web API), routes/slack.ts (/api/me/slack).
  */
@@ -46,11 +50,19 @@ export function validateSlackCode(code: unknown): string | null {
   return typeof code === 'string' && /^\d{6}$/.test(code.trim()) ? null : 'code must be the six digits Slack sent you';
 }
 
+/** What a DM's buttons act on (#691): the ask by its inbox key, or the ticket at the revision the DM showed. */
+export type SlackItemRef =
+  | { kind: 'ask'; fleetId: string; mapId: string | null; askId: string }
+  | { kind: 'approval'; mapId: string; nodeId: string; revision: number };
+
 /** One thing that waits on the person and gets its own DM. */
 export interface SlackItem {
   /** Stable across sweeps: the DM ledger's key. */
   key: string;
   kind: 'ask' | 'approval';
+  ref: SlackItemRef;
+  /** An approval's ticket text, shortened — what an Approve in Slack approves. */
+  detail?: string | null;
   /** Null for a fleet-level ask. */
   mapId: string | null;
   /** The map's name, or the fleet's for a fleet-level ask. */
@@ -75,6 +87,13 @@ export function slackSafeUrl(url: string | null | undefined): string | null {
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** How much of a ticket an approval DM shows. */
+export const APPROVAL_DETAIL_CHARS = 500;
+
+function shorten(s: string, max: number): string {
+  return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`;
+}
+
 /**
  * The open asks of one fleet inbox filed under `answerer` — the same rows the
  * daily mail lists (open, a real question, on a live map in `maps` or
@@ -96,6 +115,7 @@ export function askSlackItems(
     out.push({
       key: `ask:${mapId ?? `fleet:${fleet.id}`}:${r.ask.id}`,
       kind: 'ask',
+      ref: { kind: 'ask', fleetId: fleet.id, mapId, askId: r.ask.id },
       mapId,
       groupName: mapId ? maps.get(mapId)! : fleet.name,
       question: r.ask.question,
@@ -115,6 +135,8 @@ export function approvalSlackItems(list: PendingApproval[], maps: Map<string, st
     .map((p) => ({
       key: `approval:${p.nodeId}`,
       kind: 'approval' as const,
+      ref: { kind: 'approval' as const, mapId: p.mapId, nodeId: p.nodeId, revision: p.revision },
+      detail: shorten(p.description.trim(), APPROVAL_DETAIL_CHARS) || null,
       mapId: p.mapId,
       groupName: maps.get(p.mapId)!,
       question: 'Approve this ticket?',
@@ -188,18 +210,106 @@ export interface SlackMessage {
   blocks: unknown[];
 }
 
-/** The DM for one waiting item. Plain links, no buttons — answering in Slack is #691. */
-export function slackItemMessage(item: SlackItem): SlackMessage {
+// ── Buttons (#691) ───────────────────────────────────────────────
+
+/** action_id prefixes; an option button is `mb_ask_option_<n>` (ids must differ within a block). */
+export const SLACK_ACTION = {
+  option: 'mb_ask_option_',
+  answer: 'mb_ask_answer',
+  later: 'mb_ask_later',
+  approve: 'mb_approve',
+  reject: 'mb_reject',
+} as const;
+
+/** The modal behind "Answer…". */
+export const SLACK_ANSWER_VIEW = 'mb_ask_answer_view';
+
+/** What a button carries: the item, and for an option button the answer it gives. */
+export interface SlackActionValue {
+  key: string;
+  ref: SlackItemRef;
+  decision?: string;
+}
+
+/** Slack caps a button value at 2000 characters, button text at 75. */
+const VALUE_MAX = 2000;
+const BUTTON_TEXT_MAX = 75;
+
+export function encodeSlackAction(v: SlackActionValue): string {
+  return JSON.stringify(v);
+}
+
+const str = (x: unknown): x is string => typeof x === 'string' && x.length > 0;
+
+/** A button value back, checked field by field; null for anything else. */
+export function decodeSlackAction(raw: unknown): SlackActionValue | null {
+  if (typeof raw !== 'string') return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== 'object') return null;
+  const { key, ref, decision } = v as Record<string, unknown>;
+  if (!str(key) || !ref || typeof ref !== 'object') return null;
+  if (decision !== undefined && !str(decision)) return null;
+  const r = ref as Record<string, unknown>;
+  if (r.kind === 'ask' && str(r.fleetId) && str(r.askId) && (r.mapId === null || str(r.mapId))) {
+    return { key, ref: { kind: 'ask', fleetId: r.fleetId, mapId: r.mapId as string | null, askId: r.askId }, ...(decision ? { decision } : {}) };
+  }
+  if (r.kind === 'approval' && str(r.mapId) && str(r.nodeId) && Number.isInteger(r.revision)) {
+    return { key, ref: { kind: 'approval', mapId: r.mapId, nodeId: r.nodeId, revision: r.revision as number } };
+  }
+  return null;
+}
+
+function button(actionId: string, label: string, value: SlackActionValue, extra: Record<string, unknown> = {}) {
+  return { type: 'button', action_id: actionId, text: { type: 'plain_text', text: shorten(label, BUTTON_TEXT_MAX) }, value: encodeSlackAction(value), ...extra };
+}
+
+function confirm(title: string, text: string, yes: string) {
+  return {
+    title: { type: 'plain_text', text: title },
+    text: { type: 'mrkdwn', text: shorten(text, 300) },
+    confirm: { type: 'plain_text', text: yes },
+    deny: { type: 'plain_text', text: 'Cancel' },
+  };
+}
+
+/** The buttons under a DM: an ask's options + Answer… + Later; an approval's Approve / Reject. */
+function itemActions(item: SlackItem): unknown[] {
+  const base: SlackActionValue = { key: item.key, ref: item.ref };
+  const name = slackEscape(item.title ?? item.question);
+  if (item.ref.kind === 'approval') {
+    return [
+      button(SLACK_ACTION.approve, 'Approve', base, { style: 'primary', confirm: confirm('Approve ticket?', `*${name}* goes to the fleet's queue.`, 'Approve') }),
+      button(SLACK_ACTION.reject, 'Reject', base, { style: 'danger', confirm: confirm('Reject ticket?', `*${name}* will not be worked on.`, 'Reject') }),
+    ];
+  }
+  const options = item.options
+    .map((o, i) => ({ o, i, value: { ...base, decision: o } }))
+    .filter((x) => x.o.trim() && encodeSlackAction(x.value).length <= VALUE_MAX)
+    .slice(0, 5)
+    .map((x) => button(`${SLACK_ACTION.option}${x.i}`, x.o, x.value));
+  return [...options, button(SLACK_ACTION.answer, 'Answer…', base), button(SLACK_ACTION.later, 'Later', base)];
+}
+
+/**
+ * The DM for one waiting item. `interactive` (the server can verify
+ * Slack's clicks) adds the buttons; without it, plain links.
+ */
+export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean } = {}): SlackMessage {
   const head = item.kind === 'approval' ? 'Ticket waiting for your approval' : 'Question for you';
   const lines = [`*${slackEscape(head)}* · ${slackEscape(item.groupName)}`];
   if (item.title) lines.push(`*${slackEscape(item.title)}*`);
   if (item.kind === 'ask') lines.push(slackEscape(item.question));
-  if (item.options.length > 0) lines.push(`Options: ${item.options.map(slackEscape).join(' · ')}`);
+  if (item.detail) lines.push(`>${slackEscape(item.detail).replace(/\n/g, '\n>')}`);
+  if (item.options.length > 0 && !opts.interactive) lines.push(`Options: ${item.options.map(slackEscape).join(' · ')}`);
   lines.push(`<${item.url}|Open in MindBlown>`);
-  return {
-    text: `${head}: ${slackItemSummary(item)}`,
-    blocks: [{ type: 'section', text: { type: 'mrkdwn', text: lines.join('\n') } }],
-  };
+  const blocks: unknown[] = [{ type: 'section', text: { type: 'mrkdwn', text: lines.join('\n') } }];
+  if (opts.interactive) blocks.push({ type: 'actions', elements: itemActions(item) });
+  return { text: `${head}: ${slackItemSummary(item)}`, blocks };
 }
 
 /** The DM rewritten once its item no longer waits on the person. */
@@ -208,6 +318,57 @@ export function slackResolvedMessage(summary: string): SlackMessage {
     text: `No longer waiting on you: ${summary}`,
     blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: `✓ No longer waiting on you — ~${slackEscape(summary)}~` }] }],
   };
+}
+
+/** The DM rewritten after a click in Slack: who did what. `outcome` e.g. "Dan answered: Yes". */
+export function slackDoneMessage(summary: string, outcome: string): SlackMessage {
+  return {
+    text: `${outcome} — ${summary}`,
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: `✓ *${slackEscape(outcome)}*` } },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: slackEscape(summary) }] },
+    ],
+  };
+}
+
+/** Where the "Answer…" modal writes back to: the button's value and the DM to rewrite. */
+export interface SlackAnswerContext {
+  value: SlackActionValue;
+  channel: string;
+  ts: string;
+}
+
+/** The "Answer…" modal: one free-text field. private_metadata carries the context (Slack caps it at 3000). */
+export function slackAnswerView(ctx: SlackAnswerContext, question: string): Record<string, unknown> {
+  return {
+    type: 'modal',
+    callback_id: SLACK_ANSWER_VIEW,
+    // ids and keys only (the Answer… button carries no decision): far below the cap.
+    private_metadata: JSON.stringify(ctx),
+    title: { type: 'plain_text', text: 'Answer' },
+    submit: { type: 'plain_text', text: 'Send answer' },
+    close: { type: 'plain_text', text: 'Cancel' },
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: shorten(slackEscape(question), 2900) } },
+      {
+        type: 'input',
+        block_id: 'answer',
+        label: { type: 'plain_text', text: 'Your answer' },
+        element: { type: 'plain_text_input', action_id: 'text', multiline: true, max_length: 3000 },
+      },
+    ],
+  };
+}
+
+export function parseSlackAnswerContext(raw: unknown): SlackAnswerContext | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    const c = JSON.parse(raw) as Record<string, unknown>;
+    const value = decodeSlackAction(JSON.stringify(c.value));
+    return value && str(c.channel) && str(c.ts) ? { value, channel: c.channel, ts: c.ts } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The one DM after linking: what is already open stays where it is; new items come here. */

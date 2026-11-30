@@ -59,8 +59,9 @@ import { digestMailRoutes } from './routes/digestMail.js';
 import { leaveRoutes } from './routes/leave.js';
 import { answererRoutes } from './routes/answerer.js';
 import { slackRoutes } from './routes/slack.js';
+import { slackInteractionRoutes } from './routes/slackInteractions.js';
 import { runSlackRound } from './services/slack.js';
-import { slackConfigured } from './lib/slack.js';
+import { slackConfigured, slackInteractive } from './lib/slack.js';
 import { fleetJournalRoutes, fleetJournalByFleetRoutes } from './routes/fleetJournal.js';
 import { repoDocsRoutes } from './routes/repoDocs.js';
 import { prRoutes } from './routes/prs.js';
@@ -186,6 +187,7 @@ async function main(): Promise<void> {
   await app.register(leaveRoutes);
   await app.register(answererRoutes);
   await app.register(slackRoutes);
+  await app.register(slackInteractionRoutes);
   await app.register(fleetJournalRoutes);
   await app.register(fleetJournalByFleetRoutes);
   await app.register(repoDocsRoutes);
@@ -529,7 +531,7 @@ async function main(): Promise<void> {
   // edited. No-op without SLACK_BOT_TOKEN. Not reentrant: a slow round
   // (rate-limit pauses) skips the next tick instead of overlapping it.
   if (slackConfigured()) {
-    console.log('[slack] bot token configured — DM sweep on');
+    console.log(`[slack] bot token configured — DM sweep on, buttons ${slackInteractive() ? 'on' : 'off (no SLACK_SIGNING_SECRET)'}`);
     const SLACK_ROUND_INTERVAL_MS = 60 * 1000;
     let slackBusy = false;
     const slackTick = async (): Promise<void> => {

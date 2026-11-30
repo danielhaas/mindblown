@@ -257,6 +257,37 @@ Each person can get a Slack DM for every question filed under their answerer nam
 
 What is already open when someone links is not sent. Only items that start waiting after that arrive as DMs. Unticking a map in Settings mutes it. Agents can do the same with the `slack_dm` MCP tool.
 
+### Answering from Slack (optional)
+
+With a signing secret, the DMs carry buttons: one per offered answer, **Answer…** (free text) and **Later** on a question; **Approve** / **Reject** on a ticket waiting for approval.
+
+1. In the Slack app: *Interactivity & Shortcuts* → on, Request URL `https://<your host>/api/slack/interactions`.
+2. Copy *Basic Information → Signing Secret* to `SLACK_SIGNING_SECRET=…` on the API server and restart it. The log says `buttons on`.
+
+A click acts as the MindBlown user the Slack account is linked to, with that user's rights at that moment — the same checks and writes as the web app. An unlinked account, a missing right (edit on the map; the trusted list for approvals), an item already answered elsewhere, or a ticket edited since the DM was sent: the clicker gets a reply only they see, and nothing is written. Slack signs every request; one with a wrong signature or a timestamp more than five minutes off is refused. The proxy configs below already forward `/api/*`, which includes this URL. DMs sent before the secret was set keep their plain links.
+
+App manifest with both parts:
+
+```yaml
+display_information:
+  name: MindBlown
+features:
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: true
+  bot_user:
+    display_name: MindBlown
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - chat:write
+settings:
+  interactivity:
+    is_enabled: true
+    request_url: https://<your host>/api/slack/interactions
+```
+
 ## Reverse Proxy (nginx)
 
 For production, put MindBlown behind a reverse proxy with SSL.

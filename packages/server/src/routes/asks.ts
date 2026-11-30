@@ -27,7 +27,7 @@ import type { AskAnswerInput, AskStatus } from '@mindblown/core';
 import * as asksDb from '../db/asks.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as permDb from '../db/permissions.js';
-import { answerAsk, AskNotFoundError, AskValidationError } from '../services/asks.js';
+import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from '../services/asks.js';
 import { fleetCheckBlockers, fleetInbox, mapInbox, resolveFleetAnswer } from '../services/asksInbox.js';
 import { authorizeTickPush } from '../services/fleetTelemetry.js';
 import { syncNodeToGitHub } from './nodes.js';
@@ -84,18 +84,23 @@ async function broadcastFleetMaps(fleetId: string, event: Record<string, unknown
   for (const m of await fleetEntityDb.listFleetMaps(fleetId)) broadcast(m.id, event);
 }
 
+/** After an answer, from any surface (web, MCP, Slack #691): webhooks, open clients, the forge. */
+export async function announceAnswer(key: asksDb.AskKey, out: AnswerAskOutcome): Promise<void> {
+  // Answered: if the ask opens again, that is a new node.question.
+  if (out.row.status !== 'open') void forgetAnswered(key.mapId, key.askId);
+  if (out.node) {
+    broadcast(out.node.mapId, { type: 'node:updated', nodeId: out.node.id, fields: out.changedFields, node: out.node });
+    syncNodeToGitHub(out.node, out.changedFields, `ask ${key.askId}`).catch(() => {});
+  }
+  const event = { type: 'asks:updated', kind: 'answer', askId: key.askId, status: out.row.status };
+  if (key.mapId) broadcast(key.mapId, event);
+  else await broadcastFleetMaps(key.fleetId, event);
+}
+
 async function sendAnswer(reply: FastifyReply, key: asksDb.AskKey, body: AskAnswerInput, userId: string | null) {
   try {
     const out = await answerAsk(key, body, userId);
-    // Answered: if the ask opens again, that is a new node.question.
-    if (out.row.status !== 'open') void forgetAnswered(key.mapId, key.askId);
-    if (out.node) {
-      broadcast(out.node.mapId, { type: 'node:updated', nodeId: out.node.id, fields: out.changedFields, node: out.node });
-      syncNodeToGitHub(out.node, out.changedFields, `ask ${key.askId}`).catch(() => {});
-    }
-    const event = { type: 'asks:updated', kind: 'answer', askId: key.askId, status: out.row.status };
-    if (key.mapId) broadcast(key.mapId, event);
-    else await broadcastFleetMaps(key.fleetId, event);
+    await announceAnswer(key, out);
     return reply.send({ ask: out.row, plan: out.plan, ok: out.ok, node: out.node ? { id: out.node.id, status: out.node.status } : null });
   } catch (err) {
     if (err instanceof AskNotFoundError) return fail(reply, 404, 'ASK_NOT_FOUND', err.message);

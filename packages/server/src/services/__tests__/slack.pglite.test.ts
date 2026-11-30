@@ -17,6 +17,7 @@ vi.mock('../../lib/githubContext.js', async (importOriginal) => ({
   getGitHubContextForMap: vi.fn(async () => null),
 }));
 
+import { eq } from 'drizzle-orm';
 import type { Ask } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { users, workspaces, maps, nodes, fleets } from '../../db/schema.js';
@@ -117,5 +118,20 @@ describe('Slack DMs on PGlite', () => {
     expect(await slackDb.verifiedOwner('U012AB3CD')).toBe(s.owner.id);
     await expect(slackDb.markVerified(s.outsider.id)).rejects.toMatchObject({ code: '23505' });
     expect((await slackDb.listRecipients()).map((r) => r.userId)).toEqual([s.owner.id]);
+  });
+
+  it('a click acts as the verified person only: pending links and fleet users act as nobody (#691)', async () => {
+    await slackDb.startLink(s.owner.id, 'U012AB3CD', 'h', new Date());
+    expect(await slackDb.linkedPerson('U012AB3CD')).toBeNull(); // code not entered yet
+    await slackDb.markVerified(s.owner.id);
+    expect(await slackDb.linkedPerson('U012AB3CD')).toBe(s.owner.id);
+    expect(await slackDb.linkedPerson('U0NOBODY1')).toBeNull();
+
+    await slackDb.claimItem(s.owner.id, 'k1', 'Navy: one');
+    expect(await slackDb.sentSummary(s.owner.id, 'k1')).toBe('Navy: one');
+    expect(await slackDb.sentSummary(s.outsider.id, 'k1')).toBeNull();
+
+    await db.update(users).set({ kind: 'fleet' }).where(eq(users.id, s.owner.id));
+    expect(await slackDb.linkedPerson('U012AB3CD')).toBeNull();
   });
 });

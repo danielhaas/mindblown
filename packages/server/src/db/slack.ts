@@ -9,6 +9,16 @@ import { slackLinkStarts, slackLinks, slackMessages, users } from './schema.js';
 
 export type SlackLinkRow = typeof slackLinks.$inferSelect;
 
+/** The person (never a fleet user) a Slack account is verified for — whom a click in Slack acts as. */
+export async function linkedPerson(slackUserId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ userId: slackLinks.userId })
+    .from(slackLinks)
+    .innerJoin(users, eq(users.id, slackLinks.userId))
+    .where(and(eq(slackLinks.slackUserId, slackUserId), isNotNull(slackLinks.verifiedAt), eq(users.kind, 'person')));
+  return row?.userId ?? null;
+}
+
 export async function getLink(userId: string): Promise<SlackLinkRow | null> {
   const [row] = await db.select().from(slackLinks).where(eq(slackLinks.userId, userId));
   return row ?? null;
@@ -159,6 +169,15 @@ export async function releaseItem(userId: string, itemKey: string): Promise<void
   await db
     .delete(slackMessages)
     .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey), isNull(slackMessages.channel)));
+}
+
+/** The one-line summary the ledger keeps for this DM, if it was sent to this person. */
+export async function sentSummary(userId: string, itemKey: string): Promise<string | null> {
+  const [row] = await db
+    .select({ summary: slackMessages.summary })
+    .from(slackMessages)
+    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey)));
+  return row?.summary ?? null;
 }
 
 export async function markResolved(userId: string, itemKey: string): Promise<void> {

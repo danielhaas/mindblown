@@ -23,7 +23,8 @@ const mem = vi.hoisted(() => ({
   sent: new Map<string, Map<string, { channel: string | null; ts: string | null; summary: string; resolvedAt: Date | null }>>(),
   fleetUsers: new Set<string>(),
   starts: [] as Array<{ u: string; s: string }>,
-  posts: [] as Array<{ to: string; text: string }>,
+  posts: [] as Array<{ to: string; text: string; blocks?: unknown[] }>,
+  interactive: false,
   updates: [] as Array<{ channel: string; ts: string; text: string }>,
   postResult: null as null | { ok: boolean; error?: string },
   updateResult: null as null | { ok: boolean; error?: string },
@@ -92,9 +93,10 @@ vi.mock('../../db/slack.js', () => ({
 
 vi.mock('../../lib/slack.js', () => ({
   slackConfigured: () => mem.configured,
+  slackInteractive: () => mem.configured && mem.interactive,
   SLACK_GONE_ERRORS: new Set(['message_not_found']),
-  postDm: async (to: string, msg: { text: string }) => {
-    mem.posts.push({ to, text: msg.text });
+  postDm: async (to: string, msg: { text: string; blocks?: unknown[] }) => {
+    mem.posts.push({ to, text: msg.text, blocks: msg.blocks });
     return mem.postResult ?? { ok: true, channel: `D-${to}`, ts: String(mem.posts.length) };
   },
   updateMessage: async (channel: string, ts: string, msg: { text: string }) => {
@@ -114,7 +116,7 @@ import { MAX_CODE_ATTEMPTS, MAX_STARTS_PER_WINDOW, runSlackRound, setSlackMuted,
 const MAP = '11111111-1111-4111-8111-111111111111';
 
 function item(key: string, mapId: string | null = MAP): SlackItem {
-  return { key, kind: 'ask', mapId, groupName: 'Navy', question: `${key}?`, title: `T ${key}`, options: [], since: null, url: 'x' };
+  return { key, kind: 'ask', ref: { kind: 'ask', fleetId: 'f1', mapId, askId: key }, mapId, groupName: 'Navy', question: `${key}?`, title: `T ${key}`, options: [], since: null, url: 'x' };
 }
 
 /** The code from the last DM. */
@@ -138,6 +140,7 @@ beforeEach(() => {
   mem.postResult = null;
   mem.updateResult = null;
   mem.configured = true;
+  mem.interactive = false;
   open = [];
 });
 
@@ -238,6 +241,19 @@ describe('runSlackRound', () => {
     expect(r.resolved).toBe(1);
     expect(mem.updates[0]).toMatchObject({ channel: 'D-U012AB3CD', ts: '1' });
     expect(mem.updates[0].text).toContain('No longer waiting on you');
+  });
+
+  it('buttons only when the server can verify clicks (signing secret set)', async () => {
+    await linked();
+    await runSlackRound(deps);
+    const actions = () => (mem.posts.at(-1)!.blocks ?? []).filter((b) => (b as { type: string }).type === 'actions');
+    open = [item('a')];
+    await runSlackRound(deps);
+    expect(actions()).toHaveLength(0);
+    mem.interactive = true;
+    open = [item('a'), item('b')];
+    await runSlackRound(deps);
+    expect(actions()).toHaveLength(1);
   });
 
   it('a seeded item that resolves is closed without an edit (there is no DM)', async () => {
