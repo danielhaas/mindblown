@@ -29,7 +29,7 @@ vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasP
 vi.mock('../../lib/slack.js', async (orig) => ({ ...(await orig<typeof import('../../lib/slack.js')>()), slackCall: m.slackCall }));
 
 import { slackEventRoutes, chatTextFromSse } from '../slackEvents.js';
-import { resetSlackEventsForTests, toSlackMrkdwn } from '../../services/slackEvents.js';
+import { namesMap, resetSlackEventsForTests, startsWithName, toSlackMrkdwn } from '../../services/slackEvents.js';
 
 const LOKE = { id: 'm-loke', name: 'Loke-Support', createdBy: 'u1', archivedAt: null };
 const NAVY = { id: 'm-navy', name: 'Navy App', createdBy: 'u1', archivedAt: null };
@@ -123,19 +123,18 @@ describe('POST /api/slack/events', () => {
     m.slackCall.mockClear();
     await app.inject(signed(mention('x', { bot_id: 'B1' })));
     await app.inject(signed(mention('x', { subtype: 'message_changed' })));
-    await app.inject(signed(mention('x'), { headers: { 'x-slack-retry-num': '1' } }));
     const twice = mention('<@U0BOT> again');
     await app.inject(signed(twice));
     await app.inject(signed(twice));
     await settle();
     await new Promise((r) => setTimeout(r, 20));
-    expect(posts()).toHaveLength(1); // only the one new event, once
+    expect(posts()).toHaveLength(1); // only the one new event, once — a Slack retry carries the same event id
   });
 
   it('in a channel only its connected maps — another map, or a channel with none, is refused (the answer would be read by everyone there)', async () => {
     await app.inject(signed(mention('<@U0BOT> Navy App: what is the status?')));
     await settle();
-    expect(posts()[0].text).toBe('In this channel I only talk about Loke-Support — ask me about Navy App in a DM.');
+    expect(posts()[0].text).toBe('In this channel I only talk about Loke-Support — ask me about that map in a DM.');
 
     m.slackCall.mockClear();
     m.channelMapIds.mockResolvedValue([]);
@@ -158,7 +157,17 @@ describe('helpers', () => {
   it('chatTextFromSse joins the deltas', () => {
     expect(chatTextFromSse('event: delta\ndata: {"content":"a"}\n\n: hb\n\nevent: tool_call\ndata: {}\n\nevent: delta\ndata: {"content":"b"}\n\n')).toBe('ab');
   });
-  it('toSlackMrkdwn', () => {
+  it('toSlackMrkdwn — and Slack control sequences from node titles stay text', () => {
     expect(toSlackMrkdwn('## Status\n- **one**\n- two')).toBe('*Status*\n• *one*\n• two');
+    expect(toSlackMrkdwn('Issue "<!channel> urgent" & <https://evil.example|Login>; see [Pay](https://x.example/p?a=1&b=2)')).toBe(
+      'Issue "&lt;!channel&gt; urgent" &amp; &lt;https://evil.example|Login&gt;; see <https://x.example/p?a=1&amp;b=2|Pay>',
+    );
+  });
+  it('a map is named as a whole word; "Name:" at the start', () => {
+    expect(namesMap('what stops the release?', 'Ops')).toBe(false);
+    expect(namesMap('how is Ops doing?', 'Ops')).toBe(true);
+    expect(namesMap('loke-support: open?', 'Loke-Support')).toBe(true);
+    expect(startsWithName('Navy App: status?', 'Navy App')).toBe(true);
+    expect(startsWithName('is Navy App late?', 'Navy App')).toBe(false);
   });
 });

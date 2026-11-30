@@ -61,7 +61,8 @@ export function resetSlackEventsForTests(): void {
 
 /** The chat's markdown, as Slack mrkdwn: **bold** → *bold*, [t](u) → <u|t>, # Heading → *Heading*. */
 export function toSlackMrkdwn(md: string): string {
-  let s = md.replace(/\r\n/g, '\n');
+  // Escaped first: only the links built below are Slack markup.
+  let s = slackEscape(md.replace(/\r\n/g, '\n'));
   s = s.replace(/^#{1,6}\s+(.+)$/gm, '*$1*');
   s = s.replace(/\*\*(.+?)\*\*/g, '*$1*');
   s = s.replace(/__(.+?)__/g, '*$1*');
@@ -78,13 +79,30 @@ export function questionText(text: string | undefined): string {
 
 export type MapChoice = { mapId: string; mapName: string } | { ask: string };
 
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The text names this map as a whole word ("Ops" in "Ops status", not in "stops"). */
+export function namesMap(text: string, name: string): boolean {
+  const n = name.trim();
+  if (n.length < 3) return false;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${reEscape(n)}($|[^\\p{L}\\p{N}])`, 'iu').test(text);
+}
+
+/** The text starts with the map's name ("Loke-Support: what's open?"). */
+export function startsWithName(text: string, name: string): boolean {
+  const n = name.trim();
+  if (n.length < 3) return false;
+  return new RegExp(`^${reEscape(n)}($|[^\\p{L}\\p{N}])`, 'iu').test(text.trim());
+}
+
+/** Text as Slack shows it, not as control sequences: `<!channel>`, `<@U…>` or `<url|label>` from a node title stay text. */
+export function slackEscape(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
 /** Which map a Slack question is about (see the header). Exported for tests. */
 export async function chooseMap(userId: string, slackUserId: string, text: string, channel: string | null): Promise<MapChoice> {
   const mine = (await mapDb.listMapsForUser(userId)).filter((m) => !m.archivedAt);
-  const lower = text.toLowerCase();
-  const named = mine
-    .filter((m) => m.name.trim().length >= 3 && lower.includes(m.name.trim().toLowerCase()))
-    .sort((a, b) => b.name.length - a.name.length)[0];
   const pick = (id: string | undefined) => (id ? mine.find((m) => m.id === id) : undefined);
   // In a channel the answer is posted where everyone in it reads along, and
   // they need not be MindBlown users: only the maps connected to that channel
@@ -93,26 +111,30 @@ export async function chooseMap(userId: string, slackUserId: string, text: strin
   if (channel && allowed.length === 0) {
     return { ask: 'This channel is not connected to a map you can see. Ask me in a DM, or connect the channel in the map\'s Settings → Slack channels.' };
   }
-  if (channel && named && !allowed.includes(named)) {
-    return { ask: `In this channel I only talk about ${allowed.map((m) => m.name).join(', ')} — ask me about ${named.name} in a DM.` };
+  // "Name: question" (the form the replies teach) — refused in a channel for a map not connected there.
+  const leading = mine.filter((m) => startsWithName(text, m.name)).sort((a, b) => b.name.length - a.name.length)[0];
+  if (channel && leading && !allowed.includes(leading)) {
+    return { ask: `In this channel I only talk about ${allowed.map((m) => slackEscape(m.name)).join(', ')} — ask me about that map in a DM.` };
   }
+  const named = leading ?? allowed.filter((m) => namesMap(text, m.name)).sort((a, b) => b.name.length - a.name.length)[0];
   let map: (typeof mine)[number] | undefined = named;
   if (!map && allowed.length === 1) map = allowed[0];
   map ??= allowed.find((m) => m.id === lastMap.get(slackUserId));
   if (!map) {
-    const names = allowed.slice(0, 10).map((m) => `• ${m.name}`).join('\n');
+    const names = allowed.slice(0, 10).map((m) => `• ${slackEscape(m.name)}`).join('\n');
     return {
       ask: allowed.length
-        ? `Which map? Start with its name, e.g. "${allowed[0].name}: what's the status?"\n${names}`
+        ? `Which map? Start with its name, e.g. "${slackEscape(allowed[0].name)}: what's the status?"\n${names}`
         : 'You have no map in MindBlown yet.',
     };
   }
   // listMapsForUser has created + shared; a revoked share must not linger in lastMap.
   if (map.createdBy !== userId && !permDb.hasPermission(await permDb.getPermission(map.id, userId), 'view')) {
-    return { ask: `You no longer have access to ${map.name}.` };
+    return { ask: `You no longer have access to ${slackEscape(map.name)}.` };
   }
   lastMap.set(slackUserId, map.id);
-  return { mapId: map.id, mapName: map.name };
+  // Escaped: it goes into Slack text.
+  return { mapId: map.id, mapName: slackEscape(map.name) };
 }
 
 function reply(channel: string, threadTs: string, text: string) {
@@ -144,7 +166,7 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<voi
     const said = (await chat(userId, choice.mapId, text)).trim();
     out = said ? `*${choice.mapName}* · ${toSlackMrkdwn(said)}` : `*${choice.mapName}* · (no answer)`;
   } catch (err) {
-    out = `Could not answer on ${choice.mapName}: ${err instanceof Error ? err.message : String(err)}`;
+    out = `Could not answer on ${choice.mapName}: ${slackEscape(err instanceof Error ? err.message : String(err))}`;
   }
   if (placeholder.ok && placeholder.ts) {
     const res = await slackCall('chat.update', { channel: placeholder.channel ?? channel, ts: placeholder.ts, text: out });

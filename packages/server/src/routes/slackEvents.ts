@@ -4,9 +4,9 @@
  * Signed like the interactions route (SLACK_SIGNING_SECRET over the raw
  * body, five-minute skew); 404 when Slack is not set up on this install.
  * Answers Slack's url_verification challenge; acks every event at once and
- * runs the chat after (services/slackEvents.ts). A Slack retry
- * (X-Slack-Retry-Num) is acked and dropped: the first delivery is already
- * being answered.
+ * runs the chat after (services/slackEvents.ts). A Slack retry goes
+ * through like the first delivery: the event id dedupe answers it once,
+ * and a first delivery lost to a restart is answered by the retry.
  *
  * The chat itself is the in-app one: POST /api/ai/chat injected in-process
  * with a token for the person, so their map rights, the map's AI policy
@@ -82,7 +82,6 @@ export async function slackEventRoutes(app: FastifyInstance): Promise<void> {
     } catch {
       return reply.status(400).send(fail('VALIDATION_ERROR', 'body must be JSON'));
     }
-    if (header('x-slack-retry-num') && (body as { type?: string })?.type !== 'url_verification') return reply.status(200).send({});
     const { ack, after } = handleSlackEvent(body, chat);
     if (after) {
       // 'close' fires after the response went out (or Slack hung up early).
