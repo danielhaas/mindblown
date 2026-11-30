@@ -334,6 +334,28 @@ describe('personHolds', () => {
   });
 });
 
+describe('session-held cards (`session` tag)', () => {
+  const workflow: StatusDef[] = [{ id: 'todo', name: 'Todo', category: 'todo', color: '#000', position: 0 }];
+  const APPROVED = { state: 'approved', merge: 'auto', by: null, at: '2026-11-30T00:00:00.000Z' } as const;
+  const node = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, text: id, parentId: 'root', childrenIds: [], status: 'todo', tags: [], blockedReason: null, approval: APPROVED, ...extra }) as unknown as Node;
+
+  it('not a person hold — on the ticket or under a session-tagged parent', () => {
+    const holds = personHolds(
+      [node('root', { parentId: null }), node('own', { tags: ['session'] }), node('epic', { tags: ['session'] }), node('sub', { parentId: 'epic' })],
+      workflow,
+    );
+    expect(holds.size).toBe(0);
+  });
+
+  it('the card says Session, not Needs you; a manual blocker still wins', () => {
+    const card = { status: 'todo', blockedReason: null, tags: ['Session'] };
+    expect(cardBlockState(card, null, false, (id) => id)?.kind).toBe('session');
+    expect(cardBlockState({ ...card, blockedReason: 'legal' }, null, false, (id) => id)?.kind).toBe('blocked');
+    expect(cardBlockState(card, null, true, (id) => id)).toBeNull();
+  });
+});
+
 describe('cards handed back to the fleet', () => {
   it('fleet-fix / fleet-check show "Fleet", ahead of the blocker they carry', () => {
     const blocked = { status: 'in_progress', blockedReason: 'Fleet worker x: the agent exited with 3.', tags: [] as string[] };

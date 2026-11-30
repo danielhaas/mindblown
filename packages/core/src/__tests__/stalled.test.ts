@@ -81,6 +81,11 @@ describe('findStalled', () => {
     expect(findStalled([node('a', { tags: ['needs-human'] }), node('b', { tags: ['Kira-Skip'] })], workflow, old, now)).toEqual([]);
   });
 
+  it('a node tagged `session` is not stalled — a session builds it, hours without a write are normal', () => {
+    const old = activity({ a: hoursAgo(30) });
+    expect(findStalled([node('a', { tags: ['session'] })], workflow, old, now)).toEqual([]);
+  });
+
   it('a done node is not stalled — done status or 100 %', () => {
     const old = activity({ a: hoursAgo(30), b: hoursAgo(30) });
     expect(findStalled([node('a', { status: 'done' }), node('b', { status: 'wip', percentComplete: 100 })], workflow, old, now)).toEqual([]);

@@ -396,6 +396,20 @@ export function dispatchSkipTag(node: Pick<Node, 'tags'>): string | null {
 /** The tag a parked branch is held under (#655) — it shows where a skip tag would. */
 export const PARKED_HOLD_TAG = 'parked';
 
+/**
+ * A session does this ticket itself (30.11.2026): a Claude session that files
+ * an issue it means to build tags it `session` (`gh issue create --label
+ * session`), so the fleet never races it (#582, #586/#587). Held like a
+ * parked branch — the ticket and its subtree — but for nobody: not a
+ * person's step, not stalled. Remove the tag to hand the ticket to the fleet.
+ */
+export const SESSION_HOLD_TAG = 'session';
+
+/** Whether a node carries the `session` tag. Case-insensitive. */
+export function isSessionHeld(node: Pick<Node, 'tags'>): boolean {
+  return (node.tags ?? []).some((t) => t.toLowerCase() === SESSION_HOLD_TAG);
+}
+
 /** The tag an epic leaf is held under (it shows where a skip tag would). */
 export const EPIC_HOLD_TAG = 'epic';
 
@@ -434,7 +448,9 @@ type HoldFields = Pick<Node, 'tags' | 'blockedReason' | 'approval' | 'parked'>;
  */
 function ownHold(node: HoldFields, self: boolean): Omit<DispatchHold, 'heldBy'> | null {
   // A parked branch (#655) is "later": held like a skip tag, on the node and its subtree.
-  const tag = dispatchSkipTag(node) ?? (node.parked === true ? PARKED_HOLD_TAG : null);
+  // A `session` tag: a session builds it, the fleet stays off (SESSION_HOLD_TAG).
+  const tag =
+    dispatchSkipTag(node) ?? (node.parked === true ? PARKED_HOLD_TAG : isSessionHeld(node) ? SESSION_HOLD_TAG : null);
   const blockedReason = node.blockedReason?.trim() ? node.blockedReason : null;
   const state = node.approval?.state ?? (self ? 'proposed' : 'approved');
   const approval = state === 'approved' ? null : state;
