@@ -56,6 +56,7 @@ import { checkMapAccess } from '../lib/mapAccess.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap as moveNodeToMapService } from '../services/moveToMap.js';
 import { listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc } from '../services/repoDocs.js';
+import { slackChannelAnswered } from '../services/slackChannel.js';
 
 function toIsoString(value: unknown): string {
   if (value instanceof Date) return value.toISOString();
@@ -141,6 +142,11 @@ export function createChatBackend(userId: string): ToolBackend {
   // An answer writes to the ask's map; a fleet-level one tells every map of the fleet.
   const answerAndBroadcast = async (key: AskKey, input: AskAnswerInput) => {
     const out = await answerAskService(key, input, userId);
+    if (out.row.status !== 'open') {
+      // As routes/asks announceAnswer: a re-opened ask is news again, and its channel message says who answered.
+      void webhookService.forgetAnswered(key.mapId, key.askId);
+      void slackChannelAnswered(key.mapId, key.askId, out.row);
+    }
     if (out.node) broadcast(out.node.mapId, { type: 'node:updated', nodeId: out.node.id, fields: out.changedFields, node: out.node });
     const event = { type: 'asks:updated', kind: 'answer', askId: key.askId, status: out.row.status };
     if (key.mapId) broadcast(key.mapId, event);

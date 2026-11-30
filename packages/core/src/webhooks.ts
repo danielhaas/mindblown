@@ -47,13 +47,36 @@ export function isWebhookEvent(e: string): e is WebhookEvent {
   return (WEBHOOK_EVENTS as readonly string[]).includes(e);
 }
 
+/**
+ * A Slack channel as a webhook target (#692): stored in the `url` column
+ * as `slack:<channel id>`, so scope, events, the dedupe ledger, retries
+ * and stats are the same as for a URL. Delivery posts to the channel with
+ * the bot token instead of an HTTP POST.
+ */
+export const SLACK_TARGET_PREFIX = 'slack:';
+
+/** The Slack channel a stored target names, or null for an http(s) URL. */
+export function slackChannelOfTarget(url: string): string | null {
+  return url.startsWith(SLACK_TARGET_PREFIX) ? url.slice(SLACK_TARGET_PREFIX.length) : null;
+}
+
+/** Slack channel ids: C… (public) or G… (private), upper-case letters and digits. */
+export function validateSlackChannelId(id: unknown): string | null {
+  return typeof id === 'string' && /^[CG][A-Z0-9]{8,20}$/.test(id.trim())
+    ? null
+    : 'slackChannel must be a Slack channel ID like C0123ABCD (Slack: open the channel → its name → About → Channel ID at the bottom)';
+}
+
 /** A subscription as the API returns it — never the secret (only once, on create). */
 export interface WebhookSubscription {
   id: string;
   workspaceId: string;
   /** null = every map of the workspace. */
   mapId: string | null;
+  /** The receiving URL; `slack:<channel>` for a Slack channel target. */
   url: string;
+  /** Set when the target is a Slack channel (#692): its channel id. Null for a URL. */
+  slackChannel: string | null;
   /** Empty = every event. */
   events: WebhookEvent[];
   active: boolean;

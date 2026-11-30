@@ -1,0 +1,228 @@
+/**
+ * Slack channel targets (#692) end to end on PGlite: a subscription in the
+ * real table, events from the real sources (a collector push, node:updated
+ * broadcasts), delivery through a stubbed Slack Web API.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { eq } from 'drizzle-orm';
+
+vi.mock('../../db/connection.js', async () =>
+  (await import('../../test/pgliteDb.js')).pgliteConnection());
+vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+
+import { db } from '../../db/connection.js';
+import { users, workspaces, maps, nodes, fleets, slackChannelPosts, slackLinks, webhookSubscriptions, mapPermissions } from '../../db/schema.js';
+import { truncateAll } from '../../test/pgliteDb.js';
+import { dbNodeToCore } from '../../db/helpers.js';
+import { replaceAsks, setAnswer } from '../../db/asks.js';
+import {
+  createWebhook,
+  emitOpenedAsks,
+  handleBroadcast,
+  listWebhooks,
+  pingWebhook,
+  resetWebhooksForTests,
+  startWebhooks,
+  updateWebhook,
+  WebhookForbiddenError,
+  WebhookValidationError,
+} from '../webhooks.js';
+import { GONE_AFTER_MS, setSlackChannelPauseForTests, slackChannelAnswered, slackChannelQueueLength, sweepChannelPosts } from '../slackChannel.js';
+import type { Ask } from '@mindblown/core';
+
+interface Call {
+  method: string;
+  body: { channel?: string; ts?: string; text?: string; blocks?: Array<{ type: string; elements?: Array<{ value?: string }> }> };
+}
+let calls: Call[] = [];
+let reply: Record<string, unknown> = {};
+let ts = 0;
+const fetchMock = vi.fn(async (url: string, init: { body: string }) => {
+  const method = url.replace('https://slack.com/api/', '');
+  const body = init.body.startsWith('{') ? JSON.parse(init.body) : Object.fromEntries(new URLSearchParams(init.body));
+  calls.push({ method, body });
+  const r = reply[method] ?? { ok: true, channel: body.channel, ts: `${++ts}.0001` };
+  return new Response(JSON.stringify(r), { status: 200, headers: { 'content-type': 'application/json' } });
+});
+const posts = () => calls.filter((c) => c.method === 'chat.postMessage');
+
+async function seed() {
+  const [owner] = await db.insert(users).values({ email: 'o@example.com', name: 'Dan Owner', isAdmin: true }).returning();
+  const [rita] = await db.insert(users).values({ email: 'r@example.com', name: 'Rita' }).returning();
+  const [ws] = await db.insert(workspaces).values({ name: 'W', slug: `w-${Math.random()}`, ownerId: owner.id }).returning();
+  const [fleet] = await db.insert(fleets).values({ name: 'F', ownerId: owner.id }).returning();
+  const [map] = await db.insert(maps).values({ workspaceId: ws.id, name: 'Navy App', createdBy: owner.id, fleetId: fleet.id }).returning();
+  const [root] = await db.insert(nodes).values({ mapId: map.id, text: 'root', createdBy: owner.id }).returning();
+  const leaf = async (text: string) => {
+    const [n] = await db.insert(nodes).values({ mapId: map.id, parentId: root.id, text, createdBy: owner.id, status: 'done' }).returning();
+    return dbNodeToCore(n as unknown as Record<string, unknown>);
+  };
+  return { owner, rita, fleet, map, leaf };
+}
+
+const ask = (id: string) =>
+  ({
+    id, ticket: 12, requirement: null, title: 'Payments', url: null, sources: ['fleet-worker'],
+    question: 'Stripe or Adyen?', question_author: 'worker', options: ['Stripe', 'Adyen'], answerer: 'Dan', hint: 'decision',
+    priority: null, milestone: null, needs_version: false, idle_hours: null, moot: false,
+    unblocks: { node_id: 'n-1', node_title: 'Payments', node_status: 'blocked', claimed_by: null, worker: null, pr: null, pr_state: null },
+  }) as unknown as Ask;
+
+describe('Slack channel targets', () => {
+  beforeEach(async () => {
+    await truncateAll(db);
+    resetWebhooksForTests();
+    startWebhooks({ sweepMs: 0 });
+    vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
+    vi.stubEnv('SLACK_SIGNING_SECRET', 'sig');
+    calls = [];
+    reply = {};
+    fetchMock.mockClear();
+    vi.stubGlobal('fetch', fetchMock);
+    setSlackChannelPauseForTests(async () => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    resetWebhooksForTests();
+  });
+
+  it('create: a channel id instead of a URL; refused without a bot token, with both, or with a bad id', async () => {
+    const { owner, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    expect(sub).toMatchObject({ url: 'slack:C0123ABCD', slackChannel: 'C0123ABCD' });
+    expect((await listWebhooks(map.id))[0]).toMatchObject({ slackChannel: 'C0123ABCD' });
+
+    await expect(createWebhook(map.id, { slackChannel: '#general' }, owner.id)).rejects.toThrow(WebhookValidationError);
+    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD', url: 'https://x.example' }, owner.id)).rejects.toThrow(/not both/);
+    const moved = await updateWebhook(sub, { slackChannel: 'C0999ZZZZ' }, owner.id);
+    expect(moved?.slackChannel).toBe('C0999ZZZZ');
+    vi.stubEnv('SLACK_BOT_TOKEN', '');
+    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD' }, owner.id)).rejects.toThrow(/not configured/);
+  });
+
+  it('node.question posts once with answer buttons for the channel; edited once answered, from anywhere', async () => {
+    const { owner, fleet, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+
+    const pushed = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }], {} as never);
+    await emitOpenedAsks(pushed.opened);
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    const post = posts()[0].body;
+    expect(post.channel).toBe('C0123ABCD');
+    expect(post.text).toContain('Question for Dan');
+    const buttons = post.blocks!.find((b) => b.type === 'actions')!.elements!.map((e) => JSON.parse(e.value!));
+    expect(buttons[0]).toEqual({
+      key: `ask:${map.id}:q1`,
+      ref: { kind: 'ask', fleetId: fleet.id, mapId: map.id, askId: 'q1' },
+      decision: 'Stripe',
+      sub: sub.id,
+    });
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.subscriptionId, sub.id));
+      expect(row).toMatchObject({ itemKey: `ask:${map.id}:q1`, channel: 'C0123ABCD', summary: 'Navy App: Payments', resolvedAt: null });
+    });
+    await vi.waitFor(async () => {
+      const [s] = await db.select().from(webhookSubscriptions).where(eq(webhookSubscriptions.id, sub.id));
+      expect(s.lastStatus).toBe(200);
+    });
+
+    // The same push again: the dedupe ledger holds it back.
+    const again = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }], {} as never);
+    await emitOpenedAsks(again.opened);
+    expect(posts()).toHaveLength(1);
+
+    // Answered on the web (or MCP, or a DM): the channel message says so, once.
+    await slackChannelAnswered(map.id, 'q1', { status: 'answered', answeredBy: 'Dan', answer: { action: 'answered', decision: 'Stripe' } });
+    const edits = calls.filter((c) => c.method === 'chat.update');
+    expect(edits).toHaveLength(1);
+    expect(edits[0].body).toMatchObject({ channel: 'C0123ABCD', ts: '1.0001', text: 'Dan answered: Stripe — Navy App: Payments' });
+    await slackChannelAnswered(map.id, 'q1', { status: 'answered', answeredBy: 'Dan', answer: { action: 'answered', decision: 'Stripe' } });
+    expect(calls.filter((c) => c.method === 'chat.update')).toHaveLength(1);
+  });
+
+  it('a burst of plain events in one channel goes out as one digest; the first goes alone', async () => {
+    const { owner, map, leaf } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.done'] }, owner.id);
+    let release!: () => void;
+    setSlackChannelPauseForTests(() => new Promise<void>((r) => (release = r)));
+    const done = await Promise.all(['A', 'B', 'C', 'D'].map((t) => leaf(t)));
+    for (const n of done) await handleBroadcast(map.id, { type: 'node:updated', nodeId: n.id, fields: ['status'], node: n });
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].body.text).toContain('Done: A');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    await vi.waitFor(() => expect(slackChannelQueueLength('C0123ABCD')).toBe(3));
+    release();
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].body.text).toBe('3 updates from MindBlown');
+    const digest = JSON.stringify(posts()[1].body.blocks);
+    for (const t of ['B', 'C', 'D']) expect(digest).toContain(`|${t}>`);
+    expect(digest).not.toContain('|A>');
+  });
+
+  it('who may connect a channel: a system admin, or a linked member of that channel — map admin alone is not enough', async () => {
+    const { rita, map } = await seed();
+    await db.insert(mapPermissions).values({ mapId: map.id, userId: rita.id, permission: 'admin' });
+    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD' }, rita.id)).rejects.toThrow(/Link your Slack account/);
+
+    await db.insert(slackLinks).values({ userId: rita.id, slackUserId: 'U0RITA001', verifiedAt: new Date() });
+    reply['conversations.members'] = { ok: true, members: ['U0OTHER01'], response_metadata: { next_cursor: '' } };
+    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD' }, rita.id)).rejects.toThrow(WebhookForbiddenError);
+    expect(calls.find((c) => c.method === 'conversations.members')!.body).toMatchObject({ channel: 'C0123ABCD' });
+
+    reply['conversations.members'] = { ok: false, error: 'missing_scope' };
+    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD' }, rita.id)).rejects.toThrow(/missing_scope/);
+
+    reply['conversations.members'] = { ok: true, members: ['U0OTHER01', 'U0RITA001'] };
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD' }, rita.id);
+    expect(sub.slackChannel).toBe('C0123ABCD');
+    // Moving it to another channel checks again.
+    reply['conversations.members'] = { ok: true, members: ['U0OTHER01'] };
+    await expect(updateWebhook(sub, { slackChannel: 'C0999ZZZZ' }, rita.id)).rejects.toThrow(WebhookForbiddenError);
+  });
+
+  it('the sweep closes a channel question answered past announceAnswer at once, one gone from the push only after 24 h', async () => {
+    const { owner, fleet, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const pushed = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }, { ask: ask('q2'), mapId: map.id }], {} as never);
+    await emitOpenedAsks(pushed.opened);
+    await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(2));
+
+    expect(await sweepChannelPosts()).toBe(0); // both still open
+    await setAnswer({ fleetId: fleet.id, mapId: map.id, askId: 'q1' }, {
+      status: 'answered', answer: { action: 'answered', decision: 'Adyen', by: 'Rita' }, answeredBy: 'Rita', answeredAt: new Date(), writes: [], workerPending: false,
+    });
+    await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }], {} as never); // q2 dropped from the push
+    expect(await sweepChannelPosts()).toBe(1);
+    expect(calls.filter((c) => c.method === 'chat.update').map((c) => c.body.text)).toEqual(['Rita answered: Adyen — Navy App: Payments']);
+
+    expect(await sweepChannelPosts(new Date(Date.now() + GONE_AFTER_MS + 60_000))).toBe(1);
+    expect(calls.filter((c) => c.method === 'chat.update').at(-1)!.body.text).toBe('No longer open — Navy App: Payments');
+    const left = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.subscriptionId, sub.id));
+    expect(left.every((r) => r.resolvedAt !== null)).toBe(true);
+  });
+
+  it('a very long question still fits Slack\'s 3000-character section', async () => {
+    const { owner, fleet, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const long = { ...ask('q9'), question: '<x>'.repeat(2000) } as Ask;
+    await emitOpenedAsks((await replaceAsks(fleet.id, map.id, [{ ask: long, mapId: map.id }], {} as never)).opened);
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    const section = (posts()[0].body.blocks![0] as unknown as { text: { text: string } }).text.text;
+    expect(section.length).toBeLessThanOrEqual(3000);
+    expect(section).toMatch(/Open in MindBlown>$/);
+  });
+
+  it('ping posts a "connected" message; a channel the bot is not in fails with Slack\'s reason', async () => {
+    const { owner, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD' }, owner.id);
+    const ok = await pingWebhook(sub.id, map.id);
+    expect(ok).toMatchObject({ ok: true, status: 200 });
+    expect(posts()[0].body).toMatchObject({ channel: 'C0123ABCD' });
+    expect(posts()[0].body.text).toContain('MindBlown is connected');
+
+    reply['chat.postMessage'] = { ok: false, error: 'not_in_channel' };
+    const bad = await pingWebhook(sub.id, map.id);
+    expect(bad).toMatchObject({ ok: false, retry: false, error: 'slack: not_in_channel' });
+  });
+});

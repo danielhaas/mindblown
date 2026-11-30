@@ -33,6 +33,7 @@ import { authorizeTickPush } from '../services/fleetTelemetry.js';
 import { syncNodeToGitHub } from './nodes.js';
 import { broadcast } from '../ws.js';
 import { emitOpenedAsks, forgetAnswered } from '../services/webhooks.js';
+import { slackChannelAnswered } from '../services/slackChannel.js';
 
 /** 135 items × ~2 kB today; room for the whole backlog, not for abuse. */
 const PUSH_BODY_LIMIT = 4 * 1024 * 1024;
@@ -92,6 +93,8 @@ export async function announceAnswer(key: asksDb.AskKey, out: AnswerAskOutcome):
     broadcast(out.node.mapId, { type: 'node:updated', nodeId: out.node.id, fields: out.changedFields, node: out.node });
     syncNodeToGitHub(out.node, out.changedFields, `ask ${key.askId}`).catch(() => {});
   }
+  // Its message in a team's Slack channel says who answered (#692).
+  if (out.row.status !== 'open') void slackChannelAnswered(key.mapId, key.askId, out.row);
   const event = { type: 'asks:updated', kind: 'answer', askId: key.askId, status: out.row.status };
   if (key.mapId) broadcast(key.mapId, event);
   else await broadcastFleetMaps(key.fleetId, event);

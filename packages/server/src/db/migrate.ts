@@ -1817,5 +1817,20 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // A question posted to a Slack channel target (#692), edited once answered.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS slack_channel_posts (
+      subscription_id UUID NOT NULL REFERENCES webhook_subscriptions(id) ON DELETE CASCADE,
+      item_key TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      ts TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      resolved_at TIMESTAMPTZ,
+      PRIMARY KEY (subscription_id, item_key)
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS slack_channel_posts_key_idx ON slack_channel_posts (item_key)`);
+
   console.log('[db] Migrations complete.');
 }

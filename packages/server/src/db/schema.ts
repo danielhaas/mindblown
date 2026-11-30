@@ -980,6 +980,24 @@ export const webhookEventStats = pgTable(
   (t) => [primaryKey({ columns: [t.mapId, t.event, t.hour] })],
 );
 
+// A question posted to a Slack channel target (#692): where it is, so it
+// can be edited to "answered" wherever the answer comes from, and so a
+// click in the channel can claim it (services/slackChannel.ts).
+export const slackChannelPosts = pgTable(
+  'slack_channel_posts',
+  {
+    subscriptionId: uuid('subscription_id').notNull().references(() => webhookSubscriptions.id, { onDelete: 'cascade' }),
+    itemKey: text('item_key').notNull(),
+    channel: text('channel').notNull(),
+    ts: text('ts').notNull(),
+    summary: text('summary').notNull(),
+    postedAt: timestamp('posted_at', { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  // + slack_channel_posts_key_idx on item_key (migrate.ts): "answered" looks rows up by key.
+  (t) => [primaryKey({ columns: [t.subscriptionId, t.itemKey] })],
+);
+
 // ── Wiki publish (#637) ──────────────────────────────────────────
 // The wiki document a map's timeline is published to: created on the first
 // publish, updated in place after that (a one-way push). The Outline base

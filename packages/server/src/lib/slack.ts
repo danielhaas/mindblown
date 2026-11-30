@@ -49,22 +49,33 @@ export interface SlackResult {
   error?: string;
   channel?: string;
   ts?: string;
+  /** The whole answer, for methods that return more than a message address. */
+  data?: Record<string, unknown>;
 }
 
-export async function slackCall(method: string, body: Record<string, unknown>, fetchImpl: typeof fetch = fetch): Promise<SlackResult> {
+export async function slackCall(
+  method: string,
+  body: Record<string, unknown>,
+  fetchImpl: typeof fetch = fetch,
+  /** Read methods (conversations.*) take form fields, not JSON. */
+  form = false,
+): Promise<SlackResult> {
   const token = process.env.SLACK_BOT_TOKEN;
   if (!token) return { ok: false, error: 'not_configured' };
   try {
     const res = await fetchImpl(SLACK_API + method, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=utf-8' },
-      body: JSON.stringify(body),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json; charset=utf-8',
+      },
+      body: form ? new URLSearchParams(Object.entries(body).map(([k, v]): [string, string] => [k, String(v)])).toString() : JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (res.status === 429) return { ok: false, error: 'ratelimited' };
     if (!res.ok) return { ok: false, error: `http_${res.status}` };
     const json = (await res.json()) as { ok?: boolean; error?: string; channel?: string; ts?: string };
-    return { ok: json.ok === true, error: json.error, channel: json.channel, ts: json.ts };
+    return { ok: json.ok === true, error: json.error, channel: typeof json.channel === 'string' ? json.channel : undefined, ts: json.ts, data: json as Record<string, unknown> };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -82,6 +93,24 @@ export function updateMessage(channel: string, ts: string, msg: SlackMessage, fe
 /** A reply only `slackUserId` sees, in `channel` — why a click wrote nothing. */
 export function postEphemeral(channel: string, slackUserId: string, text: string, fetchImpl?: typeof fetch): Promise<SlackResult> {
   return slackCall('chat.postEphemeral', { channel, user: slackUserId, text }, fetchImpl);
+}
+
+/**
+ * Is this Slack member in this channel? Needs the bot in the channel and
+ * the `channels:read` (public) / `groups:read` (private) scopes. Pages
+ * through the member list; `error` when Slack would not say.
+ */
+export async function isChannelMember(channel: string, slackUserId: string, fetchImpl?: typeof fetch): Promise<{ member: boolean; error?: string }> {
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const res = await slackCall('conversations.members', { channel, limit: 1000, ...(cursor ? { cursor } : {}) }, fetchImpl, true);
+    if (!res.ok) return { member: false, error: res.error };
+    const members = Array.isArray(res.data?.members) ? (res.data.members as unknown[]) : [];
+    if (members.includes(slackUserId)) return { member: true };
+    cursor = (res.data?.response_metadata as { next_cursor?: string } | undefined)?.next_cursor || undefined;
+    if (!cursor) return { member: false };
+  }
+  return { member: false, error: 'too many members to check' };
 }
 
 /** Open a modal; `triggerId` comes with the click and lasts three seconds. */

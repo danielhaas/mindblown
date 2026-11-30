@@ -11,7 +11,7 @@ import type { ToolBackend } from '../../backend.js';
 import type { WebhookSubscription } from '@mindblown/core';
 
 const sub: WebhookSubscription = {
-  id: 'w1', workspaceId: 'ws', mapId: 'm1', url: 'https://hub.example/hook', events: ['node.done', 'queue.empty'],
+  id: 'w1', workspaceId: 'ws', mapId: 'm1', url: 'https://hub.example/hook', slackChannel: null, events: ['node.done', 'queue.empty'],
   active: true, description: 'Tracer', createdAt: '2026-11-12T00:00:00Z',
   lastDeliveryAt: '2026-11-12T01:02:03Z', lastStatus: 200, lastError: null,
 };
@@ -39,9 +39,23 @@ describe('webhook tools', () => {
     const calls: unknown[][] = [];
     const args = { mapId: 'm1', url: 'https://hub.example/hook', events: ['node.done', 'queue.empty'], scope: 'map', description: 'Tracer', secret: undefined };
     const out = await createWebhookTool.handler(backend(calls), args as never);
-    expect(calls).toEqual([['create', 'm1', { url: 'https://hub.example/hook', events: ['node.done', 'queue.empty'], scope: 'map', description: 'Tracer', secret: undefined }]]);
+    expect(calls).toEqual([['create', 'm1', { url: 'https://hub.example/hook', slackChannel: undefined, events: ['node.done', 'queue.empty'], scope: 'map', description: 'Tracer', secret: undefined }]]);
     expect(out).toContain('secret: abc123');
     expect(out).toContain('node.done, queue.empty');
+  });
+
+  it('a Slack channel target: forwarded, no secret shown, listed as the channel (#692)', async () => {
+    const calls: unknown[][] = [];
+    const slack = { ...sub, url: 'slack:C0123ABCD', slackChannel: 'C0123ABCD', secret: 'unused' };
+    const b = { ...backend(calls), createWebhook: async (...a: unknown[]) => (calls.push(['create', ...a]), slack) } as unknown as ToolBackend;
+    const out = await createWebhookTool.handler(b, { mapId: 'm1', slackChannel: 'C0123ABCD', events: ['node.question'] } as never);
+    expect(calls[0]).toEqual(['create', 'm1', { url: undefined, slackChannel: 'C0123ABCD', events: ['node.question'], scope: undefined, description: undefined, secret: undefined }]);
+    expect(out).toContain('Slack channel C0123ABCD');
+    expect(out).not.toContain('unused');
+    await expect(createWebhookTool.handler(b, { mapId: 'm1' } as never)).rejects.toThrow(/url or slackChannel/);
+    await expect(createWebhookTool.handler(b, { mapId: 'm1', url: 'https://x', slackChannel: 'C0123ABCD' } as never)).rejects.toThrow(/url or slackChannel/);
+    await updateWebhookTool.handler(b, { mapId: 'm1', webhookId: 'w1', slackChannel: 'C0999ZZZZ' } as never);
+    expect(calls.at(-1)).toEqual(['update', 'm1', 'w1', { url: undefined, slackChannel: 'C0999ZZZZ', events: undefined, active: undefined, description: undefined }]);
   });
 
   it('the schema takes the known events and refuses others', () => {
@@ -70,7 +84,7 @@ describe('webhook tools', () => {
     expect(await deleteWebhookTool.handler(b, { mapId: 'm1', webhookId: 'w1' } as never)).toBe('Webhook w1 deleted.');
     expect(await pingWebhookTool.handler(b, { mapId: 'm1', webhookId: 'w1' } as never)).toBe('Ping delivered (HTTP 204).');
     expect(calls).toEqual([
-      ['update', 'm1', 'w1', { url: undefined, events: undefined, active: false, description: undefined }],
+      ['update', 'm1', 'w1', { url: undefined, slackChannel: undefined, events: undefined, active: false, description: undefined }],
       ['delete', 'm1', 'w1'],
       ['ping', 'm1', 'w1'],
     ]);

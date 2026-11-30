@@ -28,11 +28,12 @@ import {
 } from '@mindblown/core';
 import type * as asksDb from '../db/asks.js';
 import * as slackDb from '../db/slack.js';
+import * as channelDb from '../db/slackChannel.js';
 import { userAnswerer } from '../db/answerer.js';
 import { openView, postEphemeral, updateMessage } from '../lib/slack.js';
 import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from './asks.js';
 import { fleetInbox, resolveFleetAnswer } from './asksInbox.js';
-import { approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
+import { approverRefusal, approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -111,9 +112,36 @@ async function openAnswer(slackUser: string, triggerId: string, value: SlackActi
     await postEphemeral(channel, slackUser, NOT_LINKED);
     return;
   }
-  const summary = (await slackDb.sentSummary(userId, value.key)) ?? 'this question';
-  const res = await openView(triggerId, slackAnswerView({ value: { key: value.key, ref: value.ref }, channel, ts }, summary));
+  const summary = (await ledgerFor(userId, value).summary()) ?? 'this question';
+  const res = await openView(triggerId, slackAnswerView({ value: { key: value.key, ref: value.ref, ...(value.sub ? { sub: value.sub } : {}) }, channel, ts }, summary));
   if (!res.ok) await postEphemeral(channel, slackUser, `Couldn't open the answer form (${res.error}). Answer in MindBlown instead.`);
+}
+
+/**
+ * The ledger row behind the clicked message: the clicker's own DM
+ * (slack_messages), or a team channel's post (slack_channel_posts, #692)
+ * — there anyone may click, as themselves.
+ */
+function ledgerFor(userId: string, value: SlackActionValue) {
+  const sub = value.sub;
+  return sub
+    ? {
+        summary: () => channelDb.postSummary(sub, value.key),
+        claim: () => channelDb.resolvePost(sub, value.key),
+        reopen: () => channelDb.reopenPost(sub, value.key),
+      }
+    : {
+        summary: () => slackDb.sentSummary(userId, value.key),
+        claim: () => slackDb.markResolved(userId, value.key),
+        reopen: () => slackDb.reopenItem(userId, value.key),
+      };
+}
+
+/** Why this person may not act on this item at all (no right on the map), checked before the lock; null = go on. */
+async function refusal(userId: string, value: SlackActionValue): Promise<string | null> {
+  if (value.ref.kind === 'approval') return (await approverRefusal(userId, value.ref.mapId))?.message ?? null;
+  const key = await resolveFleetAnswer(userId, value.ref.fleetId, value.ref.askId, value.ref.mapId ?? '');
+  return 'status' in key ? key.message : null;
 }
 
 /** The write a click asks for: the outcome line for the DM, or why not (and, for a changed ticket, its DM afresh). */
@@ -196,20 +224,27 @@ async function perform(
       await postEphemeral(channel, slackUser, 'That answer was empty — nothing written.');
       return;
     }
-    const summary = await slackDb.sentSummary(userId, value.key);
+    const ledger = ledgerFor(userId, value);
+    const summary = await ledger.summary();
     if (summary === null) {
       // No ledger row: a DM from before a re-link, or not this person's.
       await postEphemeral(channel, slackUser, 'This message is out of date — nothing written. Answer in MindBlown.');
       return;
     }
-    if (!(await slackDb.markResolved(userId, value.key))) {
+    // The clicker's right first: a refused click must not hold the lock while someone answers elsewhere.
+    const denied = await refusal(userId, value);
+    if (denied) {
+      await postEphemeral(channel, slackUser, `Nothing written: ${denied}`);
+      return;
+    }
+    if (!(await ledger.claim())) {
       await postEphemeral(channel, slackUser, 'Already handled — nothing written.');
       return;
     }
     claimed = userId;
     const out = act === 'approve' || act === 'reject' ? await writeApproval(hooks, userId, value, act) : await writeAsk(hooks, userId, value, act, decision);
     if ('refused' in out) {
-      await slackDb.reopenItem(userId, value.key);
+      await ledger.reopen();
       claimed = null;
       if (out.refresh) await updateMessage(channel, ts, out.refresh);
       await postEphemeral(channel, slackUser, `Nothing written: ${out.refused}`);

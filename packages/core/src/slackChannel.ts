@@ -1,0 +1,139 @@
+/**
+ * A map's activity in a team's Slack channel (#692) — the pure half: how
+ * a webhook event reads as a Slack message.
+ *
+ * A channel is a webhook target (webhooks.ts SLACK_TARGET_PREFIX): the
+ * same events, scope and dedupe as a URL subscription. Most events are one
+ * line with a link; a burst of them in one channel goes out as one digest
+ * message. A `node.question` is a message of its own with the answer
+ * buttons (as in a DM, #691) — a click acts as whoever clicked — and is
+ * edited once the question is answered, wherever that happened.
+ */
+import type { FleetWaitingOnHumanData, WebhookPayload } from './webhooks.js';
+import { slackEscape, slackItemMessage, slackShorten, type SlackItem, type SlackMessage } from './slack.js';
+
+export interface SlackChannelContext {
+  mapName: string;
+  /** The map's fleet — the answer buttons need it; null = a question without buttons. */
+  fleetId: string | null;
+  frontendUrl: string;
+  /** The server verifies Slack's clicks (signing secret): questions carry buttons. */
+  interactive: boolean;
+  /** The webhook subscription this channel belongs to — carried by the buttons. */
+  subscriptionId: string;
+}
+
+/** What one event becomes in a channel. `key` = the channel ledger key of a question (edited once answered). */
+export interface SlackChannelPost {
+  message: SlackMessage;
+  /** One line for a digest of several events; null = never merged (a question). */
+  line: string | null;
+  key: string | null;
+  /** Kept in the ledger to rewrite the message once answered. */
+  summary: string;
+}
+
+type NodeData = { id?: string; text?: string; status?: string | null };
+
+const s = (x: unknown): string => (typeof x === 'string' ? x : '');
+
+function nodeLink(n: NodeData | undefined, mapId: string, frontendUrl: string): string {
+  const text = slackEscape(n?.text || 'a ticket');
+  return n?.id ? `<${frontendUrl}/?map=${mapId}&node=${n.id}|${text}>` : text;
+}
+
+/** The ledger key of a channel question — the same shape as a DM's (core slack askSlackItems). */
+export function slackChannelAskKey(mapId: string, askId: string): string {
+  return `ask:${mapId}:${askId}`;
+}
+
+/** One mrkdwn line for an event that is not a question. */
+export function slackEventLine(p: WebhookPayload, ctx: Pick<SlackChannelContext, 'mapName' | 'frontendUrl'>): string {
+  const d = p.data as Record<string, unknown>;
+  const node = d.node as NodeData | undefined;
+  const link = nodeLink(node, p.mapId, ctx.frontendUrl);
+  switch (p.event) {
+    case 'node.done':
+      return `✅ Done: ${link}`;
+    case 'node.status_changed':
+      return `↪️ ${link} → ${slackEscape(s(d.status) || 'no status')}`;
+    case 'node.claimed':
+      return `▶️ Started: ${link}${s(d.sessionId) ? ` (${slackEscape(s(d.sessionId))})` : ''}`;
+    case 'node.released':
+      return `⏹️ Released: ${link}`;
+    case 'node.blocked':
+      return `⛔ Blocked: ${link} — ${slackEscape(s(d.reason))}`;
+    case 'node.behind':
+      return `⚠️ Behind: ${link}${s(d.dueDate) ? ` (due ${s(d.dueDate).slice(0, 10)})` : ''}`;
+    case 'queue.empty':
+      return `📭 Nothing left to pick up on ${slackEscape(ctx.mapName)}`;
+    case 'fleet.waiting_on_human': {
+      const w = d as unknown as FleetWaitingOnHumanData;
+      const parts = [
+        w.decisions ? `${w.decisions} decision${w.decisions === 1 ? '' : 's'}` : '',
+        w.steps ? `${w.steps} step${w.steps === 1 ? '' : 's'}` : '',
+        w.prs ? `${w.prs} PR${w.prs === 1 ? '' : 's'} to merge` : '',
+        w.approvals ? `${w.approvals} approval${w.approvals === 1 ? '' : 's'}` : '',
+      ].filter(Boolean);
+      return `⏳ Fleet ${slackEscape(w.fleetName)} stands idle, waiting on ${slackEscape(w.person)}: ${parts.join(', ') || 'something'}`;
+    }
+    case 'node.question':
+      return `❓ ${slackEscape(s(d.question))}${node ? ` — ${link}` : ''}`;
+    case 'ping':
+      return `🔔 MindBlown is connected: this channel receives activity of *${slackEscape(ctx.mapName)}*.`;
+    default:
+      return slackEscape(String(p.event));
+  }
+}
+
+const one = (line: string, head: string): SlackMessage => ({
+  text: line.replace(/<([^|>]+)\|([^>]+)>/g, '$2'),
+  blocks: [
+    { type: 'section', text: { type: 'mrkdwn', text: slackShorten(line) } },
+    { type: 'context', elements: [{ type: 'mrkdwn', text: slackShorten(slackEscape(head)) }] },
+  ],
+});
+
+/** One event as it goes to the channel. */
+export function slackChannelPost(p: WebhookPayload, ctx: SlackChannelContext): SlackChannelPost {
+  const d = p.data as Record<string, unknown>;
+  if (p.event === 'node.question' && s(d.askId)) {
+    const node = d.node as NodeData | null;
+    const askId = s(d.askId);
+    const key = slackChannelAskKey(p.mapId, askId);
+    const title = s(d.title) || node?.text || null;
+    const item: SlackItem = {
+      key,
+      kind: 'ask',
+      ref: { kind: 'ask', fleetId: ctx.fleetId ?? '', mapId: p.mapId, askId },
+      mapId: p.mapId,
+      groupName: ctx.mapName,
+      question: s(d.question),
+      title,
+      options: Array.isArray(d.options) ? d.options.filter((o): o is string => typeof o === 'string') : [],
+      since: p.occurredAt,
+      url: node?.id ? `${ctx.frontendUrl}/?map=${p.mapId}&node=${node.id}` : `${ctx.frontendUrl}/?map=${p.mapId}&view=fleet`,
+    };
+    const message = slackItemMessage(item, {
+      // Without the map's fleet the click could not name the ask: no buttons.
+      interactive: ctx.interactive && ctx.fleetId !== null,
+      channel: { sub: ctx.subscriptionId, answerer: s(d.answerer) || null },
+    });
+    return { message, line: null, key, summary: `${ctx.mapName}: ${title ?? s(d.question)}` };
+  }
+  // One line, but node text or a blocker reason can be long: a digest of 20 still has to fit.
+  const line = slackShorten(slackEventLine(p, ctx), 600);
+  return { message: one(line, ctx.mapName), line, key: null, summary: `${ctx.mapName}: ${line}` };
+}
+
+/** Several events of one channel at once (a burst): one message, one line each. */
+export function slackDigestMessage(lines: string[]): SlackMessage {
+  const text = lines.join('\n');
+  return {
+    text: `${lines.length} updates from MindBlown`,
+    blocks: [
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `${lines.length} updates` }] },
+      { type: 'section', text: { type: 'mrkdwn', text: slackShorten(text) } },
+    ],
+  };
+}

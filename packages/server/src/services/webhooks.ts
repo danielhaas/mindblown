@@ -38,6 +38,10 @@
  *     and person (core waitingAlertDue). The memory lives in this process —
  *     a restart may announce an idle stretch once more.
  *
+ * A Slack channel target (#692, url `slack:<channel>`) is posted to that
+ * channel instead (services/slackChannel.ts) — same events, ledger and
+ * retry schedule, no signature.
+ *
  * Delivery: POST JSON, headers
  *   X-MindBlown-Event, X-MindBlown-Delivery (payload id, stable across
  *   retries), X-MindBlown-Timestamp (unix seconds of this attempt),
@@ -61,6 +65,9 @@ import {
   webhookNodeRef,
   WEBHOOK_EVENTS,
   WEBHOOK_PING_EVENT,
+  SLACK_TARGET_PREFIX,
+  slackChannelOfTarget,
+  validateSlackChannelId,
 } from '@mindblown/core';
 import type {
   Ask,
@@ -80,6 +87,7 @@ import * as hookDb from '../db/webhooks.js';
 import * as mapDb from '../db/maps.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import { decrypt, encrypt, isEncrypted } from '../crypto.js';
+import { slackConfigured } from '../lib/slack.js';
 
 export const RETRY_DELAYS_MS = [10_000, 60_000, 5 * 60_000, 30 * 60_000];
 const ATTEMPT_TIMEOUT_MS = 10_000;
@@ -150,6 +158,16 @@ export function validateUrl(url: unknown): string {
   return parsed.toString();
 }
 
+/** The stored target: an http(s) URL, or `slack:<channel>` for a Slack channel (#692). Exactly one of the two. */
+export function validateTarget(url: unknown, slackChannel: unknown): string {
+  if (slackChannel === undefined || slackChannel === null) return validateUrl(url);
+  if (url !== undefined && url !== null) throw new WebhookValidationError('Give either url or slackChannel, not both');
+  const bad = validateSlackChannelId(slackChannel);
+  if (bad) throw new WebhookValidationError(bad);
+  if (!slackConfigured()) throw new WebhookValidationError('Slack is not configured on this server (SLACK_BOT_TOKEN) — a Slack channel target cannot deliver');
+  return `${SLACK_TARGET_PREFIX}${(slackChannel as string).trim()}`;
+}
+
 export function validateEvents(events: unknown): WebhookEvent[] {
   if (events === undefined || events === null) return [];
   if (!Array.isArray(events)) throw new WebhookValidationError('events must be an array');
@@ -167,7 +185,10 @@ function openSecret(stored: string): string {
 }
 
 export interface CreateWebhookInput {
-  url: unknown;
+  /** An http(s) URL — or, instead, `slackChannel`. */
+  url?: unknown;
+  /** A Slack channel id (#692): post to that channel with the bot token instead of a URL. */
+  slackChannel?: unknown;
   events?: unknown;
   /** 'workspace' = every map of the map's workspace. Default 'map'. */
   scope?: unknown;
@@ -182,7 +203,8 @@ export async function createWebhook(
   input: CreateWebhookInput,
   userId: string | null,
 ): Promise<WebhookSubscription & { secret: string }> {
-  const url = validateUrl(input.url);
+  const url = validateTarget(input.url, input.slackChannel);
+  if (slackChannelOfTarget(url)) await (await import('./slackChannel.js')).requireSlackChannelRight(url, userId);
   const events = validateEvents(input.events);
   const scope = input.scope ?? 'map';
   if (scope !== 'map' && scope !== 'workspace') throw new WebhookValidationError("scope must be 'map' or 'workspace'");
@@ -222,12 +244,15 @@ export async function listWebhooks(mapId: string): Promise<WebhookSubscription[]
 
 export async function updateWebhook(
   sub: WebhookSubscription,
-  patch: { url?: unknown; events?: unknown; active?: unknown; description?: unknown },
+  patch: { url?: unknown; slackChannel?: unknown; events?: unknown; active?: unknown; description?: unknown },
   userId: string | null,
 ): Promise<WebhookSubscription | null> {
   if (sub.mapId === null) await requireWorkspaceOwner(sub.workspaceId, userId);
   const out: hookDb.UpdateSubscriptionPatch = {};
-  if (patch.url !== undefined) out.url = validateUrl(patch.url);
+  if (patch.url !== undefined || patch.slackChannel !== undefined) {
+    out.url = validateTarget(patch.url, patch.slackChannel);
+    if (slackChannelOfTarget(out.url)) await (await import('./slackChannel.js')).requireSlackChannelRight(out.url, userId);
+  }
   if (patch.events !== undefined) out.events = validateEvents(patch.events);
   if (patch.active !== undefined) {
     if (typeof patch.active !== 'boolean') throw new WebhookValidationError('active must be a boolean');
@@ -236,7 +261,7 @@ export async function updateWebhook(
   if (patch.description !== undefined) {
     out.description = typeof patch.description === 'string' && patch.description.trim() ? patch.description.trim().slice(0, 500) : null;
   }
-  if (Object.keys(out).length === 0) throw new WebhookValidationError('Nothing to update (url, events, active, description)');
+  if (Object.keys(out).length === 0) throw new WebhookValidationError('Nothing to update (url or slackChannel, events, active, description)');
   const updated = await hookDb.updateSubscription(sub.id, out);
   scopeCache = null;
   return updated;
@@ -266,6 +291,19 @@ export interface AttemptResult {
 async function attempt(target: hookDb.DeliveryTarget, payload: WebhookPayload, body: string): Promise<AttemptResult> {
   const timestamp = Math.floor(Date.now() / 1000);
   let result: AttemptResult;
+  if (slackChannelOfTarget(target.url)) {
+    // A Slack channel (#692): through that channel's queue, with the bot token — no signature.
+    // Loaded on use: URL-only installs (and their tests) never touch the Slack modules.
+    const { slackChannelAttempt } = await import('./slackChannel.js');
+    result = await slackChannelAttempt(target, payload).catch((err) => ({
+      ok: false,
+      retry: true,
+      status: null,
+      error: err instanceof Error ? err.message : String(err),
+    }));
+    await hookDb.recordDelivery(target.id, result.status, result.error).catch(() => {});
+    return result;
+  }
   try {
     const res = await fetch(target.url, {
       method: 'POST',
