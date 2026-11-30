@@ -17,9 +17,10 @@ vi.mock('../../lib/githubContext.js', async (importOriginal) => ({
   getGitHubContextForMap: vi.fn(async () => null),
 }));
 
+import { eq } from 'drizzle-orm';
 import type { Ask } from '@mindblown/core';
 import { db } from '../../db/connection.js';
-import { users, workspaces, maps, nodes, fleets } from '../../db/schema.js';
+import { users, workspaces, maps, nodes, fleets, slackMessages } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import { replaceAsks } from '../../db/asks.js';
 import * as slackDb from '../../db/slack.js';
@@ -76,8 +77,15 @@ describe('Slack DMs on PGlite', () => {
     await slackDb.releaseItem(u, 'k1'); // posted: stays
     expect((await slackDb.listSent(u)).map((r) => [r.key, r.channel, r.ts])).toEqual([['k1', 'D1', '1.1']]);
 
-    await slackDb.markResolved(u, 'k1');
+    expect(await slackDb.markResolved(u, 'k1')).toBe(true);
+    expect(await slackDb.markResolved(u, 'k1')).toBe(false); // compare-and-set: once
     expect((await slackDb.listSent(u))[0].resolvedAt).not.toBeNull();
+    // Closed moments ago (a click mid-write): not re-taken yet.
+    expect(await slackDb.claimItem(u, 'k1', 'Navy: one again')).toBe(false);
+    await db
+      .update(slackMessages)
+      .set({ resolvedAt: new Date(Date.now() - slackDb.REOPEN_AFTER_MS - 1000) })
+      .where(eq(slackMessages.itemKey, 'k1'));
     expect(await slackDb.claimItem(u, 'k1', 'Navy: one again')).toBe(true);
     expect(await slackDb.listSent(u)).toEqual([{ key: 'k1', channel: null, ts: null, summary: 'Navy: one again', resolvedAt: null }]);
     await slackDb.releaseItem(u, 'k1'); // unposted: freed
@@ -117,5 +125,20 @@ describe('Slack DMs on PGlite', () => {
     expect(await slackDb.verifiedOwner('U012AB3CD')).toBe(s.owner.id);
     await expect(slackDb.markVerified(s.outsider.id)).rejects.toMatchObject({ code: '23505' });
     expect((await slackDb.listRecipients()).map((r) => r.userId)).toEqual([s.owner.id]);
+  });
+
+  it('a click acts as the verified person only: pending links and fleet users act as nobody (#691)', async () => {
+    await slackDb.startLink(s.owner.id, 'U012AB3CD', 'h', new Date());
+    expect(await slackDb.linkedPerson('U012AB3CD')).toBeNull(); // code not entered yet
+    await slackDb.markVerified(s.owner.id);
+    expect(await slackDb.linkedPerson('U012AB3CD')).toBe(s.owner.id);
+    expect(await slackDb.linkedPerson('U0NOBODY1')).toBeNull();
+
+    await slackDb.claimItem(s.owner.id, 'k1', 'Navy: one');
+    expect(await slackDb.sentSummary(s.owner.id, 'k1')).toBe('Navy: one');
+    expect(await slackDb.sentSummary(s.outsider.id, 'k1')).toBeNull();
+
+    await db.update(users).set({ kind: 'fleet' }).where(eq(users.id, s.owner.id));
+    expect(await slackDb.linkedPerson('U012AB3CD')).toBeNull();
   });
 });

@@ -1,0 +1,297 @@
+/**
+ * POST /api/slack/interactions (#691) on the real route and the real
+ * services/slackInteractions, with what sits below mocked: the answer and
+ * approval services, the Slack link ledger, and the Slack Web API calls.
+ * The signature check (lib/slack verifySlackSignature) runs for real.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createHmac } from 'node:crypto';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { encodeSlackAction, SLACK_ACTION, SLACK_ANSWER_VIEW, type SlackActionValue } from '@mindblown/core';
+
+const SECRET = 'test-signing-secret';
+
+const m = vi.hoisted(() => ({
+  answerAsk: vi.fn(),
+  resolveFleetAnswer: vi.fn(),
+  approveTicket: vi.fn(),
+  rejectTicket: vi.fn(),
+  linkedPerson: vi.fn(),
+  sentSummary: vi.fn(),
+  markResolved: vi.fn(),
+  fleetInbox: vi.fn(),
+  listPendingApprovals: vi.fn(),
+  reopenItem: vi.fn(),
+  userAnswerer: vi.fn(),
+  postEphemeral: vi.fn(),
+  updateMessage: vi.fn(),
+  openView: vi.fn(),
+  announceAnswer: vi.fn(),
+  announceApproval: vi.fn(),
+}));
+
+vi.mock('../../services/asks.js', () => {
+  class AskNotFoundError extends Error {}
+  class AskValidationError extends Error {}
+  return { answerAsk: m.answerAsk, AskNotFoundError, AskValidationError };
+});
+vi.mock('../../services/asksInbox.js', () => ({ resolveFleetAnswer: m.resolveFleetAnswer, fleetInbox: m.fleetInbox }));
+vi.mock('../../services/approvals.js', () => ({ approveTicket: m.approveTicket, rejectTicket: m.rejectTicket, listPendingApprovals: m.listPendingApprovals }));
+vi.mock('../../db/slack.js', () => ({ linkedPerson: m.linkedPerson, sentSummary: m.sentSummary, markResolved: m.markResolved, reopenItem: m.reopenItem }));
+vi.mock('../../db/answerer.js', () => ({ userAnswerer: m.userAnswerer }));
+vi.mock('../../lib/slack.js', async (orig) => ({
+  ...(await orig<typeof import('../../lib/slack.js')>()),
+  postEphemeral: m.postEphemeral,
+  updateMessage: m.updateMessage,
+  openView: m.openView,
+}));
+vi.mock('../asks.js', () => ({ announceAnswer: m.announceAnswer }));
+vi.mock('../approvals.js', () => ({ announceApproval: m.announceApproval }));
+
+import { slackInteractionRoutes } from '../slackInteractions.js';
+
+const ASK: SlackActionValue = { key: 'ask:m1:q1', ref: { kind: 'ask', fleetId: 'f1', mapId: 'm1', askId: 'q1' } };
+const APPROVAL: SlackActionValue = { key: 'approval:n1', ref: { kind: 'approval', mapId: 'm1', nodeId: 'n1', revision: 3 } };
+const KEY = { fleetId: 'f1', mapId: 'm1', askId: 'q1' };
+
+function clicked(actionId: string, value: SlackActionValue, user = 'U0SLACK1') {
+  return {
+    type: 'block_actions',
+    user: { id: user },
+    trigger_id: 'trig-1',
+    channel: { id: 'D0DM' },
+    message: { ts: '111.222' },
+    actions: [{ action_id: actionId, value: encodeSlackAction(value) }],
+  };
+}
+
+function signed(payload: unknown, opts: { ts?: number; secret?: string } = {}) {
+  const body = new URLSearchParams({ payload: JSON.stringify(payload) }).toString();
+  const ts = String(opts.ts ?? Math.floor(Date.now() / 1000));
+  const sig = `v0=${createHmac('sha256', opts.secret ?? SECRET).update(`v0:${ts}:${body}`).digest('hex')}`;
+  return {
+    method: 'POST' as const,
+    url: '/api/slack/interactions',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-slack-request-timestamp': ts, 'x-slack-signature': sig },
+    payload: body,
+  };
+}
+
+async function buildApp(): Promise<FastifyInstance> {
+  const app = Fastify({ logger: false });
+  await app.register(slackInteractionRoutes);
+  return app;
+}
+
+/** The write runs after the ack: wait until the click's last step (a DM edit or a reply to the clicker). */
+const settled = () => vi.waitFor(() => expect(m.updateMessage.mock.calls.length + m.postEphemeral.mock.calls.length + m.openView.mock.calls.length).toBeGreaterThan(0));
+
+beforeEach(() => {
+  vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
+  vi.stubEnv('SLACK_SIGNING_SECRET', SECRET);
+  for (const f of Object.values(m)) f.mockReset();
+  m.linkedPerson.mockResolvedValue('u1');
+  m.resolveFleetAnswer.mockResolvedValue(KEY);
+  m.fleetInbox.mockResolvedValue({ items: [{ ask: { id: 'q1' }, mapId: 'm1', status: 'open' }] });
+  m.markResolved.mockResolvedValue(true);
+  m.userAnswerer.mockResolvedValue('Dan');
+  m.sentSummary.mockResolvedValue('MindBlown: Payments');
+  m.answerAsk.mockResolvedValue({ row: { status: 'answered' }, ok: true, node: null, changedFields: [], plan: {} });
+  m.postEphemeral.mockResolvedValue({ ok: true });
+  m.updateMessage.mockResolvedValue({ ok: true });
+  m.openView.mockResolvedValue({ ok: true });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+describe('POST /api/slack/interactions', () => {
+  it('a bad signature is a 401 and nothing runs', async () => {
+    const app = await buildApp();
+    const res = await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' }), { secret: 'wrong' }));
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.code).toBe('BAD_SIGNATURE');
+    expect(m.linkedPerson).not.toHaveBeenCalled();
+    expect(m.answerAsk).not.toHaveBeenCalled();
+  });
+
+  it('a timestamp more than five minutes off is a 401', async () => {
+    const app = await buildApp();
+    const res = await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' }), { ts: Math.floor(Date.now() / 1000) - 6 * 60 }));
+    expect(res.statusCode).toBe(401);
+    expect(res.json().error.message).toMatch(/too old/);
+    expect(m.answerAsk).not.toHaveBeenCalled();
+  });
+
+  it('without a signing secret the route is off (404)', async () => {
+    vi.stubEnv('SLACK_SIGNING_SECRET', '');
+    const app = await buildApp();
+    const res = await app.inject(signed(clicked(SLACK_ACTION.later, ASK)));
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('an unlinked Slack account: a reply only they see, nothing written', async () => {
+    m.linkedPerson.mockResolvedValue(null);
+    const app = await buildApp();
+    const res = await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' }, 'U0STRANGER')));
+    expect(res.statusCode).toBe(200);
+    await settled();
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0STRANGER', expect.stringMatching(/isn't linked/));
+    expect(m.resolveFleetAnswer).not.toHaveBeenCalled();
+    expect(m.answerAsk).not.toHaveBeenCalled();
+    expect(m.updateMessage).not.toHaveBeenCalled();
+  });
+
+  it('an option click answers the ask with that option, as the clicker, then rewrites the DM', async () => {
+    const app = await buildApp();
+    const res = await app.inject(signed(clicked(`${SLACK_ACTION.option}1`, { ...ASK, decision: 'Adyen' })));
+    expect(res.statusCode).toBe(200);
+    await settled();
+    expect(m.linkedPerson).toHaveBeenCalledWith('U0SLACK1');
+    expect(m.resolveFleetAnswer).toHaveBeenCalledWith('u1', 'f1', 'q1', 'm1');
+    expect(m.answerAsk).toHaveBeenCalledWith(KEY, { action: 'answered', decision: 'Adyen', by: 'Dan' }, 'u1');
+    expect(m.announceAnswer).toHaveBeenCalledWith(KEY, expect.objectContaining({ ok: true }));
+    expect(m.markResolved).toHaveBeenCalledWith('u1', 'ask:m1:q1');
+    expect(m.updateMessage).toHaveBeenCalledWith('D0DM', '111.222', expect.objectContaining({ text: 'Dan answered: Adyen — MindBlown: Payments' }));
+    expect(m.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('no edit right on the map at click time: refused, nothing written', async () => {
+    m.resolveFleetAnswer.mockResolvedValue({ status: 403, code: 'FORBIDDEN', message: "Edit access to the ask's map required" });
+    const app = await buildApp();
+    await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' })));
+    await settled();
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/Edit access/));
+    expect(m.answerAsk).not.toHaveBeenCalled();
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'ask:m1:q1'); // claimed, refused, opened again
+  });
+
+  it('an ask no longer open (answered elsewhere, derived ones too): refused, the row opened again for the sweep', async () => {
+    m.fleetInbox.mockResolvedValue({ items: [] });
+    const app = await buildApp();
+    await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' })));
+    await settled();
+    expect(m.fleetInbox).toHaveBeenCalledWith('u1', 'f1', { status: 'open' });
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/no longer open/));
+    expect(m.answerAsk).not.toHaveBeenCalled();
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'ask:m1:q1');
+  });
+
+  it('a double click: the second finds the row closed and writes nothing', async () => {
+    m.markResolved.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const app = await buildApp();
+    await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' })));
+    await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' })));
+    await vi.waitFor(() => expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/Already handled/)));
+    await vi.waitFor(() => expect(m.updateMessage).toHaveBeenCalledTimes(1));
+    expect(m.answerAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it('a DM with no ledger row (sent before a re-link): nothing written', async () => {
+    m.sentSummary.mockResolvedValue(null);
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.later, ASK)));
+    await settled();
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/out of date/));
+    expect(m.markResolved).not.toHaveBeenCalled();
+    expect(m.answerAsk).not.toHaveBeenCalled();
+  });
+
+  it('Approve on a ticket edited since the DM: refused, and the DM is rewritten with the current text and revision', async () => {
+    m.approveTicket.mockResolvedValue({ status: 409, code: 'TEXT_CHANGED', message: 'The ticket changed since you read it — reload and read it again' });
+    m.listPendingApprovals.mockResolvedValue({
+      items: [{ mapId: 'm1', mapName: 'Navy', nodeId: 'n1', revision: 5, title: 'Fix', description: 'New text', canApprove: true, approval: { at: null } }],
+    });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.approve, APPROVAL)));
+    await settled();
+    await vi.waitFor(() => expect(m.postEphemeral).toHaveBeenCalled());
+    expect(m.listPendingApprovals).toHaveBeenCalledWith('u1', { mapId: 'm1' });
+    const msg = m.updateMessage.mock.calls[0][2] as { blocks: Array<{ type: string; elements?: Array<{ value: string }>; text?: { text: string } }> };
+    expect(msg.blocks[0].text!.text).toContain('New text');
+    expect(JSON.parse(msg.blocks[1].elements![0].value).ref.revision).toBe(5);
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/changed since this message/));
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'approval:n1');
+    expect(m.announceApproval).not.toHaveBeenCalled();
+  });
+
+  it('Later records later', async () => {
+    m.answerAsk.mockResolvedValue({ row: { status: 'later' }, ok: true, node: null, changedFields: [], plan: {} });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.later, ASK)));
+    await settled();
+    expect(m.answerAsk).toHaveBeenCalledWith(KEY, { action: 'later', by: 'Dan' }, 'u1');
+    expect(m.updateMessage).toHaveBeenCalledWith('D0DM', '111.222', expect.objectContaining({ text: expect.stringMatching(/^Dan: later/) }));
+  });
+
+  it('Answer… opens the modal; its submit answers with the typed text', async () => {
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.answer, ASK)));
+    await settled();
+    expect(m.openView).toHaveBeenCalledWith('trig-1', expect.objectContaining({ callback_id: SLACK_ANSWER_VIEW }));
+    expect(m.answerAsk).not.toHaveBeenCalled();
+
+    const view = m.openView.mock.calls[0][1] as { private_metadata: string };
+    m.openView.mockClear();
+    const submit = {
+      type: 'view_submission',
+      user: { id: 'U0SLACK1' },
+      view: { callback_id: SLACK_ANSWER_VIEW, private_metadata: view.private_metadata, state: { values: { answer: { text: { value: '  Stripe, but ask legal  ' } } } } },
+    };
+    const res = await app.inject(signed(submit));
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe('');
+    await settled();
+    expect(m.answerAsk).toHaveBeenCalledWith(KEY, { action: 'answered', decision: 'Stripe, but ask legal', by: 'Dan' }, 'u1');
+    expect(m.updateMessage).toHaveBeenCalledWith('D0DM', '111.222', expect.anything());
+  });
+
+  it('a blank modal answer stays in the modal with an error', async () => {
+    const app = await buildApp();
+    const ctx = JSON.stringify({ value: ASK, channel: 'D0DM', ts: '111.222' });
+    const res = await app.inject(
+      signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { callback_id: SLACK_ANSWER_VIEW, private_metadata: ctx, state: { values: { answer: { text: { value: '   ' } } } } } }),
+    );
+    expect(res.json()).toEqual({ response_action: 'errors', errors: { answer: 'Write an answer, or cancel.' } });
+    expect(m.answerAsk).not.toHaveBeenCalled();
+  });
+
+  it('Approve without trust: refused, nothing announced, DM left as it is', async () => {
+    m.approveTicket.mockResolvedValue({ status: 403, code: 'NOT_TRUSTED', message: "Only people on the map's trusted list may approve or reject tickets" });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.approve, APPROVAL)));
+    await settled();
+    expect(m.approveTicket).toHaveBeenCalledWith('u1', 'm1', 'n1', { expectedRevision: 3 });
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/trusted list/));
+    expect(m.announceApproval).not.toHaveBeenCalled();
+    expect(m.updateMessage).not.toHaveBeenCalled();
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'approval:n1'); // claimed, refused, opened again
+  });
+
+  it('Approve with trust approves the revision the DM showed; Reject rejects', async () => {
+    const outcome = { node: { id: 'n1', mapId: 'm1' }, changedFields: ['approval'], writes: [] };
+    m.approveTicket.mockResolvedValue(outcome);
+    m.rejectTicket.mockResolvedValue(outcome);
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.approve, APPROVAL)));
+    await settled();
+    expect(m.announceApproval).toHaveBeenCalledWith(outcome);
+    expect(m.updateMessage).toHaveBeenCalledWith('D0DM', '111.222', expect.objectContaining({ text: expect.stringMatching(/^Dan approved the ticket/) }));
+
+    m.updateMessage.mockClear();
+    await app.inject(signed(clicked(SLACK_ACTION.reject, APPROVAL)));
+    await settled();
+    expect(m.rejectTicket).toHaveBeenCalledWith('u1', 'm1', 'n1', {});
+    expect(m.updateMessage).toHaveBeenCalledWith('D0DM', '111.222', expect.objectContaining({ text: expect.stringMatching(/^Dan rejected the ticket/) }));
+  });
+
+  it('a tampered button value (not ours) is acked and ignored', async () => {
+    const app = await buildApp();
+    const p = clicked(SLACK_ACTION.later, ASK);
+    p.actions[0].value = '{"key":"x"}';
+    const res = await app.inject(signed(p));
+    expect(res.statusCode).toBe(200);
+    expect(m.linkedPerson).not.toHaveBeenCalled();
+  });
+});

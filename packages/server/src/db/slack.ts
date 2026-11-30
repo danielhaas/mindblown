@@ -9,6 +9,19 @@ import { slackLinkStarts, slackLinks, slackMessages, users } from './schema.js';
 
 export type SlackLinkRow = typeof slackLinks.$inferSelect;
 
+/** A closed row may be re-posted (its item waits again) only this long after it was closed. */
+export const REOPEN_AFTER_MS = 2 * 60 * 1000;
+
+/** The person (never a fleet user) a Slack account is verified for — whom a click in Slack acts as. */
+export async function linkedPerson(slackUserId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ userId: slackLinks.userId })
+    .from(slackLinks)
+    .innerJoin(users, eq(users.id, slackLinks.userId))
+    .where(and(eq(slackLinks.slackUserId, slackUserId), isNotNull(slackLinks.verifiedAt), eq(users.kind, 'person')));
+  return row?.userId ?? null;
+}
+
 export async function getLink(userId: string): Promise<SlackLinkRow | null> {
   const [row] = await db.select().from(slackLinks).where(eq(slackLinks.userId, userId));
   return row ?? null;
@@ -141,7 +154,9 @@ export async function claimItem(userId: string, itemKey: string, summary: string
     .onConflictDoUpdate({
       target: [slackMessages.userId, slackMessages.itemKey],
       set: { channel: null, ts: null, summary, postedAt: new Date(), resolvedAt: null },
-      setWhere: isNotNull(slackMessages.resolvedAt),
+      // Not a row closed moments ago: a click in Slack closes it before its write lands (#691),
+      // and the item still looks open until then — re-taking it would re-open the click's lock.
+      setWhere: and(isNotNull(slackMessages.resolvedAt), lt(slackMessages.resolvedAt, new Date(Date.now() - REOPEN_AFTER_MS))),
     })
     .returning({ key: slackMessages.itemKey });
   return rows.length > 0;
@@ -161,9 +176,33 @@ export async function releaseItem(userId: string, itemKey: string): Promise<void
     .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey), isNull(slackMessages.channel)));
 }
 
-export async function markResolved(userId: string, itemKey: string): Promise<void> {
-  await db
+/** The one-line summary the ledger keeps for this DM, if it was sent to this person. */
+export async function sentSummary(userId: string, itemKey: string): Promise<string | null> {
+  const [row] = await db
+    .select({ summary: slackMessages.summary })
+    .from(slackMessages)
+    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey)));
+  return row?.summary ?? null;
+}
+
+/**
+ * Close a live row; true when this caller closed it. The compare-and-set
+ * is the lock between the sweep and a click in Slack (#691), and between
+ * two clicks: whoever closes the row handles the DM, the other backs off.
+ */
+export async function markResolved(userId: string, itemKey: string): Promise<boolean> {
+  const rows = await db
     .update(slackMessages)
     .set({ resolvedAt: new Date() })
-    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey), isNull(slackMessages.resolvedAt)));
+    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey), isNull(slackMessages.resolvedAt)))
+    .returning({ key: slackMessages.itemKey });
+  return rows.length > 0;
+}
+
+/** Undo a markResolved whose DM edit or write did not happen: the row is live again. */
+export async function reopenItem(userId: string, itemKey: string): Promise<void> {
+  await db
+    .update(slackMessages)
+    .set({ resolvedAt: null })
+    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey)));
 }

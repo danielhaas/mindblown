@@ -40,7 +40,7 @@ import * as slackDb from '../db/slack.js';
 import * as mapDb from '../db/maps.js';
 import { userAnswerer } from '../db/answerer.js';
 import { isFleetUser } from '../db/fleets.js';
-import { postDm, slackConfigured, updateMessage, SLACK_GONE_ERRORS } from '../lib/slack.js';
+import { postDm, slackConfigured, slackInteractive, updateMessage, SLACK_GONE_ERRORS } from '../lib/slack.js';
 import { waitingMaps } from '../lib/waitingMaps.js';
 import { listPendingApprovals } from './approvals.js';
 import { fleetInbox } from './asksInbox.js';
@@ -222,12 +222,14 @@ export async function runSlackRound(deps: SlackRoundDeps = defaultDeps): Promise
       const plan = planSlackRound(open, await slackDb.listSent(r.userId), r.mutedMapIds);
       out.deferred += plan.deferred;
       let first = true;
+      // Buttons only when the server can verify Slack's clicks (#691).
+      const interactive = slackInteractive();
       for (const item of plan.post) {
         const summary = slackItemSummary(item);
         if (!(await slackDb.claimItem(r.userId, item.key, summary))) continue;
         if (!first) await deps.pause();
         first = false;
-        const res = await postDm(r.slackUserId, slackItemMessage(item));
+        const res = await postDm(r.slackUserId, slackItemMessage(item, { interactive }));
         if (res.ok && res.channel && res.ts) {
           await slackDb.setPosted(r.userId, item.key, res.channel, res.ts);
           out.posted++;
@@ -238,14 +240,16 @@ export async function runSlackRound(deps: SlackRoundDeps = defaultDeps): Promise
         }
       }
       for (const row of plan.resolve) {
+        // Closed first: a click in Slack that closed it meanwhile wrote its own "Dan answered" — leave that.
+        if (!(await slackDb.markResolved(r.userId, row.key))) continue;
         if (row.channel && row.ts) {
           const res = await updateMessage(row.channel, row.ts, slackResolvedMessage(row.summary));
           if (!res.ok && !SLACK_GONE_ERRORS.has(res.error ?? '')) {
+            await slackDb.reopenItem(r.userId, row.key);
             out.errors.push(`user ${r.userId}: edit of ${row.key} failed, retry next sweep: ${res.error}`);
             continue;
           }
         }
-        await slackDb.markResolved(r.userId, row.key);
         out.resolved++;
       }
     } catch (e) {

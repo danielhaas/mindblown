@@ -4,6 +4,7 @@
  * every call is a no-op `{ ok: false, error: 'not_configured' }`, like
  * `lib/pushover.ts` without its keys. Errors are returned, never thrown.
  */
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { SlackMessage } from '@mindblown/core';
 
 const SLACK_API = 'https://slack.com/api/';
@@ -11,6 +12,35 @@ const TIMEOUT_MS = 10_000;
 
 export function slackConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
   return Boolean(env.SLACK_BOT_TOKEN);
+}
+
+/**
+ * Buttons in the DMs (#691) need both: the token to answer, the signing
+ * secret (Slack app → Basic Information) to know a click came from Slack.
+ */
+export function slackInteractive(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.SLACK_BOT_TOKEN && env.SLACK_SIGNING_SECRET);
+}
+
+/** Slack's own limit: a request older than five minutes may be a replay. */
+export const SLACK_MAX_SKEW_S = 5 * 60;
+
+/**
+ * Is this request from Slack? `v0=` HMAC-SHA256 of `v0:<timestamp>:<raw
+ * body>` with the signing secret, and a timestamp within five minutes.
+ */
+export function verifySlackSignature(
+  rawBody: string,
+  timestamp: string | undefined,
+  signature: string | undefined,
+  secret: string,
+  nowS: number = Math.floor(Date.now() / 1000),
+): 'ok' | 'stale' | 'bad' {
+  if (!timestamp || !signature || !/^\d+$/.test(timestamp)) return 'bad';
+  if (Math.abs(nowS - Number(timestamp)) > SLACK_MAX_SKEW_S) return 'stale';
+  const want = Buffer.from(`v0=${createHmac('sha256', secret).update(`v0:${timestamp}:${rawBody}`).digest('hex')}`);
+  const got = Buffer.from(signature);
+  return got.length === want.length && timingSafeEqual(got, want) ? 'ok' : 'bad';
 }
 
 export interface SlackResult {
@@ -47,6 +77,16 @@ export function postDm(slackUserId: string, msg: SlackMessage, fetchImpl?: typeo
 
 export function updateMessage(channel: string, ts: string, msg: SlackMessage, fetchImpl?: typeof fetch): Promise<SlackResult> {
   return slackCall('chat.update', { channel, ts, text: msg.text, blocks: msg.blocks }, fetchImpl);
+}
+
+/** A reply only `slackUserId` sees, in `channel` — why a click wrote nothing. */
+export function postEphemeral(channel: string, slackUserId: string, text: string, fetchImpl?: typeof fetch): Promise<SlackResult> {
+  return slackCall('chat.postEphemeral', { channel, user: slackUserId, text }, fetchImpl);
+}
+
+/** Open a modal; `triggerId` comes with the click and lasts three seconds. */
+export function openView(triggerId: string, view: Record<string, unknown>, fetchImpl?: typeof fetch): Promise<SlackResult> {
+  return slackCall('views.open', { trigger_id: triggerId, view }, fetchImpl);
 }
 
 /**

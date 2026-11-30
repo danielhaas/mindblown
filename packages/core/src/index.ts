@@ -596,7 +596,7 @@ export {
   buildDeployProbeAsk,
   deployProbeFromAnswer,
 } from './deployProbe.js';
-export type { SlackLinkView, SlackSettings, SlackItem, SlackSentRow, SlackRoundPlan, SlackMessage } from './slack.js';
+export type { SlackLinkView, SlackSettings, SlackItem, SlackItemRef, SlackSentRow, SlackRoundPlan, SlackMessage, SlackActionValue, SlackAnswerContext } from './slack.js';
 export {
   validateSlackUserId,
   validateSlackCode,
@@ -610,4 +610,12 @@ export {
   slackResolvedMessage,
   slackLinkedMessage,
   slackSafeUrl,
+  slackDoneMessage,
+  slackAnswerView,
+  parseSlackAnswerContext,
+  encodeSlackAction,
+  decodeSlackAction,
+  SLACK_ACTION,
+  SLACK_ANSWER_VIEW,
+  APPROVAL_DETAIL_CHARS,
 } from './slack.js';

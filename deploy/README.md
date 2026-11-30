@@ -119,6 +119,10 @@ NODE_ENV=production
 # Optional — Slack DMs for what waits on a person (#690): bot token
 # with chat:write. Unset = nothing is sent, Settings → Slack hidden.
 # SLACK_BOT_TOKEN=xoxb-CHANGE-ME
+# Optional — buttons in those DMs (#691): the app's signing secret
+# (Basic Information). Also set the app's Interactivity Request URL to
+# https://<host>/api/slack/interactions. Unset = DMs without buttons.
+# SLACK_SIGNING_SECRET=CHANGE-ME
 
 # Optional — Heartbeat-push URLs for GitHub-sync observability.
 # Without these, the API still runs the catchup loop + drift audit,

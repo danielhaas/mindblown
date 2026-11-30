@@ -4,7 +4,13 @@ import type { PendingApproval } from '../approval.js';
 import {
   askSlackItems,
   approvalSlackItems,
+  decodeSlackAction,
+  parseSlackAnswerContext,
   planSlackRound,
+  SLACK_ACTION,
+  SLACK_ANSWER_VIEW,
+  slackAnswerView,
+  slackDoneMessage,
   slackItemMessage,
   slackResolvedMessage,
   validateSlackCode,
@@ -14,6 +20,7 @@ import {
 } from '../slack.js';
 
 const FE = 'https://mb.example';
+const ASK_REF = { kind: 'ask' as const, fleetId: 'f1', mapId: 'm1', askId: 'q1' };
 
 function row(id: string, over: Partial<AskRow['ask']> = {}, rowOver: Partial<AskRow> = {}): AskRow {
   return {
@@ -97,18 +104,24 @@ describe('askSlackItems', () => {
 
 describe('approvalSlackItems', () => {
   const p = (nodeId: string, mapId: string, canApprove: boolean) =>
-    ({ nodeId, mapId, title: `T ${nodeId}`, canApprove, approval: { at: '2026-11-30T08:00:00Z' } }) as unknown as PendingApproval;
+    ({ nodeId, mapId, title: `T ${nodeId}`, description: 'Body', revision: 4, canApprove, approval: { at: '2026-11-30T08:00:00Z' } }) as unknown as PendingApproval;
 
   it('only tickets the person may approve, on live maps', () => {
     const items = approvalSlackItems([p('n1', 'm1', true), p('n2', 'm1', false), p('n3', 'gone', true)], maps, FE);
     expect(items.map((i) => i.key)).toEqual(['approval:n1']);
-    expect(items[0]).toMatchObject({ kind: 'approval', groupName: 'Navy', since: '2026-11-30T08:00:00Z' });
+    expect(items[0]).toMatchObject({
+      kind: 'approval',
+      groupName: 'Navy',
+      since: '2026-11-30T08:00:00Z',
+      detail: 'Body',
+      ref: { kind: 'approval', mapId: 'm1', nodeId: 'n1', revision: 4 },
+    });
   });
 });
 
 describe('planSlackRound', () => {
   const item = (key: string, mapId: string | null, since: string | null = null): SlackItem => ({
-    key, kind: 'ask', mapId, groupName: 'Navy', question: 'Q?', title: null, options: [], since, url: FE,
+    key, kind: 'ask', ref: { kind: 'ask', fleetId: 'f1', mapId, askId: key }, mapId, groupName: 'Navy', question: 'Q?', title: null, options: [], since, url: FE,
   });
   const sent = (key: string, resolvedAt: string | null = null, channel: string | null = 'D1'): SlackSentRow => ({
     key, channel, ts: channel ? '1.2' : null, summary: key, resolvedAt,
@@ -149,14 +162,89 @@ describe('planSlackRound', () => {
 describe('messages', () => {
   it('escapes Slack markup in user text', () => {
     const m = slackItemMessage({
-      key: 'k', kind: 'ask', mapId: 'm1', groupName: 'A & B', question: 'Use <b>?', title: 'x > y', options: ['yes', 'no'], since: null, url: FE,
+      key: 'k', kind: 'ask', ref: ASK_REF, mapId: 'm1', groupName: 'A & B', question: 'Use <b>?', title: 'x > y', options: ['yes', 'no'], since: null, url: FE,
     });
+    expect(m.blocks).toHaveLength(1);
     const text = (m.blocks[0] as { text: { text: string } }).text.text;
     expect(text).toContain('A &amp; B');
     expect(text).toContain('Use &lt;b&gt;?');
     expect(text).toContain('x &gt; y');
     expect(text).toContain('Options: yes · no');
     expect(text).toContain(`<${FE}|Open in MindBlown>`);
+  });
+
+  const askItem: SlackItem = {
+    key: 'ask:m1:q1', kind: 'ask', ref: ASK_REF, mapId: 'm1', groupName: 'Navy', question: 'Stripe or Adyen?', title: 'Payments',
+    options: ['Stripe', 'Adyen'], since: null, url: FE,
+  };
+  type Btn = { action_id: string; value: string; text: { text: string }; confirm?: unknown };
+  const buttons = (m: { blocks: unknown[] }): Btn[] => (m.blocks[1] as { elements: Btn[] }).elements;
+
+  it('interactive ask: a button per option, then Answer… and Later; options not repeated as text', () => {
+    const m = slackItemMessage(askItem, { interactive: true });
+    const b = buttons(m);
+    expect(b.map((x) => x.action_id)).toEqual(['mb_ask_option_0', 'mb_ask_option_1', SLACK_ACTION.answer, SLACK_ACTION.later]);
+    expect(decodeSlackAction(b[1].value)).toEqual({ key: 'ask:m1:q1', ref: ASK_REF, decision: 'Adyen' });
+    expect(decodeSlackAction(b[2].value)).toEqual({ key: 'ask:m1:q1', ref: ASK_REF });
+    expect((m.blocks[0] as { text: { text: string } }).text.text).not.toContain('Options:');
+  });
+
+  it('interactive approval: Approve / Reject with a confirm, carrying the revision shown; ticket text quoted', () => {
+    const item: SlackItem = {
+      key: 'approval:n1', kind: 'approval', ref: { kind: 'approval', mapId: 'm1', nodeId: 'n1', revision: 7 }, detail: 'Line 1\nLine 2',
+      mapId: 'm1', groupName: 'Navy', question: 'Approve this ticket?', title: 'Fix', options: [], since: null, url: FE,
+    };
+    const m = slackItemMessage(item, { interactive: true });
+    const b = buttons(m);
+    expect(b.map((x) => x.action_id)).toEqual([SLACK_ACTION.approve, SLACK_ACTION.reject]);
+    expect(b.every((x) => x.confirm)).toBe(true);
+    expect(decodeSlackAction(b[0].value)?.ref).toEqual({ kind: 'approval', mapId: 'm1', nodeId: 'n1', revision: 7 });
+    expect((m.blocks[0] as { text: { text: string } }).text.text).toContain('>Line 1\n>Line 2');
+  });
+
+  it('long option labels are cut to Slack\'s 75 characters; the value keeps the whole answer', () => {
+    const long = 'x'.repeat(120);
+    const b = buttons(slackItemMessage({ ...askItem, options: [long] }, { interactive: true }));
+    expect(b[0].text.text.length).toBeLessThanOrEqual(75);
+    expect(decodeSlackAction(b[0].value)?.decision).toBe(long);
+  });
+
+  it('options that do not all fit as buttons are also listed as text', () => {
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const m = slackItemMessage({ ...askItem, options: six }, { interactive: true });
+    expect(buttons(m).filter((x) => x.action_id.startsWith(SLACK_ACTION.option))).toHaveLength(5);
+    expect((m.blocks[0] as { text: { text: string } }).text.text).toContain('Options: a · b · c · d · e · f');
+  });
+
+  it('an approval whose text was cut says so in the Approve confirm', () => {
+    const long = approvalSlackItems(
+      [{ nodeId: 'n1', mapId: 'm1', title: 'T', description: 'x'.repeat(600), revision: 1, canApprove: true, approval: { at: null } } as unknown as PendingApproval],
+      new Map([['m1', 'Navy']]),
+      FE,
+    )[0];
+    expect(long.detailCut).toBe(true);
+    expect(long.detail!.length).toBeLessThanOrEqual(500);
+    const approve = buttons(slackItemMessage(long, { interactive: true }))[0] as Btn & { confirm: { text: { text: string } } };
+    expect(approve.confirm.text.text).toMatch(/only the start/);
+  });
+
+  it('decodeSlackAction refuses anything malformed', () => {
+    expect(decodeSlackAction('not json')).toBeNull();
+    expect(decodeSlackAction(JSON.stringify({ key: 'k', ref: { kind: 'ask', fleetId: 'f' } }))).toBeNull();
+    expect(decodeSlackAction(JSON.stringify({ key: 'k', ref: { kind: 'approval', mapId: 'm', nodeId: 'n', revision: '3' } }))).toBeNull();
+    expect(decodeSlackAction(JSON.stringify({ key: 'k', ref: { kind: 'nope' } }))).toBeNull();
+    expect(decodeSlackAction(42)).toBeNull();
+  });
+
+  it('the Answer… modal round-trips its context', () => {
+    const view = slackAnswerView({ value: { key: 'k', ref: ASK_REF }, channel: 'D1', ts: '1.2' }, 'Navy: Payments');
+    expect(view.callback_id).toBe(SLACK_ANSWER_VIEW);
+    expect(parseSlackAnswerContext(view.private_metadata)).toEqual({ value: { key: 'k', ref: ASK_REF }, channel: 'D1', ts: '1.2' });
+    expect(parseSlackAnswerContext('{"channel":"D1"}')).toBeNull();
+  });
+
+  it('done message names who did what', () => {
+    expect(slackDoneMessage('Navy: Payments', 'Dan answered: Stripe').text).toBe('Dan answered: Stripe — Navy: Payments');
   });
 
   it('resolved message strikes the summary', () => {
