@@ -77,6 +77,7 @@ describe('parseUrlState', () => {
       'fleet',
       'files',
       'docs',
+      'setup',
     ]) {
       expect(parseUrlState(`?view=${view}`).view).toBe(view === 'mindmap' ? 'mindmap' : view);
     }

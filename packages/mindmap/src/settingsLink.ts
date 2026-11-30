@@ -33,3 +33,14 @@ export function isPersonAnchor(anchor: SettingsAnchor | null): boolean {
 
 /** How long a deep-linked panel stays highlighted. */
 export const SETTINGS_HIGHLIGHT_MS = 2000;
+
+/**
+ * The deep link for a panel: `?map=<id>&settings=<anchor>` for a map's
+ * panel (Settings opened on that map), `?settings=<anchor>` for a person's.
+ */
+export function settingsHref(anchor: SettingsAnchor, mapId: string | null): string {
+  const params = new URLSearchParams();
+  if (mapId && !isPersonAnchor(anchor)) params.set('map', mapId);
+  params.set('settings', anchor);
+  return `/?${params.toString()}`;
+}

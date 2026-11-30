@@ -13,6 +13,7 @@ vi.mock('../api.js', async (importOriginal) => {
     ...real,
     getGitHubInstallStatus: vi.fn(async () => ({ connected: false, identity: null, installations: [], appConfigured: true })),
     getGitHubRepositories: vi.fn(),
+    getMySetup: vi.fn(async () => ({ entries: [] })),
   };
 });
 // The panels fetch their own data; only their place in Settings is under test.
