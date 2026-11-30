@@ -1832,5 +1832,17 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS slack_channel_posts_key_idx ON slack_channel_posts (item_key)`);
 
+  // A conversation with the bot in Slack (#707): a channel thread or the DM, its turns for the chat.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS slack_threads (
+      channel TEXT NOT NULL,
+      thread_key TEXT NOT NULL,
+      map_id UUID REFERENCES maps(id) ON DELETE CASCADE,
+      messages JSONB NOT NULL DEFAULT '[]'::jsonb,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (channel, thread_key)
+    )
+  `);
+
   console.log('[db] Migrations complete.');
 }

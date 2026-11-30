@@ -998,6 +998,19 @@ export const slackChannelPosts = pgTable(
   (t) => [primaryKey({ columns: [t.subscriptionId, t.itemKey] })],
 );
 
+/** A conversation with the bot in Slack (#707): a channel thread (key = its root ts) or the DM (key 'dm'). */
+export const slackThreads = pgTable(
+  'slack_threads',
+  {
+    channel: text('channel').notNull(),
+    threadKey: text('thread_key').notNull(),
+    mapId: uuid('map_id').references(() => maps.id, { onDelete: 'cascade' }),
+    messages: jsonb('messages').notNull().default([]),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.channel, t.threadKey] })],
+);
+
 // ── Wiki publish (#637) ──────────────────────────────────────────
 // The wiki document a map's timeline is published to: created on the first
 // publish, updated in place after that (a one-way push). The Outline base

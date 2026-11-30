@@ -497,6 +497,8 @@ Node to break down: "${targetNode.text}"`;
         }>;
       }>;
       selectedNodeId?: string | null;
+      /** 'slack' (#707): the answer is read in Slack, away from the map — link what it names. */
+      surface?: 'slack';
     };
 
     if (!body.mapId || !Array.isArray(body.messages) || body.messages.length === 0) {
@@ -640,6 +642,13 @@ Node to break down: "${targetNode.text}"`;
         ? `\n5. For management questions — "when will V1 / this milestone be done?", "how much is left?", "what is at risk / blocked / slipping?", "what changed?" — call the matching read-only tool (completion_forecast, remaining_work, risk_scan, blocked_digest, status_digest, burnup, change_history, …) and answer from its output. Use scope_simulate for "what if we cut / add X?".`
         : '';
 
+      // Read in Slack, not next to the map: every ticket and map named is a link back (#707).
+      const appUrl = (process.env.FRONTEND_URL ?? 'http://localhost:5180').replace(/\/+$/, '');
+      const linkRule =
+        body.surface === 'slack'
+          ? `\n6. Your answer is read in Slack, away from the map. Link every node (ticket) you name as a markdown link [its text](${appUrl}/?map=<its mapId>&node=<its id>) and every map you name as [map name](${appUrl}/?map=<mapId>) — the ids are in the tree above and in tool results; a node of this map uses mapId ${body.mapId}. Never link an id you have not seen. Keep the answer short: a few lines or a short list.`
+          : '';
+
       const systemPrompt = `You manage a project mindmap. Reply ONLY in English.
 
 ${pacingRules}${historyOverride}
@@ -656,7 +665,7 @@ Rules:
 1. Only use IDs shown in [id:...] above. Never invent an ID.
 2. For move_node: "source" is the node being moved, "destination" is where it goes.
 3. You cannot delete nodes.
-4. ${typoRecoveryHint}${miRule}`;
+4. ${typoRecoveryHint}${miRule}${linkRule}`;
       return systemPrompt;
       };
       let systemPrompt = promptFor(provider);

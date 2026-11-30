@@ -63,6 +63,7 @@ import { slackInteractionRoutes } from './routes/slackInteractions.js';
 import { slackEventRoutes } from './routes/slackEvents.js';
 import { runSlackRound } from './services/slack.js';
 import { sweepChannelPosts } from './services/slackChannel.js';
+import { pruneThreads as pruneSlackThreads } from './db/slack.js';
 import { slackConfigured, slackInteractive } from './lib/slack.js';
 import { fleetJournalRoutes, fleetJournalByFleetRoutes } from './routes/fleetJournal.js';
 import { repoDocsRoutes } from './routes/repoDocs.js';
@@ -544,6 +545,8 @@ async function main(): Promise<void> {
         const r = await runSlackRound();
         const closed = await sweepChannelPosts();
         if (closed > 0) console.log(`[slack] closed ${closed} channel question(s) that no longer wait`);
+        // Conversations with the bot (#707) nobody followed up for a week.
+        await pruneSlackThreads(new Date(Date.now() - 7 * 86_400_000)).catch(() => 0);
         if (r.posted > 0 || r.resolved > 0) console.log(`[slack] posted=${r.posted} resolved=${r.resolved} deferred=${r.deferred}`);
         for (const e of r.errors.slice(0, 5)) console.warn(`[slack] ${e}`);
       } catch (e) {

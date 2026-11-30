@@ -18,11 +18,19 @@ const m = vi.hoisted(() => ({
   listMapsForUser: vi.fn(),
   getPermission: vi.fn(),
   slackCall: vi.fn(),
+  threads: new Map<string, { mapId: string | null; messages: unknown[]; updatedAt: Date }>(),
   chatBodies: [] as unknown[],
   chatReply: 'event: delta\ndata: {"content":"**2 blocked**: see [Pay](https://x.example/p)"}\n\nevent: done\ndata: {}\n\n',
 }));
 
-vi.mock('../../db/slack.js', () => ({ linkedPerson: m.linkedPerson, userEmail: m.userEmail }));
+vi.mock('../../db/slack.js', () => ({
+  linkedPerson: m.linkedPerson,
+  userEmail: m.userEmail,
+  getThread: async (channel: string, key: string) => m.threads.get(`${channel}|${key}`) ?? null,
+  saveThread: async (channel: string, key: string, mapId: string, messages: unknown[]) => {
+    m.threads.set(`${channel}|${key}`, { mapId, messages, updatedAt: new Date() });
+  },
+}));
 vi.mock('../../db/slackChannel.js', () => ({ channelMapIds: m.channelMapIds }));
 vi.mock('../../db/maps.js', () => ({ listMapsForUser: m.listMapsForUser }));
 vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasPermission: (p: string | null) => !!p }));
@@ -62,6 +70,7 @@ beforeEach(async () => {
   resetSlackEventsForTests();
   for (const f of [m.linkedPerson, m.userEmail, m.channelMapIds, m.listMapsForUser, m.getPermission, m.slackCall]) f.mockReset();
   m.chatBodies = [];
+  m.threads.clear();
   m.linkedPerson.mockResolvedValue('u1');
   m.userEmail.mockResolvedValue('dan@example.com');
   m.channelMapIds.mockResolvedValue(['m-loke']);
@@ -97,7 +106,7 @@ describe('POST /api/slack/events', () => {
     expect(res.statusCode).toBe(200);
     await vi.waitFor(() => expect(updates()).toHaveLength(1));
     expect(posts()[0]).toMatchObject({ channel: 'C0LOKE', thread_ts: '100.1', text: '_Looking at Loke-Support…_' });
-    expect(m.chatBodies[0]).toMatchObject({ body: { mapId: 'm-loke', messages: [{ role: 'user', content: 'what is blocked?' }] } });
+    expect(m.chatBodies[0]).toMatchObject({ body: { mapId: 'm-loke', surface: 'slack', messages: [{ role: 'user', content: 'what is blocked?' }] } });
     expect((m.chatBodies[0] as { auth: string }).auth).toMatch(/^Bearer ey/);
     expect(updates()[0]).toMatchObject({ channel: 'C0LOKE', ts: 'chat.postMessage-ts', text: '*Loke-Support* · *2 blocked*: see <https://x.example/p|Pay>' });
   });
@@ -108,7 +117,7 @@ describe('POST /api/slack/events', () => {
     expect(m.chatBodies[0]).toMatchObject({ body: { mapId: 'm-navy' } });
 
     m.slackCall.mockClear();
-    await app.inject(signed(mention('what is the status?', { type: 'message', channel_type: 'im', channel: 'D0DM', user: 'U0OTHER' })));
+    await app.inject(signed(mention('what is the status?', { type: 'message', channel_type: 'im', channel: 'D0OTHERDM', user: 'U0OTHER' })));
     await settle();
     expect(posts()[0].text).toMatch(/^Which map\? Start with its name/);
     expect(m.chatBodies).toHaveLength(1);
@@ -142,6 +151,41 @@ describe('POST /api/slack/events', () => {
     await settle();
     expect(posts()[0].text).toMatch(/^This channel is not connected to a map/);
     expect(m.chatBodies).toHaveLength(0);
+  });
+
+  it('a channel thread remembers: a follow-up @mention gets the earlier turns and stays on the thread\'s map', async () => {
+    m.channelMapIds.mockResolvedValue(['m-loke', 'm-navy']);
+    await app.inject(signed(mention('<@U0BOT> Navy App: what is blocked?')));
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    // In the thread under it, no map named: the thread's map, with the conversation so far.
+    await app.inject(signed(mention('<@U0BOT> and who owns it?', { ts: '100.9', thread_ts: '100.1' })));
+    await vi.waitFor(() => expect(updates()).toHaveLength(2));
+    expect(m.chatBodies[1]).toMatchObject({
+      body: {
+        mapId: 'm-navy',
+        messages: [
+          { role: 'user', content: 'Navy App: what is blocked?' },
+          { role: 'assistant', content: '**2 blocked**: see [Pay](https://x.example/p)' },
+          { role: 'user', content: 'and who owns it?' },
+        ],
+      },
+    });
+    expect(posts()[1]).toMatchObject({ thread_ts: '100.1' });
+  });
+
+  it('the DM reads like a chat: top-level replies, one conversation until another map is named', async () => {
+    const dm = (text: string, ts: string) => mention(text, { type: 'message', channel_type: 'im', channel: 'D0DM', ts });
+    await app.inject(signed(dm('Loke-Support: status?', '1.1')));
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    expect(posts()[0].thread_ts).toBeUndefined();
+    await app.inject(signed(dm('and next week?', '1.2')));
+    await vi.waitFor(() => expect(updates()).toHaveLength(2));
+    expect((m.chatBodies[1] as { body: { mapId: string; messages: unknown[] } }).body).toMatchObject({ mapId: 'm-loke' });
+    expect((m.chatBodies[1] as { body: { messages: unknown[] } }).body.messages).toHaveLength(3);
+    // Another map named: a new conversation.
+    await app.inject(signed(dm('Navy App: status?', '1.3')));
+    await vi.waitFor(() => expect(updates()).toHaveLength(3));
+    expect((m.chatBodies[2] as { body: { mapId: string; messages: unknown[] } }).body).toMatchObject({ mapId: 'm-navy', messages: [{ role: 'user', content: 'Navy App: status?' }] });
   });
 
   it('a chat error is said in the thread', async () => {

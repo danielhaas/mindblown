@@ -43,14 +43,14 @@ export async function slackEventRoutes(app: FastifyInstance): Promise<void> {
   // Scoped to this plugin: the signature covers the exact bytes Slack sent.
   app.addContentTypeParser('application/json', { parseAs: 'string', bodyLimit: 1024 * 1024 }, (_req, body, done) => done(null, body));
 
-  const chat: SlackChatRunner = async (userId, mapId, text) => {
+  const chat: SlackChatRunner = async (userId, mapId, messages) => {
     const email = await userEmail(userId);
     if (!email) throw new Error('your MindBlown account was not found');
     const res = await app.inject({
       method: 'POST',
       url: '/api/ai/chat',
       headers: { authorization: `Bearer ${signToken({ userId, email })}`, 'content-type': 'application/json' },
-      payload: JSON.stringify({ mapId, messages: [{ role: 'user', content: text }] }),
+      payload: JSON.stringify({ mapId, messages, surface: 'slack' }),
     });
     if (res.statusCode !== 200) {
       let message = `HTTP ${res.statusCode}`;

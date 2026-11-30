@@ -13,8 +13,11 @@
  *   3. the map this person last asked about from Slack.
  * Otherwise the reply asks them to name one.
  *
- * Each message stands alone: the chat sees no earlier messages of the
- * thread. The route acks at once (Slack gives up after three seconds and
+ * A conversation is remembered (#707, slack_threads): a channel thread
+ * (follow-ups @mention the bot again — it hears nothing else there), or the
+ * DM, which ends after DM_CONVERSATION_IDLE_MS of quiet. The chat gets the
+ * earlier turns; a follow-up stays on the conversation's map unless it
+ * names another, which starts a new one. The route acks at once (Slack gives up after three seconds and
  * retries); the work runs after it (`after`).
  */
 import * as slackDb from '../db/slack.js';
@@ -23,8 +26,14 @@ import * as mapDb from '../db/maps.js';
 import * as permDb from '../db/permissions.js';
 import { slackCall } from '../lib/slack.js';
 
-/** Runs one chat request as `userId` on `mapId`; resolves to the assistant's text. */
-export type SlackChatRunner = (userId: string, mapId: string, text: string) => Promise<string>;
+/** Runs one chat request as `userId` on `mapId` — the conversation so far, the new question last; resolves to the assistant's text. */
+export type SlackChatRunner = (userId: string, mapId: string, messages: slackDb.SlackTurn[]) => Promise<string>;
+
+/** A DM conversation ends after this much quiet; a channel thread is its own conversation. */
+export const DM_CONVERSATION_IDLE_MS = 30 * 60_000;
+/** Turns kept per conversation (question + answer = 2), and the length of one kept answer. */
+export const THREAD_TURNS_MAX = 20;
+const TURN_CHARS_MAX = 2000;
 
 export interface SlackEventOutcome {
   /** The HTTP body for Slack — at once. */
@@ -101,7 +110,7 @@ export function slackEscape(s: string): string {
 }
 
 /** Which map a Slack question is about (see the header). Exported for tests. */
-export async function chooseMap(userId: string, slackUserId: string, text: string, channel: string | null): Promise<MapChoice> {
+export async function chooseMap(userId: string, slackUserId: string, text: string, channel: string | null, threadMapId?: string | null): Promise<MapChoice> {
   const mine = (await mapDb.listMapsForUser(userId)).filter((m) => !m.archivedAt);
   const pick = (id: string | undefined) => (id ? mine.find((m) => m.id === id) : undefined);
   // In a channel the answer is posted where everyone in it reads along, and
@@ -118,6 +127,8 @@ export async function chooseMap(userId: string, slackUserId: string, text: strin
   }
   const named = leading ?? allowed.filter((m) => namesMap(text, m.name)).sort((a, b) => b.name.length - a.name.length)[0];
   let map: (typeof mine)[number] | undefined = named;
+  // A follow-up in a conversation stays on its map — if this person may ask about it here.
+  map ??= allowed.find((m) => m.id === threadMapId);
   if (!map && allowed.length === 1) map = allowed[0];
   map ??= allowed.find((m) => m.id === lastMap.get(slackUserId));
   if (!map) {
@@ -137,13 +148,17 @@ export async function chooseMap(userId: string, slackUserId: string, text: strin
   return { mapId: map.id, mapName: slackEscape(map.name) };
 }
 
-function reply(channel: string, threadTs: string, text: string) {
-  return slackCall('chat.postMessage', { channel, thread_ts: threadTs, text, unfurl_links: false });
+/** In a thread when `threadTs` is set; top level (the DM) otherwise. */
+function reply(channel: string, threadTs: string | undefined, text: string) {
+  return slackCall('chat.postMessage', { channel, ...(threadTs ? { thread_ts: threadTs } : {}), text, unfurl_links: false });
 }
 
 async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<void> {
   const channel = ev.channel!;
-  const threadTs = ev.thread_ts ?? ev.ts!;
+  const isDm = ev.channel_type === 'im';
+  // A channel answers in the thread under the question; the DM reads like a chat (a reply in a DM thread stays in it).
+  const threadTs = isDm ? ev.thread_ts : (ev.thread_ts ?? ev.ts!);
+  const threadKey = threadTs ?? 'dm';
   const userId = await slackDb.linkedPerson(ev.user!);
   if (!userId) {
     await reply(channel, threadTs, 'I only answer people whose Slack account is linked to MindBlown: in MindBlown open Settings → Slack and link it, then ask again.');
@@ -154,7 +169,9 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<voi
     await reply(channel, threadTs, 'Ask me something about a map, e.g. "what is blocked?" or "Loke-Support: what\'s the status?"');
     return;
   }
-  const choice = await chooseMap(userId, ev.user!, text, ev.channel_type === 'im' ? null : channel);
+  let thread = await slackDb.getThread(channel, threadKey);
+  if (thread && threadKey === 'dm' && Date.now() - thread.updatedAt.getTime() > DM_CONVERSATION_IDLE_MS) thread = null;
+  const choice = await chooseMap(userId, ev.user!, text, isDm ? null : channel, thread?.mapId);
   if ('ask' in choice) {
     await reply(channel, threadTs, choice.ask);
     return;
@@ -163,8 +180,15 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<voi
   const placeholder = await reply(channel, threadTs, `_Looking at ${choice.mapName}…_`);
   let out: string;
   try {
-    const said = (await chat(userId, choice.mapId, text)).trim();
+    // Another map named: a new conversation.
+    const history = thread && thread.mapId === choice.mapId ? thread.messages : [];
+    const asked: slackDb.SlackTurn = { role: 'user', content: text };
+    const said = (await chat(userId, choice.mapId, [...history, asked])).trim();
     out = said ? `*${choice.mapName}* · ${toSlackMrkdwn(said)}` : `*${choice.mapName}* · (no answer)`;
+    if (said) {
+      const kept = [...history, asked, { role: 'assistant' as const, content: said.slice(0, TURN_CHARS_MAX) }].slice(-THREAD_TURNS_MAX);
+      await slackDb.saveThread(channel, threadKey, choice.mapId, kept).catch((err) => console.warn('[slack] conversation not saved:', err instanceof Error ? err.message : err));
+    }
   } catch (err) {
     out = `Could not answer on ${choice.mapName}: ${slackEscape(err instanceof Error ? err.message : String(err))}`;
   }
