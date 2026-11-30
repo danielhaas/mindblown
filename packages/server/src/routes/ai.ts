@@ -646,7 +646,7 @@ Node to break down: "${targetNode.text}"`;
       const appUrl = (process.env.FRONTEND_URL ?? 'http://localhost:5180').replace(/\/+$/, '');
       const linkRule =
         body.surface === 'slack'
-          ? `\n6. Your answer is read in Slack, away from the map. Link every node (ticket) you name as a markdown link [its text](${appUrl}/?map=<its mapId>&node=<its id>) and every map you name as [map name](${appUrl}/?map=<mapId>) — the ids are in the tree above and in tool results; a node of this map uses mapId ${body.mapId}. Never link an id you have not seen. Keep the answer short: a few lines or a short list.`
+          ? `\nAlso: actions in earlier turns of this conversation are done (their tool results are above) — never repeat one unless asked again. Your answer is read in Slack, away from the map. Link every node (ticket) you name as a markdown link [its text](${appUrl}/?map=<its mapId>&node=<its id>) and every map you name as [map name](${appUrl}/?map=<mapId>) — the ids are in the tree above and in tool results; a node of this map uses mapId ${body.mapId}. Never link an id you have not seen. Keep the answer short: a few lines or a short list.`
           : '';
 
       const systemPrompt = `You manage a project mindmap. Reply ONLY in English.

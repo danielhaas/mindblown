@@ -27,7 +27,14 @@ import * as permDb from '../db/permissions.js';
 import { slackCall } from '../lib/slack.js';
 
 /** Runs one chat request as `userId` on `mapId` — the conversation so far, the new question last; resolves to the assistant's text. */
-export type SlackChatRunner = (userId: string, mapId: string, messages: slackDb.SlackTurn[]) => Promise<string>;
+export type SlackChatRunner = (userId: string, mapId: string, messages: slackDb.SlackTurn[]) => Promise<ChatReply>;
+
+export interface ChatReply {
+  text: string;
+  toolCalls: NonNullable<slackDb.SlackTurn['toolCalls']>;
+}
+/** A kept tool result is cut to this — enough to see what was done. */
+const TOOL_RESULT_CHARS_MAX = 600;
 
 /** A DM conversation ends after this much quiet; a channel thread is its own conversation. */
 export const DM_CONVERSATION_IDLE_MS = 30 * 60_000;
@@ -183,10 +190,12 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<voi
     // Another map named: a new conversation.
     const history = thread && thread.mapId === choice.mapId ? thread.messages : [];
     const asked: slackDb.SlackTurn = { role: 'user', content: text };
-    const said = (await chat(userId, choice.mapId, [...history, asked])).trim();
+    const r = await chat(userId, choice.mapId, [...history, asked]);
+    const said = r.text.trim();
     out = said ? `*${choice.mapName}* · ${toSlackMrkdwn(said)}` : `*${choice.mapName}* · (no answer)`;
     if (said) {
-      const kept = [...history, asked, { role: 'assistant' as const, content: said.slice(0, TURN_CHARS_MAX) }].slice(-THREAD_TURNS_MAX);
+      const toolCalls = r.toolCalls.map((c) => ({ ...c, result: c.result.slice(0, TOOL_RESULT_CHARS_MAX) }));
+      const kept = [...history, asked, { role: 'assistant' as const, content: said.slice(0, TURN_CHARS_MAX), toolCalls }].slice(-THREAD_TURNS_MAX);
       await slackDb.saveThread(channel, threadKey, choice.mapId, kept).catch((err) => console.warn('[slack] conversation not saved:', err instanceof Error ? err.message : err));
     }
   } catch (err) {

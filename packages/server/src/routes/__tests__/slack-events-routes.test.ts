@@ -36,7 +36,7 @@ vi.mock('../../db/maps.js', () => ({ listMapsForUser: m.listMapsForUser }));
 vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasPermission: (p: string | null) => !!p }));
 vi.mock('../../lib/slack.js', async (orig) => ({ ...(await orig<typeof import('../../lib/slack.js')>()), slackCall: m.slackCall }));
 
-import { slackEventRoutes, chatTextFromSse } from '../slackEvents.js';
+import { slackEventRoutes, chatFromSse } from '../slackEvents.js';
 import { namesMap, resetSlackEventsForTests, startsWithName, toSlackMrkdwn } from '../../services/slackEvents.js';
 
 const LOKE = { id: 'm-loke', name: 'Loke-Support', createdBy: 'u1', archivedAt: null };
@@ -198,8 +198,12 @@ describe('POST /api/slack/events', () => {
 });
 
 describe('helpers', () => {
-  it('chatTextFromSse joins the deltas', () => {
-    expect(chatTextFromSse('event: delta\ndata: {"content":"a"}\n\n: hb\n\nevent: tool_call\ndata: {}\n\nevent: delta\ndata: {"content":"b"}\n\n')).toBe('ab');
+  it('chatFromSse joins the deltas and keeps each tool call with its result', () => {
+    expect(
+      chatFromSse(
+        'event: delta\ndata: {"content":"a"}\n\n: hb\n\nevent: tool_call\ndata: {"id":"t1","name":"create_node","args":{"text":"Pay"}}\n\nevent: tool_result\ndata: {"id":"t1","name":"create_node","result":"Created Pay"}\n\nevent: delta\ndata: {"content":"b"}\n\n',
+      ),
+    ).toEqual({ text: 'ab', toolCalls: [{ id: 't1', name: 'create_node', args: { text: 'Pay' }, result: 'Created Pay' }] });
   });
   it('toSlackMrkdwn — and Slack control sequences from node titles stay text', () => {
     expect(toSlackMrkdwn('## Status\n- **one**\n- two')).toBe('*Status*\n• *one*\n• two');

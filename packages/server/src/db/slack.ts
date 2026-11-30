@@ -217,6 +217,8 @@ export async function reopenItem(userId: string, itemKey: string): Promise<void>
 export interface SlackTurn {
   role: 'user' | 'assistant';
   content: string;
+  /** An answer's tool calls with their results — replayed so the chat sees what it already did (and does not do it again). */
+  toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown>; result: string }>;
 }
 
 export interface SlackThread {
