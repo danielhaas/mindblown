@@ -11,9 +11,10 @@
  *              probe's tick is not live when the forge cannot answer. At
  *              click time the probe is read fresh (a deploy minutes ago
  *              counts); when that read fails, the last tick's commit.
- *   unknown    the probe failed or has not been read yet: nothing counts
- *              as deployed. A running checkout that cannot be read is no
- *              signal (as no checkout): the probe, else none, decides.
+ *   unknown    the probe failed or has not been read yet, or the running
+ *              checkout of this map's repo cannot be read: nothing counts
+ *              as deployed. No checkout at all ("not a git repository", no
+ *              git binary) is no signal: the probe, else none, decides.
  *   none       no deploy signal at all: the person clicking vouches
  */
 import { eq } from 'drizzle-orm';
@@ -66,6 +67,13 @@ const realDeps: LandedDeps = {
 };
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** A git error that means "no checkout here": not a git repository, or no git binary (ENOENT). */
+export function isNoCheckout(e: unknown): boolean {
+  if ((e as { code?: unknown } | null)?.code === 'ENOENT') return true;
+  const stderr = (e as { stderr?: unknown } | null)?.stderr;
+  return /not a git repository/i.test(`${errText(e)}\n${typeof stderr === 'string' ? stderr : ''}`);
+}
 
 /** GitHub lists at most this many commits in a compare: a longer drift list may be cut. */
 export const COMPARE_COMMIT_CAP = 250;
@@ -121,11 +129,15 @@ export async function landedCheckFor(
 
   const git = deps.running();
   if (git && repo) {
-    // Unreadable: no signal, as without a checkout (selfDeploy.ts) — the probe or none decides.
-    const read = await Promise.all([git.head(), git.origin()]).catch((e) => {
-      console.warn(`[landed-check] the running checkout cannot be read: ${errText(e)}`);
-      return null;
-    });
+    // No checkout here (a git-less install) is no signal: the probe or none decides.
+    // Any other read error is unknown — a transient git failure must not ask every reporter.
+    let read: [string, string] | null = null;
+    try {
+      read = await Promise.all([git.head(), git.origin()]);
+    } catch (e) {
+      if (!isNoCheckout(e)) return { kind: 'unknown', error: `the running checkout cannot be read: ${errText(e)}` };
+      console.warn(`[landed-check] no git checkout to read: ${errText(e)}`);
+    }
     if (read) {
       const [head, origin] = read;
       const own = parseGitHubRemote(origin);
@@ -165,11 +177,15 @@ export function deployedOptions(check: Exclude<LandedCheck, { kind: 'unknown' }>
   return check.kind === 'deployed-commit' ? { contains: check.contains } : {};
 }
 
-export type LandedDeploy = { result: DeployedResult; check: Exclude<LandedCheck, { kind: 'unknown' }> } | { unknown: string };
+export type LandedDeploy =
+  | { result: DeployedResult; check: Exclude<LandedCheck, { kind: 'unknown' }> }
+  | { unknown: string }
+  | { failed: string };
 
 /**
  * Mark deployed, as every entry point does it: ask only about merges the
- * landed check finds live; refuse while what is live is unknown.
+ * landed check finds live; refuse while what is live is unknown. Never
+ * throws: a failed write (the database) is `failed`, not a 500.
  */
 export async function markDeployedLanded(
   mapId: string,
@@ -180,5 +196,10 @@ export async function markDeployedLanded(
   // A check that throws (the map or the forge binding unreadable) is "not known" — a refusal, not a 500.
   const c = await check(mapId).catch((e): LandedCheck => ({ kind: 'unknown', error: errText(e) }));
   if (c.kind === 'unknown') return { unknown: `Not marked deployed: what is live on this map is not known (${c.error}).` };
-  return { result: await mark(mapId, now, deployedOptions(c)), check: c };
+  try {
+    return { result: await mark(mapId, now, deployedOptions(c)), check: c };
+  } catch (e) {
+    console.warn(`[landed-check] mark deployed on ${mapId} failed: ${errText(e)}`);
+    return { failed: `Mark deployed failed: ${errText(e)} — try again (no reporter is asked twice).` };
+  }
 }

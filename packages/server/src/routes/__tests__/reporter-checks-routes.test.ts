@@ -99,6 +99,15 @@ describe('reporter check routes', () => {
     expect(broadcastMock).not.toHaveBeenCalled();
   });
 
+  it('deployed: a failed write (the database) is a clean 503 DEPLOY_FAILED, not a 500', async () => {
+    deployedMock.mockResolvedValue({ failed: 'Mark deployed failed: connection terminated — try again (no reporter is asked twice).' });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/deployed` });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error).toEqual({ code: 'DEPLOY_FAILED', message: expect.stringContaining('connection terminated') });
+    expect(broadcastMock).not.toHaveBeenCalled();
+  });
+
   it('reopen and close need a web session', async () => {
     auth = { authSource: 'api-key', actor: 'agent' };
     const app = await buildApp();

@@ -202,6 +202,16 @@ async function mergeCommitOf(key: string, landed: { number: number; mergeCommitS
   return pr.merged !== false && pr.merged_at ? (pr.merge_commit_sha ?? null) : null;
 }
 
+/**
+ * The head commit of merged PR `n` (null when it is not merged or the forge
+ * sends none). A PR merged by a manual fast-forward push can carry a merge
+ * commit that is not on the branch; its head is.
+ */
+async function mergedHeadOf(n: number, t: Target): Promise<string | null> {
+  const pr = await t.forge.getPullRequest(t.owner, t.repo, n);
+  return pr.merged !== false && pr.merged_at ? (pr.head?.sha ?? null) : null;
+}
+
 type AskResult = { kind: 'asked' } | { kind: 'not-landed' } | { kind: 'skipped' } | { kind: 'failed'; error: string };
 
 /**
@@ -215,7 +225,8 @@ async function askOne(row: ReporterCheckRow, now: Date, isDone: (n: CoreNode) =>
   if (!node) return { kind: 'skipped' };
   const t = await targetOf(row);
   if (typeof t === 'string') return { kind: 'failed', error: t };
-  const recorded = mergeKeyOf(node.externalLinks.find((l) => isForgeLink(l) && l.externalId === row.issueRef));
+  const issueLink = node.externalLinks.find((l) => isForgeLink(l) && l.externalId === row.issueRef);
+  const recorded = mergeKeyOf(issueLink);
   let landed: { number: number; mergeCommitSha: string | null } | null = null;
   try {
     const probe = await probeIssueLanded(t.owner, t.repo, t.number, t.forge);
@@ -238,7 +249,13 @@ async function askOne(row: ReporterCheckRow, now: Date, isDone: (n: CoreNode) =>
     }
     if (!sha) return { kind: 'not-landed' };
     try {
-      if (!(await opts.contains(sha))) return { kind: 'not-landed' };
+      if (!(await opts.contains(sha))) {
+        // Not on the branch: maybe a fast-forward push. Then the PR's head is — the PR of
+        // this merge (the "pr#N" key, the recorded PR, else the closing PR). Neither = not landed.
+        const pr = recorded?.startsWith('pr#') ? Number(recorded.slice(3)) : recorded ? (issueLink?.mergedPrNumber ?? null) : (landed?.number ?? null);
+        const head = pr ? await mergedHeadOf(pr, t) : null;
+        if (!head || head.toLowerCase() === sha.toLowerCase() || !(await opts.contains(head))) return { kind: 'not-landed' };
+      }
     } catch (err) {
       return { kind: 'failed', error: `could not check the deployed commit: ${errText(err)}` };
     }

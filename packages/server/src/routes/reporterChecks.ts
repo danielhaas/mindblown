@@ -66,6 +66,7 @@ export async function reporterChecksRoutes(app: FastifyInstance): Promise<void> 
     // Only merges that are live (services/landedCheck.ts); refused while what is live is unknown.
     const r = await markDeployedLanded(req.params.id);
     if ('unknown' in r) return reply.status(409).send({ error: { code: 'DEPLOY_UNKNOWN', message: r.unknown } });
+    if ('failed' in r) return reply.status(503).send({ error: { code: 'DEPLOY_FAILED', message: r.failed } });
     const out = r.result;
     if (out.asked.length > 0) broadcast(req.params.id, { type: 'asks:updated', kind: 'reporter-check' });
     return reply.send({ ...out, ok: out.failed.length === 0 });

@@ -238,6 +238,18 @@ describe('linking', () => {
 });
 
 describe('runSlackRound', () => {
+  it('one landed check per round, shared by every person it DMs; a new round gets a new one', async () => {
+    await linked('u1', 'U0000000A');
+    await linked('u2', 'U0000000B');
+    const got: unknown[] = [];
+    const recording = { ...deps, openItems: async (_u: string, landedCheck: unknown) => (got.push(landedCheck), open) };
+    await runSlackRound(recording);
+    expect(got).toHaveLength(2);
+    expect(got[0]).toBe(got[1]);
+    await runSlackRound(recording);
+    expect(got[2]).not.toBe(got[0]);
+  });
+
   it('first sweep after linking records what is open and sends one hello, no item DMs', async () => {
     await linked();
     mem.posts = [];
