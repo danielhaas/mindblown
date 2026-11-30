@@ -12,7 +12,7 @@
  * not an admin of the map (the list route answers 403).
  */
 import { useEffect, useState } from 'react';
-import { validateSlackChannelId } from '@mindblown/core';
+import { validateSlackChannelId, WEBHOOK_EVENTS } from '@mindblown/core';
 import type { WebhookEvent, WebhookSubscription } from '@mindblown/core';
 import {
   connectSlackChannel,
@@ -78,10 +78,11 @@ function EventChoices({
   );
 }
 
+/** A connection's events with one box changed. "All" (empty) opens up to every event; events this panel does not offer (set via MCP) stay. */
 function toggled(current: WebhookEvent[], event: WebhookEvent, on: boolean): WebhookEvent[] {
-  const base = current.length === 0 ? SLACK_EVENT_CHOICES.map((c) => c.event) : current;
+  const base: WebhookEvent[] = current.length === 0 ? [...WEBHOOK_EVENTS] : current;
   const next = on ? [...new Set([...base, event])] : base.filter((e) => e !== event);
-  return SLACK_EVENT_CHOICES.map((c) => c.event).filter((e) => next.includes(e));
+  return WEBHOOK_EVENTS.filter((e) => next.includes(e));
 }
 
 export function MapSlackPanel() {
@@ -172,6 +173,9 @@ export function MapSlackPanel() {
                       run(async () => {
                         const r = await pingMapWebhook(mapId, h.id);
                         note(h.id, r.delivered ? 'Test message sent — check the channel' : `Slack refused: ${r.error ?? r.status ?? 'no answer'}`);
+                        // The test is a delivery too: its outcome is the row's new "last post".
+                        const fresh = (await listMapWebhooks(mapId).catch(() => [])).find((x) => x.id === h.id);
+                        if (fresh) replace(fresh);
                       })
                     }
                   >

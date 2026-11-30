@@ -77,7 +77,7 @@ describe('MapSlackPanel', () => {
     await screen.findByTestId('map-slack-row-C0CNR0PRZBJ');
     api.updateMapWebhook.mockResolvedValueOnce(hook({ events: ['node.question', 'node.done', 'node.blocked'] }));
     fireEvent.click(screen.getByTestId('map-slack-events-C0CNR0PRZBJ-node.blocked'));
-    await vi.waitFor(() => expect(api.updateMapWebhook).toHaveBeenCalledWith('m1', 'w1', { events: ['node.question', 'node.done', 'node.blocked'] }));
+    await vi.waitFor(() => expect(api.updateMapWebhook).toHaveBeenCalledWith('m1', 'w1', { events: ['node.done', 'node.question', 'node.blocked'] }));
 
     api.updateMapWebhook.mockResolvedValueOnce(hook({ active: false }));
     await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Pause' }) as HTMLButtonElement).disabled).toBe(false));
@@ -96,6 +96,30 @@ describe('MapSlackPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await screen.findByText('No channel connected yet.');
     expect(api.deleteMapWebhook).toHaveBeenCalledWith('m1', 'w1');
+  });
+
+  it('a box changed keeps the events the panel does not offer; "all" opens up to every event', async () => {
+    setup([hook({ events: ['queue.empty', 'node.question'] }), hook({ id: 'w3', slackChannel: 'C0ALLALL01', url: 'slack:C0ALLALL01', events: [] })]);
+    await screen.findByTestId('map-slack-row-C0ALLALL01');
+    api.updateMapWebhook.mockResolvedValue(hook());
+    fireEvent.click(screen.getByTestId('map-slack-events-C0CNR0PRZBJ-node.done'));
+    await vi.waitFor(() => expect(api.updateMapWebhook).toHaveBeenCalledWith('m1', 'w1', { events: ['node.done', 'node.question', 'queue.empty'] }));
+    await vi.waitFor(() => expect((screen.getByTestId('map-slack-events-C0ALLALL01-node.behind') as HTMLInputElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('map-slack-events-C0ALLALL01-node.behind'));
+    await vi.waitFor(() => expect(api.updateMapWebhook).toHaveBeenCalledTimes(2));
+    const sent = api.updateMapWebhook.mock.calls[1][2].events as string[];
+    expect(sent).toContain('queue.empty');
+    expect(sent).toContain('node.released');
+    expect(sent).not.toContain('node.behind');
+  });
+
+  it('a test refreshes the row\'s last-post status', async () => {
+    setup([hook({ lastStatus: null, lastError: 'slack: not_in_channel' })]);
+    await screen.findByText(/last post failed/);
+    api.pingMapWebhook.mockResolvedValue({ delivered: true, status: 200, error: null });
+    api.listMapWebhooks.mockResolvedValue([hook()]);
+    fireEvent.click(screen.getByRole('button', { name: 'Send test' }));
+    await screen.findByText('last post OK');
   });
 
   it('hidden for a non-admin (403) and without a Slack bot token', async () => {
