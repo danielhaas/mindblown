@@ -78,7 +78,7 @@ vi.mock('../../db/slack.js', () => ({
   },
   claimItem: async (u: string, key: string, summary: string) => {
     const row = ledger(u).get(key);
-    if (row && !row.resolvedAt) return false;
+    if (row && (!row.resolvedAt || Date.now() - row.resolvedAt.getTime() < 2 * 60 * 1000)) return false;
     ledger(u).set(key, { channel: null, ts: null, summary, resolvedAt: null });
     return true;
   },

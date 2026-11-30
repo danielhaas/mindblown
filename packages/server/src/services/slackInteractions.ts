@@ -219,7 +219,8 @@ async function perform(
     const res = await updateMessage(channel, ts, slackDoneMessage(summary, out.line));
     if (!res.ok) console.warn(`[slack] ${value.key}: written, but the DM edit failed: ${res.error}`);
   } catch (err) {
-    // A write may have half-landed: the row stays closed, so no click repeats it.
+    // A write may have half-landed: the row stays closed, so a second tap on this DM is refused.
+    // If the item still waits, the sweep sends a new DM after the cooldown (db REOPEN_AFTER_MS).
     console.error(`[slack] interaction on ${value.key} failed${claimed ? ' (row left closed)' : ''}:`, err);
     await postEphemeral(channel, slackUser, 'Something went wrong — check MindBlown before trying again.').catch(() => {});
   }
