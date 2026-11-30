@@ -204,4 +204,19 @@ describe('?map=<id>&settings=<anchor> from the URL, with panels that load (#727)
     act(() => useMindmapStore.setState({ currentMap: { id: 'm2', name: 'CRM renamed' } as never }));
     expect(scrolled.length).toBe(count);
   });
+
+  it("?map=m2&settings=repository never highlights the open map's (m1) repository panel (#731)", async () => {
+    window.history.replaceState({}, '', '/?map=m2&settings=repository');
+    useMindmapStore.setState({ currentMap: { id: 'm1', name: 'Shop' } as never });
+    render(<Shell />);
+    const section = document.querySelector('[data-settings-anchor="repository"]')!;
+    await act(async () => {
+      vi.advanceTimersByTime(2100);
+    });
+    expect(scrolled).toEqual([]);
+    expect(section.getAttribute('data-highlighted')).toBeNull();
+
+    act(() => useMindmapStore.setState({ currentMap: { id: 'm2', name: 'CRM' } as never }));
+    expect(scrolled).toEqual([document.querySelector('[data-settings-anchor="repository"]')]);
+  });
 });

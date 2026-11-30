@@ -67,6 +67,9 @@ vi.mock('../asksInbox.js', () => ({}));
 vi.mock('../fleets.js', () => ({}));
 vi.mock('../deployDrift.js', () => ({}));
 vi.mock('../reporterCheck.js', () => ({ markDeployed: vi.fn() }));
+// The one landed check every Mark deployed goes through (#731).
+const landed = vi.hoisted(() => ({ markDeployedLanded: vi.fn() }));
+vi.mock('../landedCheck.js', () => ({ markDeployedLanded: landed.markDeployedLanded, landedCheckFor: vi.fn() }));
 vi.mock('../deployProbe.js', () => ({}));
 vi.mock('../selfDeploy.js', () => ({}));
 vi.mock('../../db/versions.js', () => ({}));
@@ -100,16 +103,20 @@ function sug(over: Partial<Suggestion> = {}): Suggestion {
 const finding = (list: Array<{ userId: string; suggestion: Suggestion }>, failed: string[] = []) =>
   async (): Promise<Findings> => ({ found: list, failed: new Set(failed) as Findings['failed'], errors: [] });
 
-function deps(over: { contains?: (sha: string) => Promise<boolean>; draftsAvailable?: boolean } = {}): ActDeps & { calls: string[] } {
+function deps(over: { notLanded?: boolean; unknown?: string; draftsAvailable?: boolean } = {}): ActDeps & { calls: string[] } {
   const calls: string[] = [];
+  const result = (asked: number, notLanded: number) => ({
+    asked: Array.from({ length: asked }, (_, i) => ({ nodeId: `n${i}`, issue: `o/r#${i}` })),
+    notLanded: Array.from({ length: notLanded }, (_, i) => ({ nodeId: `x${i}`, issue: `o/r#${10 + i}` })),
+    failed: [],
+  });
   return {
     calls,
-    markDeployed: async (mapId, opts) => {
-      calls.push(`deployed ${mapId}${opts.contains ? ' (contains)' : ''}`);
-      if (opts.contains && !(await opts.contains('abc'))) return { asked: [{}], notLanded: [{}], failed: [] };
-      return { asked: [{}, {}], notLanded: [], failed: [] };
+    markDeployed: async (mapId) => {
+      calls.push(`deployed ${mapId}`);
+      if (over.unknown) return { unknown: over.unknown };
+      return over.notLanded ? { result: result(1, 1), check: { kind: 'deployed-commit', source: 'probe', sha: 'd', contains: async () => false } } : { result: result(2, 0), check: { kind: 'none' } };
     },
-    contains: async () => over.contains,
     updateMap: async (_u, mapId, fields) => calls.push(`map ${mapId} ${JSON.stringify(fields)}`),
     updateNode: async (_u, mapId, nodeId, fields) => calls.push(`node ${nodeId} ${JSON.stringify(fields)}`),
     draftsAvailable: () => over.draftsAvailable ?? true,
@@ -209,14 +216,28 @@ describe('Set it up', () => {
     expect(d.calls).toHaveLength(1);
   });
 
-  it('Mark deployed passes the deployed-commit check where the deployed commit is known: only landed work is asked', async () => {
+  it('Mark deployed goes through the landed check: only landed work is asked', async () => {
     await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: sug() }]));
-    const d = deps({ contains: async () => false });
+    const d = deps({ notLanded: true });
     expect(await actOnSuggestion('u1', 'm1', 'mark-deployed', NOW, d)).toEqual({
       changed: 'Marked deployed: 1 reporter asked to check their fix, 1 not asked (not merged or not live yet).',
       open: null,
     });
-    expect(d.calls).toEqual(['deployed m1 (contains)']);
+    expect(d.calls).toEqual(['deployed m1']);
+  });
+
+  it('the real Set it up calls markDeployedLanded (#731)', async () => {
+    await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: sug() }]));
+    landed.markDeployedLanded.mockReset().mockResolvedValue({ result: { asked: [{ nodeId: 'n1', issue: 'o/r#1' }], notLanded: [], failed: [] }, check: { kind: 'none' } });
+    expect(await actOnSuggestion('u1', 'm1', 'mark-deployed', NOW)).toEqual({ changed: 'Marked deployed: 1 reporter asked to check their fix.', open: null });
+    expect(landed.markDeployedLanded).toHaveBeenCalledWith('m1');
+  });
+
+  it('while what is live is unknown (probe error at click time): refused, nobody asked, the suggestion stays (#731)', async () => {
+    await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: sug() }]));
+    const d = deps({ unknown: 'Not marked deployed: what is live on this map is not known (the deploy probe failed: HTTP 502).' });
+    expect(await actOnSuggestion('u1', 'm1', 'mark-deployed', NOW, d)).toMatchObject({ status: 409, code: 'DEPLOY_UNKNOWN' });
+    expect((await listSuggestions('u1', {}, NOW)).items).toHaveLength(1);
   });
 
   it('a notice (merged commits not live yet) has nothing to set up', async () => {

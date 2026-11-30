@@ -47,8 +47,7 @@ import { listFleetsForUser } from './fleets.js';
 import { deployDriftFailed, driftAlertConfig, latestDeployDrift } from './deployDrift.js';
 import { latestProbeResult } from './deployProbe.js';
 import * as webhookService from './webhooks.js';
-import { markDeployed, type DeployedOptions } from './reporterCheck.js';
-import { gitContains } from './selfDeploy.js';
+import { landedCheckFor, markDeployedLanded, type LandedCheck, type LandedDeploy } from './landedCheck.js';
 import * as versionDb from '../db/versions.js';
 import { pickActiveLane } from '../lib/activeLane.js';
 import { draftCandidates } from '../sync/estimateDrafts.js';
@@ -96,27 +95,6 @@ function notLiveOn(mapId: string, repo: string | null): number | null {
   const own = latestDeployDrift();
   if (own?.repo && repo && own.repo.toLowerCase() === repo) return own.undeployed.length;
   return null;
-}
-
-/**
- * The deployed-commit check Mark deployed passes on, where the deployed
- * commit is known — the self-deploy signal's (git: is the merge inside the
- * running commit), or the probe's (not among the commits the deployed one
- * lacks). Unknown: undefined, every recorded merge counts.
- */
-export async function deployedContains(mapId: string): Promise<DeployedOptions['contains']> {
-  const probe = latestProbeResult(mapId);
-  if (probe?.drift) {
-    const missing = new Set(probe.drift.undeployed.map((c) => c.sha.toLowerCase()));
-    return async (sha) => !missing.has(sha.toLowerCase());
-  }
-  const own = latestDeployDrift();
-  if (!own?.repo) return undefined;
-  const data = await mapDb.getMap(mapId);
-  const m = data?.map;
-  const repo = m?.githubRepoOwner && m.githubRepoName ? `${m.githubRepoOwner}/${m.githubRepoName}`.toLowerCase() : null;
-  if (repo !== own.repo.toLowerCase()) return undefined;
-  return (sha) => gitContains(sha, own.sha);
 }
 
 /** The open questions on each live map waiting on this person, as their start times. */
@@ -168,7 +146,6 @@ export async function gatherFindings(now: Date = new Date()): Promise<Findings> 
   const ownUnknown = deployDriftFailed();
   if (ownUnknown) {
     failed('deploy-probe', 'own deploy drift', 'the last check failed');
-    failed('mark-deployed', 'own deploy drift', 'the last check failed');
   }
   const own = latestDeployDrift()?.repo?.toLowerCase() ?? null;
   const slackOn = slackConfigured();
@@ -186,8 +163,21 @@ export async function gatherFindings(now: Date = new Date()): Promise<Findings> 
     if (!ownUnknown) {
       push(admins, deployProbeSuggestion({ mapId: map.id, deployProbe: map.deployProbe, selfDrift: !!repo && repo === own, waitingDeploySince: since, thresholdMs }, now));
     }
-    if (!ownUnknown || notLive !== null) {
-      push(admins, markDeployedSuggestion({ mapId: map.id, waitingDeploySince: since, notLive, forge: forgeLabel(map.forgeKind) }, now));
+    // What is live decides Mark deployed (#731): unknown (a failed probe) offers nothing — it is not "deployed".
+    const landed = await landedCheckFor(map.id, {
+      githubRepoOwner: map.githubRepoOwner ?? null,
+      githubRepoName: map.githubRepoName ?? null,
+      deployProbe: map.deployProbe ?? null,
+    }).catch((e): LandedCheck => ({ kind: 'unknown', error: errText(e) }));
+    if (landed.kind !== 'unknown') {
+      const check = landed.kind === 'deployed-commit' ? landed : null;
+      push(
+        admins,
+        markDeployedSuggestion(
+          { mapId: map.id, waitingDeploySince: since, notLive, forge: forgeLabel(map.forgeKind), landedCheck: !!check, selfDeploy: check?.source === 'running' },
+          now,
+        ),
+      );
     }
 
     if (slackOn) {
@@ -339,9 +329,8 @@ export async function dismissSuggestion(
 
 /** The writes Set it up makes, as the person who clicked (the chat backend: attributed and broadcast). */
 export interface ActDeps {
-  markDeployed: (mapId: string, opts: DeployedOptions) => Promise<{ asked: unknown[]; notLanded: unknown[]; failed: Array<{ error: string }> }>;
-  /** The deployed-commit check where the deployed commit is known (deployedContains). */
-  contains: (mapId: string) => Promise<DeployedOptions['contains']>;
+  /** Mark deployed through the one landed check (services/landedCheck.ts). */
+  markDeployed: (mapId: string) => Promise<LandedDeploy>;
   updateMap: (userId: string, mapId: string, fields: { aiEstimateDrafts: boolean }) => Promise<unknown>;
   updateNode: (userId: string, mapId: string, nodeId: string, fields: { parked: boolean }) => Promise<unknown>;
   /** The drafts can run now (AI on, local model reachable). */
@@ -349,8 +338,7 @@ export interface ActDeps {
 }
 
 const realActDeps: ActDeps = {
-  markDeployed: (mapId, opts) => markDeployed(mapId, new Date(), opts),
-  contains: deployedContains,
+  markDeployed: (mapId) => markDeployedLanded(mapId),
   updateMap: async (userId, mapId, fields) => (await import('../ai/backend.js')).createChatBackend(userId).updateMap(mapId, fields),
   updateNode: async (userId, mapId, nodeId, fields) => (await import('../ai/backend.js')).createChatBackend(userId).updateNode(mapId, nodeId, fields),
   draftsAvailable: () => aiEnabled && localChatUsable(),
@@ -382,8 +370,10 @@ export async function actOnSuggestion(
 
   let changed: string;
   if (a.kind === 'mark-deployed') {
-    // Only work that landed in the deployed commit, where that commit is known (the self-deploy signal's check).
-    const r = await deps.markDeployed(mapId, { contains: await deps.contains(mapId) });
+    // Only work whose merge is live; refused while what is live is unknown.
+    const out = await deps.markDeployed(mapId);
+    if ('unknown' in out) return fail(409, 'DEPLOY_UNKNOWN', out.unknown);
+    const r = out.result;
     changed = `Marked deployed: ${plural(r.asked.length, 'reporter')} asked to check their fix` +
       (r.notLanded.length ? `, ${r.notLanded.length} not asked (not merged or not live yet)` : '') +
       (r.failed.length ? `, ${r.failed.length} failed (${r.failed.map((f) => f.error).join('; ')})` : '') + '.';

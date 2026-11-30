@@ -77,7 +77,7 @@ import { runAutoCheck } from './services/asksInbox.js';
 import { runApprovalNotifications } from './services/approvalNotifications.js';
 import { runApprovalReviews } from './services/approvalReview.js';
 import { runReporterChecks } from './services/reporterCheck.js';
-import { pinnedGit, signalSelfDeploy } from './services/selfDeploy.js';
+import { pinnedGit, setRunningGit, signalSelfDeploy } from './services/selfDeploy.js';
 import { digestConfig, runDigestMails } from './services/digestMail.js';
 import { dailyLintConfig, runDailyLint } from './lint/daily.js';
 import { localDay, localHour } from './lib/localDay.js';
@@ -621,6 +621,8 @@ async function main(): Promise<void> {
   // retried every tick, at most 6 times (~1 h). Prod only: a dev server in a worktree must never
   // ask real reporters.
   const selfGit = process.env.NODE_ENV === 'production' ? pinnedGit() : null;
+  // Every Mark deployed on this repo's maps asks only about merges inside the running commit (#731).
+  setRunningGit(selfGit);
   let selfDeploySettled = selfGit === null;
   let selfDeployTries = 0;
   const selfDeployTick = async (): Promise<void> => {

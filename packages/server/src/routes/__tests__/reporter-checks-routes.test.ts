@@ -19,10 +19,11 @@ const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
 
 vi.mock('../../services/reporterCheck.js', () => ({
   listReporterChecks: (...a: unknown[]) => listMock(...a),
-  markDeployed: (...a: unknown[]) => deployedMock(...a),
   reopenAfterCheck: (...a: unknown[]) => reopenMock(...a),
   closeAfterCheck: (...a: unknown[]) => closeMock(...a),
 }));
+// Every Mark deployed goes through the one landed check (#731).
+vi.mock('../../services/landedCheck.js', () => ({ markDeployedLanded: (...a: unknown[]) => deployedMock(...a) }));
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
   hasPermission: (actual: string | null, required: string) => {
@@ -54,7 +55,7 @@ beforeEach(() => {
   auth = { authSource: 'jwt' };
   state.perm = { [MAP]: 'edit' };
   listMock.mockReset().mockResolvedValue({ items: [], now: 'x' });
-  deployedMock.mockReset().mockResolvedValue({ asked: [{ nodeId: 'n1', issue: 'o/r#1' }], failed: [] });
+  deployedMock.mockReset().mockResolvedValue({ result: { asked: [{ nodeId: 'n1', issue: 'o/r#1' }], notLanded: [], failed: [] }, check: { kind: 'none' } });
   reopenMock.mockReset().mockResolvedValue({ node, changedFields: ['status'], writes: [{ kind: 'comment', target: 'o/r#1', done: true }] });
   closeMock.mockReset().mockResolvedValue({ node, changedFields: [], writes: [{ kind: 'close', target: 'o/r#1', done: false, error: 'boom' }] });
   broadcastMock.mockClear();
@@ -87,6 +88,15 @@ describe('reporter check routes', () => {
 
     state.perm = { [MAP]: 'view' };
     expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/deployed` })).statusCode).toBe(403);
+  });
+
+  it('deployed: refused (409) while what is live on the map is not known — nobody is asked', async () => {
+    deployedMock.mockResolvedValue({ unknown: 'Not marked deployed: what is live on this map is not known (the deploy probe failed: HTTP 502).' });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/deployed` });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toEqual({ code: 'DEPLOY_UNKNOWN', message: expect.stringContaining('the deploy probe failed') });
+    expect(broadcastMock).not.toHaveBeenCalled();
   });
 
   it('reopen and close need a web session', async () => {

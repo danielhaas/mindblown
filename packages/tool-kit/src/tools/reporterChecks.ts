@@ -64,9 +64,11 @@ export const markDeployedTool = defineTool({
   description: [
     "Tell MindBlown the map's project was just deployed. Every outside",
     "ticket merged before now gets its issue reopened and the reporter asked",
-    'to check the fix (close the issue if it works, reply if not). Call it',
-    'right after a deploy that went live, not after a merge. Needs edit on',
-    'the map.',
+    'to check the fix (close the issue if it works, reply if not). Where',
+    "MindBlown knows the deployed commit (the map's deploy probe, or its own",
+    'running commit) only merges inside it are asked about; while the probe',
+    'fails it refuses. Call it right after a deploy that went live, not after',
+    'a merge. Needs edit on the map.',
   ].join('\n'),
   schema: {
     mapId: z.string().describe('The map whose project was deployed'),

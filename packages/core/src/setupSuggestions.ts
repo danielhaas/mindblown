@@ -183,6 +183,14 @@ export interface MarkDeployedInput {
   notLive: number | null;
   /** Where the reporters are asked: "GitHub", "Gitea". */
   forge?: string;
+  /**
+   * Mark deployed asks only about merges inside the deployed commit (the
+   * running commit, or the deploy probe's). false: no deploy signal — every
+   * waiting reporter is asked on the clicker's word.
+   */
+  landedCheck: boolean;
+  /** The map is this server's own repo: its deploy asks the reporters by itself. */
+  selfDeploy: boolean;
 }
 
 export function markDeployedSuggestion(input: MarkDeployedInput, now: Date): Suggestion | null {
@@ -194,7 +202,9 @@ export function markDeployedSuggestion(input: MarkDeployedInput, now: Date): Sug
     return {
       ...base,
       message: `${plural(input.notLive, 'merged commit')} ${input.notLive === 1 ? 'is' : 'are'} not live yet: ${plural(n, 'finished ticket')} ${n === 1 ? 'waits' : 'wait'} for that deploy.`,
-      actionLabel: 'Nothing to click: deploy, and the reporters are asked then.',
+      actionLabel: input.selfDeploy
+        ? 'Nothing to click: deploy, and the reporters are asked then.'
+        : 'Nothing to click yet: once it is deployed, Mark deployed asks the reporters.',
       action: { kind: 'none' },
       confirm: null,
     };
@@ -206,7 +216,9 @@ export function markDeployedSuggestion(input: MarkDeployedInput, now: Date): Sug
     message: `${plural(n, 'finished ticket')} ${n === 1 ? 'waits' : 'wait'} for a deploy. Mark deployed?`,
     actionLabel: 'Mark deployed',
     action: { kind: 'mark-deployed' },
-    confirm: `Mark this map deployed?\n\nThis asks ${plural(reporters, 'reporter')} on ${forge} to check their fix — only for work whose merge is live.`,
+    confirm: input.landedCheck
+      ? `Mark this map deployed?\n\nThis asks ${plural(reporters, 'reporter')} on ${forge} to check their fix — only for work whose merge is live.`
+      : `Mark this map deployed?\n\nThis asks all ${plural(reporters, 'reporter')} on ${forge} to check their fix — you are saying it is live.`,
   };
 }
 
