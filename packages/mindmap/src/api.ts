@@ -31,6 +31,8 @@ import type {
   RejectInput,
   MisfiledRepo,
   WebhookEventStat,
+  WebhookEvent,
+  WebhookSubscription,
   SlackSettings,
 } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
@@ -1283,6 +1285,34 @@ export function setFleetAutoCheck(fleetId: string, autoCheckBlockers: boolean): 
 }
 
 /** One fleet as this reader sees it — its cap, active claims and connected maps (#480). */
+/** The webhooks that hear this map — its own and its workspace's (map admins; #698). */
+export async function listMapWebhooks(mapId: string): Promise<WebhookSubscription[]> {
+  return (await request<{ webhooks: WebhookSubscription[] }>(`/api/maps/${mapId}/webhooks`)).webhooks;
+}
+
+/** Send this map's events to a Slack channel (#692); the server checks who may. */
+export async function connectSlackChannel(mapId: string, slackChannel: string, events: WebhookEvent[]): Promise<WebhookSubscription> {
+  const body = { slackChannel, events, description: 'Slack channel (map Settings)' };
+  return (await request<{ webhook: WebhookSubscription }>(`/api/maps/${mapId}/webhooks`, { method: 'POST', body: JSON.stringify(body) })).webhook;
+}
+
+export async function updateMapWebhook(
+  mapId: string,
+  webhookId: string,
+  patch: { events?: WebhookEvent[]; active?: boolean },
+): Promise<WebhookSubscription> {
+  return (await request<{ webhook: WebhookSubscription }>(`/api/maps/${mapId}/webhooks/${webhookId}`, { method: 'PATCH', body: JSON.stringify(patch) })).webhook;
+}
+
+export async function deleteMapWebhook(mapId: string, webhookId: string): Promise<void> {
+  await request(`/api/maps/${mapId}/webhooks/${webhookId}`, { method: 'DELETE' });
+}
+
+/** One test message now; what the receiver (Slack) answered. */
+export function pingMapWebhook(mapId: string, webhookId: string): Promise<{ delivered: boolean; status: number | null; error: string | null }> {
+  return request(`/api/maps/${mapId}/webhooks/${webhookId}/ping`, { method: 'POST' });
+}
+
 /** The map's outgoing-webhook traffic per event (24 h): sent, and repeats the dedupe held back. */
 export async function fetchWebhookStats(mapId: string): Promise<WebhookEventStat[]> {
   return (await request<{ stats: WebhookEventStat[] }>(`/api/maps/${mapId}/webhooks/stats`)).stats;
