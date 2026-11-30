@@ -19,7 +19,9 @@ const m = vi.hoisted(() => ({
   linkedPerson: vi.fn(),
   sentSummary: vi.fn(),
   markResolved: vi.fn(),
-  getAsk: vi.fn(),
+  fleetInbox: vi.fn(),
+  listPendingApprovals: vi.fn(),
+  reopenItem: vi.fn(),
   userAnswerer: vi.fn(),
   postEphemeral: vi.fn(),
   updateMessage: vi.fn(),
@@ -33,10 +35,9 @@ vi.mock('../../services/asks.js', () => {
   class AskValidationError extends Error {}
   return { answerAsk: m.answerAsk, AskNotFoundError, AskValidationError };
 });
-vi.mock('../../services/asksInbox.js', () => ({ resolveFleetAnswer: m.resolveFleetAnswer }));
-vi.mock('../../services/approvals.js', () => ({ approveTicket: m.approveTicket, rejectTicket: m.rejectTicket }));
-vi.mock('../../db/slack.js', () => ({ linkedPerson: m.linkedPerson, sentSummary: m.sentSummary, markResolved: m.markResolved }));
-vi.mock('../../db/asks.js', () => ({ getAsk: m.getAsk }));
+vi.mock('../../services/asksInbox.js', () => ({ resolveFleetAnswer: m.resolveFleetAnswer, fleetInbox: m.fleetInbox }));
+vi.mock('../../services/approvals.js', () => ({ approveTicket: m.approveTicket, rejectTicket: m.rejectTicket, listPendingApprovals: m.listPendingApprovals }));
+vi.mock('../../db/slack.js', () => ({ linkedPerson: m.linkedPerson, sentSummary: m.sentSummary, markResolved: m.markResolved, reopenItem: m.reopenItem }));
 vi.mock('../../db/answerer.js', () => ({ userAnswerer: m.userAnswerer }));
 vi.mock('../../lib/slack.js', async (orig) => ({
   ...(await orig<typeof import('../../lib/slack.js')>()),
@@ -91,7 +92,8 @@ beforeEach(() => {
   for (const f of Object.values(m)) f.mockReset();
   m.linkedPerson.mockResolvedValue('u1');
   m.resolveFleetAnswer.mockResolvedValue(KEY);
-  m.getAsk.mockResolvedValue({ status: 'open', answeredBy: null });
+  m.fleetInbox.mockResolvedValue({ items: [{ ask: { id: 'q1' }, mapId: 'm1', status: 'open' }] });
+  m.markResolved.mockResolvedValue(true);
   m.userAnswerer.mockResolvedValue('Dan');
   m.sentSummary.mockResolvedValue('MindBlown: Payments');
   m.answerAsk.mockResolvedValue({ row: { status: 'answered' }, ok: true, node: null, changedFields: [], plan: {} });
@@ -162,16 +164,56 @@ describe('POST /api/slack/interactions', () => {
     await settled();
     expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/Edit access/));
     expect(m.answerAsk).not.toHaveBeenCalled();
-    expect(m.markResolved).not.toHaveBeenCalled();
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'ask:m1:q1'); // claimed, refused, opened again
   });
 
-  it('an ask answered elsewhere already: refused, nothing written twice', async () => {
-    m.getAsk.mockResolvedValue({ status: 'answered', answeredBy: 'Rita' });
+  it('an ask no longer open (answered elsewhere, derived ones too): refused, the row opened again for the sweep', async () => {
+    m.fleetInbox.mockResolvedValue({ items: [] });
     const app = await buildApp();
     await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' })));
     await settled();
-    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/Already answered by Rita/));
+    expect(m.fleetInbox).toHaveBeenCalledWith('u1', 'f1', { status: 'open' });
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/no longer open/));
     expect(m.answerAsk).not.toHaveBeenCalled();
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'ask:m1:q1');
+  });
+
+  it('a double click: the second finds the row closed and writes nothing', async () => {
+    m.markResolved.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const app = await buildApp();
+    await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' })));
+    await app.inject(signed(clicked(`${SLACK_ACTION.option}0`, { ...ASK, decision: 'Yes' })));
+    await vi.waitFor(() => expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/Already handled/)));
+    await vi.waitFor(() => expect(m.updateMessage).toHaveBeenCalledTimes(1));
+    expect(m.answerAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it('a DM with no ledger row (sent before a re-link): nothing written', async () => {
+    m.sentSummary.mockResolvedValue(null);
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.later, ASK)));
+    await settled();
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/out of date/));
+    expect(m.markResolved).not.toHaveBeenCalled();
+    expect(m.answerAsk).not.toHaveBeenCalled();
+  });
+
+  it('Approve on a ticket edited since the DM: refused, and the DM is rewritten with the current text and revision', async () => {
+    m.approveTicket.mockResolvedValue({ status: 409, code: 'TEXT_CHANGED', message: 'The ticket changed since you read it — reload and read it again' });
+    m.listPendingApprovals.mockResolvedValue({
+      items: [{ mapId: 'm1', mapName: 'Navy', nodeId: 'n1', revision: 5, title: 'Fix', description: 'New text', canApprove: true, approval: { at: null } }],
+    });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.approve, APPROVAL)));
+    await settled();
+    await vi.waitFor(() => expect(m.postEphemeral).toHaveBeenCalled());
+    expect(m.listPendingApprovals).toHaveBeenCalledWith('u1', { mapId: 'm1' });
+    const msg = m.updateMessage.mock.calls[0][2] as { blocks: Array<{ type: string; elements?: Array<{ value: string }>; text?: { text: string } }> };
+    expect(msg.blocks[0].text!.text).toContain('New text');
+    expect(JSON.parse(msg.blocks[1].elements![0].value).ref.revision).toBe(5);
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/changed since this message/));
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'approval:n1');
+    expect(m.announceApproval).not.toHaveBeenCalled();
   });
 
   it('Later records later', async () => {
@@ -224,7 +266,7 @@ describe('POST /api/slack/interactions', () => {
     expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/trusted list/));
     expect(m.announceApproval).not.toHaveBeenCalled();
     expect(m.updateMessage).not.toHaveBeenCalled();
-    expect(m.markResolved).not.toHaveBeenCalled();
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'approval:n1'); // claimed, refused, opened again
   });
 
   it('Approve with trust approves the revision the DM showed; Reject rejects', async () => {

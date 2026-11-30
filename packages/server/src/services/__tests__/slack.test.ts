@@ -87,7 +87,14 @@ vi.mock('../../db/slack.js', () => ({
     if (ledger(u).get(key)?.channel === null) ledger(u).delete(key);
   },
   markResolved: async (u: string, key: string) => {
-    ledger(u).get(key)!.resolvedAt = new Date();
+    const row = ledger(u).get(key);
+    if (!row || row.resolvedAt) return false;
+    row.resolvedAt = new Date();
+    return true;
+  },
+  reopenItem: async (u: string, key: string) => {
+    const row = ledger(u).get(key);
+    if (row) row.resolvedAt = null;
   },
 }));
 
@@ -254,6 +261,17 @@ describe('runSlackRound', () => {
     open = [item('a'), item('b')];
     await runSlackRound(deps);
     expect(actions()).toHaveLength(1);
+  });
+
+  it('a DM a click in Slack already closed is left alone by the sweep (no "no longer waiting" over "Dan answered")', async () => {
+    await linked();
+    await runSlackRound(deps);
+    open = [item('a')];
+    await runSlackRound(deps);
+    ledger('u1').get('a')!.resolvedAt = new Date(); // the click's markResolved
+    open = [];
+    expect((await runSlackRound(deps)).resolved).toBe(0);
+    expect(mem.updates).toHaveLength(0);
   });
 
   it('a seeded item that resolves is closed without an edit (there is no DM)', async () => {

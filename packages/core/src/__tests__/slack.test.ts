@@ -209,6 +209,25 @@ describe('messages', () => {
     expect(decodeSlackAction(b[0].value)?.decision).toBe(long);
   });
 
+  it('options that do not all fit as buttons are also listed as text', () => {
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const m = slackItemMessage({ ...askItem, options: six }, { interactive: true });
+    expect(buttons(m).filter((x) => x.action_id.startsWith(SLACK_ACTION.option))).toHaveLength(5);
+    expect((m.blocks[0] as { text: { text: string } }).text.text).toContain('Options: a · b · c · d · e · f');
+  });
+
+  it('an approval whose text was cut says so in the Approve confirm', () => {
+    const long = approvalSlackItems(
+      [{ nodeId: 'n1', mapId: 'm1', title: 'T', description: 'x'.repeat(600), revision: 1, canApprove: true, approval: { at: null } } as unknown as PendingApproval],
+      new Map([['m1', 'Navy']]),
+      FE,
+    )[0];
+    expect(long.detailCut).toBe(true);
+    expect(long.detail!.length).toBeLessThanOrEqual(500);
+    const approve = buttons(slackItemMessage(long, { interactive: true }))[0] as Btn & { confirm: { text: { text: string } } };
+    expect(approve.confirm.text.text).toMatch(/only the start/);
+  });
+
   it('decodeSlackAction refuses anything malformed', () => {
     expect(decodeSlackAction('not json')).toBeNull();
     expect(decodeSlackAction(JSON.stringify({ key: 'k', ref: { kind: 'ask', fleetId: 'f' } }))).toBeNull();

@@ -180,9 +180,24 @@ export async function sentSummary(userId: string, itemKey: string): Promise<stri
   return row?.summary ?? null;
 }
 
-export async function markResolved(userId: string, itemKey: string): Promise<void> {
-  await db
+/**
+ * Close a live row; true when this caller closed it. The compare-and-set
+ * is the lock between the sweep and a click in Slack (#691), and between
+ * two clicks: whoever closes the row handles the DM, the other backs off.
+ */
+export async function markResolved(userId: string, itemKey: string): Promise<boolean> {
+  const rows = await db
     .update(slackMessages)
     .set({ resolvedAt: new Date() })
-    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey), isNull(slackMessages.resolvedAt)));
+    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey), isNull(slackMessages.resolvedAt)))
+    .returning({ key: slackMessages.itemKey });
+  return rows.length > 0;
+}
+
+/** Undo a markResolved whose DM edit or write did not happen: the row is live again. */
+export async function reopenItem(userId: string, itemKey: string): Promise<void> {
+  await db
+    .update(slackMessages)
+    .set({ resolvedAt: null })
+    .where(and(eq(slackMessages.userId, userId), eq(slackMessages.itemKey, itemKey)));
 }

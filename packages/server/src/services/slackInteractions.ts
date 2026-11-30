@@ -14,23 +14,27 @@
  * runs `after` — the write, then the DM rewritten to who did what.
  */
 import {
+  approvalSlackItems,
   decodeSlackAction,
-  isDerivedAsk,
   parseSlackAnswerContext,
   SLACK_ACTION,
   SLACK_ANSWER_VIEW,
   slackAnswerView,
   slackDoneMessage,
+  slackItemMessage,
   type AskAnswerInput,
   type SlackActionValue,
+  type SlackMessage,
 } from '@mindblown/core';
-import * as asksDb from '../db/asks.js';
+import type * as asksDb from '../db/asks.js';
 import * as slackDb from '../db/slack.js';
 import { userAnswerer } from '../db/answerer.js';
 import { openView, postEphemeral, updateMessage } from '../lib/slack.js';
 import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from './asks.js';
-import { resolveFleetAnswer } from './asksInbox.js';
-import { approveTicket, rejectTicket, type ApprovalOutcome } from './approvals.js';
+import { fleetInbox, resolveFleetAnswer } from './asksInbox.js';
+import { approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
+
+const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
 /** What the route does after a write — broadcasts and forge sync, the same as after a web answer. */
 export interface SlackInteractionHooks {
@@ -112,17 +116,19 @@ async function openAnswer(slackUser: string, triggerId: string, value: SlackActi
   if (!res.ok) await postEphemeral(channel, slackUser, `Couldn't open the answer form (${res.error}). Answer in MindBlown instead.`);
 }
 
-/** The write a click asks for: the outcome line for the DM, or why not. */
-type Outcome = { line: string } | { refused: string };
+/** The write a click asks for: the outcome line for the DM, or why not (and, for a changed ticket, its DM afresh). */
+type Outcome = { line: string } | { refused: string; refresh?: SlackMessage };
 
 async function writeAsk(hooks: SlackInteractionHooks, userId: string, value: SlackActionValue, act: Act, decision: string | undefined): Promise<Outcome> {
   if (value.ref.kind !== 'ask') return { refused: 'That button does not fit this item.' };
   const { fleetId, mapId, askId } = value.ref;
   const key = await resolveFleetAnswer(userId, fleetId, askId, mapId ?? '');
   if ('status' in key) return { refused: key.message };
-  if (!isDerivedAsk({ id: askId })) {
-    const row = await asksDb.getAsk(key);
-    if (row && row.status !== 'open') return { refused: `Already ${row.status}${row.answeredBy ? ` by ${row.answeredBy}` : ''} — nothing written.` };
+  // Still open right now, in the live inbox — stored asks and MindBlown's own (derived) ones alike.
+  const inbox = await fleetInbox(userId, fleetId, { status: 'open' });
+  if ('status' in inbox) return { refused: inbox.message };
+  if (!inbox.items.some((r) => r.ask.id === askId && (r.mapId ?? null) === mapId)) {
+    return { refused: 'This question is no longer open — it was answered elsewhere or went away.' };
   }
   const by = await userAnswerer(userId);
   const input: AskAnswerInput = act === 'later' ? { action: 'later', by } : { action: 'answered', decision: decision ?? '', by };
@@ -138,18 +144,38 @@ async function writeAsk(hooks: SlackInteractionHooks, userId: string, value: Sla
   return { line: out.ok ? line : `${line} (not every write landed — check MindBlown)` };
 }
 
+/** The approval DM as it would be sent now — current text, current revision — or null when it no longer waits on this person. */
+async function freshApproval(userId: string, mapId: string, nodeId: string): Promise<SlackMessage | null> {
+  const list = await listPendingApprovals(userId, { mapId });
+  if ('status' in list) return null;
+  const maps = new Map(list.items.map((p) => [p.mapId, p.mapName]));
+  const item = approvalSlackItems(list.items, maps, FRONTEND_URL).find((i) => i.ref.kind === 'approval' && i.ref.nodeId === nodeId);
+  return item ? slackItemMessage(item, { interactive: true }) : null;
+}
+
 async function writeApproval(hooks: SlackInteractionHooks, userId: string, value: SlackActionValue, act: Act): Promise<Outcome> {
   if (value.ref.kind !== 'approval') return { refused: 'That button does not fit this item.' };
   const { mapId, nodeId, revision } = value.ref;
   // The revision the DM showed: a ticket edited since is not approved unseen.
   const out = act === 'approve' ? await approveTicket(userId, mapId, nodeId, { expectedRevision: revision }) : await rejectTicket(userId, mapId, nodeId, {});
-  if ('status' in out) return { refused: out.message };
+  if ('status' in out) {
+    if (out.code !== 'TEXT_CHANGED') return { refused: out.message };
+    const refresh = await freshApproval(userId, mapId, nodeId);
+    return refresh
+      ? { refused: 'The ticket changed since this message was sent. The message now shows it as it is — read it, then decide again.', refresh }
+      : { refused: out.message };
+  }
   hooks.announceApproval(out);
   const by = await userAnswerer(userId);
   return { line: `${by} ${act === 'approve' ? 'approved' : 'rejected'} the ticket` };
 }
 
-/** One click (or modal submit), start to end. Never throws: a failure becomes a reply to the clicker. */
+/**
+ * One click (or modal submit), start to end. The DM's ledger row is closed
+ * first — the lock: a second click (a double tap) or the sweep finds it
+ * closed and backs off, so nothing is written twice. A refusal opens it
+ * again. Never throws: a failure becomes a reply to the clicker.
+ */
 async function perform(
   hooks: SlackInteractionHooks,
   slackUser: string,
@@ -159,6 +185,7 @@ async function perform(
   act: Act,
   decision: string | undefined,
 ): Promise<void> {
+  let claimed: string | null = null;
   try {
     const userId = await slackDb.linkedPerson(slackUser);
     if (!userId) {
@@ -169,18 +196,31 @@ async function perform(
       await postEphemeral(channel, slackUser, 'That answer was empty — nothing written.');
       return;
     }
+    const summary = await slackDb.sentSummary(userId, value.key);
+    if (summary === null) {
+      // No ledger row: a DM from before a re-link, or not this person's.
+      await postEphemeral(channel, slackUser, 'This message is out of date — nothing written. Answer in MindBlown.');
+      return;
+    }
+    if (!(await slackDb.markResolved(userId, value.key))) {
+      await postEphemeral(channel, slackUser, 'Already handled — nothing written.');
+      return;
+    }
+    claimed = userId;
     const out = act === 'approve' || act === 'reject' ? await writeApproval(hooks, userId, value, act) : await writeAsk(hooks, userId, value, act, decision);
     if ('refused' in out) {
+      await slackDb.reopenItem(userId, value.key);
+      claimed = null;
+      if (out.refresh) await updateMessage(channel, ts, out.refresh);
       await postEphemeral(channel, slackUser, `Nothing written: ${out.refused}`);
       return;
     }
-    const summary = (await slackDb.sentSummary(userId, value.key)) ?? 'MindBlown';
-    // Closed first, so the sweep doesn't rewrite it to "no longer waiting" over this.
-    await slackDb.markResolved(userId, value.key);
+    claimed = null;
     const res = await updateMessage(channel, ts, slackDoneMessage(summary, out.line));
     if (!res.ok) console.warn(`[slack] ${value.key}: written, but the DM edit failed: ${res.error}`);
   } catch (err) {
-    console.error(`[slack] interaction on ${value.key} failed:`, err);
+    // A write may have half-landed: the row stays closed, so no click repeats it.
+    console.error(`[slack] interaction on ${value.key} failed${claimed ? ' (row left closed)' : ''}:`, err);
     await postEphemeral(channel, slackUser, 'Something went wrong — check MindBlown before trying again.').catch(() => {});
   }
 }

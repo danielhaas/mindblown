@@ -240,14 +240,16 @@ export async function runSlackRound(deps: SlackRoundDeps = defaultDeps): Promise
         }
       }
       for (const row of plan.resolve) {
+        // Closed first: a click in Slack that closed it meanwhile wrote its own "Dan answered" — leave that.
+        if (!(await slackDb.markResolved(r.userId, row.key))) continue;
         if (row.channel && row.ts) {
           const res = await updateMessage(row.channel, row.ts, slackResolvedMessage(row.summary));
           if (!res.ok && !SLACK_GONE_ERRORS.has(res.error ?? '')) {
+            await slackDb.reopenItem(r.userId, row.key);
             out.errors.push(`user ${r.userId}: edit of ${row.key} failed, retry next sweep: ${res.error}`);
             continue;
           }
         }
-        await slackDb.markResolved(r.userId, row.key);
         out.resolved++;
       }
     } catch (e) {

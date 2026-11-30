@@ -63,6 +63,8 @@ export interface SlackItem {
   ref: SlackItemRef;
   /** An approval's ticket text, shortened — what an Approve in Slack approves. */
   detail?: string | null;
+  /** `detail` is only the start of the ticket text. */
+  detailCut?: boolean;
   /** Null for a fleet-level ask. */
   mapId: string | null;
   /** The map's name, or the fleet's for a fleet-level ask. */
@@ -137,6 +139,7 @@ export function approvalSlackItems(list: PendingApproval[], maps: Map<string, st
       kind: 'approval' as const,
       ref: { kind: 'approval' as const, mapId: p.mapId, nodeId: p.nodeId, revision: p.revision },
       detail: shorten(p.description.trim(), APPROVAL_DETAIL_CHARS) || null,
+      detailCut: p.description.trim().length > APPROVAL_DETAIL_CHARS,
       mapId: p.mapId,
       groupName: maps.get(p.mapId)!,
       question: 'Approve this ticket?',
@@ -278,20 +281,33 @@ function confirm(title: string, text: string, yes: string) {
 }
 
 /** The buttons under a DM: an ask's options + Answer… + Later; an approval's Approve / Reject. */
+/** The option buttons a DM can carry: at most five, each fitting Slack's value limit. */
+function optionButtons(item: SlackItem, base: SlackActionValue) {
+  return item.options
+    .map((o, i) => ({ o, i, value: { ...base, decision: o } }))
+    .filter((x) => x.o.trim() && encodeSlackAction(x.value).length <= VALUE_MAX)
+    .slice(0, 5);
+}
+
 function itemActions(item: SlackItem): unknown[] {
   const base: SlackActionValue = { key: item.key, ref: item.ref };
   const name = slackEscape(item.title ?? item.question);
   if (item.ref.kind === 'approval') {
     return [
-      button(SLACK_ACTION.approve, 'Approve', base, { style: 'primary', confirm: confirm('Approve ticket?', `*${name}* goes to the fleet's queue.`, 'Approve') }),
+      button(SLACK_ACTION.approve, 'Approve', base, {
+        style: 'primary',
+        confirm: confirm(
+          'Approve ticket?',
+          item.detailCut
+            ? `Slack shows only the start of this ticket. Approving approves all of it — open it in MindBlown to read the rest. *${name}* goes to the fleet's queue.`
+            : `*${name}* goes to the fleet's queue.`,
+          'Approve',
+        ),
+      }),
       button(SLACK_ACTION.reject, 'Reject', base, { style: 'danger', confirm: confirm('Reject ticket?', `*${name}* will not be worked on.`, 'Reject') }),
     ];
   }
-  const options = item.options
-    .map((o, i) => ({ o, i, value: { ...base, decision: o } }))
-    .filter((x) => x.o.trim() && encodeSlackAction(x.value).length <= VALUE_MAX)
-    .slice(0, 5)
-    .map((x) => button(`${SLACK_ACTION.option}${x.i}`, x.o, x.value));
+  const options = optionButtons(item, base).map((x) => button(`${SLACK_ACTION.option}${x.i}`, x.o, x.value));
   return [...options, button(SLACK_ACTION.answer, 'Answer…', base), button(SLACK_ACTION.later, 'Later', base)];
 }
 
@@ -305,7 +321,9 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean 
   if (item.title) lines.push(`*${slackEscape(item.title)}*`);
   if (item.kind === 'ask') lines.push(slackEscape(item.question));
   if (item.detail) lines.push(`>${slackEscape(item.detail).replace(/\n/g, '\n>')}`);
-  if (item.options.length > 0 && !opts.interactive) lines.push(`Options: ${item.options.map(slackEscape).join(' · ')}`);
+  // With buttons the options are the buttons — unless some didn't fit on one: then all are listed.
+  const allButtons = item.kind === 'ask' && optionButtons(item, { key: item.key, ref: item.ref }).length === item.options.length;
+  if (item.options.length > 0 && !(opts.interactive && allButtons)) lines.push(`Options: ${item.options.map(slackEscape).join(' · ')}`);
   lines.push(`<${item.url}|Open in MindBlown>`);
   const blocks: unknown[] = [{ type: 'section', text: { type: 'mrkdwn', text: lines.join('\n') } }];
   if (opts.interactive) blocks.push({ type: 'actions', elements: itemActions(item) });
