@@ -21,6 +21,7 @@ const { Empty } = vi.hoisted(() => ({ Empty: () => null }));
 vi.mock('../RegistrationPolicyPanel.js', () => ({ RegistrationPolicyPanel: Empty }));
 vi.mock('../ChangePasswordPanel.js', () => ({ ChangePasswordPanel: Empty }));
 vi.mock('../DigestMailPanel.js', () => ({ DigestMailPanel: Empty }));
+vi.mock('../SlackPanel.js', () => ({ SlackPanel: Empty }));
 vi.mock('../AdminPasswordResetPanel.js', () => ({ AdminPasswordResetPanel: Empty }));
 vi.mock('../ClaudeConnectPanel.js', () => ({ ClaudeConnectPanel: Empty }));
 vi.mock('../SettingsApiKeys.js', () => ({ SettingsApiKeys: Empty }));

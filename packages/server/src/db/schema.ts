@@ -864,6 +864,49 @@ export const digestMails = pgTable('digest_mails', {
   failures: integer('failures').notNull().default(0),
 });
 
+// ── Slack DMs (#690) ────────────────────────────────────────────────
+// slack_links: a person's Slack account. A code DM'd to that account
+// proves it is theirs (verified_at); only verified links get DMs, and one
+// Slack account links one person (partial unique index in migrate.ts).
+// slack_messages: the DM ledger, one row per (person, item) — the DM to
+// edit once the item stops waiting. A row without channel was recorded
+// at link time (what was already open is not DM'd).
+export const slackLinks = pgTable('slack_links', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  slackUserId: text('slack_user_id').notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  codeHash: text('code_hash'),
+  codeExpiresAt: timestamp('code_expires_at', { withTimezone: true }),
+  codeAttempts: integer('code_attempts').notNull().default(0),
+  mutedMapIds: jsonb('muted_map_ids').$type<string[]>().notNull().default([]),
+  seededAt: timestamp('seeded_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// Every code sent, kept a day — the throttle on starting a link (per
+// person and per Slack account). Separate from slack_links so unlinking
+// does not reset it.
+export const slackLinkStarts = pgTable('slack_link_starts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  slackUserId: text('slack_user_id').notNull(),
+  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const slackMessages = pgTable(
+  'slack_messages',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    itemKey: text('item_key').notNull(),
+    channel: text('channel'),
+    ts: text('ts'),
+    summary: text('summary').notNull(),
+    postedAt: timestamp('posted_at', { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.itemKey] })],
+);
+
 export const asksPushes = pgTable(
   'asks_pushes',
   {

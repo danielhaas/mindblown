@@ -31,6 +31,7 @@ import type {
   RejectInput,
   MisfiledRepo,
   WebhookEventStat,
+  SlackSettings,
 } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 
@@ -321,6 +322,27 @@ export function setDigestMail(enabled: boolean): Promise<{ enabled: boolean }> {
     method: 'PUT',
     body: JSON.stringify({ enabled }),
   });
+}
+
+/** Slack DMs (#690): the signed-in person's link and muted maps. */
+export function getSlackSettings(): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack');
+}
+
+export function startSlackLink(slackUserId: string): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack/link', { method: 'POST', body: JSON.stringify({ slackUserId }) });
+}
+
+export function verifySlackLink(code: string): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack/verify', { method: 'POST', body: JSON.stringify({ code }) });
+}
+
+export function setSlackMuted(mutedMapIds: string[]): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack/muted', { method: 'PUT', body: JSON.stringify({ mutedMapIds }) });
+}
+
+export function unlinkSlack(): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack', { method: 'DELETE' });
 }
 
 export function adminResetPassword(email: string): Promise<{ email: string; tempPassword: string }> {

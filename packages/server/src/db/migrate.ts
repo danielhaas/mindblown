@@ -1768,6 +1768,54 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`
     ALTER TABLE maps ADD COLUMN IF NOT EXISTS workers JSONB NOT NULL DEFAULT '[]'::jsonb
   `);
+  // ── Slack DMs (#690) ───────────────────────────────────────────
+  // slack_links: a person's verified Slack account; slack_messages: the
+  // DM per waiting item, edited once it stops waiting (services/slack.ts).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS slack_links (
+      user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      slack_user_id TEXT NOT NULL,
+      verified_at TIMESTAMPTZ,
+      code_hash TEXT,
+      code_expires_at TIMESTAMPTZ,
+      code_attempts INTEGER NOT NULL DEFAULT 0,
+      muted_map_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+      seeded_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  // One Slack account, one person — a Slack click (#691) must name exactly one user.
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS slack_links_verified_slack_user_idx
+      ON slack_links (slack_user_id) WHERE verified_at IS NOT NULL
+  `);
+  // Codes sent, kept a day: the throttle on starting a link (unlinking keeps it).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS slack_link_starts (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      slack_user_id TEXT NOT NULL,
+      at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS slack_link_starts_user_idx ON slack_link_starts (user_id, at)
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS slack_link_starts_slack_user_idx ON slack_link_starts (slack_user_id, at)
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS slack_messages (
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      item_key TEXT NOT NULL,
+      channel TEXT,
+      ts TEXT,
+      summary TEXT NOT NULL,
+      posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      resolved_at TIMESTAMPTZ,
+      PRIMARY KEY (user_id, item_key)
+    )
+  `);
 
   console.log('[db] Migrations complete.');
 }

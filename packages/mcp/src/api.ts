@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting } from '@mindblown/core';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ProposeDocEditInput, ProposeDocEditResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
@@ -641,6 +641,27 @@ export function getAnswererName(): Promise<AnswererSetting> {
 
 export function setAnswererName(answererName: string | null): Promise<AnswererSetting> {
   return request<AnswererSetting>('/api/me/answerer-name', { method: 'PUT', body: JSON.stringify({ answererName }) });
+}
+
+// ── Slack DMs (#690): always the caller's own link ──
+export function getSlackSettings(): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack');
+}
+
+export function startSlackLink(slackUserId: string): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack/link', { method: 'POST', body: JSON.stringify({ slackUserId }) });
+}
+
+export function verifySlackLink(code: string): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack/verify', { method: 'POST', body: JSON.stringify({ code }) });
+}
+
+export function setSlackMuted(mutedMapIds: string[]): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack/muted', { method: 'PUT', body: JSON.stringify({ mutedMapIds }) });
+}
+
+export function unlinkSlack(): Promise<SlackSettings> {
+  return request<SlackSettings>('/api/me/slack', { method: 'DELETE' });
 }
 
 /** The map (or a subtree) as a Markdown timeline (#637). */
