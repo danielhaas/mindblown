@@ -183,6 +183,23 @@ export async function forgetSends(event: WebhookEvent, mapId: string, keys: stri
     .where(and(eq(webhookSent.event, event), eq(webhookSent.mapId, mapId), inArray(webhookSent.dedupeKey, keys)));
 }
 
+/** The ledger's keys of (event, map), with when each was last sent or touched. */
+export async function sentKeys(event: WebhookEvent, mapId: string): Promise<Array<{ key: string; sentAt: Date }>> {
+  return db
+    .select({ key: webhookSent.dedupeKey, sentAt: webhookSent.sentAt })
+    .from(webhookSent)
+    .where(and(eq(webhookSent.event, event), eq(webhookSent.mapId, mapId)));
+}
+
+/** Still the same state: keep these keys inside the window (and out of the prune) without sending. */
+export async function touchSends(event: WebhookEvent, mapId: string, keys: string[], now = new Date()): Promise<void> {
+  if (keys.length === 0) return;
+  await db
+    .update(webhookSent)
+    .set({ sentAt: now })
+    .where(and(eq(webhookSent.event, event), eq(webhookSent.mapId, mapId), inArray(webhookSent.dedupeKey, keys)));
+}
+
 /** Add to this hour's sent / suppressed count of (map, event). */
 export async function countEvent(mapId: string, event: WebhookEvent, sent: number, suppressed: number, now = new Date()): Promise<void> {
   if (sent === 0 && suppressed === 0) return;

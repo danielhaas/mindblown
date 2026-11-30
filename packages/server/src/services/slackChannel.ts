@@ -19,13 +19,13 @@
  * users, so only an admin of the map (a workspace-wide channel: the
  * workspace owner) may point a map at a channel — the webhook rules.
  */
-import { slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMessage } from '@mindblown/core';
+import { isDerivedAsk, slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMessage } from '@mindblown/core';
 import type { AskRow, SlackChannelPost, SlackMessage, WebhookPayload } from '@mindblown/core';
 import * as channelDb from '../db/slackChannel.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as asksDb from '../db/asks.js';
 import { isChannelMember, slackCall, slackInteractive, updateMessage, type SlackResult } from '../lib/slack.js';
-import { WebhookForbiddenError, type AttemptResult } from './webhooks.js';
+import { DERIVED_GONE_MS, WebhookForbiddenError, type AttemptResult } from './webhooks.js';
 import * as slackDb from '../db/slack.js';
 import { db } from '../db/connection.js';
 import { users } from '../db/schema.js';
@@ -63,6 +63,7 @@ export function setSlackChannelPauseForTests(fn: () => Promise<void>): void {
   pause = fn;
   queues.clear();
   draining.clear();
+  derivedMissingSince.clear();
 }
 
 /** Tests: how many deliveries wait in a channel's queue. */
@@ -164,26 +165,62 @@ export async function slackChannelAnswered(mapId: string | null, askId: string, 
 /** A question gone from the inbox may come back with the next push; the dedupe ledger would not post it again within 24 h. */
 export const GONE_AFTER_MS = 24 * 60 * 60 * 1000;
 
+/** subscription|itemKey → when a derived question's post was first seen no longer waiting. A restart only delays a close. */
+const derivedMissingSince = new Map<string, number>();
+
 /**
  * Close channel questions that no longer wait, however that happened
  * without an answer passing through announceAnswer: answered by a path
  * that writes the row directly, deferred, moot — at once; gone from the
  * collector's push — after GONE_AFTER_MS. Runs with the Slack DM sweep.
+ *
+ * A derived ask (a blocker question, a step — services/derivedAsks, #696)
+ * has no row while open and keeps its id when it opens again: it waits
+ * while the live derived set holds it, whatever an older answer's row
+ * says; out of that set it is closed at once.
  * Returns how many were closed. Never throws.
  */
 export async function sweepChannelPosts(now = new Date()): Promise<number> {
   let closed = 0;
   try {
-    for (const p of await channelDb.listOpenPosts()) {
+    const posts = await channelDb.listOpenPosts();
+    const derivedOpen = new Map<string, Set<string>>();
+    const openDerived = async (fleetId: string, mapId: string): Promise<Set<string>> => {
+      let ids = derivedOpen.get(mapId);
+      if (!ids) {
+        // Lazy, like webhooks.ts: derivedAsks pulls in the node and ask stores.
+        const { openDerivedAsks } = await import('./derivedAsks.js');
+        ids = new Set((await openDerivedAsks({ fleetId, mapId }, [mapId], now)).filter((r) => !r.ask.moot).map((r) => r.ask.id));
+        derivedOpen.set(mapId, ids);
+      }
+      return ids;
+    };
+    for (const p of posts) {
       const m = /^ask:([^:]+):(.+)$/.exec(p.itemKey);
       if (!m) continue;
       const [, mapId, askId] = m;
       const fleetId = await fleetEntityDb.getMapFleetId(mapId);
+      const derived = isDerivedAsk({ id: askId });
+      const missingKey = `${p.subscriptionId}|${p.itemKey}`;
+      if (derived && fleetId && (await openDerived(fleetId, mapId)).has(askId)) {
+        derivedMissingSince.delete(missingKey);
+        continue;
+      }
       const row = fleetId ? await asksDb.getAsk({ fleetId, mapId, askId }) : null;
+      // An answer from before this post belongs to an earlier time the ask was open.
+      const answeredNow = row && row.status !== 'open' && (!row.answeredAt || new Date(row.answeredAt).getTime() >= p.postedAt.getTime());
       let line: string | null;
-      if (row) line = row.status !== 'open' ? answeredLine(row) : row.ask.moot ? 'No longer open' : null;
+      if (answeredNow) line = answeredLine(row);
+      else if (derived) {
+        // Gone for one pass may be a blip (a failed read): closed once it stays gone (webhooks.ts DERIVED_GONE_MS).
+        const since = derivedMissingSince.get(missingKey) ?? now.getTime();
+        derivedMissingSince.set(missingKey, since);
+        line = now.getTime() - since >= DERIVED_GONE_MS ? 'No longer open' : null;
+      }
+      else if (row && row.status === 'open') line = row.ask.moot ? 'No longer open' : null;
       else line = now.getTime() - p.postedAt.getTime() > GONE_AFTER_MS ? 'No longer open' : null;
       if (!line || !(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
+      derivedMissingSince.delete(missingKey);
       const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
       if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);
       closed++;

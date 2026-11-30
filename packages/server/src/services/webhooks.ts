@@ -15,6 +15,10 @@
  *     the queue runs dry, again only after a grant from that map.
  *   node.question — an ask that is new (or re-opened) in a collector push
  *     (routes/asks → `emitOpenedAsks`), once per ask until it is answered.
+ *     Asks MindBlown derives from the nodes (a blocker question, a stalled
+ *     ticket, a person's step — services/derivedAsks) are never pushed: a
+ *     one-minute sweep (`runDerivedQuestionSweep`, #696) emits the open
+ *     ones of every map a node.question subscription hears.
  *
  * The dedupe ledger (`webhook_sent`, db/webhooks claimSends): node.question
  * (key = ask id), node.blocked (node id) and queue.empty (the map) go out
@@ -57,6 +61,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import {
   buildIsDonePredicate,
+  isDerivedAsk,
   isWebhookEvent,
   leafHealth,
   summarizeWaiting,
@@ -92,13 +97,24 @@ import { slackConfigured } from '../lib/slack.js';
 export const RETRY_DELAYS_MS = [10_000, 60_000, 5 * 60_000, 30 * 60_000];
 const ATTEMPT_TIMEOUT_MS = 10_000;
 const BEHIND_SWEEP_MS = 5 * 60_000;
+const QUESTION_SWEEP_MS = 60_000;
+/** A derived ask missing this long has closed (shorter: a blip — a failed read, a restart's first pass). Shared with slackChannel. */
+export const DERIVED_GONE_MS = 10 * 60_000;
 
 let started = false;
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
+let questionTimer: ReturnType<typeof setInterval> | null = null;
 
 /** Turn delivery on (index.ts, once the server listens). */
-export function startWebhooks(opts: { sweepMs?: number } = {}): void {
+export function startWebhooks(opts: { sweepMs?: number; questionSweepMs?: number } = {}): void {
   started = true;
+  const qms = opts.questionSweepMs ?? QUESTION_SWEEP_MS;
+  if (!questionTimer && qms > 0) {
+    questionTimer = setInterval(() => {
+      runDerivedQuestionSweep().catch((err) => console.warn('[webhooks] question sweep failed:', err instanceof Error ? err.message : err));
+    }, qms);
+    questionTimer.unref?.();
+  }
   if (sweepTimer) return;
   const ms = opts.sweepMs ?? BEHIND_SWEEP_MS;
   if (ms > 0) {
@@ -116,6 +132,8 @@ export function resetWebhooksForTests(): void {
   started = false;
   if (sweepTimer) clearInterval(sweepTimer);
   sweepTimer = null;
+  if (questionTimer) clearInterval(questionTimer);
+  questionTimer = null;
   scopeCache = null;
   emptyQueues.clear();
   behindByMap.clear();
@@ -505,32 +523,85 @@ export async function noteQueueState(mapId: string, empty: boolean, data: Record
  * on a map — through the ledger, so an ask a push "opens" again without
  * an answer in between (it dropped out of the last push) stays quiet.
  */
+function questionItem(ask: Ask): EmitItem {
+  return {
+    event: 'node.question',
+    dedupeKey: ask.id,
+    data: {
+      askId: ask.id,
+      question: ask.question,
+      author: ask.question_author,
+      options: ask.options ?? [],
+      answerer: ask.answerer,
+      hint: ask.hint,
+      title: ask.title,
+      url: ask.url,
+      ticket: ask.ticket,
+      sources: ask.sources ?? [],
+      node: ask.unblocks?.node_id ? { id: ask.unblocks.node_id, text: ask.unblocks.node_title, claimedBySession: ask.unblocks.claimed_by } : null,
+    },
+  };
+}
+
 export async function emitOpenedAsks(opened: Array<{ mapId: string | null; ask: Ask }>): Promise<void> {
   if (!started) return;
   const byMap = new Map<string, EmitItem[]>();
   for (const { mapId, ask } of opened) {
     if (!mapId || ask.moot) continue;
     const list = byMap.get(mapId) ?? [];
-    list.push({
-      event: 'node.question',
-      dedupeKey: ask.id,
-      data: {
-        askId: ask.id,
-        question: ask.question,
-        author: ask.question_author,
-        options: ask.options ?? [],
-        answerer: ask.answerer,
-        hint: ask.hint,
-        title: ask.title,
-        url: ask.url,
-        ticket: ask.ticket,
-        sources: ask.sources ?? [],
-        node: ask.unblocks?.node_id ? { id: ask.unblocks.node_id, text: ask.unblocks.node_title, claimedBySession: ask.unblocks.claimed_by } : null,
-      },
-    });
+    list.push(questionItem(ask));
     byMap.set(mapId, list);
   }
   for (const [mapId, items] of byMap) await emitWebhookEvents(mapId, items);
+}
+
+/** Unarchived maps a subscription hears this event on. */
+async function watchedMaps(event: WebhookEvent): Promise<Set<string>> {
+  const scopes = (await hookDb.activeScopes()).filter((s) => wantsEvent(s.events, event));
+  const mapIds = new Set(scopes.filter((s) => s.mapId).map((s) => s.mapId!));
+  for (const id of await hookDb.mapsOfWorkspaces([...new Set(scopes.filter((s) => !s.mapId).map((s) => s.workspaceId))])) mapIds.add(id);
+  return mapIds;
+}
+
+/**
+ * One pass: the open derived asks of every map heard for node.question →
+ * node.question (#696). Exported for tests.
+ *
+ * A derived ask has no row while open and keeps its id when it opens
+ * again, so the ledger itself tracks it, restart-proof: a key still open
+ * is touched (it never ages past the 24 h window into a repeat), a key
+ * not seen open for DERIVED_GONE_MS is forgotten (closed by an answer or
+ * not, its next opening is news — a one-pass blip, a read that failed,
+ * is not), only a key not in the ledger is sent.
+ */
+export async function runDerivedQuestionSweep(now = new Date()): Promise<number> {
+  if (!started) return 0;
+  const mapIds = await watchedMaps('node.question');
+  if (mapIds.size === 0) return 0;
+  // Lazy: derivedAsks pulls in the node / ask stores, which webhook-only importers (and their test mocks) don't need.
+  const { openDerivedAsks } = await import('./derivedAsks.js');
+  let sent = 0;
+  for (const mapId of mapIds) {
+    try {
+      const fleetId = await fleetEntityDb.getMapFleetId(mapId);
+      // A map without a fleet has no inbox (asksInbox.mapInbox): nothing to ask from.
+      if (!fleetId) continue;
+      const open = (await openDerivedAsks({ fleetId, mapId }, [mapId], now)).map((r) => r.ask).filter((a) => !a.moot);
+      const openIds = new Set(open.map((a) => a.id));
+      const known = (await hookDb.sentKeys('node.question', mapId)).filter((k) => isDerivedAsk({ id: k.key }));
+      const gone = known.filter((k) => !openIds.has(k.key) && now.getTime() - k.sentAt.getTime() >= DERIVED_GONE_MS);
+      await hookDb.forgetSends('node.question', mapId, gone.map((k) => k.key));
+      await hookDb.touchSends('node.question', mapId, known.filter((k) => openIds.has(k.key)).map((k) => k.key), now);
+      const knownSet = new Set(known.map((k) => k.key));
+      const fresh = open.filter((a) => !knownSet.has(a.id));
+      if (fresh.length === 0) continue;
+      await emitWebhookEvents(mapId, fresh.map(questionItem));
+      sent += fresh.length;
+    } catch (err) {
+      console.warn(`[webhooks] question sweep on map ${mapId} failed:`, err instanceof Error ? err.message : err);
+    }
+  }
+  return sent;
 }
 
 /** Per watched map: the leaves that read `behind` at the last sweep. */
