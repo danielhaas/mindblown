@@ -1,0 +1,194 @@
+/**
+ * Ask MindBlown from Slack (#705) — Slack's Events API: an @mention in a
+ * channel or a message in the bot's DM goes to the in-app AI chat as the
+ * person who wrote it (their linked MindBlown account, their rights), and
+ * the answer comes back in a thread under the message.
+ *
+ * Which maps may be asked about: in a DM, every map the person can view;
+ * in a channel only the maps connected to it (#692) — the answer is read by
+ * everyone there, who already get those maps' activity; another map is
+ * refused there ("ask me in a DM"). Among those:
+ *   1. the map the message names ("Loke-Support: what's open?");
+ *   2. the only one;
+ *   3. the map this person last asked about from Slack.
+ * Otherwise the reply asks them to name one.
+ *
+ * Each message stands alone: the chat sees no earlier messages of the
+ * thread. The route acks at once (Slack gives up after three seconds and
+ * retries); the work runs after it (`after`).
+ */
+import * as slackDb from '../db/slack.js';
+import { channelMapIds } from '../db/slackChannel.js';
+import * as mapDb from '../db/maps.js';
+import * as permDb from '../db/permissions.js';
+import { slackCall } from '../lib/slack.js';
+
+/** Runs one chat request as `userId` on `mapId`; resolves to the assistant's text. */
+export type SlackChatRunner = (userId: string, mapId: string, text: string) => Promise<string>;
+
+export interface SlackEventOutcome {
+  /** The HTTP body for Slack — at once. */
+  ack: unknown;
+  /** The work, run after the ack went out. */
+  after?: () => Promise<void>;
+}
+
+interface SlackMessageEvent {
+  type?: string;
+  channel_type?: string;
+  subtype?: string;
+  bot_id?: string;
+  user?: string;
+  text?: string;
+  channel?: string;
+  ts?: string;
+  thread_ts?: string;
+}
+
+/** Slack's reply text cap is 40k; keep answers readable. */
+export const SLACK_ANSWER_MAX = 3800;
+
+/** event_id → seen: Slack resends an event it thinks was not acked. */
+const seen = new Map<string, number>();
+const SEEN_MS = 10 * 60_000;
+/** Slack user → the map they last asked about. */
+const lastMap = new Map<string, string>();
+
+export function resetSlackEventsForTests(): void {
+  seen.clear();
+  lastMap.clear();
+}
+
+/** The chat's markdown, as Slack mrkdwn: **bold** → *bold*, [t](u) → <u|t>, # Heading → *Heading*. */
+export function toSlackMrkdwn(md: string): string {
+  // Escaped first: only the links built below are Slack markup.
+  let s = slackEscape(md.replace(/\r\n/g, '\n'));
+  s = s.replace(/^#{1,6}\s+(.+)$/gm, '*$1*');
+  s = s.replace(/\*\*(.+?)\*\*/g, '*$1*');
+  s = s.replace(/__(.+?)__/g, '*$1*');
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<$2|$1>');
+  s = s.replace(/^(\s*)[-*]\s+/gm, '$1• ');
+  s = s.trim();
+  return s.length > SLACK_ANSWER_MAX ? `${s.slice(0, SLACK_ANSWER_MAX - 1)}…` : s;
+}
+
+/** The message without the bot's @mention. */
+export function questionText(text: string | undefined): string {
+  return (text ?? '').replace(/<@[A-Z0-9]+(\|[^>]*)?>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export type MapChoice = { mapId: string; mapName: string } | { ask: string };
+
+const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The text names this map as a whole word ("Ops" in "Ops status", not in "stops"). */
+export function namesMap(text: string, name: string): boolean {
+  const n = name.trim();
+  if (n.length < 3) return false;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${reEscape(n)}($|[^\\p{L}\\p{N}])`, 'iu').test(text);
+}
+
+/** The text starts with the map's name ("Loke-Support: what's open?"). */
+export function startsWithName(text: string, name: string): boolean {
+  const n = name.trim();
+  if (n.length < 3) return false;
+  return new RegExp(`^${reEscape(n)}($|[^\\p{L}\\p{N}])`, 'iu').test(text.trim());
+}
+
+/** Text as Slack shows it, not as control sequences: `<!channel>`, `<@U…>` or `<url|label>` from a node title stay text. */
+export function slackEscape(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** Which map a Slack question is about (see the header). Exported for tests. */
+export async function chooseMap(userId: string, slackUserId: string, text: string, channel: string | null): Promise<MapChoice> {
+  const mine = (await mapDb.listMapsForUser(userId)).filter((m) => !m.archivedAt);
+  const pick = (id: string | undefined) => (id ? mine.find((m) => m.id === id) : undefined);
+  // In a channel the answer is posted where everyone in it reads along, and
+  // they need not be MindBlown users: only the maps connected to that channel
+  // (whose activity it gets already) — any other map in a DM.
+  const allowed = channel ? (await channelMapIds(channel)).map(pick).filter((m): m is NonNullable<typeof m> => !!m) : mine;
+  if (channel && allowed.length === 0) {
+    return { ask: 'This channel is not connected to a map you can see. Ask me in a DM, or connect the channel in the map\'s Settings → Slack channels.' };
+  }
+  // "Name: question" (the form the replies teach) — refused in a channel for a map not connected there.
+  const leading = mine.filter((m) => startsWithName(text, m.name)).sort((a, b) => b.name.length - a.name.length)[0];
+  if (channel && leading && !allowed.includes(leading)) {
+    return { ask: `In this channel I only talk about ${allowed.map((m) => slackEscape(m.name)).join(', ')} — ask me about that map in a DM.` };
+  }
+  const named = leading ?? allowed.filter((m) => namesMap(text, m.name)).sort((a, b) => b.name.length - a.name.length)[0];
+  let map: (typeof mine)[number] | undefined = named;
+  if (!map && allowed.length === 1) map = allowed[0];
+  map ??= allowed.find((m) => m.id === lastMap.get(slackUserId));
+  if (!map) {
+    const names = allowed.slice(0, 10).map((m) => `• ${slackEscape(m.name)}`).join('\n');
+    return {
+      ask: allowed.length
+        ? `Which map? Start with its name, e.g. "${slackEscape(allowed[0].name)}: what's the status?"\n${names}`
+        : 'You have no map in MindBlown yet.',
+    };
+  }
+  // listMapsForUser has created + shared; a revoked share must not linger in lastMap.
+  if (map.createdBy !== userId && !permDb.hasPermission(await permDb.getPermission(map.id, userId), 'view')) {
+    return { ask: `You no longer have access to ${slackEscape(map.name)}.` };
+  }
+  lastMap.set(slackUserId, map.id);
+  // Escaped: it goes into Slack text.
+  return { mapId: map.id, mapName: slackEscape(map.name) };
+}
+
+function reply(channel: string, threadTs: string, text: string) {
+  return slackCall('chat.postMessage', { channel, thread_ts: threadTs, text, unfurl_links: false });
+}
+
+async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<void> {
+  const channel = ev.channel!;
+  const threadTs = ev.thread_ts ?? ev.ts!;
+  const userId = await slackDb.linkedPerson(ev.user!);
+  if (!userId) {
+    await reply(channel, threadTs, 'I only answer people whose Slack account is linked to MindBlown: in MindBlown open Settings → Slack and link it, then ask again.');
+    return;
+  }
+  const text = questionText(ev.text);
+  if (!text) {
+    await reply(channel, threadTs, 'Ask me something about a map, e.g. "what is blocked?" or "Loke-Support: what\'s the status?"');
+    return;
+  }
+  const choice = await chooseMap(userId, ev.user!, text, ev.channel_type === 'im' ? null : channel);
+  if ('ask' in choice) {
+    await reply(channel, threadTs, choice.ask);
+    return;
+  }
+  // Something to look at while the model works; replaced by the answer.
+  const placeholder = await reply(channel, threadTs, `_Looking at ${choice.mapName}…_`);
+  let out: string;
+  try {
+    const said = (await chat(userId, choice.mapId, text)).trim();
+    out = said ? `*${choice.mapName}* · ${toSlackMrkdwn(said)}` : `*${choice.mapName}* · (no answer)`;
+  } catch (err) {
+    out = `Could not answer on ${choice.mapName}: ${slackEscape(err instanceof Error ? err.message : String(err))}`;
+  }
+  if (placeholder.ok && placeholder.ts) {
+    const res = await slackCall('chat.update', { channel: placeholder.channel ?? channel, ts: placeholder.ts, text: out });
+    if (res.ok) return;
+  }
+  await reply(channel, threadTs, out);
+}
+
+/** One Events API request (already signature-checked). */
+export function handleSlackEvent(body: unknown, chat: SlackChatRunner, now = Date.now()): SlackEventOutcome {
+  const b = (body ?? {}) as { type?: string; challenge?: unknown; event_id?: string; event?: SlackMessageEvent };
+  if (b.type === 'url_verification') return { ack: { challenge: typeof b.challenge === 'string' ? b.challenge : '' } };
+  if (b.type !== 'event_callback' || !b.event) return { ack: {} };
+  for (const [id, at] of seen) if (now - at > SEEN_MS) seen.delete(id);
+  if (b.event_id) {
+    if (seen.has(b.event_id)) return { ack: {} };
+    seen.set(b.event_id, now);
+  }
+  const ev = b.event;
+  // Not the bot itself, not edits / joins / other subtypes.
+  if (ev.bot_id || ev.subtype || !ev.user || !ev.channel || !ev.ts) return { ack: {} };
+  const wanted = ev.type === 'app_mention' || (ev.type === 'message' && ev.channel_type === 'im');
+  if (!wanted) return { ack: {} };
+  return { ack: {}, after: () => answer(ev, chat) };
+}

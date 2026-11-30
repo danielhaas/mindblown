@@ -266,7 +266,7 @@ With a signing secret, the DMs carry buttons: one per offered answer, **Answer�
 
 A click acts as the MindBlown user the Slack account is linked to, with that user's rights at that moment — the same checks and writes as the web app. An unlinked account, a missing right (edit on the map; the trusted list for approvals), an item already answered elsewhere, or a ticket edited since the DM was sent: the clicker gets a reply only they see, and nothing is written. Slack signs every request; one with a wrong signature or a timestamp more than five minutes off is refused. The proxy configs below already forward `/api/*`, which includes this URL. DMs sent before the secret was set keep their plain links.
 
-App manifest with both parts:
+App manifest with every part (DMs, buttons, team channels, asking MindBlown):
 
 ```yaml
 display_information:
@@ -274,7 +274,7 @@ display_information:
 features:
   app_home:
     messages_tab_enabled: true
-    messages_tab_read_only_enabled: true
+    messages_tab_read_only_enabled: false   # people may write to the bot (asking MindBlown)
   bot_user:
     display_name: MindBlown
     always_online: true
@@ -284,11 +284,28 @@ oauth_config:
       - chat:write
       - channels:read   # team channels: check that whoever connects a channel is in it
       - groups:read     # the same for private channels
+      - app_mentions:read   # asking MindBlown: @MindBlown in a channel
+      - im:history          # asking MindBlown: a message in the bot's DM
 settings:
   interactivity:
     is_enabled: true
     request_url: https://<your host>/api/slack/interactions
+  event_subscriptions:
+    request_url: https://<your host>/api/slack/events
+    bot_events:
+      - app_mention
+      - message.im
 ```
+
+### Asking MindBlown from Slack (optional)
+
+`@MindBlown what is blocked?` in a channel, or any message in the bot's DM, goes to the in-app AI chat as the person who wrote it — their linked MindBlown account, their rights, the map's AI policy — and the answer comes back in a thread under the message. Each message stands alone (the chat does not see earlier messages of the thread). In a DM it may be asked about any map the person can view; in a channel only about the maps connected to that channel — the answer is read by everyone there, who already get those maps' activity — and another map is refused with "ask me in a DM". Among those, the chat works on the map the message names ("Loke-Support: what's open?"), else the only one, else the one the person asked about last; otherwise the reply asks which.
+
+1. In the Slack app: *Event Subscriptions* → on, Request URL `https://<your host>/api/slack/events` (Slack checks it at once — the API must be running with `SLACK_SIGNING_SECRET`), and under *Subscribe to bot events* add `app_mention` and `message.im`.
+2. *App Home* → *Show Tabs* → *Messages Tab*: tick "Allow users to send Slash commands and messages from the messages tab" (otherwise nobody can write to the bot).
+3. Reinstall the app (the two events add the scopes `app_mentions:read` and `im:history`).
+
+A Slack account that is not linked gets a reply saying how to link it, and nothing runs.
 
 ### Team channels (optional)
 

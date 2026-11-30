@@ -12,6 +12,12 @@ export type SlackLinkRow = typeof slackLinks.$inferSelect;
 /** A closed row may be re-posted (its item waits again) only this long after it was closed. */
 export const REOPEN_AFTER_MS = 2 * 60 * 1000;
 
+/** A person's email — the token a Slack question runs the chat with carries it (#705). */
+export async function userEmail(userId: string): Promise<string | null> {
+  const [u] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId));
+  return u?.email ?? null;
+}
+
 /** The person (never a fleet user) a Slack account is verified for — whom a click in Slack acts as. */
 export async function linkedPerson(slackUserId: string): Promise<string | null> {
   const [row] = await db
