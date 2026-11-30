@@ -87,6 +87,8 @@ function toggled(current: WebhookEvent[], event: WebhookEvent, on: boolean): Web
 
 export function MapSlackPanel() {
   const mapId = useMindmapStore((s) => s.currentMap?.id ?? null);
+  // Settings acts on the map that is open — say which, so a channel isn't connected to the wrong one.
+  const mapName = useMindmapStore((s) => s.currentMap?.name ?? 'this map');
   const [hooks, setHooks] = useState<WebhookSubscription[] | null>(null);
   const [channel, setChannel] = useState('');
   const [events, setEvents] = useState<WebhookEvent[]>(DEFAULT_EVENTS);
@@ -138,7 +140,9 @@ export function MapSlackPanel() {
 
   return (
     <div style={{ marginTop: 24, paddingTop: 24, borderTop: '1px solid #f1f5f9' }} data-testid="map-slack-panel">
-      <h3 style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 600, color: '#1e293b' }}>Slack channels</h3>
+      <h3 style={{ margin: '0 0 6px', fontSize: 14, fontWeight: 600, color: '#1e293b' }} data-testid="map-slack-title">
+        Slack channels for <span style={{ color: '#4f46e5' }}>{mapName}</span>
+      </h3>
       <div style={{ ...hint, marginBottom: 12 }}>
         Send this map&apos;s activity to a team channel. Questions arrive with answer buttons and change once someone
         answers; bursts of other updates come as one digest.
@@ -189,7 +193,7 @@ export function MapSlackPanel() {
                     style={{ ...button, color: '#dc2626' }}
                     disabled={busy}
                     onClick={() => {
-                      if (!window.confirm(`Stop sending this map to ${h.slackChannel}?`)) return;
+                      if (!window.confirm(`Stop sending ${mapName} to ${h.slackChannel}?`)) return;
                       void run(async () => {
                         await deleteMapWebhook(mapId, h.id);
                         setHooks((list) => (list ?? []).filter((x) => x.id !== h.id));
