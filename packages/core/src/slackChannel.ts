@@ -10,7 +10,7 @@
  * edited once the question is answered, wherever that happened.
  */
 import type { FleetWaitingOnHumanData, WebhookPayload } from './webhooks.js';
-import { slackEscape, slackItemMessage, type SlackItem, type SlackMessage } from './slack.js';
+import { slackEscape, slackItemMessage, slackShorten, type SlackItem, type SlackMessage } from './slack.js';
 
 export interface SlackChannelContext {
   mapName: string;
@@ -89,8 +89,8 @@ export function slackEventLine(p: WebhookPayload, ctx: Pick<SlackChannelContext,
 const one = (line: string, head: string): SlackMessage => ({
   text: line.replace(/<([^|>]+)\|([^>]+)>/g, '$2'),
   blocks: [
-    { type: 'section', text: { type: 'mrkdwn', text: line } },
-    { type: 'context', elements: [{ type: 'mrkdwn', text: slackEscape(head) }] },
+    { type: 'section', text: { type: 'mrkdwn', text: slackShorten(line) } },
+    { type: 'context', elements: [{ type: 'mrkdwn', text: slackShorten(slackEscape(head)) }] },
   ],
 });
 
@@ -121,7 +121,8 @@ export function slackChannelPost(p: WebhookPayload, ctx: SlackChannelContext): S
     });
     return { message, line: null, key, summary: `${ctx.mapName}: ${title ?? s(d.question)}` };
   }
-  const line = slackEventLine(p, ctx);
+  // One line, but node text or a blocker reason can be long: a digest of 20 still has to fit.
+  const line = slackShorten(slackEventLine(p, ctx), 600);
   return { message: one(line, ctx.mapName), line, key: null, summary: `${ctx.mapName}: ${line}` };
 }
 
@@ -132,7 +133,7 @@ export function slackDigestMessage(lines: string[]): SlackMessage {
     text: `${lines.length} updates from MindBlown`,
     blocks: [
       { type: 'context', elements: [{ type: 'mrkdwn', text: `${lines.length} updates` }] },
-      { type: 'section', text: { type: 'mrkdwn', text: text.length > 2900 ? `${text.slice(0, 2899)}…` : text } },
+      { type: 'section', text: { type: 'mrkdwn', text: slackShorten(text) } },
     ],
   };
 }

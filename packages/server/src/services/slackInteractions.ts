@@ -33,7 +33,7 @@ import { userAnswerer } from '../db/answerer.js';
 import { openView, postEphemeral, updateMessage } from '../lib/slack.js';
 import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from './asks.js';
 import { fleetInbox, resolveFleetAnswer } from './asksInbox.js';
-import { approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
+import { approverRefusal, approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -137,6 +137,13 @@ function ledgerFor(userId: string, value: SlackActionValue) {
       };
 }
 
+/** Why this person may not act on this item at all (no right on the map), checked before the lock; null = go on. */
+async function refusal(userId: string, value: SlackActionValue): Promise<string | null> {
+  if (value.ref.kind === 'approval') return (await approverRefusal(userId, value.ref.mapId))?.message ?? null;
+  const key = await resolveFleetAnswer(userId, value.ref.fleetId, value.ref.askId, value.ref.mapId ?? '');
+  return 'status' in key ? key.message : null;
+}
+
 /** The write a click asks for: the outcome line for the DM, or why not (and, for a changed ticket, its DM afresh). */
 type Outcome = { line: string } | { refused: string; refresh?: SlackMessage };
 
@@ -222,6 +229,12 @@ async function perform(
     if (summary === null) {
       // No ledger row: a DM from before a re-link, or not this person's.
       await postEphemeral(channel, slackUser, 'This message is out of date — nothing written. Answer in MindBlown.');
+      return;
+    }
+    // The clicker's right first: a refused click must not hold the lock while someone answers elsewhere.
+    const denied = await refusal(userId, value);
+    if (denied) {
+      await postEphemeral(channel, slackUser, `Nothing written: ${denied}`);
       return;
     }
     if (!(await ledger.claim())) {

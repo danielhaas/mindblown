@@ -2,7 +2,7 @@
  * slack_channel_posts (#692): a question posted to a Slack channel target.
  * The rules live in services/slackChannel.ts.
  */
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { db } from './connection.js';
 import { maps, slackChannelPosts } from './schema.js';
 
@@ -37,6 +37,23 @@ export async function openPosts(itemKey: string): Promise<ChannelPost[]> {
     })
     .from(slackChannelPosts)
     .where(and(eq(slackChannelPosts.itemKey, itemKey), isNull(slackChannelPosts.resolvedAt)));
+}
+
+/** Live posts of every channel, oldest first — for the sweep that closes those whose question went away. */
+export async function listOpenPosts(limit = 200): Promise<Array<ChannelPost & { postedAt: Date }>> {
+  return db
+    .select({
+      subscriptionId: slackChannelPosts.subscriptionId,
+      itemKey: slackChannelPosts.itemKey,
+      channel: slackChannelPosts.channel,
+      ts: slackChannelPosts.ts,
+      summary: slackChannelPosts.summary,
+      postedAt: slackChannelPosts.postedAt,
+    })
+    .from(slackChannelPosts)
+    .where(isNull(slackChannelPosts.resolvedAt))
+    .orderBy(asc(slackChannelPosts.postedAt))
+    .limit(limit);
 }
 
 export async function postSummary(subscriptionId: string, itemKey: string): Promise<string | null> {

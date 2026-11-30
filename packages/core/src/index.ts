@@ -620,4 +620,6 @@ export {
   SLACK_ACTION,
   SLACK_ANSWER_VIEW,
   APPROVAL_DETAIL_CHARS,
+  SLACK_TEXT_MAX,
+  slackShorten,
 } from './slack.js';

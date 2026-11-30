@@ -61,6 +61,7 @@ import { answererRoutes } from './routes/answerer.js';
 import { slackRoutes } from './routes/slack.js';
 import { slackInteractionRoutes } from './routes/slackInteractions.js';
 import { runSlackRound } from './services/slack.js';
+import { sweepChannelPosts } from './services/slackChannel.js';
 import { slackConfigured, slackInteractive } from './lib/slack.js';
 import { fleetJournalRoutes, fleetJournalByFleetRoutes } from './routes/fleetJournal.js';
 import { repoDocsRoutes } from './routes/repoDocs.js';
@@ -539,6 +540,8 @@ async function main(): Promise<void> {
       slackBusy = true;
       try {
         const r = await runSlackRound();
+        const closed = await sweepChannelPosts();
+        if (closed > 0) console.log(`[slack] closed ${closed} channel question(s) that no longer wait`);
         if (r.posted > 0 || r.resolved > 0) console.log(`[slack] posted=${r.posted} resolved=${r.resolved} deferred=${r.deferred}`);
         for (const e of r.errors.slice(0, 5)) console.warn(`[slack] ${e}`);
       } catch (e) {

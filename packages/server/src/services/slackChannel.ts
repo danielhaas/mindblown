@@ -23,8 +23,13 @@ import { slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMe
 import type { AskRow, SlackChannelPost, SlackMessage, WebhookPayload } from '@mindblown/core';
 import * as channelDb from '../db/slackChannel.js';
 import * as fleetEntityDb from '../db/fleets.js';
-import { slackCall, slackInteractive, updateMessage, type SlackResult } from '../lib/slack.js';
-import type { AttemptResult } from './webhooks.js';
+import * as asksDb from '../db/asks.js';
+import { isChannelMember, slackCall, slackInteractive, updateMessage, type SlackResult } from '../lib/slack.js';
+import { WebhookForbiddenError, type AttemptResult } from './webhooks.js';
+import * as slackDb from '../db/slack.js';
+import { db } from '../db/connection.js';
+import { users } from '../db/schema.js';
+import { eq } from 'drizzle-orm';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -155,3 +160,62 @@ export async function slackChannelAnswered(mapId: string | null, askId: string, 
     console.warn(`[slack-channel] answered ${askId} on ${mapId}: ${err instanceof Error ? err.message : err}`);
   }
 }
+
+/** A question gone from the inbox may come back with the next push; the dedupe ledger would not post it again within 24 h. */
+export const GONE_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Close channel questions that no longer wait, however that happened
+ * without an answer passing through announceAnswer: answered by a path
+ * that writes the row directly, deferred, moot — at once; gone from the
+ * collector's push — after GONE_AFTER_MS. Runs with the Slack DM sweep.
+ * Returns how many were closed. Never throws.
+ */
+export async function sweepChannelPosts(now = new Date()): Promise<number> {
+  let closed = 0;
+  try {
+    for (const p of await channelDb.listOpenPosts()) {
+      const m = /^ask:([^:]+):(.+)$/.exec(p.itemKey);
+      if (!m) continue;
+      const [, mapId, askId] = m;
+      const fleetId = await fleetEntityDb.getMapFleetId(mapId);
+      const row = fleetId ? await asksDb.getAsk({ fleetId, mapId, askId }) : null;
+      let line: string | null;
+      if (row) line = row.status !== 'open' ? answeredLine(row) : row.ask.moot ? 'No longer open' : null;
+      else line = now.getTime() - p.postedAt.getTime() > GONE_AFTER_MS ? 'No longer open' : null;
+      if (!line || !(await channelDb.resolvePost(p.subscriptionId, p.itemKey))) continue;
+      const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
+      if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);
+      closed++;
+    }
+  } catch (err) {
+    console.warn(`[slack-channel] sweep failed: ${err instanceof Error ? err.message : err}`);
+  }
+  return closed;
+}
+
+/**
+ * Who may send a map's activity into a Slack channel (#692): a system
+ * admin, or someone whose linked Slack account is a member of that
+ * channel. Admin on the map alone is not enough — anyone can make a map,
+ * and the bot may sit in other teams' channels on a shared server.
+ */
+export async function requireSlackChannelRight(url: string, userId: string | null): Promise<void> {
+  const channel = slackChannelOfTarget(url);
+  if (!channel) return;
+  if (!userId) throw new WebhookForbiddenError('Sign in to connect a Slack channel');
+  const [u] = await db.select({ isAdmin: users.isAdmin }).from(users).where(eq(users.id, userId));
+  if (u?.isAdmin) return;
+  const link = await slackDb.getLink(userId);
+  if (!link?.verifiedAt) {
+    throw new WebhookForbiddenError('Link your Slack account first (Settings → Slack): only a member of the channel may connect it');
+  }
+  const check = await isChannelMember(channel, link.slackUserId);
+  if (check.member) return;
+  throw new WebhookForbiddenError(
+    check.error
+      ? `Could not check that you are in channel ${channel} (Slack: ${check.error}) — invite the bot to it; the app needs channels:read / groups:read`
+      : `Your linked Slack account is not a member of channel ${channel} — only its members may connect it`,
+  );
+}
+

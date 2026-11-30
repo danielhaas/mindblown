@@ -21,6 +21,7 @@ const m = vi.hoisted(() => ({
   markResolved: vi.fn(),
   fleetInbox: vi.fn(),
   listPendingApprovals: vi.fn(),
+  approverRefusal: vi.fn(),
   reopenItem: vi.fn(),
   postSummary: vi.fn(),
   resolvePost: vi.fn(),
@@ -39,7 +40,7 @@ vi.mock('../../services/asks.js', () => {
   return { answerAsk: m.answerAsk, AskNotFoundError, AskValidationError };
 });
 vi.mock('../../services/asksInbox.js', () => ({ resolveFleetAnswer: m.resolveFleetAnswer, fleetInbox: m.fleetInbox }));
-vi.mock('../../services/approvals.js', () => ({ approveTicket: m.approveTicket, rejectTicket: m.rejectTicket, listPendingApprovals: m.listPendingApprovals }));
+vi.mock('../../services/approvals.js', () => ({ approveTicket: m.approveTicket, rejectTicket: m.rejectTicket, listPendingApprovals: m.listPendingApprovals, approverRefusal: m.approverRefusal }));
 vi.mock('../../db/slack.js', () => ({ linkedPerson: m.linkedPerson, sentSummary: m.sentSummary, markResolved: m.markResolved, reopenItem: m.reopenItem }));
 vi.mock('../../db/slackChannel.js', () => ({ postSummary: m.postSummary, resolvePost: m.resolvePost, reopenPost: m.reopenPost }));
 vi.mock('../../db/answerer.js', () => ({ userAnswerer: m.userAnswerer }));
@@ -170,7 +171,7 @@ describe('POST /api/slack/interactions', () => {
     await settled();
     expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/Edit access/));
     expect(m.answerAsk).not.toHaveBeenCalled();
-    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'ask:m1:q1'); // claimed, refused, opened again
+    expect(m.markResolved).not.toHaveBeenCalled(); // refused before the lock: an answer elsewhere still edits the DM
   });
 
   it('an ask no longer open (answered elsewhere, derived ones too): refused, the row opened again for the sweep', async () => {
@@ -264,15 +265,16 @@ describe('POST /api/slack/interactions', () => {
   });
 
   it('Approve without trust: refused, nothing announced, DM left as it is', async () => {
-    m.approveTicket.mockResolvedValue({ status: 403, code: 'NOT_TRUSTED', message: "Only people on the map's trusted list may approve or reject tickets" });
+    m.approverRefusal.mockResolvedValue({ status: 403, code: 'NOT_TRUSTED', message: "Only people on the map's trusted list may approve or reject tickets" });
     const app = await buildApp();
     await app.inject(signed(clicked(SLACK_ACTION.approve, APPROVAL)));
     await settled();
-    expect(m.approveTicket).toHaveBeenCalledWith('u1', 'm1', 'n1', { expectedRevision: 3 });
+    expect(m.approverRefusal).toHaveBeenCalledWith('u1', 'm1');
+    expect(m.approveTicket).not.toHaveBeenCalled();
     expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/trusted list/));
     expect(m.announceApproval).not.toHaveBeenCalled();
     expect(m.updateMessage).not.toHaveBeenCalled();
-    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'approval:n1'); // claimed, refused, opened again
+    expect(m.markResolved).not.toHaveBeenCalled(); // refused before the lock
   });
 
   it('Approve with trust approves the revision the DM showed; Reject rejects', async () => {

@@ -89,6 +89,14 @@ export function slackSafeUrl(url: string | null | undefined): string | null {
 
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** Slack's limit for one section / context text is 3000; a little room for safety. */
+export const SLACK_TEXT_MAX = 2900;
+
+/** Cut to `max` characters with "…" (exported for the channel messages). */
+export function slackShorten(s: string, max: number = SLACK_TEXT_MAX): string {
+  return shorten(s, max);
+}
+
 /** How much of a ticket an approval DM shows. */
 export const APPROVAL_DETAIL_CHARS = 500;
 
@@ -336,8 +344,9 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean;
   // With buttons the options are the buttons — unless some didn't fit on one: then all are listed.
   const allButtons = item.kind === 'ask' && optionButtons(item, { key: item.key, ref: item.ref }).length === item.options.length;
   if (item.options.length > 0 && !(opts.interactive && allButtons)) lines.push(`Options: ${item.options.map(slackEscape).join(' · ')}`);
-  lines.push(`<${item.url}|Open in MindBlown>`);
-  const blocks: unknown[] = [{ type: 'section', text: { type: 'mrkdwn', text: lines.join('\n') } }];
+  const link = `<${item.url}|Open in MindBlown>`;
+  // Slack refuses a section over 3000 characters — for good; a long question is cut, the link kept.
+  const blocks: unknown[] = [{ type: 'section', text: { type: 'mrkdwn', text: `${shorten(lines.join('\n'), SLACK_TEXT_MAX - link.length - 1)}\n${link}` } }];
   if (opts.interactive) blocks.push({ type: 'actions', elements: itemActions(item, opts.channel?.sub) });
   return { text: `${head}: ${slackItemSummary(item)}`, blocks };
 }
@@ -355,8 +364,8 @@ export function slackDoneMessage(summary: string, outcome: string): SlackMessage
   return {
     text: `${outcome} — ${summary}`,
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `✓ *${slackEscape(outcome)}*` } },
-      { type: 'context', elements: [{ type: 'mrkdwn', text: slackEscape(summary) }] },
+      { type: 'section', text: { type: 'mrkdwn', text: shorten(`✓ *${slackEscape(outcome)}*`, SLACK_TEXT_MAX) } },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: shorten(slackEscape(summary), SLACK_TEXT_MAX) }] },
     ],
   };
 }

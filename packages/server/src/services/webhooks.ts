@@ -88,7 +88,6 @@ import * as mapDb from '../db/maps.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import { decrypt, encrypt, isEncrypted } from '../crypto.js';
 import { slackConfigured } from '../lib/slack.js';
-import { slackChannelAttempt } from './slackChannel.js';
 
 export const RETRY_DELAYS_MS = [10_000, 60_000, 5 * 60_000, 30 * 60_000];
 const ATTEMPT_TIMEOUT_MS = 10_000;
@@ -205,6 +204,7 @@ export async function createWebhook(
   userId: string | null,
 ): Promise<WebhookSubscription & { secret: string }> {
   const url = validateTarget(input.url, input.slackChannel);
+  if (slackChannelOfTarget(url)) await (await import('./slackChannel.js')).requireSlackChannelRight(url, userId);
   const events = validateEvents(input.events);
   const scope = input.scope ?? 'map';
   if (scope !== 'map' && scope !== 'workspace') throw new WebhookValidationError("scope must be 'map' or 'workspace'");
@@ -249,7 +249,10 @@ export async function updateWebhook(
 ): Promise<WebhookSubscription | null> {
   if (sub.mapId === null) await requireWorkspaceOwner(sub.workspaceId, userId);
   const out: hookDb.UpdateSubscriptionPatch = {};
-  if (patch.url !== undefined || patch.slackChannel !== undefined) out.url = validateTarget(patch.url, patch.slackChannel);
+  if (patch.url !== undefined || patch.slackChannel !== undefined) {
+    out.url = validateTarget(patch.url, patch.slackChannel);
+    if (slackChannelOfTarget(out.url)) await (await import('./slackChannel.js')).requireSlackChannelRight(out.url, userId);
+  }
   if (patch.events !== undefined) out.events = validateEvents(patch.events);
   if (patch.active !== undefined) {
     if (typeof patch.active !== 'boolean') throw new WebhookValidationError('active must be a boolean');
@@ -290,6 +293,8 @@ async function attempt(target: hookDb.DeliveryTarget, payload: WebhookPayload, b
   let result: AttemptResult;
   if (slackChannelOfTarget(target.url)) {
     // A Slack channel (#692): through that channel's queue, with the bot token — no signature.
+    // Loaded on use: URL-only installs (and their tests) never touch the Slack modules.
+    const { slackChannelAttempt } = await import('./slackChannel.js');
     result = await slackChannelAttempt(target, payload).catch((err) => ({
       ok: false,
       retry: true,
