@@ -8,9 +8,12 @@
  *              merge an ancestor of the running commit (local git)
  *   probe      the map's deploy probe read a deployed commit: is the merge
  *              an ancestor of it (forge compare). A merge newer than the
- *              probe's tick is not live when the forge cannot answer.
- *   unknown    the probe failed or has not been read yet, or the running
- *              checkout cannot be read: nothing counts as deployed
+ *              probe's tick is not live when the forge cannot answer. At
+ *              click time the probe is read fresh (a deploy minutes ago
+ *              counts); when that read fails, the last tick's commit.
+ *   unknown    the probe failed or has not been read yet: nothing counts
+ *              as deployed. A running checkout that cannot be read is no
+ *              signal (as no checkout): the probe, else none, decides.
  *   none       no deploy signal at all: the person clicking vouches
  */
 import { eq } from 'drizzle-orm';
@@ -19,7 +22,7 @@ import type { DeployedResult } from '@mindblown/core';
 import { db } from '../db/connection.js';
 import { maps } from '../db/schema.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
-import { latestProbeResult, type ProbeResult } from './deployProbe.js';
+import { latestProbeResult, readProbe, type ProbeResult } from './deployProbe.js';
 import type { DeployDrift } from './deployDrift.js';
 import { markDeployed, type DeployedOptions } from './reporterCheck.js';
 import { parseGitHubRemote, runningGit, type Git } from './selfDeploy.js';
@@ -41,7 +44,12 @@ export interface LandedDeps {
   running: () => Git | null;
   probe: (mapId: string) => ProbeResult | undefined;
   context: (mapId: string) => Promise<ForgeMapContext | null>;
+  /** One fresh read of the probe URL (click time): the deployed commit; throws when it cannot be read. */
+  readProbe: (url: string) => Promise<string>;
 }
+
+/** A click waits at most this long for the fresh probe read, then uses the last tick. */
+export const FRESH_PROBE_TIMEOUT_MS = 3_000;
 
 const realDeps: LandedDeps = {
   map: async (mapId) => {
@@ -54,6 +62,7 @@ const realDeps: LandedDeps = {
   running: () => runningGit(),
   probe: (mapId) => latestProbeResult(mapId),
   context: (mapId) => getGitHubContextForMap(mapId),
+  readProbe: (url) => readProbe(url, fetch, FRESH_PROBE_TIMEOUT_MS),
 };
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -70,17 +79,20 @@ interface CompareAnswer {
  * Is `sha` inside the probe's deployed commit? The forge's compare
  * deployed...sha: no commit in `sha` that the deployed one lacks = landed.
  * When the forge cannot answer: the probe's own list, only for a merge it
- * already saw (committed before its tick) and only when the list is whole.
+ * already saw (committed before its tick) and only when the list is whole —
+ * and only when that tick read the same deployed commit (`deployed`, a
+ * fresh read at click time, may be newer): otherwise not landed.
  */
-export async function probeContains(ctx: ForgeMapContext, drift: DeployDrift, sha: string): Promise<boolean> {
+export async function probeContains(ctx: ForgeMapContext, drift: DeployDrift | null, sha: string, deployed: string = drift?.sha ?? ''): Promise<boolean> {
   const base = `/repos/${ctx.owner}/${ctx.repo}`;
   try {
-    const res = await ctx.forge.requestJson<CompareAnswer>(`${base}/compare/${encodeURIComponent(drift.sha)}...${encodeURIComponent(sha)}`);
+    const res = await ctx.forge.requestJson<CompareAnswer>(`${base}/compare/${encodeURIComponent(deployed)}...${encodeURIComponent(sha)}`);
     const ahead = typeof res.total_commits === 'number' ? res.total_commits : Array.isArray(res.commits) ? res.commits.length : null;
     if (ahead !== null) return ahead === 0;
   } catch {
     // fall through to the probe's list
   }
+  if (!drift || drift.sha.toLowerCase() !== deployed.toLowerCase()) return false;
   if (drift.undeployed.length >= COMPARE_COMMIT_CAP) return false;
   if (drift.undeployed.some((c) => c.sha.toLowerCase() === sha.toLowerCase())) return false;
   try {
@@ -92,28 +104,51 @@ export async function probeContains(ctx: ForgeMapContext, drift: DeployDrift, sh
   }
 }
 
-/** The landed check for a map's Mark deployed. `map` skips the read when the caller has it. */
-export async function landedCheckFor(mapId: string, map?: MapDeploy | null, deps: LandedDeps = realDeps): Promise<LandedCheck> {
+/**
+ * The landed check for a map's Mark deployed. `map` skips the read when the
+ * caller has it. `fresh`: a click — read the probe URL now rather than
+ * trust the last tick (the sweeps leave it off: no HTTP call per tick).
+ */
+export async function landedCheckFor(
+  mapId: string,
+  map?: MapDeploy | null,
+  deps: LandedDeps = realDeps,
+  opts: { fresh?: boolean } = {},
+): Promise<LandedCheck> {
   const m = map === undefined ? await deps.map(mapId) : map;
   if (!m) return { kind: 'none' };
   const repo = m.githubRepoOwner && m.githubRepoName ? `${m.githubRepoOwner}/${m.githubRepoName}`.toLowerCase() : null;
 
   const git = deps.running();
   if (git && repo) {
-    let head: string;
-    let origin: string;
-    try {
-      [head, origin] = await Promise.all([git.head(), git.origin()]);
-    } catch (e) {
-      return { kind: 'unknown', error: `the running checkout cannot be read: ${errText(e)}` };
-    }
-    const own = parseGitHubRemote(origin);
-    if (own && `${own.owner}/${own.repo}`.toLowerCase() === repo) {
-      return { kind: 'deployed-commit', source: 'running', sha: head, contains: (sha) => git.contains(sha, head) };
+    // Unreadable: no signal, as without a checkout (selfDeploy.ts) — the probe or none decides.
+    const read = await Promise.all([git.head(), git.origin()]).catch((e) => {
+      console.warn(`[landed-check] the running checkout cannot be read: ${errText(e)}`);
+      return null;
+    });
+    if (read) {
+      const [head, origin] = read;
+      const own = parseGitHubRemote(origin);
+      if (own && `${own.owner}/${own.repo}`.toLowerCase() === repo) {
+        return { kind: 'deployed-commit', source: 'running', sha: head, contains: (sha) => git.contains(sha, head) };
+      }
     }
   }
 
   const probe = deps.probe(mapId);
+  if (opts.fresh && isProbeUrl(m.deployProbe)) {
+    // A click right after a deploy: what runs now, not what ran at the last tick.
+    const now = await deps.readProbe(m.deployProbe).catch((e) => {
+      console.warn(`[landed-check] fresh probe read for ${mapId} failed, using the last tick: ${errText(e)}`);
+      return null;
+    });
+    if (now) {
+      const ctx = await deps.context(mapId);
+      if (!ctx) return { kind: 'unknown', error: "the map's repo is not reachable — no forge binding" };
+      const snapshot = probe?.drift ?? null;
+      return { kind: 'deployed-commit', source: 'probe', sha: now, contains: (sha) => probeContains(ctx, snapshot, sha, now) };
+    }
+  }
   if (probe?.error) return { kind: 'unknown', error: `the deploy probe failed: ${probe.error}` };
   if (probe?.drift) {
     const drift = probe.drift;
@@ -139,10 +174,11 @@ export type LandedDeploy = { result: DeployedResult; check: Exclude<LandedCheck,
 export async function markDeployedLanded(
   mapId: string,
   now: Date = new Date(),
-  check: (mapId: string) => Promise<LandedCheck> = (id) => landedCheckFor(id),
+  check: (mapId: string) => Promise<LandedCheck> = (id) => landedCheckFor(id, undefined, realDeps, { fresh: true }),
   mark: typeof markDeployed = markDeployed,
 ): Promise<LandedDeploy> {
-  const c = await check(mapId);
+  // A check that throws (the map or the forge binding unreadable) is "not known" — a refusal, not a 500.
+  const c = await check(mapId).catch((e): LandedCheck => ({ kind: 'unknown', error: errText(e) }));
   if (c.kind === 'unknown') return { unknown: `Not marked deployed: what is live on this map is not known (${c.error}).` };
   return { result: await mark(mapId, now, deployedOptions(c)), check: c };
 }

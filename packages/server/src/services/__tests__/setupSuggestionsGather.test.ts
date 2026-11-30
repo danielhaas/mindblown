@@ -31,7 +31,10 @@ const s = vi.hoisted(() => ({
   ai: true,
   localOk: true,
   candidates: 0,
+  /** The forge binding read throws (a transient failure). */
+  contextThrows: false,
 }));
+const context = vi.hoisted(() => vi.fn());
 
 vi.mock('../../db/maps.js', () => ({
   listMaps: async () => [{ id: 'm1', name: 'Shop', archivedAt: null }, { id: 'm2', name: 'Old', archivedAt: '2026-01-01' }, { id: 'm3', name: 'CRM', archivedAt: null }],
@@ -68,7 +71,7 @@ vi.mock('../selfDeploy.js', async (orig) => ({
   runningGit: () => (s.running ? { head: async () => 'head', origin: async () => s.running, contains: async () => true } : null),
 }));
 vi.mock('../../db/connection.js', () => ({ db: {} }));
-vi.mock('../../lib/githubContext.js', () => ({ getGitHubContextForMap: async () => ({ owner: 'o', repo: 'r', token: 't', forge: {} }) }));
+vi.mock('../../lib/githubContext.js', () => ({ getGitHubContextForMap: (...a: unknown[]) => context(...a) }));
 vi.mock('../../db/versions.js', () => ({ listVersions: async () => [] }));
 // What the drafts would draft: the real rule lives in sync/estimateDrafts (draftCandidates); the count is what matters here.
 vi.mock('../../sync/estimateDrafts.js', () => ({ draftCandidates: () => Array.from({ length: s.candidates }, () => ({})) }));
@@ -107,6 +110,11 @@ beforeEach(() => {
   s.ai = true;
   s.localOk = true;
   s.candidates = 0;
+  s.contextThrows = false;
+  context.mockReset().mockImplementation(async () => {
+    if (s.contextThrows) throw new Error('connection reset');
+    return { owner: 'o', repo: 'r', token: 't', forge: {} };
+  });
 });
 
 const found = async () => (await gatherFindings(NOW)).found.map((f) => `${f.userId}:${f.suggestion.key}`).sort();
@@ -266,7 +274,7 @@ describe('gatherFindings', () => {
       s.probe = { m1: { drift: { sha: 'd', undeployed: [] } } };
       const [x] = (await gatherFindings(NOW)).found.filter((y) => y.userId === 'owner');
       expect(x.suggestion.action).toEqual({ kind: 'mark-deployed' });
-      expect(x.suggestion.confirm).toContain('This asks 1 reporter on GitHub to check their fix — only for work whose merge is live.');
+      expect(x.suggestion.confirm).toContain('This asks the reporter on GitHub to check their fix — only for work whose merge is live.');
     });
   });
 
@@ -280,6 +288,16 @@ describe('gatherFindings', () => {
       s.probe = { m1: { error: 'probe answered HTTP 502', checkedAt: NOW.toISOString() } };
       const f = await gatherFindings(NOW);
       expect(f.found.filter((x) => x.suggestion.key === 'mark-deployed')).toEqual([]);
+      expect(f.failed.has('mark-deployed')).toBe(false);
+    });
+
+    it('the forge binding cannot be read (transient): the stored Mark deployed holds for that map', async () => {
+      s.map.deployProbe = 'https://shop.example/version';
+      s.probe = { m1: { drift: { sha: 'd', undeployed: [] } } };
+      s.contextThrows = true;
+      const f = await gatherFindings(NOW);
+      expect(f.found.filter((x) => x.suggestion.key === 'mark-deployed')).toEqual([]);
+      expect(f.held?.has('m1|mark-deployed')).toBe(true);
       expect(f.failed.has('mark-deployed')).toBe(false);
     });
 
@@ -298,7 +316,15 @@ describe('gatherFindings', () => {
 
     it('no probe, not the own repo: Mark deployed, the confirm saying the clicker vouches for every reporter', async () => {
       const [x] = (await gatherFindings(NOW)).found.filter((y) => y.userId === 'owner' && y.suggestion.key === 'mark-deployed');
-      expect(x.suggestion.confirm).toBe('Mark this map deployed?\n\nThis asks all 1 reporter on GitHub to check their fix — you are saying it is live.');
+      expect(x.suggestion.confirm).toBe('Mark this map deployed?\n\nThis asks the reporter on GitHub to check their fix — you are saying it is live.');
+    });
+
+    it('a map without tickets waiting for a deploy: the landed check is not run', async () => {
+      s.checks = [];
+      s.map.deployProbe = 'https://shop.example/version';
+      s.probe = { m1: { drift: { sha: 'd', undeployed: [] } } };
+      expect((await gatherFindings(NOW)).found.filter((x) => x.suggestion.key === 'mark-deployed')).toEqual([]);
+      expect(context).not.toHaveBeenCalled();
     });
   });
 });
