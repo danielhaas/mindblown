@@ -22,6 +22,7 @@ async function slackOrThrow(p: Promise<SlackSettings | slackService.SlackError>)
   return r;
 }
 import { isFleetUser } from '../db/fleets.js';
+import * as setupService from '../services/setupCatalogue.js';
 import type { Node as CoreNode, MindMap } from '@mindblown/core';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
@@ -311,6 +312,16 @@ export function createChatBackend(userId: string): ToolBackend {
     setSlackMuted: (mapIds) => slackOrThrow(slackService.setSlackMuted(userId, mapIds)),
     setSlackDigest: (digest) => slackOrThrow(slackService.setSlackDigest(userId, digest)),
     unlinkSlack: () => slackOrThrow(slackService.unlinkSlack(userId)),
+    async getMapSetup(mapId) {
+      const view = await setupService.mapSetup(mapId);
+      if (!view) throw new Error(`Map ${mapId} not found`);
+      return view;
+    },
+    async getPersonSetup() {
+      const view = await setupService.personSetup(userId);
+      if ('status' in view) throw new Error(view.message);
+      return view;
+    },
     async removeLeave(leaveId) {
       if (!/^[0-9a-f-]{36}$/i.test(leaveId) || !(await leaveDb.removeLeave(userId, leaveId))) {
         throw new Error(`Leave ${leaveId} not found`);
@@ -745,6 +756,8 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   'updateWebhook',
   'deleteWebhook',
   'pingWebhook',
+  // Setup catalogue: GET /api/maps/:id/setup asks admin.
+  'getMapSetup',
 ]);
 
 /** Backend methods that take no mapId — they scope themselves to the user. */
@@ -787,6 +800,8 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   'setSlackMuted',
   'setSlackDigest',
   'unlinkSlack',
+  // Setup catalogue, person scope: always the user's own settings.
+  'getPersonSetup',
 ]);
 
 /**

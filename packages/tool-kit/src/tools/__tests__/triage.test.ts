@@ -186,6 +186,8 @@ function makeRecorder(): Recorder {
     setSlackMuted: async () => { throw new Error('not used'); },
     setSlackDigest: async () => { throw new Error('not used'); },
     unlinkSlack: async () => { throw new Error('not used'); },
+    getMapSetup: async () => { throw new Error('not used'); },
+    getPersonSetup: async () => { throw new Error('not used'); },
   };
   return state;
 }

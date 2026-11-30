@@ -58,6 +58,7 @@ import { prMergeRoutes } from './routes/prMerge.js';
 import { digestMailRoutes } from './routes/digestMail.js';
 import { leaveRoutes } from './routes/leave.js';
 import { answererRoutes } from './routes/answerer.js';
+import { setupCatalogueRoutes } from './routes/setupCatalogue.js';
 import { slackRoutes } from './routes/slack.js';
 import { slackInteractionRoutes } from './routes/slackInteractions.js';
 import { slackEventRoutes } from './routes/slackEvents.js';
@@ -189,6 +190,7 @@ async function main(): Promise<void> {
   await app.register(digestMailRoutes);
   await app.register(leaveRoutes);
   await app.register(answererRoutes);
+  await app.register(setupCatalogueRoutes);
   await app.register(slackRoutes);
   await app.register(slackInteractionRoutes);
   await app.register(slackEventRoutes);

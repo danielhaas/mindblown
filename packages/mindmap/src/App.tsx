@@ -41,7 +41,8 @@ import { HelpOverlay } from './HelpOverlay.js';
 import { TicketButton } from './TicketButton.js';
 import { HealthListDialog } from './HealthListDialog.js';
 import { TrashDialog } from './TrashDialog.js';
-import type { HealthSignal } from '@mindblown/core';
+import type { HealthSignal, SettingsAnchor } from '@mindblown/core';
+import { readSettingsLink, isPersonAnchor } from './settingsLink.js';
 import type { MapSummary } from './api.js';
 import { ROLE_CONFIG, ROLE_ORDER, isTabVisible, isPanelVisible } from './roles.js';
 import { DigestView } from './DigestView.js';
@@ -1618,6 +1619,12 @@ export function App() {
   const [mapChatMinimised, setMapChatMinimised] = useState(false);
   const mapChatUnread = useMapChatUnread(currentMapId, rootNodeId, mapChatOpen);
   const [workspaceSettingsOpen, setWorkspaceSettingsOpen] = useState(false);
+  // The panel a ?settings=<anchor> link scrolls to; cleared when Settings close.
+  const [settingsAnchor, setSettingsAnchor] = useState<SettingsAnchor | null>(null);
+  const closeWorkspaceSettings = useCallback(() => {
+    setWorkspaceSettingsOpen(false);
+    setSettingsAnchor(null);
+  }, []);
   const [helpOpen, setHelpOpen] = useState(false);
   const [healthListHealth, setHealthListHealth] = useState<HealthSignal | null>(null);
   const [ghBanner, setGhBanner] = useState<string | null>(null);
@@ -1660,12 +1667,14 @@ export function App() {
     };
   }, [currentMapId, triagePanelOpen]);
 
-  // ?settings=account (the daily mail's footer, #597) opens the workspace settings.
+  // ?settings=account (the daily mail's footer, #597) opens the workspace settings;
+  // ?settings=<anchor> (the setup catalogue) opens them scrolled to that panel —
+  // a map's panel in the map's Settings, a personal one in the workspace's.
   useEffect(() => {
-    const url = new URL(window.location.href);
-    if (url.searchParams.get('settings') !== 'account') return;
-    url.searchParams.delete('settings');
-    window.history.replaceState({}, '', url.pathname + url.search);
+    const link = readSettingsLink(window.location.href);
+    if (!link) return;
+    window.history.replaceState({}, '', link.strip);
+    setSettingsAnchor(link.anchor);
     setWorkspaceSettingsOpen(true);
   }, []);
 
@@ -1871,7 +1880,7 @@ export function App() {
           onHelp={() => setHelpOpen(true)}
         />
         {workspaceSettingsOpen && (
-          <WorkspaceSettings onClose={() => setWorkspaceSettingsOpen(false)} />
+          <WorkspaceSettings onClose={closeWorkspaceSettings} anchor={settingsAnchor} />
         )}
         {helpOpen && <HelpOverlay onClose={() => setHelpOpen(false)} />}
         {setupStep && (
@@ -2551,7 +2560,11 @@ export function App() {
 
       {/* Workspace Settings */}
       {workspaceSettingsOpen && (
-        <WorkspaceSettings onClose={() => setWorkspaceSettingsOpen(false)} mapId={currentMapId} />
+        <WorkspaceSettings
+          onClose={closeWorkspaceSettings}
+          mapId={isPersonAnchor(settingsAnchor) ? null : currentMapId}
+          anchor={settingsAnchor}
+        />
       )}
 
       {/* Help / User Guide */}

@@ -203,6 +203,7 @@ Once connected, the AI can fully manage your projects through natural conversati
 | `update_map` | Update name, description, WIP limit, or Gantt anchors | `mapId`, `name?`, `description?`, `wipLimit?`, `projectStartDate?`, `hoursPerDay?` |
 | `delete_map` | Permanently delete a map and its nodes | `mapId` |
 | `project_setup_status` | The new-project checklist (describe → repo → plan → fleet → start) with the tool that finishes each open step; `update_map(setupCompleted: true)` closes it | `mapId` |
+| `setup_status` | The setup catalogue: every capability of the map (admins) and of you, on or off by its rule, with why, the tool that switches it on and the `?settings=<anchor>` link (see the user guide, *Setup catalogue*) | `mapId?` (omit = only your own) |
 
 ### Node Tools
 
