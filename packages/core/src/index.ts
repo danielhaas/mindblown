@@ -58,7 +58,7 @@ export {
   computeTree,
   computeParkedEffort,
 } from './compute.js';
-export { parkedNodeIds, isInParkedBranch, withoutParked } from './parked.js';
+export { parkedNodeIds, isInParkedBranch, parkedHolders, withoutParked } from './parked.js';
 export { explainBlockedParent, outsideBranch } from './blockedParent.js';
 export type { BlockedRootCause, BlockedParentExplanation } from './blockedParent.js';
 

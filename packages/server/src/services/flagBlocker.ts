@@ -18,6 +18,7 @@ import {
   externalRecheckAt,
   isForgeLink,
   isWorkerNote,
+  parkedHolders,
   unkindedDue,
   waitedOnNode,
   type BlockerInfo,
@@ -63,6 +64,12 @@ export interface FlagBlockerOutcome {
   changedFields: string[];
   /** waits-on: the ticket it now depends on. */
   dependsOn?: { id: string; text: string };
+  /**
+   * The node sits in a parked branch (#655): these parked nodes (itself
+   * and/or ancestors, nearest first) hold its ask off the Questions card,
+   * the DMs and Slack until they are un-parked (#701). Absent when not held.
+   */
+  heldByParked?: { id: string; text: string }[];
 }
 
 /** The map owner's answerer name (db/answerer) — the default answerer of a blocker question, lint and gate asks. */
@@ -157,10 +164,14 @@ export async function flagBlocker(mapId: string, nodeId: string, input: FlagBloc
 
   if (!reason) throw new FlagBlockerError('BAD_INPUT', 'reason must not be empty');
 
+  // A parked branch is "later": derived asks skip it — say so, or the person waits for an ask that never comes (#701).
+  const holders = parkedHolders(before, new Map(data.nodes.map((n) => [n.id, n])));
+  const held = holders.length ? { heldByParked: holders.map((n) => ({ id: n.id, text: n.text })) } : {};
+
   if (kind === 'person-step') {
     // The step is the new text; an earlier blocker text would be put on top as a second step.
     const out = await applyLintFix(mapId, nodeId, 'needs-human', userId, { note: reason });
-    return { node: out.node, kind, changedFields: out.changedFields };
+    return { node: out.node, kind, changedFields: out.changedFields, ...held };
   }
 
   let blockerInfo: BlockerInfo | null = null;
@@ -180,7 +191,7 @@ export async function flagBlocker(mapId: string, nodeId: string, input: FlagBloc
   if (!updated) throw new FlagBlockerError('NODE_NOT_FOUND', `Node ${nodeId} vanished`);
   const changedFields = ['blockedReason', ...(kind ? ['blockerInfo'] : [])];
   await fanOut(mapId, userId, before, updated, changedFields);
-  return { node: updated, kind, changedFields };
+  return { node: updated, kind, changedFields, ...held };
 }
 
 /** One unkinded blocker and what the classification makes of it. */

@@ -52,6 +52,20 @@ describe('BlockerKindChoices', () => {
     expect(blockerKindNote({ blockedReason: 'LOKE', blockerInfo: { kind: 'external', recheckAt: '2026-11-26T08:00:00Z' } })).toBe('Waiting on a party outside — asked again on 2026-11-26.');
   });
 
+  it('under a parked parent it says the ask is held until un-parked (#701)', () => {
+    const parent = makeNode('p', { text: 'Later ideas', parked: true });
+    const child = { ...node, parentId: 'p', blockerInfo: { kind: 'question' as const, answerer: 'Dan' } };
+    useMindmapStore.setState({ nodes: { p: parent, a: child, b: other } } as never);
+    render(<BlockerKindChoices node={child} reason="Stripe or Adyen?" />);
+    expect(screen.getByTestId('blocker-parked-hold').textContent).toContain('Held while parked: "Later ideas" is parked');
+    expect(screen.getByTestId('blocker-parked-hold').textContent).toContain('until it is un-parked');
+  });
+
+  it('no hold note outside a parked branch', () => {
+    render(<BlockerKindChoices node={node} reason="Stripe or Adyen?" />);
+    expect(screen.queryByTestId('blocker-parked-hold')).toBeNull();
+  });
+
   it('nothing without text', () => {
     const { container } = render(<BlockerKindChoices node={{ ...node, blockedReason: null }} reason="" />);
     expect(container.textContent).toBe('');

@@ -44,6 +44,21 @@ export function isInParkedBranch(node: TreeNode, byId: Map<NodeId, TreeNode>): b
 }
 
 /**
+ * The parked nodes that hold `node` (#701): itself if parked, then each
+ * parked ancestor, nearest first. Empty when it is not in a parked branch.
+ * Un-parking all of them lets it out again.
+ */
+export function parkedHolders<T extends TreeNode>(node: T, byId: Map<NodeId, T>): T[] {
+  const out: T[] = [];
+  const seen = new Set<NodeId>();
+  for (let n: T | undefined = node; n && !seen.has(n.id); n = n.parentId ? byId.get(n.parentId) : undefined) {
+    if (n.parked === true) out.push(n);
+    seen.add(n.id);
+  }
+  return out;
+}
+
+/**
  * The nodes the scheduler plans: parked branches removed, and the
  * children and dependencies that point into them pruned, so the tree and
  * the dependency graph stay valid. A dependency on parked work is dropped:

@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { computeEffort, computeProgress, computeTree, computeParkedEffort, computeHealth } from '../compute.js';
-import { parkedNodeIds, withoutParked } from '../parked.js';
+import { parkedHolders, parkedNodeIds, withoutParked } from '../parked.js';
 import { dispatchHold, PARKED_HOLD_TAG } from '../dispatch.js';
 import { schedule } from '../dependencies.js';
 import { renderTimelineMarkdown, timelineLater, timelineMilestones } from '../timelineExport.js';
@@ -149,6 +149,17 @@ describe('scheduling', () => {
   it('returns the same array when nothing is parked', () => {
     const nodes = tree().map((n) => ({ ...n, parked: false }));
     expect(withoutParked(nodes)).toBe(nodes);
+  });
+});
+
+describe('parkedHolders (#701)', () => {
+  it('names the parked nodes that hold a node, nearest first; none outside a parked branch', () => {
+    const nodes = tree();
+    nodes.find((n) => n.id === 'c')!.parked = true;
+    const m = toMap(nodes);
+    expect(parkedHolders(m.get('c')!, m).map((n) => n.id)).toEqual(['c', 'm6']);
+    expect(parkedHolders(m.get('d')!, m).map((n) => n.id)).toEqual(['m6']);
+    expect(parkedHolders(m.get('a')!, m)).toEqual([]);
   });
 });
 

@@ -1427,6 +1427,22 @@ describe('flag_blocker tool', () => {
     expect(out).toContain('Stripe | Adyen');
   });
 
+  it('question under a parked branch: held, with the un-park call — not a promise of an ask (#701)', async () => {
+    const rec = makeRecordingBackend();
+    const backend = {
+      ...rec.backend,
+      flagBlocker: async (mapId: string, nodeId: string, input: Parameters<ToolBackend['flagBlocker']>[2]) => ({
+        ...(await rec.backend.flagBlocker(mapId, nodeId, input)),
+        heldByParked: [{ id: 'later', text: 'Later ideas' }],
+      }),
+    } as ToolBackend;
+    const out = await flagBlockerTool.handler(backend, { mapId: 'm1', nodeId: 'leaf', reason: 'Stripe or Adyen?', kind: 'question' } as never);
+    expect(out).toContain('held off the Questions card');
+    expect(out).not.toContain('asked on the Questions card');
+    expect(out).toContain('Held while parked: "Later ideas" (later) is parked');
+    expect(out).toContain('update_node parked:false on later');
+  });
+
   it('person-step: needs-human, no blocker', async () => {
     const rec = makeRecordingBackend();
     const out = await flagBlockerTool.handler(rec.backend, { mapId: 'm1', nodeId: 'leaf', reason: 'Upload the build to the store', kind: 'person-step' } as never);

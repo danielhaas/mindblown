@@ -8,10 +8,11 @@
  *   External          → kept, the owner is asked again in 7 days
  *   Waits on a ticket → a dependency on the picked ticket, no blocker
  *
- * With a kind it says where the blocker went instead.
+ * With a kind it says where the blocker went instead. In a parked branch
+ * (#655) it also says the ask is held until the branch is un-parked (#701).
  */
 import { useMemo, useState, type CSSProperties } from 'react';
-import type { Node } from '@mindblown/core';
+import { parkedHolders, type Node } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 
 const rowStyle: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6, alignItems: 'center' };
@@ -34,6 +35,15 @@ export function blockerKindNote(node: Pick<Node, 'blockedReason' | 'blockerInfo'
   const date = (info.recheckAt ?? '').slice(0, 10);
   return `Waiting on a party outside — asked again${date ? ` on ${date}` : ''}.`;
 }
+
+/** The hold a parked branch puts on the ask (#701): nobody is asked until it is un-parked. */
+export function parkedHoldNote(holders: Pick<Node, 'id' | 'text'>[]): string | null {
+  if (holders.length === 0) return null;
+  const names = holders.map((h) => `"${h.text}"`).join(', ');
+  return `Held while parked: ${names} ${holders.length > 1 ? 'are' : 'is'} parked, so nobody is asked — no Questions card, DM or Slack — until it is un-parked (untick Parked on ${names}).`;
+}
+
+const holdStyle: CSSProperties = { ...noteStyle, color: '#92400e' };
 
 export function BlockerKindChoices({
   node,
@@ -62,12 +72,22 @@ export function BlockerKindChoices({
     [picking, allNodes, node.id, node.dependencies],
   );
 
+  const holdNote = useMemo(() => parkedHoldNote(parkedHolders(node, new Map(Object.entries(allNodes)))), [node, allNodes]);
+  const hold = holdNote && (
+    <div data-testid="blocker-parked-hold" style={holdStyle}>
+      {holdNote}
+    </div>
+  );
+
   const note = blockerKindNote(node);
   if (note && text === (node.blockedReason ?? '').trim()) {
     return (
-      <div data-testid="blocker-kind-note" style={noteStyle}>
-        {note}
-      </div>
+      <>
+        <div data-testid="blocker-kind-note" style={noteStyle}>
+          {note}
+        </div>
+        {hold}
+      </>
     );
   }
   if (!text) return null;
@@ -149,6 +169,7 @@ export function BlockerKindChoices({
         </select>
       )}
       <div style={noteStyle}>Left without a choice, it is sorted in an hour: a wait on a ticket it names, else a question to the map owner.</div>
+      {hold}
     </div>
   );
 }

@@ -68,6 +68,14 @@ describe('POST /api/maps/:id/nodes/:nodeId/flag-blocker', () => {
     expect(res.json().dependsOn).toEqual({ id: 'dep', text: 'API' });
   });
 
+  it('answers with the parked nodes that hold the ask (#701)', async () => {
+    const heldByParked = [{ id: 'later', text: 'Later ideas' }];
+    flagBlockerMock.mockResolvedValueOnce({ node: { id: NODE_ID }, kind: 'question', changedFields: ['blockedReason', 'blockerInfo'], heldByParked });
+    const res = await post({ kind: 'question', reason: 'Stripe or Adyen?' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().heldByParked).toEqual(heldByParked);
+  });
+
   it('no kind is the plain blocker (old clients)', async () => {
     flagBlockerMock.mockResolvedValueOnce({ node: { id: NODE_ID }, kind: null, changedFields: ['blockedReason'] });
     const res = await post({ reason: 'waiting on legal' });

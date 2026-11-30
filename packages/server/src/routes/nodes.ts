@@ -976,7 +976,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       if ('error' in parsed) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: parsed.error } });
       try {
         const r = await flagBlocker(req.params.id, req.params.nodeId, parsed, req.userId ?? null);
-        return reply.send({ node: r.node, kind: r.kind, ...(r.dependsOn ? { dependsOn: r.dependsOn } : {}) });
+        return reply.send({ node: r.node, kind: r.kind, ...(r.dependsOn ? { dependsOn: r.dependsOn } : {}), ...(r.heldByParked ? { heldByParked: r.heldByParked } : {}) });
       } catch (err) {
         if (err instanceof FlagBlockerError) {
           const status = err.code === 'NODE_NOT_FOUND' ? 404 : 400;

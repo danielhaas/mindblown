@@ -438,6 +438,13 @@ export const moveNodeToMapTool = defineTool({
   },
 });
 
+/** The hold a parked branch puts on a blocker's ask (#701): said instead of a promise of an ask that never comes. */
+export function heldWhileParked(holders: { id: string; text: string }[]): string {
+  const names = holders.map((h) => `"${h.text}" (${h.id})`).join(', ');
+  const calls = holders.map((h) => `update_node parked:false on ${h.id}`).join(', then ');
+  return `Held while parked: ${names} ${holders.length > 1 ? 'are' : 'is'} parked, so nobody is asked — no Questions card row, no DM, no Slack message — until the branch is un-parked (${calls}). Un-parked, it is asked at once.`;
+}
+
 export const flagBlockerTool = defineTool({
   name: 'flag_blocker',
   description:
@@ -447,6 +454,7 @@ export const flagBlockerTool = defineTool({
     '"external" — waiting on a party outside (vendor, client, another team): the blocker stays with a re-check date (`recheckDays`, default 7); on that date the owner is asked "Still waiting?" again. ' +
     '"waits-on" — waiting on another ticket: adds a dependency on it (`waitsOn`: its node id or the #number of its issue / PR; default the one the reason names) and sets NO blocker — it clears itself when that ticket is done. ' +
     'Without a kind the reason is free text and is classified after an hour: a dependency when it names an open ticket/PR of the same map, else a question to the map owner (plan_lint blocker-without-question lists it until then). ' +
+    'In a parked branch (the node or an ancestor parked) the ask is held — no Questions card row, DM or Slack message — until it is un-parked; the answer says so and names the update_node parked:false call. ' +
     'A blocker sets `blockedReason` (status left alone): the node shows in blocked_digest and risk_scan, and a blocker on a parent holds every ticket below it out of the queue. ' +
     'On a ticket a fleet worker is running right now (get_wip_status shows "Agent working" / "Fixing"), a blocker is also the Stop: the worker stops its agent within about a minute, releases the claim and keeps your blocker; the partial work is discarded, and clearing the blocker requeues the ticket with its description as it is then — so to change a running ticket, flag_blocker, edit the description, then clear_blocker. ' +
     'Undo: clear_blocker releases the ticket back to the queue (status → todo unless done/claimed — NOT the mirror image of this call); update_node with blockedReason: null clears only the reason and keeps the status.',
@@ -476,13 +484,15 @@ export const flagBlockerTool = defineTool({
       ...(waitsOn ? { waitsOn } : {}),
     });
     const node = r.node;
+    const held = r.heldByParked?.length ? r.heldByParked : null;
     let done: string;
     switch (r.kind) {
       case 'question':
-        done = `Flagged ${nodeId} as blocked on a question: "${reason}" — asked on the Questions card (answerer: ${node.blockerInfo?.answerer ?? 'the map owner'}${node.blockerInfo?.options?.length ? `; options: ${node.blockerInfo.options.join(' | ')}` : ''}).`;
+        done = `Flagged ${nodeId} as blocked on a question: "${reason}" — ${held ? 'held off' : 'asked on'} the Questions card (answerer: ${node.blockerInfo?.answerer ?? 'the map owner'}${node.blockerInfo?.options?.length ? `; options: ${node.blockerInfo.options.join(' | ')}` : ''}).`;
         break;
       case 'person-step':
-        return `Tagged ${nodeId} needs-human — "Next step (a person): ${reason}" is on Your steps. No blocker set; the fleet leaves it until a person does the step.`;
+        done = `Tagged ${nodeId} needs-human — "Next step (a person): ${reason}" ${held ? 'goes' : 'is'} on Your steps. No blocker set; the fleet leaves it until a person does the step.`;
+        return held ? `${done}\n${heldWhileParked(held)}` : done;
       case 'external':
         done = `Flagged ${nodeId} as waiting on a party outside: "${reason}" — the owner is asked again on ${(node.blockerInfo?.recheckAt ?? '').slice(0, 10) || 'the re-check date'}.`;
         break;
@@ -491,6 +501,8 @@ export const flagBlockerTool = defineTool({
       default:
         done = `Flagged ${nodeId} as blocked: "${reason}". No kind given: unless you pick one (call again with kind), it is classified in an hour — a dependency if it names an open ticket of this map, else a question to the map owner.`;
     }
+    // A parked branch is "later" (#655): its asks are held — say so, or the answerer is waited on in vain (#701).
+    if (held) done += `\n${heldWhileParked(held)}`;
     const children = node.childrenIds?.length ?? 0;
     if (children === 0) return done;
     // A blocker on a container holds its whole subtree out of the queue —

@@ -469,7 +469,7 @@ export function createChatBackend(userId: string): ToolBackend {
       // Loaded on use: it reaches the routes' GitHub sync, which this module must not load eagerly.
       const { flagBlocker } = await import('../services/flagBlocker.js');
       const r = await flagBlocker(mapId, nodeId, input, userId);
-      return { node: r.node as unknown as NodeWithComputed, kind: r.kind, ...(r.dependsOn ? { dependsOn: r.dependsOn } : {}) };
+      return { node: r.node as unknown as NodeWithComputed, kind: r.kind, ...(r.dependsOn ? { dependsOn: r.dependsOn } : {}), ...(r.heldByParked ? { heldByParked: r.heldByParked } : {}) };
     },
     conflictScan: (mapId, candidateNodeId?) => orchestrationService.conflictScan(mapId, candidateNodeId),
     async getFleetStatus(mapId, opts) {
