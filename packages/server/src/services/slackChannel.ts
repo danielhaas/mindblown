@@ -75,6 +75,11 @@ function postToChannel(channel: string, msg: SlackMessage): Promise<SlackResult>
   return slackCall('chat.postMessage', { channel, text: msg.text, blocks: msg.blocks, unfurl_links: false });
 }
 
+async function shownOpen(subscriptionId: string, key: string, channel: string): Promise<boolean> {
+  const open = await channelDb.openPosts(key).catch(() => []);
+  return open.some((p) => p.subscriptionId === subscriptionId && p.channel === channel);
+}
+
 async function drain(channel: string): Promise<void> {
   if (draining.has(channel)) return;
   draining.add(channel);
@@ -82,6 +87,12 @@ async function drain(channel: string): Promise<void> {
     const q = queues.get(channel)!;
     while (q.length > 0) {
       const head = q.shift()!;
+      // A question this channel shows open already (a backfill and the live event racing, a 24 h repeat) is not posted twice.
+      // Checked at its turn: the queue posts one at a time, so an earlier copy is recorded by now.
+      if (head.post.key && (await shownOpen(head.subscriptionId, head.post.key, channel))) {
+        head.done({ ok: true, retry: false, status: 200, error: null });
+        continue;
+      }
       let batch = [head];
       if (head.post.line !== null && q.filter((j) => j.post.line !== null).length >= DIGEST_MIN - 1) {
         // A burst: every plain event waiting goes into one message; questions keep their place.

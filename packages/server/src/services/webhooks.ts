@@ -71,6 +71,7 @@ import {
   WEBHOOK_EVENTS,
   WEBHOOK_PING_EVENT,
   SLACK_TARGET_PREFIX,
+  slackChannelAskKey,
   slackChannelOfTarget,
   validateSlackChannelId,
 } from '@mindblown/core';
@@ -243,6 +244,7 @@ export async function createWebhook(
     createdBy: userId,
   });
   scopeCache = null;
+  if (sub.mapId && hearsChannelQuestions(sub)) void backfillOpenQuestions(sub.id, sub.mapId).catch(() => {});
   return { ...sub, secret };
 }
 
@@ -282,7 +284,47 @@ export async function updateWebhook(
   if (Object.keys(out).length === 0) throw new WebhookValidationError('Nothing to update (url or slackChannel, events, active, description)');
   const updated = await hookDb.updateSubscription(sub.id, out);
   scopeCache = null;
+  // Moved to another channel, resumed, or newly hearing questions: the open ones go there now.
+  if (updated?.mapId && hearsChannelQuestions(updated) && (!hearsChannelQuestions(sub) || sub.url !== updated.url)) {
+    void backfillOpenQuestions(updated.id, updated.mapId).catch(() => {});
+  }
   return updated;
+}
+
+const hearsChannelQuestions = (s: WebhookSubscription) => s.active && !!slackChannelOfTarget(s.url) && wantsEvent(s.events, 'node.question');
+
+/** At most this many open questions go to a channel when it starts hearing a map (the Questions card has the rest). */
+export const BACKFILL_MAX = 25;
+
+/**
+ * A Slack channel that starts hearing a map's questions (connected, moved,
+ * resumed, node.question ticked) gets the ones already open: the dedupe
+ * ledger is per map, so without this a new channel would only see
+ * questions asked after it joined — those already open went to the map's
+ * other subscribers. Questions the channel already shows are skipped.
+ * Most pressing first (the inbox order), capped at BACKFILL_MAX.
+ * Returns how many were posted. Exported for tests.
+ */
+export async function backfillOpenQuestions(subId: string, mapId: string): Promise<number> {
+  if (!started) return 0;
+  const target = await hookDb.getDeliveryTarget(subId);
+  const channel = target ? slackChannelOfTarget(target.url) : null;
+  if (!target || !channel || !wantsEvent(target.events, 'node.question')) return 0;
+  const [fleetId, workspaceId] = await Promise.all([fleetEntityDb.getMapFleetId(mapId), hookDb.workspaceOfMap(mapId)]);
+  // A map without a fleet has no inbox (asksInbox.mapInbox).
+  if (!fleetId || !workspaceId) return 0;
+  const [{ inbox }, channelDb] = await Promise.all([import('./asksInbox.js'), import('../db/slackChannel.js')]);
+  const open = (await inbox({ fleetId, mapId }, { status: 'open' }, true)).items.filter((r) => r.status === 'open' && !r.ask.moot);
+  let sent = 0;
+  for (const r of open) {
+    if (sent >= BACKFILL_MAX) break;
+    const posts = await channelDb.openPosts(slackChannelAskKey(mapId, r.ask.id));
+    if (posts.some((p) => p.subscriptionId === subId && p.channel === channel)) continue;
+    const payload: WebhookPayload = { id: randomUUID(), event: 'node.question', occurredAt: new Date().toISOString(), workspaceId, mapId, data: questionItem(r.ask).data };
+    await deliver(target, payload);
+    sent++;
+  }
+  return sent;
 }
 
 export async function deleteWebhook(sub: WebhookSubscription, userId: string | null): Promise<boolean> {

@@ -16,6 +16,7 @@ import { truncateAll } from '../../test/pgliteDb.js';
 import { dbNodeToCore } from '../../db/helpers.js';
 import { replaceAsks, setAnswer } from '../../db/asks.js';
 import {
+  backfillOpenQuestions,
   createWebhook,
   emitOpenedAsks,
   handleBroadcast,
@@ -227,6 +228,29 @@ describe('Slack channel targets', () => {
     expect(await sweepChannelPosts()).toBe(0); // one pass gone may be a blip
     expect(await sweepChannelPosts(new Date(Date.now() + 11 * 60_000))).toBe(1);
     expect(calls.filter((c) => c.method === 'chat.update').map((c) => c.body.text)).toEqual(['No longer open — Navy App: Pick a DB']);
+  });
+
+  it('a channel connected late gets the questions already open; pause/resume adds none twice; a move posts them in the new channel (#702)', async () => {
+    const { owner, fleet, map } = await seed();
+    // An earlier subscriber heard q1 already: the per-map ledger holds it.
+    await createWebhook(map.id, { url: 'https://hub.example/ask', events: ['node.question'] }, owner.id);
+    const pushed = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }], {} as never);
+    await emitOpenedAsks(pushed.opened);
+    expect(posts()).toHaveLength(0);
+
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].body.channel).toBe('C0123ABCD');
+    await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(1));
+
+    await updateWebhook(sub, { active: false }, owner.id);
+    const resumed = await updateWebhook({ ...sub, active: false }, { active: true }, owner.id);
+    expect(await backfillOpenQuestions(sub.id, map.id)).toBe(0); // already shown there
+    expect(posts()).toHaveLength(1);
+
+    await updateWebhook(resumed!, { slackChannel: 'C0999ZZZZ' }, owner.id);
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].body.channel).toBe('C0999ZZZZ');
   });
 
   it('a very long question still fits Slack\'s 3000-character section', async () => {
