@@ -293,7 +293,8 @@ export async function updateWebhook(
       // Moved: the old channel's questions say so and lose their buttons — one (subscription, question) row follows the new post.
       if (moved) await (await import('./slackChannel.js')).closeChannelPosts(sub.id, oldChannel, 'Moved to another channel');
       // Moved to another channel, resumed, or newly hearing questions: the open ones go there now.
-      if (backfill) await backfillOpenQuestions(updated.id, updated.mapId!);
+      // A move closed every open question in the old channel, so all of them move — no cap.
+      if (backfill) await backfillOpenQuestions(updated.id, updated.mapId!, moved ? Infinity : BACKFILL_MAX);
     })().catch(() => {});
   }
   return updated;
@@ -313,7 +314,7 @@ export const BACKFILL_MAX = 25;
  * Most pressing first (the inbox order), capped at BACKFILL_MAX.
  * Returns how many were posted. Exported for tests.
  */
-export async function backfillOpenQuestions(subId: string, mapId: string): Promise<number> {
+export async function backfillOpenQuestions(subId: string, mapId: string, max = BACKFILL_MAX): Promise<number> {
   if (!started) return 0;
   const target = await hookDb.getDeliveryTarget(subId);
   const channel = target ? slackChannelOfTarget(target.url) : null;
@@ -326,7 +327,7 @@ export async function backfillOpenQuestions(subId: string, mapId: string): Promi
   const open = (await inbox({ fleetId, mapId }, { status: 'open' }, true)).items.filter((r) => r.status === 'open' && !r.ask.moot);
   let sent = 0;
   for (const r of open) {
-    if (sent >= BACKFILL_MAX) break;
+    if (sent >= max) break;
     // Each post waits its turn (~1 s): paused, moved or removed meanwhile → stop.
     const now = await hookDb.getSubscription(subId);
     if (!now || !hearsChannelQuestions(now) || now.url !== target.url) break;

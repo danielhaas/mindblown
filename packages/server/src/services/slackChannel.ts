@@ -22,6 +22,7 @@
 import { isDerivedAsk, slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMessage } from '@mindblown/core';
 import type { AskRow, SlackChannelPost, SlackMessage, WebhookPayload } from '@mindblown/core';
 import * as channelDb from '../db/slackChannel.js';
+import * as hookDb from '../db/webhooks.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as asksDb from '../db/asks.js';
 import { isChannelMember, slackCall, slackInteractive, updateMessage, type SlackResult } from '../lib/slack.js';
@@ -80,6 +81,11 @@ async function shownOpen(subscriptionId: string, key: string, channel: string): 
   return open.some((p) => p.subscriptionId === subscriptionId && p.channel === channel);
 }
 
+async function stillHere(subscriptionId: string, channel: string): Promise<boolean> {
+  const sub = await hookDb.getSubscription(subscriptionId).catch(() => null);
+  return !!sub && sub.active && slackChannelOfTarget(sub.url) === channel;
+}
+
 async function drain(channel: string): Promise<void> {
   if (draining.has(channel)) return;
   draining.add(channel);
@@ -91,6 +97,12 @@ async function drain(channel: string): Promise<void> {
       // Checked at its turn: the queue posts one at a time, so an earlier copy is recorded by now.
       if (head.post.key && (await shownOpen(head.subscriptionId, head.post.key, channel))) {
         head.done({ ok: true, retry: false, status: 200, error: null });
+        continue;
+      }
+      // A question queued (or retried) for a subscription that moved elsewhere or was paused / removed meanwhile:
+      // posting it here would pull the (subscription, question) row back to this channel and orphan the new post.
+      if (head.post.key && !(await stillHere(head.subscriptionId, channel))) {
+        head.done({ ok: false, retry: false, status: null, error: 'subscription moved, paused or removed' });
         continue;
       }
       let batch = [head];
