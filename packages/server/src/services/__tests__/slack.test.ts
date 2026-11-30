@@ -265,6 +265,23 @@ describe('runSlackRound', () => {
     expect(mem.updates[0].text).toContain('No longer waiting on you');
   });
 
+  it('a source that cannot be read holds its DMs: not closed as if the work were live, not re-posted (#713)', async () => {
+    await linked();
+    await runSlackRound(deps);
+    const drift = { ...item(`deploy:drift:${MAP}:abc`), kind: 'deploy' as const, ref: { kind: 'deploy' as const, mapId: MAP } };
+    open = [drift];
+    expect((await runSlackRound(deps)).posted).toBe(1);
+    // A restart / failed probe: the drift is unknown — a hold marker instead of the item.
+    open = [{ ...drift, key: `hold:deploy:${MAP}`, holdPrefix: `deploy:drift:${MAP}:` }];
+    const held = await runSlackRound(deps);
+    expect(held).toMatchObject({ posted: 0, resolved: 0 });
+    // Read again: still waiting → nothing new; then live → closed.
+    open = [drift];
+    expect((await runSlackRound(deps)).posted).toBe(0);
+    open = [];
+    expect((await runSlackRound(deps)).resolved).toBe(1);
+  });
+
   it('buttons only when the server can verify clicks (signing secret set)', async () => {
     await linked();
     await runSlackRound(deps);

@@ -58,18 +58,29 @@ export type SlackItemRef =
   | { kind: 'ask'; fleetId: string; mapId: string | null; askId: string }
   | { kind: 'approval'; mapId: string; nodeId: string; revision: number }
   /** A fleet PR waiting on a person (#711): the ticket's node and the PR number the DM showed. */
-  | { kind: 'pr'; mapId: string; nodeId: string; number: number };
+  | { kind: 'pr'; mapId: string; nodeId: string; number: number }
+  /** A map's deploy (#713): merged work not live, or finished tickets waiting for "Mark deployed". */
+  | { kind: 'deploy'; mapId: string };
 
 /** One thing that waits on the person and gets its own DM. */
 export interface SlackItem {
   /** Stable across sweeps: the DM ledger's key. */
   key: string;
-  kind: 'ask' | 'approval' | 'pr';
+  kind: 'ask' | 'approval' | 'pr' | 'deploy';
   ref: SlackItemRef;
   /** A PR's page (#711) — the View button. */
   prUrl?: string | null;
   /** A PR the forge would merge if a person says so (not CI red / a conflict) — the Review & merge button. */
   mergeable?: boolean;
+  /** A deploy item with a "Mark deployed" button (#713). */
+  markable?: boolean;
+  /**
+   * Not a DM: a marker that the source behind this key prefix could not be
+   * read (not checked since a restart, a failed probe / fetch). Open DMs
+   * whose key starts with it are left as they are — unknown is not "nothing
+   * waits" (#713).
+   */
+  holdPrefix?: string;
   /** An approval's ticket text, shortened — what an Approve in Slack approves. */
   detail?: string | null;
   /** `detail` is only the start of the ticket text. */
@@ -194,6 +205,58 @@ export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, front
     }));
 }
 
+/** One map's deploy state for its admins (#713). */
+export interface DeployState {
+  mapId: string;
+  /** Merged commits the live version lacks, oldest first — when the oldest waits past the alert threshold. */
+  undeployed?: Array<{ sha: string; at: string; subject: string }>;
+  /** Finished outside tickets waiting for a deploy signal (reporter check). */
+  waitingDeploy?: number;
+}
+
+function hoursSince(iso: string, now: Date): string {
+  const h = Math.max(0, Math.round((now.getTime() - Date.parse(iso)) / 3_600_000));
+  return h < 48 ? `${h} h` : `${Math.round(h / 24)} days`;
+}
+
+/**
+ * The admins' deploy items (#713): merged work not live past the alert
+ * threshold — keyed by the oldest commit, so the DM is about that wait and
+ * closes when it is live — and the finished outside tickets waiting for
+ * "Mark deployed" (as the Fleet tab's button: a probe seeing the work live
+ * does not ask their reporters).
+ */
+export function deploySlackItems(states: DeployState[], maps: Map<string, string>, frontendUrl: string, now: Date = new Date()): SlackItem[] {
+  const out: SlackItem[] = [];
+  for (const d of states) {
+    if (!maps.has(d.mapId)) continue;
+    const base = { kind: 'deploy' as const, ref: { kind: 'deploy' as const, mapId: d.mapId }, mapId: d.mapId, groupName: maps.get(d.mapId)!, options: [], url: `${frontendUrl}/?map=${d.mapId}&view=fleet` };
+    const oldest = d.undeployed?.[0];
+    if (oldest) {
+      const n = d.undeployed!.length;
+      out.push({
+        ...base,
+        key: `deploy:drift:${d.mapId}:${oldest.sha}`,
+        title: `${n} merged ${n === 1 ? 'commit is' : 'commits are'} not live`,
+        question: `Waiting ${hoursSince(oldest.at, now)} — oldest: ${oldest.subject}`,
+        detail: d.undeployed!.slice(0, 5).map((c) => `${c.sha.slice(0, 7)} ${c.subject}`).join('\n'),
+        since: oldest.at,
+      });
+    }
+    if (d.waitingDeploy && d.waitingDeploy > 0) {
+      out.push({
+        ...base,
+        key: `deploy:mark:${d.mapId}`,
+        title: `${d.waitingDeploy} finished ${d.waitingDeploy === 1 ? 'ticket waits' : 'tickets wait'} for a deploy`,
+        question: 'Once it is live, mark it deployed — their reporters are then asked to check the fix.',
+        since: null,
+        markable: true,
+      });
+    }
+  }
+  return out;
+}
+
 /** A DM already sent (or an item seen at link time), from the ledger. */
 export interface SlackSentRow {
   key: string;
@@ -270,6 +333,8 @@ export const SLACK_ACTION = {
   merge: 'mb_pr_merge',
   /** A link button — Slack opens the URL; the click needs no handling. */
   view: 'mb_pr_view',
+  /** "Mark deployed" on a map's deploy DM (#713). */
+  deployed: 'mb_deployed',
 } as const;
 
 /** The dialog behind "Review & merge…" (#711). */
@@ -322,6 +387,7 @@ export function decodeSlackAction(raw: unknown): SlackActionValue | null {
   if (r.kind === 'approval' && str(r.mapId) && str(r.nodeId) && Number.isInteger(r.revision)) {
     return { key, ref: { kind: 'approval', mapId: r.mapId, nodeId: r.nodeId, revision: r.revision as number }, ...extra };
   }
+  if (r.kind === 'deploy' && str(r.mapId)) return { key, ref: { kind: 'deploy', mapId: r.mapId }, ...extra };
   if (r.kind === 'pr' && str(r.mapId) && str(r.nodeId) && Number.isInteger(r.number)) {
     return { key, ref: { kind: 'pr', mapId: r.mapId, nodeId: r.nodeId, number: r.number as number }, ...extra };
   }
@@ -353,6 +419,16 @@ function optionButtons(item: SlackItem, base: SlackActionValue) {
 function itemActions(item: SlackItem, sub?: string): unknown[] {
   const base: SlackActionValue = { key: item.key, ref: item.ref, ...(sub ? { sub } : {}) };
   const name = slackEscape(item.title ?? item.question);
+  if (item.ref.kind === 'deploy') {
+    return item.markable
+      ? [
+          button(SLACK_ACTION.deployed, 'Mark deployed', base, {
+            style: 'primary',
+            confirm: confirm('Mark deployed?', `Say *${slackEscape(item.groupName)}* is deployed: the reporters of its finished tickets are asked to check the fix.`, 'Mark deployed'),
+          }),
+        ]
+      : [];
+  }
   if (item.ref.kind === 'pr') {
     const out: unknown[] = [];
     if (item.mergeable) out.push(button(SLACK_ACTION.merge, 'Review & merge…', base, { style: 'primary' }));
@@ -390,10 +466,12 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean;
       ? 'Ticket waiting for your approval'
       : item.kind === 'pr'
         ? 'PR waiting for you'
-        : 'Question for you';
+        : item.kind === 'deploy'
+          ? 'Deploy'
+          : 'Question for you';
   const lines = [`*${slackEscape(head)}* · ${slackEscape(item.groupName)}`];
   if (item.title) lines.push(`*${slackEscape(item.title)}*`);
-  if (item.kind === 'ask' || item.kind === 'pr') lines.push(slackEscape(item.question));
+  if (item.kind === 'ask' || item.kind === 'pr' || item.kind === 'deploy') lines.push(slackEscape(item.question));
   if (item.detail) lines.push(`>${slackEscape(item.detail).replace(/\n/g, '\n>')}`);
   // With buttons the options are the buttons — unless some didn't fit on one: then all are listed.
   const allButtons = item.kind === 'ask' && optionButtons(item, { key: item.key, ref: item.ref }).length === item.options.length;

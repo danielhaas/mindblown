@@ -28,6 +28,8 @@ import {
   askSlackItems,
   planSlackRound,
   prSlackItems,
+  deploySlackItems,
+  type DeployState,
   slackItemMessage,
   slackItemSummary,
   slackLinkedMessage,
@@ -47,6 +49,10 @@ import { listPendingApprovals } from './approvals.js';
 import { fleetInbox } from './asksInbox.js';
 import { listFleetsForUser } from './fleets.js';
 import { mergerRefusal, prsWaiting } from './prMerge.js';
+import { deployDriftView, latestProbeResult, overThreshold } from './deployProbe.js';
+import { latestDeployDrift } from './deployDrift.js';
+import * as permDb from '../db/permissions.js';
+import * as checkDb from '../db/reporterChecks.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -201,6 +207,7 @@ export async function openSlackItemsForUser(userId: string): Promise<SlackItem[]
   if ('status' in approvals) throw new Error(`approvals: ${approvals.status} ${approvals.message}`);
   items.push(...approvalSlackItems(approvals.items, live, FRONTEND_URL));
   items.push(...(await prItemsFor(userId, live)));
+  items.push(...(await deployItemsFor(userId, live)));
   // One ask id may come through two fleets sharing a map: one DM.
   return [...new Map(items.map((i) => [i.key, i])).values()];
 }
@@ -249,6 +256,40 @@ async function prItemsFor(userId: string, live: Map<string, string>): Promise<Sl
   return items;
 }
 
+/**
+ * Deploy state for the maps this person administers (#713) — what goes to
+ * Pushover and the daily mail today: merged work not live past the alert
+ * threshold (probe, or this server's own checkout), and finished outside
+ * tickets waiting for "Mark deployed". Drift lives in memory: not read yet
+ * since a restart, or a probe / fetch that failed, is unknown — the map's
+ * open drift DMs are held, not closed as if the work were live.
+ */
+async function deployItemsFor(userId: string, live: Map<string, string>, now: Date = new Date()): Promise<SlackItem[]> {
+  const admin = new Map<string, string>();
+  for (const [mapId, name] of live) if (permDb.hasPermission(await permDb.getPermission(mapId, userId), 'admin')) admin.set(mapId, name);
+  if (admin.size === 0) return [];
+  const states: DeployState[] = [];
+  const holds: SlackItem[] = [];
+  for (const mapId of admin.keys()) {
+    const view = await deployDriftView(mapId);
+    const unknown = view.probeError !== null || (!latestProbeResult(mapId) && latestDeployDrift() === null);
+    if (unknown && !view.drift) {
+      holds.push({ key: `hold:deploy:${mapId}`, holdPrefix: `deploy:drift:${mapId}:`, kind: 'deploy', ref: { kind: 'deploy', mapId }, mapId, groupName: admin.get(mapId)!, question: '', title: null, options: [], since: null, url: '' });
+      continue;
+    }
+    const commits = view.drift?.commits ?? [];
+    if (commits.length > 0 && overThreshold({ sha: view.drift!.sha, repo: null, undeployed: commits, checkedAt: view.drift!.checkedAt }, now)) {
+      states.push({ mapId, undeployed: commits });
+    }
+  }
+  const waiting = new Map<string, number>();
+  for (const row of await checkDb.listOpenChecks([...admin.keys()])) {
+    if (row.state === 'waiting-deploy') waiting.set(row.mapId, (waiting.get(row.mapId) ?? 0) + 1);
+  }
+  for (const [mapId, n] of waiting) states.push({ mapId, waitingDeploy: n });
+  return [...deploySlackItems(states, admin, FRONTEND_URL, now), ...holds];
+}
+
 export interface SlackRoundResult {
   people: number;
   posted: number;
@@ -278,12 +319,20 @@ export async function runSlackRound(deps: SlackRoundDeps = defaultDeps): Promise
       const open = await deps.openItems(r.userId);
       if (!r.seededAt) {
         // Linked since the last sweep: record what is open, say hello once.
-        await slackDb.seed(r.userId, open.map((i) => ({ key: i.key, summary: slackItemSummary(i) })));
-        const hello = await postDm(r.slackUserId, slackLinkedMessage(open.length, FRONTEND_URL));
+        const real = open.filter((i) => !i.holdPrefix);
+        await slackDb.seed(r.userId, real.map((i) => ({ key: i.key, summary: slackItemSummary(i) })));
+        const hello = await postDm(r.slackUserId, slackLinkedMessage(real.length, FRONTEND_URL));
         if (!hello.ok) out.errors.push(`user ${r.userId}: linked DM failed: ${hello.error}`);
         continue;
       }
-      const plan = planSlackRound(open, await slackDb.listSent(r.userId), r.mutedMapIds);
+      // Hold markers (#713): a source that could not be read keeps its open DMs as they are.
+      const holds = open.flatMap((i) => (i.holdPrefix ? [i.holdPrefix] : []));
+      const sent = (await slackDb.listSent(r.userId)).filter((row) => row.resolvedAt || !holds.some((h) => row.key.startsWith(h)));
+      const plan = planSlackRound(
+        open.filter((i) => !i.holdPrefix),
+        sent,
+        r.mutedMapIds,
+      );
       out.deferred += plan.deferred;
       let first = true;
       // Buttons only when the server can verify Slack's clicks (#691).
