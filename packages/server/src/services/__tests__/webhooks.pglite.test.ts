@@ -37,6 +37,9 @@ import {
   WebhookValidationError,
   RETRY_DELAYS_MS,
 } from '../webhooks.js';
+// Loaded up front: the sweeps import these lazily; concurrent lazy imports can race in vitest's SSR loader.
+import '../asksInbox.js';
+import '../derivedAsks.js';
 import type { Ask, Node as CoreNode } from '@mindblown/core';
 
 interface Sent {

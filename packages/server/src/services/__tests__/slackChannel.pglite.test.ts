@@ -31,6 +31,10 @@ import {
   WebhookValidationError,
 } from '../webhooks.js';
 import { GONE_AFTER_MS, setSlackChannelPauseForTests, slackChannelAnswered, slackChannelQueueLength, sweepChannelPosts } from '../slackChannel.js';
+// Loaded up front: the sweeps import these lazily, and a channel create starts a backfill that imports them
+// at the same moment — vitest's SSR loader can hand one of them out half-initialised (TDZ); Node's ESM loader does not.
+import '../asksInbox.js';
+import '../derivedAsks.js';
 import { announceApproval } from '../../routes/approvals.js';
 import type { Ask, Node as CoreNode, NodeApproval } from '@mindblown/core';
 
