@@ -203,7 +203,7 @@ async function performMerge(slackUser: string, channel: string, ts: string, valu
       return;
     }
     claimed = true;
-    const { mapId, nodeId, number } = value.ref;
+    const { mapId, nodeId } = value.ref;
     const out = await mergePr(userId, mapId, nodeId, { expectedHeadSha: headSha });
     if (!('merged' in out) || !out.merged) {
       await slackDb.reopenItem(userId, value.key);
@@ -214,7 +214,7 @@ async function performMerge(slackUser: string, channel: string, ts: string, valu
     claimed = false;
     forgetSlackPrReads(userId);
     const by = await userAnswerer(userId);
-    const line = `${by} merged PR #${number}${out.landedOnDefault ? '' : ' (not into the default branch)'}`;
+    const line = `${by} merged PR #${out.number}${out.landedOnDefault ? '' : ' (not into the default branch)'}`;
     const res = await updateMessage(channel, ts, slackDoneMessage(summary, line));
     if (!res.ok) console.warn(`[slack] ${value.key}: merged, but the DM edit failed: ${res.error}`);
   } catch (err) {

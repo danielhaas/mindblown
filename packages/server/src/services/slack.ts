@@ -193,35 +193,47 @@ export async function openSlackItemsForUser(userId: string): Promise<SlackItem[]
   return [...new Map(items.map((i) => [i.key, i])).values()];
 }
 
-/** How often one person's waiting PRs are read (the read may ask the forge per fleet PR). */
-export const PR_READ_EVERY_MS = 5 * 60_000;
+/**
+ * How often one person's waiting PRs are read (the read may ask the forge
+ * per fleet PR). Below the ledger's REOPEN_AFTER_MS: a closed DM is never
+ * re-claimed from a list older than its close.
+ */
+export const PR_READ_EVERY_MS = 90_000;
 const prReads = new Map<string, { at: number; items: SlackItem[] }>();
+/** userId → when a merge from Slack last invalidated their list: a read started before it is not cached. */
+const prForgotAt = new Map<string, number>();
 
 export function resetSlackPrReadsForTests(): void {
   prReads.clear();
+  prForgotAt.clear();
 }
 
 /** A PR this person just merged must not come back from the cached list as "still waiting". */
 export function forgetSlackPrReads(userId: string): void {
   prReads.delete(userId);
+  prForgotAt.set(userId, Date.now());
 }
 
 async function prItemsFor(userId: string, live: Map<string, string>): Promise<SlackItem[]> {
   const last = prReads.get(userId);
   if (last && Date.now() - last.at < PR_READ_EVERY_MS) return last.items.filter((i) => i.mapId && live.has(i.mapId));
-  const list = await prsWaiting(userId, {});
-  if ('status' in list) {
-    // A failed read is not "nothing waits": keep what was read last, else throw (as the other sources do).
-    if (last) return last.items.filter((i) => i.mapId && live.has(i.mapId));
-    throw new Error(`PRs: ${list.status} ${list.message}`);
-  }
-  // Only maps whose PRs this person may merge — the DM's button would be refused otherwise.
+  const started = Date.now();
+  // Only maps whose PRs this person may merge — decided before the read, so no forge call is spent on the others.
   const mergeable = new Map<string, string>();
-  for (const mapId of new Set(list.items.map((p) => p.mapId))) {
-    if (live.has(mapId) && !(await mergerRefusal(userId, mapId))) mergeable.set(mapId, live.get(mapId)!);
+  for (const [mapId, name] of live) if (!(await mergerRefusal(userId, mapId))) mergeable.set(mapId, name);
+  const waiting = [];
+  for (const mapId of mergeable.keys()) {
+    const list = await prsWaiting(userId, { mapId });
+    if ('status' in list) {
+      // A failed read is not "nothing waits": keep what was read last, else throw (as the other sources do).
+      if (last) return last.items.filter((i) => i.mapId && live.has(i.mapId));
+      throw new Error(`PRs on ${mapId}: ${list.status} ${list.message}`);
+    }
+    waiting.push(...list.items);
   }
-  const items = prSlackItems(list.items, mergeable, FRONTEND_URL);
-  prReads.set(userId, { at: Date.now(), items });
+  const items = prSlackItems(waiting, mergeable, FRONTEND_URL);
+  // A merge from Slack while this read ran: the list may still hold that PR — use it now, don't keep it.
+  if ((prForgotAt.get(userId) ?? 0) < started) prReads.set(userId, { at: Date.now(), items });
   return items;
 }
 

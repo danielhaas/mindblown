@@ -280,14 +280,15 @@ describe('PRs waiting on a person (#711)', () => {
 
   it('one item per PR on a map in the list; Review & merge only where a merge can go through', () => {
     const [ok, red] = prItems([waiting(), waiting({ nodeId: 'n2', number: 13, waits: 'CI red', ci: 'failure' }), waiting({ mapId: 'other' })], maps, 'https://mb');
-    expect(ok).toMatchObject({ key: 'pr:n1:12', kind: 'pr', ref: { kind: 'pr', mapId: 'm1', nodeId: 'n1', number: 12 }, mergeable: true, title: 'Retry expired cards', detail: 'Ticket: Payments' });
+    expect(red.key).toBe('pr:n2:13:fix');
+    expect(ok).toMatchObject({ key: 'pr:n1:12:merge', kind: 'pr', ref: { kind: 'pr', mapId: 'm1', nodeId: 'n1', number: 12 }, mergeable: true, title: 'Retry expired cards', detail: 'Ticket: Payments' });
     expect(red.mergeable).toBe(false);
     const actions = (m: { blocks: unknown[] }) => JSON.stringify(m.blocks.find((b) => (b as { type: string }).type === 'actions') ?? null);
     expect(actions(itemMessage(ok, { interactive: true }))).toContain(ACTION.merge);
     expect(actions(itemMessage(ok, { interactive: true }))).toContain('https://github.com/o/r/pull/12');
     expect(actions(itemMessage(red, { interactive: true }))).not.toContain(ACTION.merge);
     expect(itemMessage(ok, { interactive: true }).text).toBe('PR waiting for you: Navy: Retry expired cards');
-    expect(decodeAction(encodeAction({ key: ok.key, ref: ok.ref }))).toEqual({ key: 'pr:n1:12', ref: ok.ref });
+    expect(decodeAction(encodeAction({ key: ok.key, ref: ok.ref }))).toEqual({ key: 'pr:n1:12:merge', ref: ok.ref });
   });
 
   it('the merge dialog shows head, checks and files, and carries the head it showed', () => {

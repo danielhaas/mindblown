@@ -175,7 +175,8 @@ export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, front
   return list
     .filter((p) => maps.has(p.mapId) && !p.mapArchived)
     .map((p) => ({
-      key: `pr:${p.nodeId}:${p.number}`,
+      // Mergeable or not is part of the key: a PR whose CI turns green gets a fresh DM with the merge button (the old one closes).
+      key: `pr:${p.nodeId}:${p.number}:${MERGEABLE_WAITS.has(p.waits) ? 'merge' : 'fix'}`,
       kind: 'pr' as const,
       ref: { kind: 'pr' as const, mapId: p.mapId, nodeId: p.nodeId, number: p.number },
       mapId: p.mapId,
