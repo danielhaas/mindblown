@@ -72,8 +72,15 @@ export interface SlackItem {
   prUrl?: string | null;
   /** A PR the forge would merge if a person says so (not CI red / a conflict) — the Review & merge button. */
   mergeable?: boolean;
-  /** A deploy item that a person's "Mark deployed" settles (no probe watches the map) (#713). */
+  /** A deploy item with a "Mark deployed" button (#713). */
   markable?: boolean;
+  /**
+   * Not a DM: a marker that the source behind this key prefix could not be
+   * read (not checked since a restart, a failed probe / fetch). Open DMs
+   * whose key starts with it are left as they are — unknown is not "nothing
+   * waits" (#713).
+   */
+  holdPrefix?: string;
   /** An approval's ticket text, shortened — what an Approve in Slack approves. */
   detail?: string | null;
   /** `detail` is only the start of the ticket text. */
@@ -203,7 +210,7 @@ export interface DeployState {
   mapId: string;
   /** Merged commits the live version lacks, oldest first — when the oldest waits past the alert threshold. */
   undeployed?: Array<{ sha: string; at: string; subject: string }>;
-  /** Finished outside tickets waiting for a deploy signal (reporter check), on a map no probe watches. */
+  /** Finished outside tickets waiting for a deploy signal (reporter check). */
   waitingDeploy?: number;
 }
 
@@ -215,8 +222,9 @@ function hoursSince(iso: string, now: Date): string {
 /**
  * The admins' deploy items (#713): merged work not live past the alert
  * threshold — keyed by the oldest commit, so the DM is about that wait and
- * closes when it is live — and, for a map without a probe, the finished
- * tickets waiting for "Mark deployed".
+ * closes when it is live — and the finished outside tickets waiting for
+ * "Mark deployed" (as the Fleet tab's button: a probe seeing the work live
+ * does not ask their reporters).
  */
 export function deploySlackItems(states: DeployState[], maps: Map<string, string>, frontendUrl: string, now: Date = new Date()): SlackItem[] {
   const out: SlackItem[] = [];

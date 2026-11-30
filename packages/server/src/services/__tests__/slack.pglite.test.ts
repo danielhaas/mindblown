@@ -62,10 +62,11 @@ describe('Slack DMs on PGlite', () => {
   });
 
   it("openSlackItemsForUser: the owner's live-map ask and approval; not Rita's ask, not the archived map; nothing for an outsider", async () => {
-    const items = await openSlackItemsForUser(s.owner.id);
+    // Hold markers (#713: drift not read yet since start) are not DMs.
+    const items = (await openSlackItemsForUser(s.owner.id)).filter((i) => !i.holdPrefix);
     expect(items.map((i) => i.key).sort()).toEqual([`approval:${s.live.proposed.id}`, `ask:${s.live.map.id}:#1`].sort());
     expect(items.find((i) => i.kind === 'ask')).toMatchObject({ groupName: 'Navy App', options: ['A', 'B'] });
-    expect(await openSlackItemsForUser(s.outsider.id)).toEqual([]);
+    expect((await openSlackItemsForUser(s.outsider.id)).filter((i) => !i.holdPrefix)).toEqual([]);
   });
 
   it('ledger: claim once; re-claim only after resolve; release frees only an unposted claim; seed', async () => {
