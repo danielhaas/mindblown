@@ -331,6 +331,37 @@ The map's own pull-queue knobs on the Fleet tab -- its cap, gate and policy -- s
 - **One fleet, many projects** -- on a connected map the Fleet tab shows the fleet: its cap against the claims held across all its maps, and each map's share. The workers, the Questions and the journal show **this project** by default; switch to **All projects** to see the whole fleet, each entry labelled with its project. A worker busy on a project you can't view shows as such, without its ticket. **Fleet page →** opens the same view without a map (`?fleet=<id>`).
 - **Fleet keys** -- a fleet's workers sign in with a key of the fleet itself (map Settings → Fleet → Fleet keys, fleet owner only). It reaches exactly the maps connected to the fleet, with edit, and loses a map the moment it is disconnected. A key is shown once; to rotate, issue a new one, switch the workers, revoke the old one.
 
+### Setup catalogue: what is switched on
+
+Settings act on the **open map**, and there are many of them. The setup catalogue lists every capability, whether it counts as on, and links straight to its panel. Ask for it with the `setup_status` tool (MCP or the AI chat; with a map id for the map and you, without one only you), or read it over REST: `GET /api/maps/:id/setup` (map admins) and `GET /api/me/setup`.
+
+**For a map** (Settings of that map):
+
+| Capability | Counts as on when | Settings link |
+|---|---|---|
+| Description | the map has a description | — (`update_map`) |
+| Repository | a repository is connected and reachable | `?settings=repository` |
+| Fleet | a fleet is connected and the map's claim cap is above 0 | `?settings=fleet` |
+| Trusted people | at least one person is on the trust list | `?settings=trust-policy` |
+| Versions + active-version gate | a version is active and the dispatch gate names it | — (Releases view, Fleet tab) |
+| Estimates | more than half of the open leaves have an estimate | — (on the nodes) |
+| Fleet auto-check | the map's fleet checks blockers automatically | — (Fleet view) |
+| Deploy probe | a probe URL is set, or "not deployed" | `?settings=deploy-probe` |
+| Slack channel | at least one active Slack channel is connected | `?settings=slack-channels` |
+| Approvals in the channel | a channel hears `ticket.proposed` | `?settings=slack-channels` |
+
+**For you** (workspace Settings):
+
+| Capability | Counts as on when | Settings link |
+|---|---|---|
+| Slack link | your Slack account is linked and verified | `?settings=slack` |
+| Daily digest in Slack | the digest DM is on (needs the link) | `?settings=slack` |
+| Daily mail | the 08:00 mail is on | `?settings=daily-mail` |
+| Answerer name | you set one (`answerer_name`) | — |
+| Muted maps | at least one map is muted for Slack DMs | `?settings=slack` |
+
+A link like `/?map=<id>&settings=deploy-probe` opens Settings for that map, scrolls to the panel and highlights it for two seconds; a personal anchor (`slack`, `daily-mail`) opens the workspace Settings.
+
 ---
 
 ## 12. GitHub integration

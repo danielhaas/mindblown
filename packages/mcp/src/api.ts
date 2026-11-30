@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings } from '@mindblown/core';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ProposeDocEditInput, ProposeDocEditResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
@@ -644,6 +644,14 @@ export function setAnswererName(answererName: string | null): Promise<AnswererSe
 }
 
 // ── Slack DMs (#690): always the caller's own link ──
+export function getMapSetup(mapId: string): Promise<MapSetupView> {
+  return request<MapSetupView>(`/api/maps/${mapId}/setup`);
+}
+
+export function getPersonSetup(): Promise<PersonSetupView> {
+  return request<PersonSetupView>('/api/me/setup');
+}
+
 export function getSlackSettings(): Promise<SlackSettings> {
   return request<SlackSettings>('/api/me/slack');
 }

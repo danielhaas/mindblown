@@ -536,6 +536,9 @@ export type { PrSummary, PrCheck, PrCheckState, PrCiResult, PrFileStat, MergeRef
 // Guided onboarding: the project setup checklist
 export { projectSetup } from './setup.js';
 export type { SetupStepId, SetupStep, ProjectSetup } from './setup.js';
+// Setup catalogue: every capability with its "counts as on" rule
+export { mapSetupCatalogue, personSetupCatalogue, SETTINGS_ANCHORS, isSettingsAnchor } from './setupCatalogue.js';
+export type { SetupScope, SetupEntry, MapSetupEntryId, PersonSetupEntryId, SettingsAnchor, SetupSlackChannel, MapSetupInput, PersonSetupInput, MapSetupView, PersonSetupView } from './setupCatalogue.js';
 
 // The kanban board at a glance (home-screen widget, #589)
 export { summarizeBoard, BOARD_SUMMARY_DEFAULT_LIMIT } from './boardSummary.js';

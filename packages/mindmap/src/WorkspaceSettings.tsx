@@ -2,7 +2,9 @@
  * Workspace Settings modal — GitHub App connection + per-map repo picker.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import type { SettingsAnchor } from '@mindblown/core';
 import {
   getGitHubInstallStatus,
   getGitHubInstallUrl,
@@ -30,14 +32,54 @@ import { MapArchivePanel } from './MapArchivePanel.js';
 import { MapFleetPanel } from './MapFleetPanel.js';
 import { MapTrustPolicyPanel } from './MapTrustPolicyPanel.js';
 import { RepoCombobox } from './RepoCombobox.js';
+import { SETTINGS_HIGHLIGHT_MS } from './settingsLink.js';
+
+/**
+ * A Settings panel a `?settings=<anchor>` link can reach (core
+ * SETTINGS_ANCHORS): a stable id and `data-settings-anchor`, and a ring
+ * while it is the one the link pointed at.
+ */
+function SettingsSection({ anchor, highlighted, children }: { anchor: SettingsAnchor; highlighted: boolean; children: ReactNode }) {
+  return (
+    <div
+      id={`settings-${anchor}`}
+      data-settings-anchor={anchor}
+      data-highlighted={highlighted ? 'true' : undefined}
+      style={{
+        borderRadius: 8,
+        transition: 'box-shadow 0.3s',
+        boxShadow: highlighted ? '0 0 0 3px #a5b4fc' : 'none',
+      }}
+    >
+      {children}
+    </div>
+  );
+}
 
 export function WorkspaceSettings({
   onClose,
   mapId,
+  anchor = null,
 }: {
   onClose: () => void;
   mapId?: string | null;
+  /** Scroll to this panel and highlight it for a moment (`?settings=<anchor>`). */
+  anchor?: SettingsAnchor | null;
 }) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [highlighted, setHighlighted] = useState<SettingsAnchor | null>(null);
+  useEffect(() => {
+    if (!anchor) return;
+    const el = contentRef.current?.querySelector(`[data-settings-anchor="${anchor}"]`);
+    if (!el) return;
+    el.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    setHighlighted(anchor);
+    const t = window.setTimeout(() => setHighlighted(null), SETTINGS_HIGHLIGHT_MS);
+    return () => window.clearTimeout(t);
+  }, [anchor, mapId]);
+  const section = (a: SettingsAnchor, children: ReactNode) => (
+    <SettingsSection anchor={a} highlighted={highlighted === a}>{children}</SettingsSection>
+  );
   const [status, setStatus] = useState<GitHubInstallStatus | null>(null);
   // Every installation's repos, each tagged with the installation that
   // reaches it — a repo is saved with its own installation, not the first.
@@ -198,8 +240,9 @@ export function WorkspaceSettings({
         </div>
 
         {/* Content */}
-        <div style={{ padding: '20px 24px' }}>
+        <div style={{ padding: '20px 24px' }} ref={contentRef}>
           {/* GitHub connection section */}
+          <SettingsSection anchor="repository" highlighted={highlighted === 'repository'}>
           <div style={{ marginBottom: mapId && status?.connected ? 0 : 24 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
               <ForgeIcon kind={map?.forgeKind} size={18} color="#1e293b" />
@@ -422,6 +465,7 @@ export function WorkspaceSettings({
               </div>
             )}
           </div>
+          </SettingsSection>
 
           {/* API keys (HTTP MCP, headless clients) — shown only in workspace-wide view */}
           {!mapId && <SettingsApiKeys />}
@@ -433,10 +477,10 @@ export function WorkspaceSettings({
           {!mapId && <ChangePasswordPanel />}
 
           {/* Daily mail with open questions — shown only in workspace-wide view */}
-          {!mapId && <DigestMailPanel />}
+          {!mapId && section('daily-mail', <DigestMailPanel />)}
 
           {/* Slack DMs (#690) — hidden without a Slack bot token on the server */}
-          {!mapId && <SlackPanel />}
+          {!mapId && section('slack', <SlackPanel />)}
 
           {/* Personal leave (#664) — shown only in workspace-wide view */}
           {!mapId && <LeavePanel />}
@@ -451,19 +495,19 @@ export function WorkspaceSettings({
           {!mapId && <AiProviderPanel />}
 
           {/* Fleet connection (#480) — shown only for a map */}
-          {mapId && <MapFleetPanel />}
+          {mapId && section('fleet', <MapFleetPanel />)}
 
           {/* Who may run the fleet (#491) — shown only for a map, to its admins */}
-          {mapId && <MapTrustPolicyPanel />}
+          {mapId && section('trust-policy', <MapTrustPolicyPanel />)}
 
           {/* Per-map AI policy (#375) — shown only for a map */}
           {mapId && <MapAiPolicyPanel />}
 
           {/* How the map's project is deployed — merged, not live */}
-          {mapId && <MapDeployProbePanel />}
+          {mapId && section('deploy-probe', <MapDeployProbePanel />)}
 
           {/* Slack channels (#698) — map admins, hidden without a Slack bot token */}
-          {mapId && <MapSlackPanel />}
+          {mapId && section('slack-channels', <MapSlackPanel />)}
 
           {/* Archive switch — last, it is the "stop everything" lever */}
           {mapId && <MapArchivePanel />}
