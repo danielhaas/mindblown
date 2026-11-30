@@ -180,6 +180,28 @@ export const GONE_AFTER_MS = 24 * 60 * 60 * 1000;
 const derivedMissingSince = new Map<string, number>();
 
 /**
+ * A subscription leaves a channel (moved to another, or removed): its open
+ * questions there are rewritten to `line`, without buttons, and their rows
+ * closed — a button left behind would act on a row that now follows the
+ * new channel's post, or on none. Returns how many. Never throws.
+ */
+export async function closeChannelPosts(subscriptionId: string, channel: string, line: string): Promise<number> {
+  let closed = 0;
+  try {
+    for (const p of await channelDb.listOpenPosts()) {
+      if (p.subscriptionId !== subscriptionId || p.channel !== channel) continue;
+      if (!(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
+      const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
+      if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);
+      closed++;
+    }
+  } catch (err) {
+    console.warn(`[slack-channel] closing ${channel} for ${subscriptionId} failed: ${err instanceof Error ? err.message : err}`);
+  }
+  return closed;
+}
+
+/**
  * Close channel questions that no longer wait, however that happened
  * without an answer passing through announceAnswer: answered by a path
  * that writes the row directly, deferred, moot — at once; gone from the

@@ -284,9 +284,17 @@ export async function updateWebhook(
   if (Object.keys(out).length === 0) throw new WebhookValidationError('Nothing to update (url or slackChannel, events, active, description)');
   const updated = await hookDb.updateSubscription(sub.id, out);
   scopeCache = null;
-  // Moved to another channel, resumed, or newly hearing questions: the open ones go there now.
-  if (updated?.mapId && hearsChannelQuestions(updated) && (!hearsChannelQuestions(sub) || sub.url !== updated.url)) {
-    void backfillOpenQuestions(updated.id, updated.mapId).catch(() => {});
+  if (!updated) return updated;
+  const oldChannel = slackChannelOfTarget(sub.url);
+  const moved = oldChannel !== null && sub.url !== updated.url;
+  const backfill = !!updated.mapId && hearsChannelQuestions(updated) && (!hearsChannelQuestions(sub) || sub.url !== updated.url);
+  if (moved || backfill) {
+    void (async () => {
+      // Moved: the old channel's questions say so and lose their buttons — one (subscription, question) row follows the new post.
+      if (moved) await (await import('./slackChannel.js')).closeChannelPosts(sub.id, oldChannel, 'Moved to another channel');
+      // Moved to another channel, resumed, or newly hearing questions: the open ones go there now.
+      if (backfill) await backfillOpenQuestions(updated.id, updated.mapId!);
+    })().catch(() => {});
   }
   return updated;
 }
@@ -312,12 +320,16 @@ export async function backfillOpenQuestions(subId: string, mapId: string): Promi
   if (!target || !channel || !wantsEvent(target.events, 'node.question')) return 0;
   const [fleetId, workspaceId] = await Promise.all([fleetEntityDb.getMapFleetId(mapId), hookDb.workspaceOfMap(mapId)]);
   // A map without a fleet has no inbox (asksInbox.mapInbox).
-  if (!fleetId || !workspaceId) return 0;
+  // An archived map waits on no one (asksInbox.fleetInbox leaves it out too).
+  if (!fleetId || !workspaceId || (await hookDb.mapArchived(mapId))) return 0;
   const [{ inbox }, channelDb] = await Promise.all([import('./asksInbox.js'), import('../db/slackChannel.js')]);
   const open = (await inbox({ fleetId, mapId }, { status: 'open' }, true)).items.filter((r) => r.status === 'open' && !r.ask.moot);
   let sent = 0;
   for (const r of open) {
     if (sent >= BACKFILL_MAX) break;
+    // Each post waits its turn (~1 s): paused, moved or removed meanwhile → stop.
+    const now = await hookDb.getSubscription(subId);
+    if (!now || !hearsChannelQuestions(now) || now.url !== target.url) break;
     const posts = await channelDb.openPosts(slackChannelAskKey(mapId, r.ask.id));
     if (posts.some((p) => p.subscriptionId === subId && p.channel === channel)) continue;
     const payload: WebhookPayload = { id: randomUUID(), event: 'node.question', occurredAt: new Date().toISOString(), workspaceId, mapId, data: questionItem(r.ask).data };
@@ -329,6 +341,9 @@ export async function backfillOpenQuestions(subId: string, mapId: string): Promi
 
 export async function deleteWebhook(sub: WebhookSubscription, userId: string | null): Promise<boolean> {
   if (sub.mapId === null) await requireWorkspaceOwner(sub.workspaceId, userId);
+  // Its open questions in the channel lose their buttons first — the rows go with the subscription.
+  const channel = slackChannelOfTarget(sub.url);
+  if (channel) await (await import('./slackChannel.js')).closeChannelPosts(sub.id, channel, 'Channel disconnected from MindBlown');
   const ok = await hookDb.deleteSubscription(sub.id);
   scopeCache = null;
   return ok;

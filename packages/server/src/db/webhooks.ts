@@ -123,6 +123,12 @@ export async function activeScopes(): Promise<Array<{ workspaceId: string; mapId
   return rows.map((r) => ({ ...r, events: (r.events as WebhookEvent[]) ?? [] }));
 }
 
+/** An archived map waits on no one (#396). */
+export async function mapArchived(mapId: string): Promise<boolean> {
+  const [r] = await db.select({ archivedAt: maps.archivedAt }).from(maps).where(eq(maps.id, mapId));
+  return !!r?.archivedAt;
+}
+
 /** The workspace a map lives in; null = no such map. */
 export async function workspaceOfMap(mapId: string): Promise<string | null> {
   const [r] = await db.select({ workspaceId: maps.workspaceId }).from(maps).where(eq(maps.id, mapId));

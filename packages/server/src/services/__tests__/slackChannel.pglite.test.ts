@@ -18,6 +18,7 @@ import { replaceAsks, setAnswer } from '../../db/asks.js';
 import {
   backfillOpenQuestions,
   createWebhook,
+  deleteWebhook,
   emitOpenedAsks,
   handleBroadcast,
   listWebhooks,
@@ -248,9 +249,20 @@ describe('Slack channel targets', () => {
     expect(await backfillOpenQuestions(sub.id, map.id)).toBe(0); // already shown there
     expect(posts()).toHaveLength(1);
 
-    await updateWebhook(resumed!, { slackChannel: 'C0999ZZZZ' }, owner.id);
+    // Moved: the old channel's message says so and loses its buttons; the question goes to the new one.
+    const moved = await updateWebhook(resumed!, { slackChannel: 'C0999ZZZZ' }, owner.id);
     await vi.waitFor(() => expect(posts()).toHaveLength(2));
     expect(posts()[1].body.channel).toBe('C0999ZZZZ');
+    const edits = () => calls.filter((c) => c.method === 'chat.update');
+    expect(edits()[0].body).toMatchObject({ channel: 'C0123ABCD', text: 'Moved to another channel — Navy App: Payments' });
+
+    // Paused: a backfill (one still running, too) posts nothing more.
+    const paused = await updateWebhook(moved!, { active: false }, owner.id);
+    expect(await backfillOpenQuestions(sub.id, map.id)).toBe(0);
+
+    // Removed: its open question in the channel is closed first.
+    await deleteWebhook(paused!, owner.id);
+    expect(edits().at(-1)!.body).toMatchObject({ channel: 'C0999ZZZZ', text: 'Channel disconnected from MindBlown — Navy App: Payments' });
   });
 
   it('a very long question still fits Slack\'s 3000-character section', async () => {
