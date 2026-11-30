@@ -21,6 +21,7 @@
 import type { AskRow } from './asks.js';
 import { isNoQuestion } from './asks.js';
 import type { PendingApproval } from './approval.js';
+import type { PrSummary, PrWaiting } from './prMerge.js';
 
 /** A person's Slack link as the API returns it. */
 export interface SlackLinkView {
@@ -53,14 +54,20 @@ export function validateSlackCode(code: unknown): string | null {
 /** What a DM's buttons act on (#691): the ask by its inbox key, or the ticket at the revision the DM showed. */
 export type SlackItemRef =
   | { kind: 'ask'; fleetId: string; mapId: string | null; askId: string }
-  | { kind: 'approval'; mapId: string; nodeId: string; revision: number };
+  | { kind: 'approval'; mapId: string; nodeId: string; revision: number }
+  /** A fleet PR waiting on a person (#711): the ticket's node and the PR number the DM showed. */
+  | { kind: 'pr'; mapId: string; nodeId: string; number: number };
 
 /** One thing that waits on the person and gets its own DM. */
 export interface SlackItem {
   /** Stable across sweeps: the DM ledger's key. */
   key: string;
-  kind: 'ask' | 'approval';
+  kind: 'ask' | 'approval' | 'pr';
   ref: SlackItemRef;
+  /** A PR's page (#711) — the View button. */
+  prUrl?: string | null;
+  /** A PR the forge would merge if a person says so (not CI red / a conflict) — the Review & merge button. */
+  mergeable?: boolean;
   /** An approval's ticket text, shortened — what an Approve in Slack approves. */
   detail?: string | null;
   /** `detail` is only the start of the ticket text. */
@@ -158,6 +165,32 @@ export function approvalSlackItems(list: PendingApproval[], maps: Map<string, st
     }));
 }
 
+/** The fleet labels on which a merge can go through once a person says so (CI red / a conflict need work first). */
+const MERGEABLE_WAITS = new Set(['Needs a human merge', 'No CI']);
+
+const CI_WORDS: Record<string, string> = { success: 'CI green', failure: 'CI red', pending: 'CI running', none: 'no CI', unknown: 'CI unknown' };
+
+/** PRs waiting on a person (#711), on live maps in `maps` — the caller passes only maps whose PRs this person may merge. */
+export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, frontendUrl: string): SlackItem[] {
+  return list
+    .filter((p) => maps.has(p.mapId) && !p.mapArchived)
+    .map((p) => ({
+      key: `pr:${p.nodeId}:${p.number}`,
+      kind: 'pr' as const,
+      ref: { kind: 'pr' as const, mapId: p.mapId, nodeId: p.nodeId, number: p.number },
+      mapId: p.mapId,
+      groupName: maps.get(p.mapId)!,
+      question: `PR ${p.repo ? `${p.repo}` : ''}#${p.number} — ${p.waits} · ${CI_WORDS[p.ci] ?? p.ci}`,
+      title: p.title ?? p.ticket,
+      detail: p.title && p.title !== p.ticket ? `Ticket: ${p.ticket}` : null,
+      options: [],
+      since: p.since,
+      url: `${frontendUrl}/?map=${p.mapId}&node=${p.nodeId}`,
+      prUrl: slackSafeUrl(p.url),
+      mergeable: MERGEABLE_WAITS.has(p.waits),
+    }));
+}
+
 /** A DM already sent (or an item seen at link time), from the ledger. */
 export interface SlackSentRow {
   key: string;
@@ -230,7 +263,14 @@ export const SLACK_ACTION = {
   later: 'mb_ask_later',
   approve: 'mb_approve',
   reject: 'mb_reject',
+  /** Opens the merge dialog with the PR as it is now (#711). */
+  merge: 'mb_pr_merge',
+  /** A link button — Slack opens the URL; the click needs no handling. */
+  view: 'mb_pr_view',
 } as const;
+
+/** The dialog behind "Review & merge…" (#711). */
+export const SLACK_MERGE_VIEW = 'mb_pr_merge_view';
 
 /** The modal behind "Answer…". */
 export const SLACK_ANSWER_VIEW = 'mb_ask_answer_view';
@@ -279,6 +319,9 @@ export function decodeSlackAction(raw: unknown): SlackActionValue | null {
   if (r.kind === 'approval' && str(r.mapId) && str(r.nodeId) && Number.isInteger(r.revision)) {
     return { key, ref: { kind: 'approval', mapId: r.mapId, nodeId: r.nodeId, revision: r.revision as number }, ...extra };
   }
+  if (r.kind === 'pr' && str(r.mapId) && str(r.nodeId) && Number.isInteger(r.number)) {
+    return { key, ref: { kind: 'pr', mapId: r.mapId, nodeId: r.nodeId, number: r.number as number }, ...extra };
+  }
   return null;
 }
 
@@ -307,6 +350,12 @@ function optionButtons(item: SlackItem, base: SlackActionValue) {
 function itemActions(item: SlackItem, sub?: string): unknown[] {
   const base: SlackActionValue = { key: item.key, ref: item.ref, ...(sub ? { sub } : {}) };
   const name = slackEscape(item.title ?? item.question);
+  if (item.ref.kind === 'pr') {
+    const out: unknown[] = [];
+    if (item.mergeable) out.push(button(SLACK_ACTION.merge, 'Review & merge…', base, { style: 'primary' }));
+    if (item.prUrl) out.push({ type: 'button', action_id: SLACK_ACTION.view, text: { type: 'plain_text', text: 'View PR' }, url: item.prUrl });
+    return out;
+  }
   if (item.ref.kind === 'approval') {
     return [
       button(SLACK_ACTION.approve, 'Approve', base, {
@@ -336,10 +385,12 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean;
     ? `Question${opts.channel.answerer ? ` for ${opts.channel.answerer}` : ''}`
     : item.kind === 'approval'
       ? 'Ticket waiting for your approval'
-      : 'Question for you';
+      : item.kind === 'pr'
+        ? 'PR waiting for you'
+        : 'Question for you';
   const lines = [`*${slackEscape(head)}* · ${slackEscape(item.groupName)}`];
   if (item.title) lines.push(`*${slackEscape(item.title)}*`);
-  if (item.kind === 'ask') lines.push(slackEscape(item.question));
+  if (item.kind === 'ask' || item.kind === 'pr') lines.push(slackEscape(item.question));
   if (item.detail) lines.push(`>${slackEscape(item.detail).replace(/\n/g, '\n>')}`);
   // With buttons the options are the buttons — unless some didn't fit on one: then all are listed.
   const allButtons = item.kind === 'ask' && optionButtons(item, { key: item.key, ref: item.ref }).length === item.options.length;
@@ -347,7 +398,8 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean;
   const link = `<${item.url}|Open in MindBlown>`;
   // Slack refuses a section over 3000 characters — for good; a long question is cut, the link kept.
   const blocks: unknown[] = [{ type: 'section', text: { type: 'mrkdwn', text: `${shorten(lines.join('\n'), SLACK_TEXT_MAX - link.length - 1)}\n${link}` } }];
-  if (opts.interactive) blocks.push({ type: 'actions', elements: itemActions(item, opts.channel?.sub) });
+  const actions = opts.interactive ? itemActions(item, opts.channel?.sub) : [];
+  if (actions.length > 0) blocks.push({ type: 'actions', elements: actions });
   return { text: `${head}: ${slackItemSummary(item)}`, blocks };
 }
 
@@ -405,6 +457,60 @@ export function parseSlackAnswerContext(raw: unknown): SlackAnswerContext | null
     const c = JSON.parse(raw) as Record<string, unknown>;
     const value = decodeSlackAction(JSON.stringify(c.value));
     return value && str(c.channel) && str(c.ts) ? { value, channel: c.channel, ts: c.ts } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where the merge dialog's Merge writes back to (#711): the button's value, the DM, and the head the dialog showed. */
+export interface SlackMergeContext {
+  value: SlackActionValue;
+  channel: string;
+  ts: string;
+  headSha: string;
+}
+
+/**
+ * "Review & merge…" (#711): the PR as the forge has it right now — head,
+ * every check, the files — and a Merge button pinned to that head. A merge
+ * of something the person did not see is refused (HEAD_MOVED).
+ */
+export function slackMergeView(ctx: SlackMergeContext, pr: PrSummary): Record<string, unknown> {
+  const icon: Record<string, string> = { success: '✅', failure: '❌', pending: '⏳', neutral: '⚪' };
+  const checks = pr.checks.length
+    ? pr.checks.slice(0, 15).map((c) => `${icon[c.state] ?? '•'} ${slackEscape(c.name)}`).join('\n') + (pr.checks.length > 15 ? `\n… ${pr.checks.length - 15} more` : '')
+    : '_No CI checks reported._';
+  const files = pr.files
+    .slice(0, 12)
+    .map((f) => `\`${slackEscape(f.path)}\` +${f.additions} −${f.deletions}`)
+    .join('\n');
+  const head = [
+    `*<${pr.url}|${slackEscape(`${pr.repo}#${pr.number}`)}>* · ${slackEscape(pr.title)}`,
+    `${slackEscape(pr.head)} → ${slackEscape(pr.base)} · head \`${pr.headSha.slice(0, 7)}\`${pr.author ? ` · by ${slackEscape(pr.author)}` : ''}`,
+    `${pr.filesTotal} files · +${pr.additions} −${pr.deletions}${pr.draft ? ' · *draft*' : ''}${pr.mergeable === false ? ' · *conflicts*' : ''}`,
+  ].join('\n');
+  return {
+    type: 'modal',
+    callback_id: SLACK_MERGE_VIEW,
+    private_metadata: JSON.stringify(ctx),
+    title: { type: 'plain_text', text: 'Merge PR' },
+    submit: { type: 'plain_text', text: 'Merge' },
+    close: { type: 'plain_text', text: 'Cancel' },
+    blocks: [
+      { type: 'section', text: { type: 'mrkdwn', text: shorten(head, SLACK_TEXT_MAX) } },
+      { type: 'section', text: { type: 'mrkdwn', text: shorten(`*Checks*\n${checks}`, SLACK_TEXT_MAX) } },
+      ...(files ? [{ type: 'section', text: { type: 'mrkdwn', text: shorten(`*Files*\n${files}${pr.filesTotal > 12 ? `\n… ${pr.filesTotal - 12} more` : ''}`, SLACK_TEXT_MAX) } }] : []),
+      { type: 'context', elements: [{ type: 'mrkdwn', text: `Merges exactly head \`${pr.headSha.slice(0, 7)}\`. If the PR changes before you press Merge, nothing is merged.` }] },
+    ],
+  };
+}
+
+export function parseSlackMergeContext(raw: unknown): SlackMergeContext | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    const c = JSON.parse(raw) as Record<string, unknown>;
+    const value = decodeSlackAction(JSON.stringify(c.value));
+    return value && value.ref.kind === 'pr' && str(c.channel) && str(c.ts) && str(c.headSha) ? { value, channel: c.channel, ts: c.ts, headSha: c.headSha } : null;
   } catch {
     return null;
   }

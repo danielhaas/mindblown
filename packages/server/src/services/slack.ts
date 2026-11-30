@@ -27,6 +27,7 @@ import {
   approvalSlackItems,
   askSlackItems,
   planSlackRound,
+  prSlackItems,
   slackItemMessage,
   slackItemSummary,
   slackLinkedMessage,
@@ -45,6 +46,7 @@ import { waitingMaps } from '../lib/waitingMaps.js';
 import { listPendingApprovals } from './approvals.js';
 import { fleetInbox } from './asksInbox.js';
 import { listFleetsForUser } from './fleets.js';
+import { mergerRefusal, prsWaiting } from './prMerge.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -168,6 +170,11 @@ export async function unlinkSlack(userId: string): Promise<SlackSettings | Slack
  * view — muted maps included (planSlackRound skips posting those).
  * Throws when a source refuses: a read that failed is not "nothing
  * waits" — that would mark every DM of it resolved, then re-send them.
+ *
+ * PRs waiting on a person (#711) go to whoever may merge them (the map's
+ * trusted list, with edit — prMerge.mergerRefusal). Reading them may ask
+ * the forge, so the list is read at most every PR_READ_EVERY_MS per person;
+ * a read that fails keeps the last list.
  */
 export async function openSlackItemsForUser(userId: string): Promise<SlackItem[]> {
   const live = new Map(waitingMaps(await mapDb.listMapsForUser(userId)).map((m) => [m.id, m.name]));
@@ -181,8 +188,41 @@ export async function openSlackItemsForUser(userId: string): Promise<SlackItem[]
   const approvals = await listPendingApprovals(userId, {});
   if ('status' in approvals) throw new Error(`approvals: ${approvals.status} ${approvals.message}`);
   items.push(...approvalSlackItems(approvals.items, live, FRONTEND_URL));
+  items.push(...(await prItemsFor(userId, live)));
   // One ask id may come through two fleets sharing a map: one DM.
   return [...new Map(items.map((i) => [i.key, i])).values()];
+}
+
+/** How often one person's waiting PRs are read (the read may ask the forge per fleet PR). */
+export const PR_READ_EVERY_MS = 5 * 60_000;
+const prReads = new Map<string, { at: number; items: SlackItem[] }>();
+
+export function resetSlackPrReadsForTests(): void {
+  prReads.clear();
+}
+
+/** A PR this person just merged must not come back from the cached list as "still waiting". */
+export function forgetSlackPrReads(userId: string): void {
+  prReads.delete(userId);
+}
+
+async function prItemsFor(userId: string, live: Map<string, string>): Promise<SlackItem[]> {
+  const last = prReads.get(userId);
+  if (last && Date.now() - last.at < PR_READ_EVERY_MS) return last.items.filter((i) => i.mapId && live.has(i.mapId));
+  const list = await prsWaiting(userId, {});
+  if ('status' in list) {
+    // A failed read is not "nothing waits": keep what was read last, else throw (as the other sources do).
+    if (last) return last.items.filter((i) => i.mapId && live.has(i.mapId));
+    throw new Error(`PRs: ${list.status} ${list.message}`);
+  }
+  // Only maps whose PRs this person may merge — the DM's button would be refused otherwise.
+  const mergeable = new Map<string, string>();
+  for (const mapId of new Set(list.items.map((p) => p.mapId))) {
+    if (live.has(mapId) && !(await mergerRefusal(userId, mapId))) mergeable.set(mapId, live.get(mapId)!);
+  }
+  const items = prSlackItems(list.items, mergeable, FRONTEND_URL);
+  prReads.set(userId, { at: Date.now(), items });
+  return items;
 }
 
 export interface SlackRoundResult {
