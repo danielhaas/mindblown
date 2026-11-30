@@ -22,6 +22,7 @@
 import { isDerivedAsk, slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMessage } from '@mindblown/core';
 import type { AskRow, SlackChannelPost, SlackMessage, WebhookPayload } from '@mindblown/core';
 import * as channelDb from '../db/slackChannel.js';
+import * as hookDb from '../db/webhooks.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as asksDb from '../db/asks.js';
 import { isChannelMember, slackCall, slackInteractive, updateMessage, type SlackResult } from '../lib/slack.js';
@@ -75,6 +76,16 @@ function postToChannel(channel: string, msg: SlackMessage): Promise<SlackResult>
   return slackCall('chat.postMessage', { channel, text: msg.text, blocks: msg.blocks, unfurl_links: false });
 }
 
+async function shownOpen(subscriptionId: string, key: string, channel: string): Promise<boolean> {
+  const open = await channelDb.openPosts(key).catch(() => []);
+  return open.some((p) => p.subscriptionId === subscriptionId && p.channel === channel);
+}
+
+async function stillHere(subscriptionId: string, channel: string): Promise<boolean> {
+  const sub = await hookDb.getSubscription(subscriptionId).catch(() => null);
+  return !!sub && sub.active && slackChannelOfTarget(sub.url) === channel;
+}
+
 async function drain(channel: string): Promise<void> {
   if (draining.has(channel)) return;
   draining.add(channel);
@@ -82,6 +93,18 @@ async function drain(channel: string): Promise<void> {
     const q = queues.get(channel)!;
     while (q.length > 0) {
       const head = q.shift()!;
+      // A question this channel shows open already (a backfill and the live event racing, a 24 h repeat) is not posted twice.
+      // Checked at its turn: the queue posts one at a time, so an earlier copy is recorded by now.
+      if (head.post.key && (await shownOpen(head.subscriptionId, head.post.key, channel))) {
+        head.done({ ok: true, retry: false, status: 200, error: null });
+        continue;
+      }
+      // A question queued (or retried) for a subscription that moved elsewhere or was paused / removed meanwhile:
+      // posting it here would pull the (subscription, question) row back to this channel and orphan the new post.
+      if (head.post.key && !(await stillHere(head.subscriptionId, channel))) {
+        head.done({ ok: false, retry: false, status: null, error: 'subscription moved, paused or removed' });
+        continue;
+      }
       let batch = [head];
       if (head.post.line !== null && q.filter((j) => j.post.line !== null).length >= DIGEST_MIN - 1) {
         // A burst: every plain event waiting goes into one message; questions keep their place.
@@ -167,6 +190,28 @@ export const GONE_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /** subscription|itemKey → when a derived question's post was first seen no longer waiting. A restart only delays a close. */
 const derivedMissingSince = new Map<string, number>();
+
+/**
+ * A subscription leaves a channel (moved to another, or removed): its open
+ * questions there are rewritten to `line`, without buttons, and their rows
+ * closed — a button left behind would act on a row that now follows the
+ * new channel's post, or on none. Returns how many. Never throws.
+ */
+export async function closeChannelPosts(subscriptionId: string, channel: string, line: string): Promise<number> {
+  let closed = 0;
+  try {
+    for (const p of await channelDb.listOpenPosts()) {
+      if (p.subscriptionId !== subscriptionId || p.channel !== channel) continue;
+      if (!(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
+      const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
+      if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);
+      closed++;
+    }
+  } catch (err) {
+    console.warn(`[slack-channel] closing ${channel} for ${subscriptionId} failed: ${err instanceof Error ? err.message : err}`);
+  }
+  return closed;
+}
 
 /**
  * Close channel questions that no longer wait, however that happened
