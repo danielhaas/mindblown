@@ -53,6 +53,7 @@ import { deployDriftView, latestProbeResult, overThreshold } from './deployProbe
 import { latestDeployDrift } from './deployDrift.js';
 import * as permDb from '../db/permissions.js';
 import * as checkDb from '../db/reporterChecks.js';
+import { landedCheckFor, type LandedCheck } from './landedCheck.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -264,7 +265,12 @@ async function prItemsFor(userId: string, live: Map<string, string>): Promise<Sl
  * since a restart, or a probe / fetch that failed, is unknown — the map's
  * open drift DMs are held, not closed as if the work were live.
  */
-async function deployItemsFor(userId: string, live: Map<string, string>, now: Date = new Date()): Promise<SlackItem[]> {
+export async function deployItemsFor(
+  userId: string,
+  live: Map<string, string>,
+  now: Date = new Date(),
+  landedCheck: (mapId: string) => Promise<LandedCheck> = (id) => landedCheckFor(id),
+): Promise<SlackItem[]> {
   const admin = new Map<string, string>();
   for (const [mapId, name] of live) if (permDb.hasPermission(await permDb.getPermission(mapId, userId), 'admin')) admin.set(mapId, name);
   if (admin.size === 0) return [];
@@ -286,7 +292,15 @@ async function deployItemsFor(userId: string, live: Map<string, string>, now: Da
   for (const row of await checkDb.listOpenChecks([...admin.keys()])) {
     if (row.state === 'waiting-deploy') waiting.set(row.mapId, (waiting.get(row.mapId) ?? 0) + 1);
   }
-  for (const [mapId, n] of waiting) states.push({ mapId, waitingDeploy: n });
+  for (const [mapId, n] of waiting) {
+    // The button would be refused while what is live is unknown (#731): no new DM, and one already sent stays as it is.
+    const landed = await landedCheck(mapId).catch((e): LandedCheck => ({ kind: 'unknown', error: e instanceof Error ? e.message : String(e) }));
+    if (landed.kind === 'unknown') {
+      holds.push({ key: `hold:deploy-mark:${mapId}`, holdPrefix: `deploy:mark:${mapId}`, kind: 'deploy', ref: { kind: 'deploy', mapId }, mapId, groupName: admin.get(mapId)!, question: '', title: null, options: [], since: null, url: '' });
+      continue;
+    }
+    states.push({ mapId, waitingDeploy: n });
+  }
   return [...deploySlackItems(states, admin, FRONTEND_URL, now), ...holds];
 }
 

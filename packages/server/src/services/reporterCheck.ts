@@ -193,6 +193,15 @@ async function dropIfNotDone(row: ReporterCheckRow, isDone: (n: CoreNode) => Pro
 
 // ── Asking (deploy signal) ───────────────────────────────────────────
 
+/** The commit of a recorded merge key: the sha itself, or for "pr#N" that PR's merge commit (null while it has none). */
+async function mergeCommitOf(key: string, landed: { number: number; mergeCommitSha: string | null } | null, t: Target): Promise<string | null> {
+  if (!key.startsWith('pr#')) return key;
+  const n = Number(key.slice(3));
+  if (landed?.number === n && landed.mergeCommitSha) return landed.mergeCommitSha;
+  const pr = await t.forge.getPullRequest(t.owner, t.repo, n);
+  return pr.merged !== false && pr.merged_at ? (pr.merge_commit_sha ?? null) : null;
+}
+
 type AskResult = { kind: 'asked' } | { kind: 'not-landed' } | { kind: 'skipped' } | { kind: 'failed'; error: string };
 
 /**
@@ -207,19 +216,27 @@ async function askOne(row: ReporterCheckRow, now: Date, isDone: (n: CoreNode) =>
   const t = await targetOf(row);
   if (typeof t === 'string') return { kind: 'failed', error: t };
   const recorded = mergeKeyOf(node.externalLinks.find((l) => isForgeLink(l) && l.externalId === row.issueRef));
-  let landedSha: string | null = null;
+  let landed: { number: number; mergeCommitSha: string | null } | null = null;
   try {
     const probe = await probeIssueLanded(t.owner, t.repo, t.number, t.forge);
     if (probe.inFlight || (!recorded && !probe.landed)) return { kind: 'not-landed' };
-    landedSha = probe.landed?.mergeCommitSha ?? null;
+    landed = probe.landed;
   } catch (err) {
     return { kind: 'failed', error: `could not check the merge: ${errText(err)}` };
   }
   // A deploy that knows its commit asks only about merges inside it: the
   // recorded merge, else the closing PR the forge reports. A "pr#N" key
-  // carries no commit (the closing PR may be an older round's) and counts.
-  const sha = recorded ? (recorded.startsWith('pr#') ? null : recorded) : landedSha;
-  if (sha && opts.contains) {
+  // (merged before the ticket was done) carries no commit: the PR's merge
+  // commit from the forge (the issue's repo, as prMerged records it). No
+  // commit to check = not landed — never asked on a guess.
+  if (opts.contains) {
+    let sha: string | null;
+    try {
+      sha = recorded ? await mergeCommitOf(recorded, landed, t) : (landed?.mergeCommitSha ?? null);
+    } catch (err) {
+      return { kind: 'failed', error: `could not read the merge commit: ${errText(err)}` };
+    }
+    if (!sha) return { kind: 'not-landed' };
     try {
       if (!(await opts.contains(sha))) return { kind: 'not-landed' };
     } catch (err) {

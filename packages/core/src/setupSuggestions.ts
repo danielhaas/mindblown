@@ -211,14 +211,15 @@ export function markDeployedSuggestion(input: MarkDeployedInput, now: Date): Sug
   }
   const reporters = input.waitingDeploySince.length;
   const forge = input.forge ?? 'GitHub';
+  const whom = reporters === 1 ? 'the reporter' : plural(reporters, 'reporter');
   return {
     ...base,
     message: `${plural(n, 'finished ticket')} ${n === 1 ? 'waits' : 'wait'} for a deploy. Mark deployed?`,
     actionLabel: 'Mark deployed',
     action: { kind: 'mark-deployed' },
     confirm: input.landedCheck
-      ? `Mark this map deployed?\n\nThis asks ${plural(reporters, 'reporter')} on ${forge} to check their fix — only for work whose merge is live.`
-      : `Mark this map deployed?\n\nThis asks all ${plural(reporters, 'reporter')} on ${forge} to check their fix — you are saying it is live.`,
+      ? `Mark this map deployed?\n\nThis asks ${whom} on ${forge} to check their fix — only for work whose merge is live.`
+      : `Mark this map deployed?\n\nThis asks ${reporters === 1 ? whom : `all ${whom}`} on ${forge} to check their fix — you are saying it is live.`,
   };
 }
 

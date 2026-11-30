@@ -36,7 +36,16 @@ function forge(compare: Record<string, unknown>, commits: Record<string, string>
 }
 
 function deps(over: Partial<LandedDeps> = {}): LandedDeps {
-  return { map: async () => shop, running: () => null, probe: () => undefined, context: async () => forge({}), ...over };
+  return {
+    map: async () => shop,
+    running: () => null,
+    probe: () => undefined,
+    context: async () => forge({}),
+    readProbe: async () => {
+      throw new Error('not read in this test');
+    },
+    ...over,
+  };
 }
 
 const git = (origin: string, ancestors: string[]): Git => ({
@@ -83,9 +92,45 @@ describe('landedCheckFor', () => {
     expect((await landedCheckFor('m1', undefined, deps({ probe: () => ({ drift: drift() }), context: async () => null }))).kind).toBe('unknown');
   });
 
-  it('a running checkout that cannot be read: unknown, not "not the own repo"', async () => {
+  it('a running checkout that cannot be read is no signal: the probe decides, else none (as without a checkout)', async () => {
     const broken: Git = { head: async () => { throw new Error('not a git repository'); }, origin: async () => 'x', contains: async () => false };
-    expect((await landedCheckFor('m1', undefined, deps({ running: () => broken }))).kind).toBe('unknown');
+    expect(await landedCheckFor('m1', undefined, deps({ running: () => broken, probe: () => ({ drift: drift() }) }))).toMatchObject({
+      kind: 'deployed-commit',
+      source: 'probe',
+      sha: 'deployed',
+    });
+    expect(await landedCheckFor('m1', { ...shop, deployProbe: null }, deps({ running: () => broken }))).toEqual({ kind: 'none' });
+  });
+
+  it('fresh (a click): the probe URL is read now and its commit used — a deploy after the last tick counts', async () => {
+    const ctx = forge({ 'merged-after-tick': { total_commits: 0 } });
+    const readProbe = vi.fn(async () => 'deployed-now');
+    const c = await landedCheckFor('m1', undefined, deps({ probe: () => ({ drift: drift() }), context: async () => ctx, readProbe }), { fresh: true });
+    expect(readProbe).toHaveBeenCalledWith('https://shop.example/version');
+    expect(c).toMatchObject({ kind: 'deployed-commit', source: 'probe', sha: 'deployed-now' });
+    if (c.kind !== 'deployed-commit') throw new Error('unreachable');
+    expect(await c.contains('merged-after-tick')).toBe(true);
+    expect(ctx.forge.requestJson).toHaveBeenCalledWith('/repos/org/shop/compare/deployed-now...merged-after-tick');
+  });
+
+  it('fresh: a read that fails uses the last tick; no fresh read without fresh', async () => {
+    const readProbe = vi.fn(async (): Promise<string> => {
+      throw new Error('probe timed out after 3 s');
+    });
+    expect(await landedCheckFor('m1', undefined, deps({ probe: () => ({ drift: drift() }), readProbe }), { fresh: true })).toMatchObject({ sha: 'deployed' });
+    expect(readProbe).toHaveBeenCalledTimes(1);
+    expect((await landedCheckFor('m1', undefined, deps({ probe: () => ({ error: 'HTTP 502', checkedAt: PROBE_TICK }), readProbe }), { fresh: true })).kind).toBe('unknown');
+    readProbe.mockClear();
+    await landedCheckFor('m1', undefined, deps({ probe: () => ({ drift: drift() }), readProbe }));
+    expect(readProbe).not.toHaveBeenCalled();
+  });
+
+  it("fresh: a newer commit than the tick gets no fallback from the tick's list when the forge cannot compare", async () => {
+    const ctx = forge({}, { early: '2026-11-30T09:00:00Z' });
+    const c = await landedCheckFor('m1', undefined, deps({ probe: () => ({ drift: drift() }), context: async () => ctx, readProbe: async () => 'deployed-now' }), { fresh: true });
+    if (c.kind !== 'deployed-commit') throw new Error('unreachable');
+    expect(await c.contains('early')).toBe(false);
+    expect(await probeContains(ctx, drift(), 'early')).toBe(true); // the tick's own commit: the list still answers
   });
 
   it('no probe: none — the person clicking vouches (markDeployed gets no contains)', async () => {
@@ -146,6 +191,13 @@ describe('markDeployedLanded', () => {
     expect(await markDeployedLanded('m1', NOW, async () => ({ kind: 'unknown', error: 'the deploy probe failed: HTTP 502' }), mark)).toEqual({
       unknown: 'Not marked deployed: what is live on this map is not known (the deploy probe failed: HTTP 502).',
     });
+    expect(mark).not.toHaveBeenCalled();
+  });
+
+  it('a check that throws: a refusal, not an error', async () => {
+    const mark = vi.fn(async () => result);
+    const out = await markDeployedLanded('m1', NOW, async () => { throw new Error('connection reset'); }, mark);
+    expect(out).toEqual({ unknown: 'Not marked deployed: what is live on this map is not known (connection reset).' });
     expect(mark).not.toHaveBeenCalled();
   });
 });

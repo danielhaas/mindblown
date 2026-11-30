@@ -81,6 +81,12 @@ describe('mark-deployed', () => {
     expect(s.confirm).not.toContain('only for work whose merge is live');
   });
 
+  it('one reporter is "the reporter", never "all 1 reporter"', () => {
+    const one = { ...base, waitingDeploySince: [base.waitingDeploySince[0]] };
+    expect(markDeployedSuggestion({ ...one, landedCheck: false }, now)!.confirm).toContain('This asks the reporter on GitHub');
+    expect(markDeployedSuggestion(one, now)!.confirm).toContain('This asks the reporter on GitHub');
+  });
+
   it('the not-live notice says reporters are asked by the deploy itself only on the own-repo map (#731)', () => {
     expect(markDeployedSuggestion({ ...base, notLive: 4, selfDeploy: true }, now)!.actionLabel).toBe('Nothing to click: deploy, and the reporters are asked then.');
     const probe = markDeployedSuggestion({ ...base, notLive: 4, selfDeploy: false }, now)!;

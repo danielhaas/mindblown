@@ -70,6 +70,8 @@ export interface Findings {
   found: Array<{ userId: string; suggestion: Suggestion }>;
   /** Triggers whose data could not be read: their stored rows are left as they are. */
   failed: Set<SuggestionId>;
+  /** One map's trigger that could not be read (`<mapId>|<suggestion id>`): its stored row is left as it is. */
+  held?: Set<string>;
   errors: string[];
 }
 
@@ -117,7 +119,7 @@ async function questionsWaitingOn(userId: string): Promise<Map<string, Array<str
 
 /** Everything the triggers read, for every live map and person. */
 export async function gatherFindings(now: Date = new Date()): Promise<Findings> {
-  const out: Findings = { found: [], failed: new Set(), errors: [] };
+  const out: Findings = { found: [], failed: new Set(), held: new Set(), errors: [] };
   const push = (userIds: string[], s: Suggestion | null) => {
     if (s) for (const userId of userIds) out.found.push({ userId, suggestion: s });
   };
@@ -164,12 +166,21 @@ export async function gatherFindings(now: Date = new Date()): Promise<Findings> 
       push(admins, deployProbeSuggestion({ mapId: map.id, deployProbe: map.deployProbe, selfDrift: !!repo && repo === own, waitingDeploySince: since, thresholdMs }, now));
     }
     // What is live decides Mark deployed (#731): unknown (a failed probe) offers nothing — it is not "deployed".
-    const landed = await landedCheckFor(map.id, {
-      githubRepoOwner: map.githubRepoOwner ?? null,
-      githubRepoName: map.githubRepoName ?? null,
-      deployProbe: map.deployProbe ?? null,
-    }).catch((e): LandedCheck => ({ kind: 'unknown', error: errText(e) }));
-    if (landed.kind !== 'unknown') {
+    // Only maps with tickets waiting for a deploy can get it: the others spend no forge read.
+    // A check that throws (the forge binding unreadable) is transient: the stored suggestion holds.
+    const landed: LandedCheck | null =
+      since.length === 0
+        ? null
+        : await landedCheckFor(map.id, {
+            githubRepoOwner: map.githubRepoOwner ?? null,
+            githubRepoName: map.githubRepoName ?? null,
+            deployProbe: map.deployProbe ?? null,
+          }).catch((e) => {
+            out.held!.add(`${map.id}|mark-deployed`);
+            out.errors.push(`mark-deployed map ${map.id}: ${errText(e)}`);
+            return null;
+          });
+    if (landed && landed.kind !== 'unknown') {
       const check = landed.kind === 'deployed-commit' ? landed : null;
       push(
         admins,
@@ -269,7 +280,7 @@ export async function sweepSuggestions(now: Date = new Date(), gather: (now: Dat
   }
   let gone = 0;
   for (const r of await suggestionDb.listHolding()) {
-    if (found.has(`${r.userId}|${r.mapId}|${r.key}`) || f.failed.has(r.id as SuggestionId)) continue;
+    if (found.has(`${r.userId}|${r.mapId}|${r.key}`) || f.failed.has(r.id as SuggestionId) || f.held?.has(`${r.mapId}|${r.id}`)) continue;
     await suggestionDb.setHolds(r.userId, r.mapId, r.key, false);
     gone++;
   }

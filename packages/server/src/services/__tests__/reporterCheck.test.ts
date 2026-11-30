@@ -18,6 +18,7 @@ const s = vi.hoisted(() => ({
   forgeCtx: true,
   probe: { landed: { number: 5 }, inFlight: false } as { landed: unknown; inFlight: boolean },
   closeReason: 'completed' as string,
+  pulls: {} as Record<number, { merged?: boolean; merged_at: string | null; merge_commit_sha?: string | null }>,
 }));
 const comment = vi.hoisted(() => vi.fn());
 const reopen = vi.hoisted(() => vi.fn());
@@ -81,6 +82,10 @@ const forge = {
   updateIssue: (...a: unknown[]) => updateIssue(...a),
   addIssueLabels: (...a: unknown[]) => addLabels(...a),
   removeIssueLabel: (...a: unknown[]) => removeLabel(...a),
+  getPullRequest: vi.fn(async (_o: string, _r: string, n: number) => {
+    if (!s.pulls[n]) throw new Error('404');
+    return s.pulls[n];
+  }),
 };
 vi.mock('../../lib/githubContext.js', () => ({ getGitHubContextForMap: async () => (s.forgeCtx ? { forge } : null) }));
 vi.mock('@mindblown/integrations', () => ({
@@ -144,6 +149,8 @@ beforeEach(() => {
   s.forgeCtx = true;
   s.probe = { landed: { number: 5 }, inFlight: false };
   s.closeReason = 'completed';
+  s.pulls = {};
+  forge.getPullRequest.mockClear();
   for (const m of [comment, reopen, updateIssue, addLabels, removeLabel, recordEvent]) m.mockReset();
   comment.mockResolvedValue({ id: 1, html_url: 'x' });
   updateNode.mockReset().mockImplementation(async (id: string, patch: Partial<Node>) => ({ ...s.nodes.get(id)!, ...patch }));
@@ -225,11 +232,39 @@ describe('markDeployed', () => {
     expect(seen).toEqual(['abc1234']);
   });
 
-  it('a pr# merge key carries no commit, so the commit check is skipped', async () => {
+  it('a pr# merge key is checked by the PR\'s merge commit from the forge — not live, not asked', async () => {
     s.candidates = [node({ externalLinks: [{ ...node().externalLinks[0], mergedPrNumber: 77 }] })];
     s.nodes.set('n1', s.candidates[0]);
-    const notIn = async (): Promise<boolean> => false;
-    expect((await markDeployed(MAP, NOW, { contains: notIn })).asked).toHaveLength(1);
+    s.probe = { landed: null, inFlight: false };
+    s.pulls = { 77: { merged: true, merged_at: '2026-11-19T00:00:00Z', merge_commit_sha: 'pr77merge' } };
+    const seen: string[] = [];
+    const notIn = async (sha: string): Promise<boolean> => (seen.push(sha), false);
+    expect(await markDeployed(MAP, NOW, { contains: notIn })).toEqual({ asked: [], notLanded: [{ nodeId: 'n1', issue: 'org/navy#12' }], failed: [] });
+    expect(seen).toEqual(['pr77merge']);
+    expect(forge.getPullRequest).toHaveBeenCalledWith('org', 'navy', 77);
+    expect(reopen).not.toHaveBeenCalled();
+    const isIn = async (): Promise<boolean> => true;
+    expect((await markDeployed(MAP, NOW, { contains: isIn })).asked).toHaveLength(1);
+  });
+
+  it('a pr# merge key whose PR is the closing PR the forge reports uses that merge commit', async () => {
+    s.candidates = [node({ externalLinks: [{ ...node().externalLinks[0], mergedPrNumber: 5 }] })];
+    s.nodes.set('n1', s.candidates[0]);
+    s.probe = { landed: { number: 5, mergeCommitSha: 'def5678' }, inFlight: false };
+    const seen: string[] = [];
+    expect((await markDeployed(MAP, NOW, { contains: async (sha) => (seen.push(sha), true) })).asked).toHaveLength(1);
+    expect(seen).toEqual(['def5678']);
+  });
+
+  it('a pr# merge key with no merge commit to read is not landed when the deploy knows its commit', async () => {
+    s.candidates = [node({ externalLinks: [{ ...node().externalLinks[0], mergedPrNumber: 77 }] })];
+    s.nodes.set('n1', s.candidates[0]);
+    s.probe = { landed: null, inFlight: false };
+    s.pulls = { 77: { merged: true, merged_at: '2026-11-19T00:00:00Z', merge_commit_sha: null } };
+    const contains = vi.fn(async () => true);
+    expect((await markDeployed(MAP, NOW, { contains })).notLanded).toHaveLength(1);
+    expect(contains).not.toHaveBeenCalled();
+    expect(reopen).not.toHaveBeenCalled();
   });
 
   it('with no merge on the link, the closing PR the forge reports is checked against the deploy', async () => {

@@ -150,6 +150,14 @@ describe('sweep and list', () => {
     expect((await listSuggestions('u1', {}, at(0.2))).items).toEqual([]);
   });
 
+  it("one map's trigger that could not be read (held) keeps that map's row only", async () => {
+    await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: sug() }]));
+    const held = async (): Promise<Findings> => ({ found: [], failed: new Set(), held: new Set(['m1|mark-deployed']), errors: [] });
+    expect(await sweepSuggestions(at(0.1), held)).toMatchObject({ gone: 0 });
+    const elsewhere = async (): Promise<Findings> => ({ found: [], failed: new Set(), held: new Set(['m2|mark-deployed']), errors: [] });
+    expect(await sweepSuggestions(at(0.2), elsewhere)).toMatchObject({ gone: 1 });
+  });
+
   it("an admin's suggestion is not shown to someone who lost admin", async () => {
     await sweepSuggestions(NOW, finding([{ userId: 'u1', suggestion: sug() }]));
     s.role['u1|m1'] = 'edit';
