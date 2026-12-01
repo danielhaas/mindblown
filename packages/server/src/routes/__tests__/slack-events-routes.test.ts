@@ -19,6 +19,9 @@ const m = vi.hoisted(() => ({
   getPermission: vi.fn(),
   slackCall: vi.fn(),
   threads: new Map<string, { mapId: string | null; messages: unknown[]; updatedAt: Date }>(),
+  /** Ticket threads of connected channels: `channel|parentTs` → row. */
+  ticketThreads: new Map<string, { subscriptionId: string; mapId: string; nodeId: string; nodeText: string; lastPostAt: Date }>(),
+  subs: new Map<string, { active: boolean; groupByTicket: boolean; url: string }>(),
   chatBodies: [] as unknown[],
   chatReply: 'event: delta\ndata: {"content":"**2 blocked**: see [Pay](https://x.example/p)"}\n\nevent: done\ndata: {}\n\n',
 }));
@@ -32,6 +35,10 @@ vi.mock('../../db/slack.js', () => ({
   },
 }));
 vi.mock('../../db/slackChannel.js', () => ({ channelMapIds: m.channelMapIds }));
+vi.mock('../../db/slackTicketThreads.js', () => ({
+  threadByParent: async (channel: string, ts: string) => m.ticketThreads.get(`${channel}|${ts}`) ?? null,
+}));
+vi.mock('../../db/webhooks.js', () => ({ getSubscription: async (id: string) => m.subs.get(id) ?? null }));
 vi.mock('../../db/maps.js', () => ({ listMapsForUser: m.listMapsForUser }));
 vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasPermission: (p: string | null) => !!p }));
 vi.mock('../../lib/slack.js', async (orig) => ({ ...(await orig<typeof import('../../lib/slack.js')>()), slackCall: m.slackCall }));
@@ -71,6 +78,8 @@ beforeEach(async () => {
   for (const f of [m.linkedPerson, m.userEmail, m.channelMapIds, m.listMapsForUser, m.getPermission, m.slackCall]) f.mockReset();
   m.chatBodies = [];
   m.threads.clear();
+  m.ticketThreads.clear();
+  m.subs.clear();
   m.linkedPerson.mockResolvedValue('u1');
   m.userEmail.mockResolvedValue('dan@example.com');
   m.channelMapIds.mockResolvedValue(['m-loke']);
@@ -205,6 +214,56 @@ describe('POST /api/slack/events', () => {
     await new Promise((r) => setTimeout(r, 30));
     expect(m.slackCall.mock.calls.length).toBe(before);
     expect(m.chatBodies).toHaveLength(3);
+  });
+
+  it("a reply in a ticket's thread (one thread per ticket) reaches the chat on that ticket's map, the first turn naming the ticket", async () => {
+    const msg = (text: string, over: Record<string, unknown> = {}) => mention(text, { type: 'message', channel_type: 'channel', ...over });
+    m.channelMapIds.mockResolvedValue(['m-loke', 'm-navy']);
+    m.subs.set('sub-1', { active: true, groupByTicket: true, url: 'slack:C0LOKE' });
+    m.ticketThreads.set('C0LOKE|500.1', { subscriptionId: 'sub-1', mapId: 'm-navy', nodeId: 'node-742', nodeText: 'Fix the refund retry', lastPostAt: new Date() });
+
+    await app.inject(signed(msg('why is this blocked?', { ts: '500.2', thread_ts: '500.1' })));
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    // Two maps are connected here: the thread's ticket decides which.
+    const first = m.chatBodies[0] as { body: { mapId: string; messages: Array<{ role: string; content: string }> } };
+    expect(first.body.mapId).toBe('m-navy');
+    expect(first.body.messages).toHaveLength(1);
+    expect(first.body.messages[0].content).toContain('node id node-742');
+    expect(first.body.messages[0].content).toContain('"Fix the refund retry"');
+    expect(first.body.messages[0].content).toMatch(/why is this blocked\?$/);
+    expect(posts()[0]).toMatchObject({ channel: 'C0LOKE', thread_ts: '500.1' });
+
+    // The follow-up continues the conversation (its first turn still names the ticket).
+    await app.inject(signed(msg('and who has it?', { ts: '500.3', thread_ts: '500.1' })));
+    await vi.waitFor(() => expect(updates()).toHaveLength(2));
+    const second = m.chatBodies[1] as { body: { mapId: string; messages: Array<{ content: string }> } };
+    expect(second.body.mapId).toBe('m-navy');
+    expect(second.body.messages).toHaveLength(3);
+    expect(second.body.messages[2].content).toBe('and who has it?');
+
+    const before = m.slackCall.mock.calls.length;
+    // A colleague @mentioned: not for MindBlown.
+    await app.inject(signed(msg('<@U0ALICE> can you look?', { ts: '500.4', thread_ts: '500.1' })));
+    // A ticket thread quiet for more than 30 minutes (since the last post in it): dropped.
+    m.ticketThreads.set('C0LOKE|600.1', { subscriptionId: 'sub-1', mapId: 'm-navy', nodeId: 'node-9', nodeText: 'Old', lastPostAt: new Date(Date.now() - 31 * 60_000) });
+    await app.inject(signed(msg('still there?', { ts: '600.2', thread_ts: '600.1' })));
+    // A ticket thread of a connection that left this channel (or stopped grouping): dropped.
+    m.subs.set('sub-2', { active: true, groupByTicket: true, url: 'slack:C0OTHER' });
+    m.ticketThreads.set('C0LOKE|700.1', { subscriptionId: 'sub-2', mapId: 'm-navy', nodeId: 'node-7', nodeText: 'Moved', lastPostAt: new Date() });
+    await app.inject(signed(msg('hello?', { ts: '700.2', thread_ts: '700.1' })));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(m.slackCall.mock.calls.length).toBe(before);
+    expect(m.chatBodies).toHaveLength(2);
+
+    // The channel-to-map guard still holds: the ticket's map is no longer connected here.
+    m.channelMapIds.mockResolvedValue(['m-loke']);
+    m.ticketThreads.set('C0LOKE|800.1', { subscriptionId: 'sub-1', mapId: 'm-navy', nodeId: 'node-8', nodeText: 'Navy ticket', lastPostAt: new Date() });
+    await app.inject(signed(msg('status?', { ts: '800.2', thread_ts: '800.1' })));
+    await vi.waitFor(() => expect(m.chatBodies).toHaveLength(3));
+    // Only Loke is connected now: the chat runs on Loke, without the Navy ticket.
+    const third = m.chatBodies[2] as { body: { mapId: string; messages: Array<{ content: string }> } };
+    expect(third.body.mapId).toBe('m-loke');
+    expect(third.body.messages[0].content).toBe('status?');
   });
 
   it('the DM reads like a chat: top-level replies, one conversation until another map is named', async () => {

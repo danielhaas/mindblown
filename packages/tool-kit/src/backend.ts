@@ -814,6 +814,8 @@ export interface CreateWebhookInput {
   slackChannel?: string;
   /** Empty / absent = every event. */
   events?: WebhookEvent[];
+  /** A Slack channel: one thread per ticket (default true for a channel). */
+  groupByTicket?: boolean;
   /** 'workspace' = every map of the map's workspace (workspace owner only). Default 'map'. */
   scope?: 'map' | 'workspace';
   description?: string;
@@ -826,6 +828,8 @@ export interface UpdateWebhookInput {
   /** Point the webhook at a Slack channel instead (#692). */
   slackChannel?: string;
   events?: WebhookEvent[];
+  /** A Slack channel: one thread per ticket. */
+  groupByTicket?: boolean;
   active?: boolean;
   description?: string | null;
 }

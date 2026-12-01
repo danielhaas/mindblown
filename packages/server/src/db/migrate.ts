@@ -1838,6 +1838,28 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS slack_channel_posts_key_idx ON slack_channel_posts (item_key)`);
 
+  // One thread per ticket in a Slack channel: the toggle (existing connections keep top-level posts) and the threads.
+  await db.execute(sql`ALTER TABLE webhook_subscriptions ADD COLUMN IF NOT EXISTS group_by_ticket BOOLEAN NOT NULL DEFAULT FALSE`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS slack_ticket_threads (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      subscription_id UUID NOT NULL REFERENCES webhook_subscriptions(id) ON DELETE CASCADE,
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      node_id TEXT NOT NULL,
+      node_text TEXT NOT NULL,
+      channel TEXT NOT NULL,
+      parent_ts TEXT,
+      state_line TEXT NOT NULL,
+      opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_post_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      closed_at TIMESTAMPTZ
+    )
+  `);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS slack_ticket_threads_open_idx ON slack_ticket_threads (subscription_id, node_id) WHERE closed_at IS NULL
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS slack_ticket_threads_parent_idx ON slack_ticket_threads (channel, parent_ts)`);
+
   // A conversation with the bot in Slack (#707): a channel thread or the DM, its turns for the chat.
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS slack_threads (

@@ -1313,15 +1313,15 @@ export async function listMapWebhooks(mapId: string): Promise<WebhookSubscriptio
 }
 
 /** Send this map's events to a Slack channel (#692); the server checks who may. */
-export async function connectSlackChannel(mapId: string, slackChannel: string, events: WebhookEvent[]): Promise<WebhookSubscription> {
-  const body = { slackChannel, events, description: 'Slack channel (map Settings)' };
+export async function connectSlackChannel(mapId: string, slackChannel: string, events: WebhookEvent[], groupByTicket = true): Promise<WebhookSubscription> {
+  const body = { slackChannel, events, groupByTicket, description: 'Slack channel (map Settings)' };
   return (await request<{ webhook: WebhookSubscription }>(`/api/maps/${mapId}/webhooks`, { method: 'POST', body: JSON.stringify(body) })).webhook;
 }
 
 export async function updateMapWebhook(
   mapId: string,
   webhookId: string,
-  patch: { events?: WebhookEvent[]; active?: boolean },
+  patch: { events?: WebhookEvent[]; active?: boolean; groupByTicket?: boolean },
 ): Promise<WebhookSubscription> {
   return (await request<{ webhook: WebhookSubscription }>(`/api/maps/${mapId}/webhooks/${webhookId}`, { method: 'PATCH', body: JSON.stringify(patch) })).webhook;
 }

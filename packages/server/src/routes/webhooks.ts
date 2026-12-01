@@ -3,9 +3,10 @@
  * workspace's) events. Delivery, signing and retries: services/webhooks.
  *
  *   GET    /api/maps/:id/webhooks             → the map's subscriptions + its workspace's
- *   POST   /api/maps/:id/webhooks             → { url, events?, scope?: 'map'|'workspace', description?, secret? }
+ *   POST   /api/maps/:id/webhooks             → { url | slackChannel, events?, groupByTicket?, scope?: 'map'|'workspace', description?, secret? }
+ *                                               (groupByTicket: a Slack channel's one thread per ticket — default on for a channel)
  *                                               201 with the secret — shown this once
- *   PATCH  /api/maps/:id/webhooks/:webhookId  → { url?, events?, active?, description? }
+ *   PATCH  /api/maps/:id/webhooks/:webhookId  → { url? | slackChannel?, events?, groupByTicket?, active?, description? }
  *   DELETE /api/maps/:id/webhooks/:webhookId
  *   POST   /api/maps/:id/webhooks/:webhookId/ping → one signed `ping` now, no retries
  *   GET    /api/maps/:id/webhooks/stats      → { stats: WebhookEventStat[] } — per event, sent this

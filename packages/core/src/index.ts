@@ -547,8 +547,8 @@ export type { BoardSummary, BoardSummaryItem, BoardSummaryBlocked } from './boar
 
 // Outgoing webhooks: per map/workspace event subscriptions
 export { WEBHOOK_EVENTS, WEBHOOK_PING_EVENT, isWebhookEvent, statusCategory, webhookNodeRef, webhookEventsForNodeUpdate, ticketProposedData, OPT_IN_WEBHOOK_EVENTS, webhookHears, SLACK_TARGET_PREFIX, slackChannelOfTarget, validateSlackChannelId } from './webhooks.js';
-export { slackChannelPost, slackEventLine, slackDigestMessage, slackChannelAskKey, slackChannelApprovalKey } from './slackChannel.js';
-export type { SlackChannelContext, SlackChannelPost } from './slackChannel.js';
+export { slackChannelPost, slackEventLine, slackDigestMessage, slackChannelAskKey, slackChannelApprovalKey, slackTicketOf, slackTicketState, slackTicketParentMessage } from './slackChannel.js';
+export type { SlackChannelContext, SlackChannelPost, SlackTicketState } from './slackChannel.js';
 export type { WebhookEvent, WebhookEventStat, WebhookSubscription, WebhookPayload, WebhookNodeRef, FleetWaitingOnHumanData, TicketProposedData } from './webhooks.js';
 
 // Waiting on humans: is a fleet idle, and what do people hold up

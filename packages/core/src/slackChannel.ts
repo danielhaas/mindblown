@@ -171,3 +171,60 @@ export function slackDigestMessage(lines: string[]): SlackMessage {
     ],
   };
 }
+
+// ── One thread per ticket ────────────────────────────────────────
+// A connection with groupByTicket: each ticket gets one parent message in
+// the channel holding its live state ("▶️ Fix the refund retry — in
+// progress"), edited as the state changes; the ticket's events are replies
+// in that thread (services/slackChannel.ts keeps the threads).
+
+/** The ticket an event belongs to, or null (queue.empty, fleet idle, ping — they stay top-level). */
+export function slackTicketOf(p: WebhookPayload): { nodeId: string } | null {
+  if (p.event !== 'ticket.proposed' && !String(p.event).startsWith('node.')) return null;
+  const node = (p.data as { node?: NodeData | null }).node;
+  return node?.id ? { nodeId: node.id } : null;
+}
+
+export interface SlackTicketState {
+  /** The parent message's one line. */
+  line: string;
+  /** The ticket is finished: its thread ends with this. */
+  final: boolean;
+}
+
+type StateNode = NodeData & {
+  claimedBySession?: string | null;
+  blockedReason?: string | null;
+  pr?: { number: number; state: string; url: string } | null;
+};
+
+/**
+ * A ticket's state line after this event: in progress → blocked or waiting
+ * on a person → PR #N open → merged → done. `event` may be any string:
+ * 'refresh' reads the node alone (a PR change that is no event).
+ */
+export function slackTicketState(
+  event: string,
+  data: Record<string, unknown>,
+  mapId: string,
+  ctx: Pick<SlackChannelContext, 'frontendUrl'>,
+): SlackTicketState {
+  const node = (data.node ?? undefined) as StateNode | undefined;
+  const link = nodeLink(node, mapId, ctx.frontendUrl);
+  const at = (icon: string, state: string, final = false): SlackTicketState => ({ line: `${icon} ${link} — ${state}`, final });
+  if (event === 'node.done' || (event === 'node.status_changed' && data.category === 'done')) return at('✅', 'done', true);
+  if (event === 'node.question') return at('❓', 'waiting on a person');
+  if (event === 'ticket.proposed') return at('🗳️', 'waiting for approval');
+  if (event === 'node.blocked' || node?.blockedReason) return at('⛔', 'blocked');
+  if (node?.pr?.state === 'merged') return at('🔀', `PR #${node.pr.number} merged`);
+  if (node?.pr?.state === 'open') return at('🔀', `PR #${node.pr.number} open`);
+  if (event === 'node.released') return at('⏹️', 'released');
+  if (event === 'node.claimed' || node?.claimedBySession) return at('▶️', 'in progress');
+  if (event === 'node.behind') return at('⚠️', 'behind');
+  return at('•', slackEscape(s(data.status) || node?.status || 'open'));
+}
+
+/** A ticket thread's parent message: its state line, the map name underneath. */
+export function slackTicketParentMessage(line: string, mapName: string): SlackMessage {
+  return one(slackShorten(line, 600), mapName);
+}

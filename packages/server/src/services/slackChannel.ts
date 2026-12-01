@@ -18,13 +18,41 @@
  * with Approve / Reject — a click needs the clicker's approval right —
  * rewritten to "Dan approved the ticket" once decided anywhere.
  *
+ * One thread per ticket (a connection with groupByTicket — on for new
+ * connections): a ticket's first event posts a parent message holding its
+ * state line ("▶️ Fix the refund retry — in progress"), edited whenever the
+ * state changes; the event itself, and every later one of that ticket, is a
+ * reply in that thread. Questions and approvals are replies too, also sent
+ * to the channel (reply_broadcast) — a broadcast reply is one message with
+ * one ts, shown in both places, so the ledger keeps that ts and an edit
+ * (answered, decided) changes both. A burst of one ticket's plain events is
+ * one reply. Events of no ticket (queue empty, fleet idle) stay top-level.
+ * The thread ends when the ticket is done, deleted, or the connection
+ * leaves the channel; a ticket whose thread ended, or went quiet for
+ * TICKET_THREAD_STALE_MS, starts a new parent. slack_ticket_threads holds
+ * the threads; a reply there reaches the chat with the ticket known
+ * (services/slackEvents.ts).
+ *
  * Who decides who reads it: the channel's members are not MindBlown
  * users, so only an admin of the map (a workspace-wide channel: the
  * workspace owner) may point a map at a channel — the webhook rules.
  */
-import { buildIsDonePredicate, isDerivedAsk, slackChannelApprovalKey, slackChannelOfTarget, slackChannelPost, slackDigestMessage, slackDoneMessage } from '@mindblown/core';
-import type { AskRow, Node as CoreNode, SlackChannelPost, SlackMessage, WebhookPayload } from '@mindblown/core';
+import {
+  buildIsDonePredicate,
+  isDerivedAsk,
+  slackChannelApprovalKey,
+  slackChannelOfTarget,
+  slackChannelPost,
+  slackDigestMessage,
+  slackDoneMessage,
+  slackTicketOf,
+  slackTicketParentMessage,
+  slackTicketState,
+  webhookNodeRef,
+} from '@mindblown/core';
+import type { AskRow, Node as CoreNode, SlackChannelPost, SlackMessage, SlackTicketState, WebhookPayload } from '@mindblown/core';
 import * as channelDb from '../db/slackChannel.js';
+import * as threadDb from '../db/slackTicketThreads.js';
 import * as hookDb from '../db/webhooks.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as asksDb from '../db/asks.js';
@@ -53,19 +81,38 @@ function toAttempt(r: SlackResult): AttemptResult {
     : { ok: false, retry: retryable(r.error), status: null, error: `slack: ${r.error ?? 'unknown error'}` };
 }
 
+/** A ticket thread quiet this long is not replied to any more: the ticket's next event starts a new parent. */
+export const TICKET_THREAD_STALE_MS = 24 * 60 * 60 * 1000;
+/** A claimed thread whose parent never came (its delivery died): taken over after this. */
+const CLAIM_STALE_MS = 60_000;
+const CLAIM_WAIT_TRIES = 8;
+
+/** The ticket a delivery belongs to, in a groupByTicket connection. */
+interface TicketJob {
+  nodeId: string;
+  mapId: string;
+  nodeText: string;
+  mapName: string;
+  state: SlackTicketState;
+}
+
 interface Job {
   post: SlackChannelPost;
   subscriptionId: string;
+  /** Set: a reply in the ticket's thread; null: a top-level message. */
+  ticket: TicketJob | null;
   done: (r: AttemptResult) => void;
 }
 
 const queues = new Map<string, Job[]>();
 const draining = new Set<string>();
 let pause = (): Promise<void> => new Promise((r) => setTimeout(r, 1100));
+let claimWait = (): Promise<void> => new Promise((r) => setTimeout(r, 250));
 
-/** Tests: control the wait between posts; start with empty queues. */
+/** Tests: control the wait between posts (and for another delivery's thread parent); start with empty queues. */
 export function setSlackChannelPauseForTests(fn: () => Promise<void>): void {
   pause = fn;
+  claimWait = fn;
   queues.clear();
   draining.clear();
   derivedMissingSince.clear();
@@ -110,14 +157,20 @@ async function drain(channel: string): Promise<void> {
         continue;
       }
       let batch = [head];
-      if (head.post.line !== null && q.filter((j) => j.post.line !== null).length >= DIGEST_MIN - 1) {
-        // A burst: every plain event waiting goes into one message; questions keep their place.
-        const plain = q.filter((j) => j.post.line !== null).slice(0, DIGEST_MAX - 1);
+      const sameTicket = (j: Job) => !!j.ticket && j.subscriptionId === head.subscriptionId && j.ticket.nodeId === head.ticket!.nodeId;
+      if (head.post.line !== null && head.ticket) {
+        // A burst of one ticket: its plain events waiting go into one thread reply.
+        const plain = q.filter((j) => j.post.line !== null && sameTicket(j)).slice(0, DIGEST_MAX - 1);
+        for (const j of plain) q.splice(q.indexOf(j), 1);
+        batch = [head, ...plain];
+      } else if (head.post.line !== null && q.filter((j) => j.post.line !== null && !j.ticket).length >= DIGEST_MIN - 1) {
+        // A burst: every plain top-level event waiting goes into one message; questions and ticket threads keep their place.
+        const plain = q.filter((j) => j.post.line !== null && !j.ticket).slice(0, DIGEST_MAX - 1);
         for (const j of plain) q.splice(q.indexOf(j), 1);
         batch = [head, ...plain];
       }
       const msg = batch.length > 1 ? slackDigestMessage(batch.map((j) => j.post.line!)) : head.post.message;
-      const res = await postToChannel(channel, msg);
+      const res = head.ticket ? await postInTicketThread(channel, batch, msg) : await postToChannel(channel, msg);
       if (res.ok && res.ts && head.post.key) {
         await channelDb
           .recordPost({ subscriptionId: head.subscriptionId, itemKey: head.post.key, channel: res.channel ?? channel, ts: res.ts, summary: head.post.summary })
@@ -134,31 +187,171 @@ async function drain(channel: string): Promise<void> {
   }
 }
 
-/** What a message for this payload looks like in this subscription's channel. */
-async function render(subscriptionId: string, payload: WebhookPayload): Promise<SlackChannelPost> {
-  return slackChannelPost(payload, {
-    mapName: await channelDb.mapName(payload.mapId),
-    fleetId: await fleetEntityDb.getMapFleetId(payload.mapId),
-    frontendUrl: FRONTEND_URL,
-    interactive: slackInteractive(),
-    subscriptionId,
+/**
+ * The ticket's open thread in this channel, its parent posted first if
+ * there is none (claimed before posting: one parent however many first
+ * events race). A failed parent post comes back as its Slack result; null
+ * = another delivery holds the claim and its parent did not come — this
+ * one goes top-level.
+ */
+async function ticketThread(channel: string, subscriptionId: string, t: TicketJob, stateLine: string): Promise<threadDb.TicketThread | SlackResult | null> {
+  let open = await threadDb.openThread(subscriptionId, t.nodeId);
+  if (open?.parentTs && (open.channel !== channel || Date.now() - open.lastPostAt.getTime() > TICKET_THREAD_STALE_MS)) {
+    // Quiet for a day (or left in another channel): that thread is over, a new parent starts.
+    await threadDb.closeThread(open.id);
+    open = null;
+  }
+  if (open?.parentTs) return open;
+  if (!open) {
+    const claimed = await threadDb.claimThread({ subscriptionId, mapId: t.mapId, nodeId: t.nodeId, nodeText: t.nodeText, channel, stateLine });
+    if (claimed) {
+      const res = await postToChannel(channel, slackTicketParentMessage(stateLine, t.mapName));
+      if (!res.ok || !res.ts) {
+        await threadDb.dropClaim(claimed.id);
+        return res;
+      }
+      await threadDb.setParent(claimed.id, res.ts);
+      return { ...claimed, parentTs: res.ts };
+    }
+  }
+  // Another delivery (another server process) claimed it and is posting the parent.
+  for (let i = 0; i < CLAIM_WAIT_TRIES; i++) {
+    await claimWait();
+    const now = await threadDb.openThread(subscriptionId, t.nodeId);
+    if (now?.parentTs) return now;
+  }
+  await threadDb.dropStaleClaim(subscriptionId, t.nodeId, new Date(Date.now() - CLAIM_STALE_MS));
+  return null;
+}
+
+/**
+ * One ticket's deliveries as a reply in its thread; the parent's line
+ * edited to the ticket's new state, the thread ended when the ticket is
+ * done. A question or approval is also sent to the channel. Resolves to
+ * the reply's result (its ts goes to the question ledger).
+ */
+async function postInTicketThread(channel: string, batch: Job[], msg: SlackMessage): Promise<SlackResult> {
+  const head = batch[0];
+  const t = head.ticket!;
+  const finalJob = batch.find((j) => j.ticket!.state.final);
+  const stateLine = (finalJob ?? batch[batch.length - 1]).ticket!.state.line;
+  const thread = await ticketThread(channel, head.subscriptionId, t, stateLine).catch((err) => {
+    console.warn(`[slack-channel] ticket ${t.nodeId}: thread lookup failed, posting top-level: ${err instanceof Error ? err.message : err}`);
+    return null;
   });
+  if (thread === null) return postToChannel(channel, msg);
+  if (!('id' in thread)) return thread;
+  const res = await slackCall('chat.postMessage', {
+    channel,
+    thread_ts: thread.parentTs,
+    text: msg.text,
+    blocks: msg.blocks,
+    unfurl_links: false,
+    ...(head.post.line === null ? { reply_broadcast: true } : {}),
+  });
+  if (!res.ok) return res;
+  try {
+    await threadDb.noteReply(thread.id);
+    if (stateLine !== thread.stateLine) {
+      const edit = await updateMessage(thread.channel, thread.parentTs!, slackTicketParentMessage(stateLine, t.mapName));
+      if (!edit.ok) console.warn(`[slack-channel] ticket ${t.nodeId}: parent edit in ${channel} failed: ${edit.error}`);
+      await threadDb.setStateLine(thread.id, stateLine);
+    }
+    if (finalJob) await threadDb.closeThread(thread.id, stateLine);
+  } catch (err) {
+    console.warn(`[slack-channel] ticket ${t.nodeId}: thread bookkeeping failed: ${err instanceof Error ? err.message : err}`);
+  }
+  return res;
 }
 
 /**
  * One delivery to a Slack channel target, through that channel's queue.
  * Resolves once the message carrying it was posted (or refused).
  */
-export async function slackChannelAttempt(target: { id: string; url: string }, payload: WebhookPayload): Promise<AttemptResult> {
+export async function slackChannelAttempt(target: { id: string; url: string; groupByTicket?: boolean }, payload: WebhookPayload): Promise<AttemptResult> {
   const channel = slackChannelOfTarget(target.url);
   if (!channel) return { ok: false, retry: false, status: null, error: 'not a Slack channel target' };
-  const post = await render(target.id, payload);
+  const mapName = await channelDb.mapName(payload.mapId);
+  const post = slackChannelPost(payload, {
+    mapName,
+    fleetId: await fleetEntityDb.getMapFleetId(payload.mapId),
+    frontendUrl: FRONTEND_URL,
+    interactive: slackInteractive(),
+    subscriptionId: target.id,
+  });
+  const of = target.groupByTicket ? slackTicketOf(payload) : null;
+  const ticket: TicketJob | null = of
+    ? {
+        nodeId: of.nodeId,
+        mapId: payload.mapId,
+        nodeText: (payload.data as { node?: { text?: string } }).node?.text || 'a ticket',
+        mapName,
+        state: slackTicketState(payload.event, payload.data, payload.mapId, { frontendUrl: FRONTEND_URL }),
+      }
+    : null;
+  return enqueue(channel, { post, subscriptionId: target.id, ticket });
+}
+
+function enqueue(channel: string, job: Omit<Job, 'done'>): Promise<AttemptResult> {
   return new Promise<AttemptResult>((done) => {
     const q = queues.get(channel) ?? [];
-    q.push({ post, subscriptionId: target.id, done });
+    q.push({ ...job, done });
     queues.set(channel, q);
     void drain(channel);
   });
+}
+
+/** The body of a state line ("▶️ <link> — in progress" → "<link>"). */
+function ticketLabel(stateLine: string): string {
+  const cut = stateLine.lastIndexOf(' — ');
+  return stateLine.slice(stateLine.indexOf(' ') + 1, cut > 0 ? cut : undefined);
+}
+
+/** End a ticket thread and edit its parent to `line`. Never throws. */
+async function endTicketThread(t: threadDb.TicketThread, line: string): Promise<void> {
+  try {
+    if (!t.parentTs) {
+      await threadDb.dropClaim(t.id);
+      return;
+    }
+    if (!(await threadDb.closeThread(t.id, line))) return;
+    const res = await updateMessage(t.channel, t.parentTs, slackTicketParentMessage(line, await channelDb.mapName(t.mapId)));
+    if (!res.ok) console.warn(`[slack-channel] ticket ${t.nodeId}: closing edit in ${t.channel} failed: ${res.error}`);
+  } catch (err) {
+    console.warn(`[slack-channel] ticket ${t.nodeId}: ending its thread failed: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
+/** Tickets deleted (or moved off their map): their threads end, the parent says so. Never throws. */
+export async function slackTicketsGone(nodeIds: string[]): Promise<void> {
+  try {
+    for (const t of await threadDb.openThreadsOfNodes(nodeIds)) await endTicketThread(t, `🗑️ ${ticketLabel(t.stateLine)} — deleted or moved off the map`);
+  } catch (err) {
+    console.warn(`[slack-channel] ending threads of deleted tickets failed: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
+/**
+ * A ticket changed without an event of its own (its PR opened or merged):
+ * where it has an open thread whose state line now reads differently, a
+ * reply with the new line and the parent edited, through the channel's
+ * queue. Never throws.
+ */
+export async function slackTicketRefresh(node: CoreNode): Promise<void> {
+  try {
+    for (const t of await threadDb.openThreadsOfNodes([node.id])) {
+      if (!t.parentTs || t.mapId !== node.mapId) continue;
+      const state = slackTicketState('refresh', { node: webhookNodeRef(node), status: node.status }, node.mapId, { frontendUrl: FRONTEND_URL });
+      if (state.line === t.stateLine) continue;
+      const sub = await hookDb.getSubscription(t.subscriptionId);
+      if (!sub?.active || !sub.groupByTicket || slackChannelOfTarget(sub.url) !== t.channel) continue;
+      const mapName = await channelDb.mapName(t.mapId);
+      const post: SlackChannelPost = { message: slackTicketParentMessage(state.line, mapName), line: state.line, key: null, summary: `${mapName}: ${state.line}` };
+      void enqueue(t.channel, { post, subscriptionId: t.subscriptionId, ticket: { nodeId: node.id, mapId: node.mapId, nodeText: node.text, mapName, state } });
+    }
+  } catch (err) {
+    console.warn(`[slack-channel] refreshing ticket ${node.id} failed: ${err instanceof Error ? err.message : err}`);
+  }
 }
 
 /** The line an answered question's channel message is rewritten to. */
@@ -243,7 +436,8 @@ const derivedMissingSince = new Map<string, number>();
  * A subscription leaves a channel (moved to another, or removed): its open
  * questions there are rewritten to `line`, without buttons, and their rows
  * closed — a button left behind would act on a row that now follows the
- * new channel's post, or on none. Returns how many. Never throws.
+ * new channel's post, or on none. Its ticket threads there end, their
+ * parents edited to say why. Returns how many questions. Never throws.
  */
 export async function closeChannelPosts(subscriptionId: string, channel: string, line: string): Promise<number> {
   let closed = 0;
@@ -255,6 +449,8 @@ export async function closeChannelPosts(subscriptionId: string, channel: string,
       if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);
       closed++;
     }
+    // Its ticket threads there end too: the next event of those tickets starts a parent where the connection is now.
+    for (const t of await threadDb.openThreadsOf(subscriptionId, channel)) await endTicketThread(t, `${t.stateLine} · ${line}`);
   } catch (err) {
     console.warn(`[slack-channel] closing ${channel} for ${subscriptionId} failed: ${err instanceof Error ? err.message : err}`);
   }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { slackChannelPost, slackDigestMessage, slackEventLine } from '../slackChannel.js';
+import { slackChannelPost, slackDigestMessage, slackEventLine, slackTicketOf, slackTicketState } from '../slackChannel.js';
 import { decodeSlackAction, SLACK_ACTION } from '../slack.js';
 import { slackChannelOfTarget, validateSlackChannelId, type WebhookPayload } from '../webhooks.js';
 
@@ -90,5 +90,34 @@ describe('slackChannelPost', () => {
     const m = slackDigestMessage(['a', 'b', 'c']);
     expect(m.text).toBe('3 updates from MindBlown');
     expect((m.blocks[1] as { text: { text: string } }).text.text).toBe('a\nb\nc');
+  });
+});
+
+describe('one thread per ticket', () => {
+  const node = { id: 'n1', text: 'Fix <refund>' };
+  const state = (event: string, data: Record<string, unknown>) => slackTicketState(event, data, 'm1', { frontendUrl: FE });
+
+  it('events of a ticket belong to its thread; queue, fleet and ping events do not', () => {
+    expect(slackTicketOf(payload('node.claimed', { node }))).toEqual({ nodeId: 'n1' });
+    expect(slackTicketOf(payload('node.question', { askId: 'a', node: null }))).toBeNull();
+    expect(slackTicketOf(payload('ticket.proposed', { node }))).toEqual({ nodeId: 'n1' });
+    expect(slackTicketOf(payload('queue.empty', {}))).toBeNull();
+    expect(slackTicketOf(payload('fleet.waiting_on_human', { node }))).toBeNull();
+    expect(slackTicketOf(payload('ping', {}))).toBeNull();
+  });
+
+  it('the state line: in progress → blocked / waiting on a person → PR open → merged → done', () => {
+    const link = `<${FE}/?map=m1&node=n1|Fix &lt;refund&gt;>`;
+    expect(state('node.claimed', { node })).toEqual({ line: `▶️ ${link} — in progress`, final: false });
+    expect(state('node.blocked', { node, reason: 'x' }).line).toBe(`⛔ ${link} — blocked`);
+    expect(state('node.question', { node }).line).toBe(`❓ ${link} — waiting on a person`);
+    expect(state('ticket.proposed', { node }).line).toBe(`🗳️ ${link} — waiting for approval`);
+    const pr = (st: string) => ({ node: { ...node, claimedBySession: 's', pr: { number: 742, state: st, url: 'u' } } });
+    expect(state('refresh', pr('open')).line).toBe(`🔀 ${link} — PR #742 open`);
+    expect(state('refresh', pr('merged')).line).toBe(`🔀 ${link} — PR #742 merged`);
+    expect(state('refresh', pr('closed')).line).toBe(`▶️ ${link} — in progress`);
+    expect(state('node.done', { node, status: 'done' })).toEqual({ line: `✅ ${link} — done`, final: true });
+    expect(state('node.status_changed', { node, status: 'shipped', category: 'done' }).final).toBe(true);
+    expect(state('node.status_changed', { node, status: 'review', category: 'in_progress' }).line).toBe(`• ${link} — review`);
   });
 });
