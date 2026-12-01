@@ -532,7 +532,27 @@ export type { PendingApproval, PendingApprovalList, ApproveInput, RejectInput, A
 
 // A person merges a fleet PR through MindBlown (pr_summary / merge_pr / prs_waiting)
 export { PR_SUMMARY_FILES, WAITS_ON_PERSON, waitsOnPerson, ciResult, snapshotCi, waitLabel, mergeRefusal } from './prMerge.js';
-export type { PrSummary, PrCheck, PrCheckState, PrCiResult, PrFileStat, MergeRefusal, MergeRefusalCode, MergePrResult, PrWaiting, PrsWaitingList } from './prMerge.js';
+export type { PrSummary, PrCheck, PrCheckState, PrCiResult, PrFileStat, MergeRefusal, MergeRefusalCode, MergePrResult, PrWaiting, PrsWaitingList, PrRisk } from './prMerge.js';
+export {
+  MERGE_RISK_TIERS,
+  MERGE_DECISIONS,
+  DEFAULT_MERGE_RISK_POLICY,
+  DEFAULT_HIGH_RISK_PATHS,
+  DEFAULT_SAFE_PATHS,
+  HIGH_RISK_LINES,
+  MERGE_REVIEW_MAX_REASONS,
+  MERGE_REVIEW_MAX_REASON_LEN,
+  MERGE_REVIEW_MAX_SUMMARY,
+  isMergeRiskTier,
+  maxTier,
+  globToRegExp,
+  pathMatches,
+  riskFloor,
+  mergeDecision,
+  checkMergeRiskPolicy,
+  readMergeRiskPolicy,
+} from './mergeRisk.js';
+export type { MergeRiskTier, MergeRiskPolicy, MergeDecision, MergeReview, MergeReviewInput, RiskAssessment } from './mergeRisk.js';
 
 // Guided onboarding: the project setup checklist
 export { projectSetup } from './setup.js';

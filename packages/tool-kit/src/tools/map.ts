@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DISPATCH_POLICY_KEYS, LINT_AUTO_RULES, MIX_BUGS_PREFIX, MIX_BUGS_REGEX, projectSetup } from '@mindblown/core';
-import type { LintRuleId, SetupStepId, TrustLevelPolicy, TrustPolicy } from '@mindblown/core';
+import type { LintRuleId, MergeRiskPolicy, SetupStepId, TrustLevelPolicy, TrustPolicy } from '@mindblown/core';
+import { formatMergeRisk } from '../formatters.js';
 import { defineTool } from '../spec.js';
 import { filterMapData, formatMapTree } from '../formatters.js';
 
@@ -267,6 +268,16 @@ export const updateMapTool = defineTool({
       .describe(
         'Project phase definitions (REPLACE mode — the full new array). Send the complete list to add, rename, or reorder; keep ids of existing phases stable so node.phaseId references stay valid.',
       ),
+    mergeRisk: z
+      .object({
+        approvalAt: z.enum(['safe', 'low', 'high']).optional().describe('From this level on a reviewed fleet PR waits for a person (default "high"; "low" = low and high wait; "safe" = every PR waits).'),
+        highPaths: z.array(z.string().min(1).max(200)).max(50).optional().describe("This map's own sensitive path globs (e.g. \"packages/server/src/lib/mapAccess.ts\", \"worker/merge*\"): a PR touching one is high risk. On top of the built-in list (migrations, auth, secrets, CI, agent settings, dependencies, deploy)."),
+        safePaths: z.array(z.string().min(1).max(200)).max(50).optional().describe('Path globs a PR may touch and still be safe, on top of docs and tests. A high path still wins.'),
+      })
+      .strict()
+      .nullable()
+      .optional()
+      .describe('Merge risk levels (#740), REPLACE mode; null goes back to the defaults. After the fleet reviews a PR head, rules on the changed files set a floor level (safe: docs/tests only; high: sensitive paths or a large diff; else low), the reviewer may only raise it, and from approvalAt on the PR waits for a person (merge_pr / the Slack PR DM); low merges are listed in the daily mail. A pr-only ticket always waits. Needs admin on the map and a person — a fleet key is refused.'),
     trustPolicy: z
       .object({
         trustedUserIds: z.array(z.string()).describe('MindBlown user ids whose tickets run fully automatic. Default: the map creator.'),
@@ -283,7 +294,7 @@ export const updateMapTool = defineTool({
       .optional()
       .describe('Who may run the fleet on this map (#491), REPLACE mode — send the whole policy; null goes back to the defaults. A ticket\'s reporter decides its level: trusted (on the lists, or reporter unknown) runs fully automatic and is the only work ever deployed automatically; known and external follow their dispatch ("auto" | "approval") and merge ("auto" | "pr-only") knobs. Safe default for both: approval + pr-only. Needs admin on the map.'),
   },
-  handler: async (backend, { mapId, name, description, wipLimit, projectStartDate, hoursPerDay, workerCount, focusFactor, maxActiveClaims, dispatchGate, dispatchPolicy, profilePolicy, fleetId, fleetShare, fleetCanEditCi, autoImportNewIssues, aiPolicy, aiEstimateDrafts, aiBriefDrafts, lintAutoFix, holidayJurisdiction, holidayOverrides, workers, deployProbe, phases, archived, setupCompleted, trustPolicy }) => {
+  handler: async (backend, { mapId, name, description, wipLimit, projectStartDate, hoursPerDay, workerCount, focusFactor, maxActiveClaims, dispatchGate, dispatchPolicy, profilePolicy, fleetId, fleetShare, fleetCanEditCi, autoImportNewIssues, aiPolicy, aiEstimateDrafts, aiBriefDrafts, lintAutoFix, holidayJurisdiction, holidayOverrides, workers, deployProbe, phases, archived, setupCompleted, trustPolicy, mergeRisk }) => {
     const fields: {
       name?: string;
       description?: string | null;
@@ -312,6 +323,7 @@ export const updateMapTool = defineTool({
       archived?: boolean;
       setupCompleted?: boolean;
       trustPolicy?: TrustPolicy | null;
+      mergeRisk?: Partial<MergeRiskPolicy> | null;
     } = {};
     if (name !== undefined) fields.name = name;
     if (description !== undefined) fields.description = description;
@@ -339,6 +351,7 @@ export const updateMapTool = defineTool({
     if (archived !== undefined) fields.archived = archived;
     if (setupCompleted !== undefined) fields.setupCompleted = setupCompleted;
     if (trustPolicy !== undefined) fields.trustPolicy = trustPolicy;
+    if (mergeRisk !== undefined) fields.mergeRisk = mergeRisk;
     if (phases !== undefined) {
       // Normalize: generate ids for new entries, default position to the
       // array index — callers reordering can just send the array in the
@@ -359,7 +372,8 @@ export const updateMapTool = defineTool({
     }
     if (Object.keys(fields).length === 0) return 'No fields to update.';
     const updated = await backend.updateMap(mapId, fields);
-    const done = `Updated map "${updated.name}" (id: ${updated.id})`;
+    const updatedLine = `Updated map "${updated.name}" (id: ${updated.id})`;
+    const done = mergeRisk !== undefined ? [updatedLine, formatMergeRisk(updated.mergeRisk ?? null)].join('\n') : updatedLine;
     const t = updated.trustPolicy;
     if (!t) return done;
     const lists = (xs: string[]) => (xs.length ? xs.join(', ') : '(none)');

@@ -166,6 +166,8 @@ export const AUDITED_MAP_FIELDS = [
   'fleetShare',
   // Lets fleet code change CI, which can read the repo's secrets.
   'fleetCanEditCi',
+  // From which merge-risk level a fleet PR waits for a person (#740).
+  'mergeRisk',
   // Archive flips are the loudest setting of all: every automation goes
   // quiet on the map. Journal who did it and when.
   'archivedAt',

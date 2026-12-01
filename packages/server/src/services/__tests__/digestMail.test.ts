@@ -138,6 +138,11 @@ vi.mock('@mindblown/integrations', () => ({
 vi.mock('../../db/lintRuns.js', () => ({
   latestRuns: async (ids: string[]) => new Map(ids.filter((id) => state.lintRuns[id]).map((id) => [id, state.lintRuns[id]])),
 }));
+const mergeReviewsState = vi.hoisted(() => ({ rows: [] as Array<import('@mindblown/core').MergeReview> }));
+vi.mock('../../db/mergeReviews.js', () => ({
+  reviewsSince: async (mapIds: string[], since: Date) =>
+    mergeReviewsState.rows.filter((r) => mapIds.includes(r.mapId) && Date.parse(r.reviewedAt) >= since.getTime()),
+}));
 vi.mock('../approvals.js', () => ({ listPendingApprovals: async (u: string) => ({ items: state.approvals[u] ?? [] }) }));
 
 import {
@@ -152,6 +157,7 @@ import {
   digestDue,
   groupByMap,
   localDay,
+  lowRiskItems,
   newDigestRunCache,
   openItemsForUser,
   runDigestMails,
@@ -799,3 +805,43 @@ describe('setup suggestions (#723)', () => {
     expect(await openItemsForUser('u1', MORNING)).toEqual([]);
   });
 });
+
+describe('low-risk merges (#740)', () => {
+  const review = (over: Partial<import('@mindblown/core').MergeReview> = {}): import('@mindblown/core').MergeReview => ({
+    id: 'r1', mapId: 'm1', nodeId: 'n1', repo: 'o/r', number: 12, headSha: 'abc', floor: 'low', reviewer: 'safe', tier: 'low',
+    reasons: [], summary: 'Adds a\nbutton.', decision: 'merge-notify', reviewedBy: 'f', reviewedAt: '2026-10-31T06:00:00Z', ...over,
+  });
+
+  it('one line per PR cleared without a person, from its newest review only', () => {
+    const items = lowRiskItems(
+      [
+        review(),
+        review({ id: 'r2', nodeId: 'n2', number: 13, decision: 'wait-approval', tier: 'high' }),
+        // n3: low first, then a newer head went high — not listed.
+        review({ id: 'r3', nodeId: 'n3', number: 14, reviewedAt: '2026-10-31T05:00:00Z' }),
+        review({ id: 'r4', nodeId: 'n3', number: 14, decision: 'wait-approval', tier: 'high', reviewedAt: '2026-10-31T06:30:00Z' }),
+        review({ id: 'r5', mapId: 'other' }),
+      ],
+      new Map([['m1', 'Navy App']]),
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      groupId: 'm1',
+      groupName: 'Navy App',
+      question: 'o/r#12 was cleared to merge without a person (low risk) — take a look?',
+      title: 'Adds a button.',
+    });
+    expect(items[0].url).toMatch(/\?map=m1&node=n1$/);
+  });
+
+  it("reaches an admin's mail for the last day, not an editor's", async () => {
+    state.maps.u1 = [{ id: 'm1', name: 'Navy App', archivedAt: null }];
+    mergeReviewsState.rows = [review(), review({ id: 'old', nodeId: 'n9', number: 9, reviewedAt: '2026-10-29T06:00:00Z' })];
+    const items = await openItemsForUser('u1', MORNING, newDigestRunCache());
+    expect(items.filter((i) => i.question.includes('low risk')).map((i) => i.question)).toEqual(['o/r#12 was cleared to merge without a person (low risk) — take a look?']);
+    state.role['u1|m1'] = 'edit';
+    expect((await openItemsForUser('u1', MORNING, newDigestRunCache())).some((i) => i.question.includes('low risk'))).toBe(false);
+    mergeReviewsState.rows = [];
+  });
+});
+

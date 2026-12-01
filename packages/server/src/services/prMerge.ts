@@ -51,6 +51,7 @@ import * as permDb from '../db/permissions.js';
 import * as fleetDb from '../db/fleet.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as events from '../db/events.js';
+import * as reviewDb from '../db/mergeReviews.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
 import { handlePrClosed } from '../sync/prSync.js';
 import { applyMergedPr } from '../sync/prMerged.js';
@@ -71,7 +72,7 @@ const fail = (status: PrMergeError['status'], code: string, message: string): Pr
 
 // ── Locating the PR ────────────────────────────────────────────────
 
-interface Located {
+export interface Located {
   node: CoreNode;
   ctx: ForgeMapContext;
   repo: string;
@@ -86,7 +87,8 @@ async function fleetPhases(fleetId: string | null): Promise<Map<string, TicketPh
   return ticketPhases(await fleetDb.listRollups(fleetId), new Date());
 }
 
-async function locate(mapId: string, nodeId: string): Promise<Located | PrMergeError> {
+/** The ticket's PR and the map's forge — shared with services/mergeRisk.ts. */
+export async function locate(mapId: string, nodeId: string): Promise<Located | PrMergeError> {
   const node = await nodeDb.getNode(nodeId);
   if (!node || node.mapId !== mapId) return fail(404, 'NODE_NOT_FOUND', `Node ${nodeId} not found on map ${mapId}`);
   const phase = (await fleetPhases(await fleetEntityDb.getMapFleetId(mapId))).get(nodeId) ?? null;
@@ -102,7 +104,7 @@ async function locate(mapId: string, nodeId: string): Promise<Located | PrMergeE
   return { node, ctx, repo, number, snapshot, phase };
 }
 
-function forgeError(err: unknown, what: string): PrMergeError {
+export function forgeError(err: unknown, what: string): PrMergeError {
   const detail = err instanceof ForgeApiError ? `${err.status}: ${err.body.slice(0, 200)}` : err instanceof Error ? err.message : String(err);
   return fail(502, 'FORGE_ERROR', `Could not ${what} on the forge (${detail}).`);
 }
@@ -151,6 +153,7 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
   }
 
   const sorted = [...files].sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions));
+  const review = await reviewDb.latestReview(node.id, { number, headSha: detail.headSha });
   return {
     mapId,
     nodeId: node.id,
@@ -176,6 +179,9 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
     filesTotal: detail.changedFiles ?? files.length,
     additions: detail.additions ?? files.reduce((n, f) => n + f.additions, 0),
     deletions: detail.deletions ?? files.reduce((n, f) => n + f.deletions, 0),
+    risk: review
+      ? { tier: review.tier, reasons: review.reasons, summary: review.summary, decision: review.decision, headSha: review.headSha, reviewedAt: review.reviewedAt }
+      : null,
     readAt: now.toISOString(),
   };
 }
@@ -407,6 +413,12 @@ export async function prsWaiting(userId: string, scope: { mapId?: string; fleetI
       }
       items.push(row);
     }
+  }
+  // The newest merge-risk review of each PR (#740), whichever head it was for.
+  const reviews = await reviewDb.latestReviewsForNodes(items.map((i) => i.nodeId));
+  for (const item of items) {
+    const r = reviews.get(item.nodeId);
+    item.risk = r && r.number === item.number ? { tier: r.tier, reasons: r.reasons, headSha: r.headSha } : null;
   }
   items.sort((a, b) => (a.since ?? '').localeCompare(b.since ?? ''));
   return { items, now: new Date().toISOString() };

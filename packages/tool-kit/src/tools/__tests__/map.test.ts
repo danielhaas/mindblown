@@ -371,3 +371,28 @@ describe('update_map tool — deploy probe', () => {
     expect(recorder.lastUpdate?.fields).toEqual({ deployProbe: null });
   });
 });
+
+describe('update_map tool — mergeRisk (#740)', () => {
+  const schema = z.object(updateMapTool.schema);
+
+  it('accepts a level and path globs, null for the defaults; refuses an unknown level or key', () => {
+    expect(schema.parse({ mapId: 'm1', mergeRisk: { approvalAt: 'low', highPaths: ['worker/merge*'] } }).mergeRisk).toEqual({ approvalAt: 'low', highPaths: ['worker/merge*'] });
+    expect(schema.parse({ mapId: 'm1', mergeRisk: null }).mergeRisk).toBeNull();
+    expect(() => schema.parse({ mapId: 'm1', mergeRisk: { approvalAt: 'never' } })).toThrow();
+    expect(() => schema.parse({ mapId: 'm1', mergeRisk: { off: true } })).toThrow();
+  });
+
+  it('forwards it and reads the saved setting back', async () => {
+    const state: { fields: Record<string, unknown> | null } = { fields: null };
+    const backend = {
+      updateMap: async (mapId: string, fields: Record<string, unknown>) => {
+        state.fields = fields;
+        return { id: mapId, name: 'stub map', mergeRisk: { approvalAt: 'high', highPaths: ['worker/merge*'], safePaths: [] } };
+      },
+    } as unknown as ToolBackend;
+    const out = await updateMapTool.handler(backend, { mapId: 'm1', mergeRisk: { highPaths: ['worker/merge*'] } } as never);
+    expect(state.fields).toEqual({ mergeRisk: { highPaths: ['worker/merge*'] } });
+    expect(out).toContain('Merge risk: high-risk PRs wait for a person (high paths: worker/merge*)');
+  });
+});
+

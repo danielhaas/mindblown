@@ -306,6 +306,31 @@ describe('PRs waiting on a person (#711)', () => {
   });
 });
 
+describe('PR DMs show the merge risk (#740)', () => {
+  const base: PrWaiting = {
+    mapId: 'm1', mapName: 'Navy', nodeId: 'n1', ticket: 'Payments', repo: 'o/r', number: 12, url: null,
+    title: 'Payments', ci: 'success', waits: 'Needs a human merge', since: null,
+  };
+  it('the DM names the level and up to four reasons, escaped', () => {
+    const reasons = ['database migration: db/<x>.sql', 'CI workflow: .github/workflows/ci.yml', 'r3', 'r4', 'r5'];
+    const [item] = prItems([{ ...base, risk: { tier: 'high', reasons, headSha: 'abc' } }], new Map([['m1', 'Navy']]), 'https://mb');
+    expect(item.detail).toBe('Merge risk high: database migration: db/<x>.sql; CI workflow: .github/workflows/ci.yml; r3; r4 (+1 more)');
+    expect(JSON.stringify(itemMessage(item, { interactive: true }).blocks)).toContain('db/&lt;x&gt;.sql');
+  });
+  it('the merge dialog lists every reason and the review', () => {
+    const pr = {
+      repo: 'o/r', number: 12, url: 'https://x', title: 'T', author: null, base: 'main', head: 'h', headSha: 'abc1234def',
+      draft: false, mergeable: true, checks: [], files: [], filesTotal: 0, additions: 0, deletions: 0,
+      risk: { tier: 'high', reasons: ['agent settings: .claude/settings.json'], summary: 'Opens <all> tools', decision: 'wait-approval', headSha: 'abc1234def', reviewedAt: 'x' },
+    } as unknown as PrSummary;
+    const ctx = { value: { key: 'pr:n1:12', ref: { kind: 'pr' as const, mapId: 'm1', nodeId: 'n1', number: 12 } }, channel: 'D1', ts: '1.2', headSha: 'abc1234def' };
+    const text = JSON.stringify(slackMergeView(ctx, pr));
+    expect(text).toContain('*Merge risk: high*');
+    expect(text).toContain('• agent settings: .claude/settings.json');
+    expect(text).toContain('Opens &lt;all&gt; tools');
+  });
+});
+
 import { deploySlackItems } from '../slack.js';
 
 describe('deploy items for a map\'s admins (#713)', () => {

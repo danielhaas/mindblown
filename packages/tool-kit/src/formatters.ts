@@ -6,6 +6,7 @@
 
 import type { MapDetail, NodeWithComputed } from './types.js';
 import { describeHolidayCalendar } from '@mindblown/core';
+import type { MergeRiskPolicy } from '@mindblown/core';
 
 function healthIcon(signal: string): string {
   switch (signal) {
@@ -203,6 +204,7 @@ export function formatMapTree(data: MapDetail): string {
     lines.push(`Fleet: ${data.map.fleetName ?? 'unnamed'} (fleetId: ${data.map.fleetId}${share})`);
   }
   if (data.map.fleetCanEditCi) lines.push('Fleet may change CI workflows (fleetCanEditCi)');
+  if (data.map.mergeRisk) lines.push(formatMergeRisk(data.map.mergeRisk));
   if (data.map.deployProbe) {
     lines.push(data.map.deployProbe === 'none' ? 'Deploy probe: none (not deployed)' : `Deploy probe: ${data.map.deployProbe}`);
   }
@@ -222,4 +224,14 @@ export function formatMapTree(data: MapDetail): string {
   }
 
   return lines.join('\n');
+}
+
+/** A map's merge-risk setting (#740) in one line; null = the defaults. */
+export function formatMergeRisk(p: MergeRiskPolicy | null): string {
+  if (!p) return 'Merge risk: defaults (high-risk PRs wait for a person)';
+  const extra = [p.highPaths.length ? `high paths: ${p.highPaths.join(', ')}` : '', p.safePaths.length ? `safe paths: ${p.safePaths.join(', ')}` : '']
+    .filter(Boolean)
+    .join('; ');
+  const waits = p.approvalAt === 'high' ? 'high-risk PRs wait' : p.approvalAt === 'low' ? 'low- and high-risk PRs wait' : 'every PR waits';
+  return `Merge risk: ${waits} for a person${extra ? ` (${extra})` : ''}`;
 }

@@ -2,7 +2,7 @@
  * Data shapes returned by backend operations.
  * Mirror the server's API response envelopes (also used by packages/mcp/src/api.ts).
  */
-import type { TrustPolicy } from '@mindblown/core';
+import type { MergeRiskPolicy, TrustPolicy } from '@mindblown/core';
 
 export interface MapSummary {
   id: string;
@@ -20,6 +20,8 @@ export interface MapSummary {
   archivedAt?: string | null;
   /** #491 — only on the reply to an update that set it (admin-only, never broadcast). */
   trustPolicy?: TrustPolicy;
+  /** Merge risk levels (#740); null/absent = defaults. */
+  mergeRisk?: MergeRiskPolicy | null;
 }
 
 export interface NodeWithComputed {

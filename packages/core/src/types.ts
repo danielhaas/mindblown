@@ -1,4 +1,5 @@
 import type { LintAutoFix } from './lint.js';
+import type { MergeRiskPolicy } from './mergeRisk.js';
 // ── Branded ID types ────────────────────────────────────────────
 /** Unique identifier. UUIDv7 for sortability + uniqueness. */
 export type NodeId = string;
@@ -894,6 +895,13 @@ export interface MindMap {
    * changes. Only the map's creator turns it on; any admin turns it off. Server source: `maps.fleet_can_edit_ci`.
    */
   fleetCanEditCi?: boolean;
+  /**
+   * Merge risk levels (#740, core mergeRisk.ts): from which level a reviewed
+   * fleet PR waits for a person, plus the map's own sensitive and safe path
+   * globs. Null/absent = defaults (only `high` waits). Admin and a person
+   * only — a fleet key never changes it. Server source: `maps.merge_risk`.
+   */
+  mergeRisk?: MergeRiskPolicy | null;
   /** Name of `fleetId`, derived at read time by GET /api/maps/:id. Not stored. */
   fleetName?: string | null;
 
