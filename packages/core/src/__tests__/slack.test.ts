@@ -249,6 +249,10 @@ describe('messages', () => {
 
   it('resolved message strikes the summary', () => {
     expect(slackResolvedMessage('Navy: T').text).toBe('No longer waiting on you: Navy: T');
+    // A long question still fits Slack's 3000-character context element (msg_too_long otherwise).
+    const long = slackResolvedMessage('x'.repeat(5200)) as { text: string; blocks: Array<{ elements: Array<{ text: string }> }> };
+    expect(long.blocks[0].elements[0].text.length).toBeLessThanOrEqual(3000);
+    expect(long.text.length).toBeLessThanOrEqual(3000);
   });
 });
 

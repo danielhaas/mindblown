@@ -498,8 +498,9 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean;
 /** The DM rewritten once its item no longer waits on the person. */
 export function slackResolvedMessage(summary: string): SlackMessage {
   return {
-    text: `No longer waiting on you: ${summary}`,
-    blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: `✓ No longer waiting on you — ~${slackEscape(summary)}~` }] }],
+    text: shorten(`No longer waiting on you: ${summary}`, SLACK_TEXT_MAX),
+    // A context element takes 3000 characters at most: a long question failed every edit (msg_too_long).
+    blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text: `✓ No longer waiting on you — ~${shorten(slackEscape(summary), SLACK_TEXT_MAX - 40)}~` }] }],
   };
 }
 
