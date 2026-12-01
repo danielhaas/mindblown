@@ -21,7 +21,9 @@ const m = vi.hoisted(() => ({
   threads: new Map<string, { mapId: string | null; messages: unknown[]; updatedAt: Date }>(),
   /** Ticket threads of connected channels: `channel|parentTs` → row. */
   ticketThreads: new Map<string, { subscriptionId: string; mapId: string; nodeId: string; nodeText: string; lastPostAt: Date }>(),
-  subs: new Map<string, { active: boolean; groupByTicket: boolean; url: string }>(),
+  subs: new Map<string, { active: boolean; groupByTicket: boolean; url: string; mapId: string | null; workspaceId: string }>(),
+  /** Map → its workspace. */
+  mapWorkspace: new Map<string, string>(),
   chatBodies: [] as unknown[],
   chatReply: 'event: delta\ndata: {"content":"**2 blocked**: see [Pay](https://x.example/p)"}\n\nevent: done\ndata: {}\n\n',
 }));
@@ -38,7 +40,10 @@ vi.mock('../../db/slackChannel.js', () => ({ channelMapIds: m.channelMapIds }));
 vi.mock('../../db/slackTicketThreads.js', () => ({
   threadByParent: async (channel: string, ts: string) => m.ticketThreads.get(`${channel}|${ts}`) ?? null,
 }));
-vi.mock('../../db/webhooks.js', () => ({ getSubscription: async (id: string) => m.subs.get(id) ?? null }));
+vi.mock('../../db/webhooks.js', () => ({
+  getSubscription: async (id: string) => m.subs.get(id) ?? null,
+  workspaceOfMap: async (id: string) => m.mapWorkspace.get(id) ?? null,
+}));
 vi.mock('../../db/maps.js', () => ({ listMapsForUser: m.listMapsForUser }));
 vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasPermission: (p: string | null) => !!p }));
 vi.mock('../../lib/slack.js', async (orig) => ({ ...(await orig<typeof import('../../lib/slack.js')>()), slackCall: m.slackCall }));
@@ -80,6 +85,7 @@ beforeEach(async () => {
   m.threads.clear();
   m.ticketThreads.clear();
   m.subs.clear();
+  m.mapWorkspace.clear();
   m.linkedPerson.mockResolvedValue('u1');
   m.userEmail.mockResolvedValue('dan@example.com');
   m.channelMapIds.mockResolvedValue(['m-loke']);
@@ -219,7 +225,7 @@ describe('POST /api/slack/events', () => {
   it("a reply in a ticket's thread (one thread per ticket) reaches the chat on that ticket's map, the first turn naming the ticket", async () => {
     const msg = (text: string, over: Record<string, unknown> = {}) => mention(text, { type: 'message', channel_type: 'channel', ...over });
     m.channelMapIds.mockResolvedValue(['m-loke', 'm-navy']);
-    m.subs.set('sub-1', { active: true, groupByTicket: true, url: 'slack:C0LOKE' });
+    m.subs.set('sub-1', { active: true, groupByTicket: true, url: 'slack:C0LOKE', mapId: 'm-navy', workspaceId: 'w1' });
     m.ticketThreads.set('C0LOKE|500.1', { subscriptionId: 'sub-1', mapId: 'm-navy', nodeId: 'node-742', nodeText: 'Fix the refund retry', lastPostAt: new Date() });
 
     await app.inject(signed(msg('why is this blocked?', { ts: '500.2', thread_ts: '500.1' })));
@@ -248,22 +254,50 @@ describe('POST /api/slack/events', () => {
     m.ticketThreads.set('C0LOKE|600.1', { subscriptionId: 'sub-1', mapId: 'm-navy', nodeId: 'node-9', nodeText: 'Old', lastPostAt: new Date(Date.now() - 31 * 60_000) });
     await app.inject(signed(msg('still there?', { ts: '600.2', thread_ts: '600.1' })));
     // A ticket thread of a connection that left this channel (or stopped grouping): dropped.
-    m.subs.set('sub-2', { active: true, groupByTicket: true, url: 'slack:C0OTHER' });
+    m.subs.set('sub-2', { active: true, groupByTicket: true, url: 'slack:C0OTHER', mapId: 'm-navy', workspaceId: 'w1' });
     m.ticketThreads.set('C0LOKE|700.1', { subscriptionId: 'sub-2', mapId: 'm-navy', nodeId: 'node-7', nodeText: 'Moved', lastPostAt: new Date() });
     await app.inject(signed(msg('hello?', { ts: '700.2', thread_ts: '700.1' })));
+    // A ticket thread of a connection that no longer covers the ticket's map (another map's connection): dropped.
+    m.subs.set('sub-3', { active: true, groupByTicket: true, url: 'slack:C0LOKE', mapId: 'm-loke', workspaceId: 'w1' });
+    m.ticketThreads.set('C0LOKE|750.1', { subscriptionId: 'sub-3', mapId: 'm-navy', nodeId: 'node-75', nodeText: 'Elsewhere', lastPostAt: new Date() });
+    await app.inject(signed(msg('hello?', { ts: '750.2', thread_ts: '750.1' })));
     await new Promise((r) => setTimeout(r, 30));
     expect(m.slackCall.mock.calls.length).toBe(before);
     expect(m.chatBodies).toHaveLength(2);
 
-    // The channel-to-map guard still holds: the ticket's map is no longer connected here.
-    m.channelMapIds.mockResolvedValue(['m-loke']);
-    m.ticketThreads.set('C0LOKE|800.1', { subscriptionId: 'sub-1', mapId: 'm-navy', nodeId: 'node-8', nodeText: 'Navy ticket', lastPostAt: new Date() });
-    await app.inject(signed(msg('status?', { ts: '800.2', thread_ts: '800.1' })));
-    await vi.waitFor(() => expect(m.chatBodies).toHaveLength(3));
-    // Only Loke is connected now: the chat runs on Loke, without the Navy ticket.
-    const third = m.chatBodies[2] as { body: { mapId: string; messages: Array<{ content: string }> } };
-    expect(third.body.mapId).toBe('m-loke');
-    expect(third.body.messages[0].content).toBe('status?');
+  });
+
+  it("a reply in a ticket thread of a workspace-wide connection: answered on the ticket's map if the writer can see it and the map is in that workspace", async () => {
+    const msg = (text: string, over: Record<string, unknown> = {}) => mention(text, { type: 'message', channel_type: 'channel', ...over });
+    // A workspace-wide connection is not a map connection: channelMapIds has none for this channel.
+    m.channelMapIds.mockResolvedValue([]);
+    m.subs.set('sub-ws', { active: true, groupByTicket: true, url: 'slack:C0LOKE', mapId: null, workspaceId: 'w1' });
+    m.mapWorkspace.set('m-navy', 'w1');
+    m.ticketThreads.set('C0LOKE|900.1', { subscriptionId: 'sub-ws', mapId: 'm-navy', nodeId: 'node-90', nodeText: 'Fix the refund retry', lastPostAt: new Date() });
+
+    await app.inject(signed(msg('why is this blocked?', { ts: '900.2', thread_ts: '900.1' })));
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    const first = m.chatBodies[0] as { body: { mapId: string; messages: Array<{ content: string }> } };
+    expect(first.body.mapId).toBe('m-navy');
+    expect(first.body.messages[0].content).toContain('node id node-90');
+    expect(posts()[0]).toMatchObject({ channel: 'C0LOKE', thread_ts: '900.1' });
+
+    // A writer who cannot see the ticket's map: told so, no chat.
+    m.listMapsForUser.mockResolvedValue([LOKE]);
+    await app.inject(signed(msg('and now?', { ts: '900.3', thread_ts: '900.1' })));
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].text).toMatch(/not connected to a map you can see/);
+    expect(m.chatBodies).toHaveLength(1);
+
+    // The map moved to another workspace: the connection no longer covers it — dropped unread.
+    m.listMapsForUser.mockResolvedValue([LOKE, NAVY]);
+    m.mapWorkspace.set('m-navy', 'w2');
+    m.ticketThreads.set('C0LOKE|950.1', { subscriptionId: 'sub-ws', mapId: 'm-navy', nodeId: 'node-95', nodeText: 'Moved map', lastPostAt: new Date() });
+    const before = m.slackCall.mock.calls.length;
+    await app.inject(signed(msg('hello?', { ts: '950.2', thread_ts: '950.1' })));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(m.slackCall.mock.calls.length).toBe(before);
+    expect(m.chatBodies).toHaveLength(1);
   });
 
   it('the DM reads like a chat: top-level replies, one conversation until another map is named', async () => {

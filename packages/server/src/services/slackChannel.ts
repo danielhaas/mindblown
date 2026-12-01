@@ -86,6 +86,10 @@ export const TICKET_THREAD_STALE_MS = 24 * 60 * 60 * 1000;
 /** A claimed thread whose parent never came (its delivery died): taken over after this. */
 const CLAIM_STALE_MS = 60_000;
 const CLAIM_WAIT_TRIES = 8;
+/** Recording a posted parent's ts: tries before giving up. */
+const SET_PARENT_TRIES = 5;
+/** A reply under a parent someone deleted in Slack: that thread is over. */
+const PARENT_GONE = new Set(['thread_not_found', 'message_not_found', 'cannot_reply_to_message']);
 
 /** The ticket a delivery belongs to, in a groupByTicket connection. */
 interface TicketJob {
@@ -159,8 +163,14 @@ async function drain(channel: string): Promise<void> {
       let batch = [head];
       const sameTicket = (j: Job) => !!j.ticket && j.subscriptionId === head.subscriptionId && j.ticket.nodeId === head.ticket!.nodeId;
       if (head.post.line !== null && head.ticket) {
-        // A burst of one ticket: its plain events waiting go into one thread reply.
-        const plain = q.filter((j) => j.post.line !== null && sameTicket(j)).slice(0, DIGEST_MAX - 1);
+        // A burst of one ticket: its plain events waiting go into one thread reply — those before its next question
+        // only, so the thread keeps the events' order.
+        const plain: Job[] = [];
+        for (const j of q) {
+          if (!sameTicket(j)) continue;
+          if (j.post.line === null || plain.length >= DIGEST_MAX - 1) break;
+          plain.push(j);
+        }
         for (const j of plain) q.splice(q.indexOf(j), 1);
         batch = [head, ...plain];
       } else if (head.post.line !== null && q.filter((j) => j.post.line !== null && !j.ticket).length >= DIGEST_MIN - 1) {
@@ -210,7 +220,20 @@ async function ticketThread(channel: string, subscriptionId: string, t: TicketJo
         await threadDb.dropClaim(claimed.id);
         return res;
       }
-      await threadDb.setParent(claimed.id, res.ts);
+      // The parent is out: its ts must reach the claim, or the claim goes stale and a second parent follows.
+      for (let i = 1; ; i++) {
+        try {
+          await threadDb.setParent(claimed.id, res.ts);
+          break;
+        } catch (err) {
+          if (i >= SET_PARENT_TRIES) {
+            // Replies still go under this parent; the next event of the ticket may start another.
+            console.warn(`[slack-channel] ticket ${t.nodeId}: parent ${res.ts} posted, not recorded: ${err instanceof Error ? err.message : err}`);
+            break;
+          }
+          await claimWait();
+        }
+      }
       return { ...claimed, parentTs: res.ts };
     }
   }
@@ -235,20 +258,32 @@ async function postInTicketThread(channel: string, batch: Job[], msg: SlackMessa
   const t = head.ticket!;
   const finalJob = batch.find((j) => j.ticket!.state.final);
   const stateLine = (finalJob ?? batch[batch.length - 1]).ticket!.state.line;
-  const thread = await ticketThread(channel, head.subscriptionId, t, stateLine).catch((err) => {
-    console.warn(`[slack-channel] ticket ${t.nodeId}: thread lookup failed, posting top-level: ${err instanceof Error ? err.message : err}`);
-    return null;
-  });
+  const lookup = () =>
+    ticketThread(channel, head.subscriptionId, t, stateLine).catch((err) => {
+      console.warn(`[slack-channel] ticket ${t.nodeId}: thread lookup failed, posting top-level: ${err instanceof Error ? err.message : err}`);
+      return null;
+    });
+  let thread = await lookup();
   if (thread === null) return postToChannel(channel, msg);
   if (!('id' in thread)) return thread;
-  const res = await slackCall('chat.postMessage', {
-    channel,
-    thread_ts: thread.parentTs,
-    text: msg.text,
-    blocks: msg.blocks,
-    unfurl_links: false,
-    ...(head.post.line === null ? { reply_broadcast: true } : {}),
-  });
+  const replyIn = (parentTs: string) =>
+    slackCall('chat.postMessage', {
+      channel,
+      thread_ts: parentTs,
+      text: msg.text,
+      blocks: msg.blocks,
+      unfurl_links: false,
+      ...(head.post.line === null ? { reply_broadcast: true } : {}),
+    });
+  let res = await replyIn(thread.parentTs!);
+  if (!res.ok && PARENT_GONE.has(res.error ?? '')) {
+    // Someone deleted the parent in Slack: that thread is over — a new parent, this event its first reply.
+    await threadDb.closeThread(thread.id).catch(() => false);
+    thread = await lookup();
+    if (thread === null) return postToChannel(channel, msg);
+    if (!('id' in thread)) return thread;
+    res = await replyIn(thread.parentTs!);
+  }
   if (!res.ok) return res;
   try {
     await threadDb.noteReply(thread.id);
