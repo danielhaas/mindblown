@@ -31,6 +31,7 @@ const summary = (over: Partial<PrSummary> = {}): PrSummary => ({
   filesTotal: 23,
   additions: 400,
   deletions: 30,
+  risk: null,
   readAt: '2026-11-18T09:00:00Z',
   ...over,
 });
@@ -61,6 +62,40 @@ describe('pr_summary', () => {
     const backend = { prSummary: vi.fn(async () => summary()) } as unknown as ToolBackend;
     await prSummaryTool.handler(backend, { mapId: 'm1', nodeId: 'n1' } as never);
     expect(backend.prSummary).toHaveBeenCalledWith('m1', 'n1');
+  });
+});
+
+describe('pr_summary — merge risk (#740)', () => {
+  it('shows the level, what happens, every reason and the review', () => {
+    const out = renderPrSummary(
+      summary({
+        risk: {
+          tier: 'high',
+          reasons: ['database migration: packages/server/src/db/migrate.ts', 'review: changes the merge gate'],
+          summary: 'Adds a column.\nLooks fine.',
+          decision: 'wait-approval',
+          headSha: SHA,
+          reviewedAt: '2026-11-18T08:30:00Z',
+        },
+      }),
+    );
+    expect(out).toContain('Merge risk: HIGH — waits for a person (reviewed 2026-11-18 08:30)');
+    expect(out).toContain('  · database migration: packages/server/src/db/migrate.ts');
+    expect(out).toContain('  · review: changes the merge gate');
+    expect(out).toContain('  Review: Adds a column. Looks fine.');
+  });
+  it('an open PR without a review of this head says so', () => {
+    expect(renderPrSummary(summary())).toContain('Merge risk: this head is not reviewed');
+  });
+});
+
+describe('prs_waiting — merge risk (#740)', () => {
+  it('adds the level and its reasons under the row', () => {
+    const out = renderPrsWaiting({
+      now: 'x',
+      items: [{ mapId: 'm1', mapName: 'M', nodeId: 'n1', ticket: 'T', repo: 'o/r', number: 3, url: null, title: null, ci: 'success', waits: 'Needs a human merge', since: null, risk: { tier: 'high', reasons: ['CI workflow: .github/workflows/ci.yml'], headSha: SHA } }],
+    });
+    expect(out).toContain('  Merge risk high: CI workflow: .github/workflows/ci.yml (head abc1234def)');
   });
 });
 

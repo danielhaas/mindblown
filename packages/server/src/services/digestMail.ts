@@ -33,13 +33,14 @@
  * of it. Without SLACK_BOT_TOKEN no DM goes.
  */
 import { isNoQuestion, lintDigestLine, notLiveLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
-import type { AskRow, LintRun, PendingApproval, SlackMessage, SuggestionView } from '@mindblown/core';
+import type { AskRow, LintRun, MergeReview, PendingApproval, SlackMessage, SuggestionView } from '@mindblown/core';
 import { paginateGitHub } from '@mindblown/integrations';
 import * as digestDb from '../db/digestMails.js';
 import * as slackDb from '../db/slack.js';
 import { postDm, slackConfigured } from '../lib/slack.js';
 import * as mapDb from '../db/maps.js';
 import * as lintRunsDb from '../db/lintRuns.js';
+import * as mergeReviewDb from '../db/mergeReviews.js';
 import { emailConfigured, escapeHtml, sendEmail } from '../lib/email.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
 import { checkMapAccess } from '../lib/mapAccess.js';
@@ -331,6 +332,41 @@ export function notLiveItem(map: { id: string; name: string }, drift: DeployDrif
 }
 
 /** Merged, not live, on the live maps this person administers (the deploy is theirs to run). */
+/**
+ * Low-risk merges (#740): PRs the fleet's review cleared to merge without a
+ * person since the last day, for a glance afterwards. Only the newest
+ * review of each PR counts (a later head may have gone high). To admins.
+ */
+export function lowRiskItems(reviews: MergeReview[], maps: Map<string, string>): DigestItem[] {
+  const newest = new Map<string, MergeReview>();
+  for (const r of reviews) {
+    const key = `${r.nodeId}#${r.number}`;
+    const seen = newest.get(key);
+    if (!seen || seen.reviewedAt < r.reviewedAt) newest.set(key, r);
+  }
+  const out: DigestItem[] = [];
+  for (const r of newest.values()) {
+    const name = maps.get(r.mapId);
+    if (!name || r.decision !== 'merge-notify') continue;
+    out.push({
+      groupId: r.mapId,
+      groupName: name,
+      question: `${r.repo}#${r.number} was cleared to merge without a person (low risk) — take a look?`,
+      title: r.summary ? r.summary.replace(/\s+/g, ' ').slice(0, 200) : null,
+      since: r.reviewedAt,
+      url: `${FRONTEND_URL}/?map=${r.mapId}&node=${r.nodeId}`,
+    });
+  }
+  return out;
+}
+
+async function lowRiskItemsForUser(userId: string, liveMaps: Array<{ id: string; name: string }>, now: Date): Promise<DigestItem[]> {
+  const mine = new Map<string, string>();
+  for (const m of liveMaps) if (!(await checkMapAccess(userId, m.id, 'admin'))) mine.set(m.id, m.name);
+  if (mine.size === 0) return [];
+  return lowRiskItems(await mergeReviewDb.reviewsSince([...mine.keys()], new Date(now.getTime() - DAY_MS)), mine);
+}
+
 async function notLiveItemsForUser(userId: string, liveMaps: Array<{ id: string; name: string }>, now: Date): Promise<DigestItem[]> {
   const items: DigestItem[] = [];
   for (const m of liveMaps) {
@@ -468,6 +504,8 @@ export async function openItemsForUser(
   if (!('status' in approvals)) items.push(...approvalItems(approvals.items, live));
   items.push(...(await stalePrItemsForUser(userId, liveMaps, now, cache)));
   items.push(...(await notLiveItemsForUser(userId, liveMaps, now)));
+  // Best effort like the suggestions: a failed read leaves them out, not the mail.
+  items.push(...(await lowRiskItemsForUser(userId, liveMaps, now).catch(() => [])));
   // Best effort: a failed read of the suggestions leaves them out, not the mail.
   const suggestions = await listSuggestions(userId, {}, now).catch(() => ({ items: [] }));
   items.push(...suggestionItems(suggestions.items, live));

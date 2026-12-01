@@ -10,6 +10,7 @@ import type { MergePrResult, PrSummary, PrsWaitingList } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
 const CHECK_MARK: Record<string, string> = { success: '✓', failure: '✗', pending: '…', neutral: '○' };
+const DECISION_TEXT: Record<string, string> = { merge: 'may merge by itself', 'merge-notify': 'may merge by itself, listed in the daily mail', 'wait-approval': 'waits for a person' };
 const CI_TEXT: Record<string, string> = { success: 'green', failure: 'red', pending: 'running', none: 'no CI reported', unknown: 'unknown' };
 
 function oneLine(text: string, max = 200): string {
@@ -33,6 +34,13 @@ export function renderPrSummary(s: PrSummary): string {
   else {
     lines.push('Reviews:');
     for (const r of s.reviews) lines.push(`  ${r.state} by ${r.author}${r.body ? ` — ${oneLine(r.body)}` : ''}`);
+  }
+  if (s.risk) {
+    lines.push(`Merge risk: ${s.risk.tier.toUpperCase()} — ${DECISION_TEXT[s.risk.decision] ?? s.risk.decision} (reviewed ${s.risk.reviewedAt.slice(0, 16).replace('T', ' ')})`);
+    for (const r of s.risk.reasons) lines.push(`  · ${r}`);
+    if (s.risk.summary) lines.push(`  Review: ${oneLine(s.risk.summary, 600)}`);
+  } else if (s.state === 'open') {
+    lines.push('Merge risk: this head is not reviewed');
   }
   lines.push(`Files: ${s.filesTotal} changed, +${s.additions} −${s.deletions}`);
   for (const f of s.files) lines.push(`  +${f.additions} −${f.deletions}  ${f.path}`);
@@ -61,6 +69,7 @@ export function renderPrsWaiting(res: PrsWaitingList): string {
       `- [${p.mapName}]${p.mapArchived ? ' [ARCHIVED]' : ''} ${ref} · ${p.title ?? p.ticket}`,
       `  ${p.waits} · CI ${CI_TEXT[p.ci] ?? p.ci}${p.since ? ` · since ${p.since.slice(0, 16).replace('T', ' ')}` : ''} · node ${p.nodeId}${p.url ? ` · ${p.url}` : ''}`,
     );
+    if (p.risk) lines.push(`  Merge risk ${p.risk.tier}${p.risk.reasons.length ? `: ${oneLine(p.risk.reasons.join('; '), 240)}` : ''} (head ${p.risk.headSha.slice(0, 10)})`);
   }
   lines.push('', 'Read one with pr_summary mapId=<map> nodeId=<node> before deciding.');
   return lines.join('\n');
@@ -92,8 +101,9 @@ export const prSummaryTool = defineTool({
   description: [
     "A ticket's open PR, read live from the map's forge: repo, number, URL,",
     'title, ticket, author and worker, base ← head and the head SHA, mergeable',
-    'or conflicts, every CI check, reviews, why it waits, and the files changed',
-    'with +/- (top 20) and the total diff stat. Read-only. Tell the person what',
+    'or conflicts, every CI check, reviews, why it waits, the merge-risk level of',
+    'this head (safe/low/high, with reasons and the fleet review, #740), and the',
+    'files changed with +/- (top 20) and the total diff stat. Read-only. Tell the person what',
     'it says before asking whether to merge; merge_pr needs the head SHA from',
     'this read.',
   ].join('\n'),

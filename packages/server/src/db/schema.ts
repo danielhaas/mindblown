@@ -10,6 +10,7 @@ import {
   integer,
   primaryKey,
   unique,
+  index,
 } from 'drizzle-orm/pg-core';
 
 // ── Users ──────────────────────────────────────────────────────────
@@ -221,6 +222,9 @@ export const maps = pgTable('maps', {
   // TrustPolicy | null — who may run the fleet on this map. NULL = the
   // defaults (services/trustPolicy.ts), computed on read.
   trustPolicy: jsonb('trust_policy'),
+  // MergeRiskPolicy | null (#740, core mergeRisk.ts) — from which level a
+  // reviewed fleet PR waits for a person. NULL = the defaults.
+  mergeRisk: jsonb('merge_risk'),
 });
 
 // ── Fleets (#477) ──────────────────────────────────────────────────
@@ -899,6 +903,30 @@ export const slackLinkStarts = pgTable('slack_link_starts', {
   slackUserId: text('slack_user_id').notNull(),
   at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ── Merge risk reviews (#740) ───────────────────────────────────────
+// One row per review of one PR head; the newest per head counts. Kept as a
+// history to check the levels later against reverts and hotfixes.
+export const mergeReviews = pgTable(
+  'merge_reviews',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+    repo: text('repo').notNull(),
+    prNumber: integer('pr_number').notNull(),
+    headSha: text('head_sha').notNull(),
+    floorTier: text('floor_tier').notNull(),
+    reviewerTier: text('reviewer_tier').notNull(),
+    tier: text('tier').notNull(),
+    reasons: jsonb('reasons').notNull().default([]),
+    summary: text('summary'),
+    decision: text('decision').notNull(),
+    reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('merge_reviews_node_idx').on(t.nodeId, t.createdAt), index('merge_reviews_map_idx').on(t.mapId, t.createdAt)],
+);
 
 export const slackMessages = pgTable(
   'slack_messages',

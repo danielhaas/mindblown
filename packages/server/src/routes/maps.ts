@@ -10,6 +10,7 @@ import * as permDb from '../db/permissions.js';
 import * as fleetService from '../services/fleets.js';
 import { authorizeFleetCiChange, authorizeMapRepoBinding } from '../services/mapRepoBinding.js';
 import * as trustService from '../services/trustPolicy.js';
+import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
 import { isFleetUser } from '../db/fleets.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as versionDb from '../db/versions.js';
@@ -475,6 +476,11 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
       (await authorizeMapRepoBinding(userId, req.params.id, body)) ?? (await authorizeFleetCiChange(userId, req.params.id, body));
     if (repoDenied) {
       return reply.status(repoDenied.status).send({ error: { code: repoDenied.code, message: repoDenied.message } });
+    }
+    // Merge risk (#740): a person and admin only, normalized before anything is written.
+    const riskDenied = await authorizeMergeRiskChange(userId, req.params.id, body);
+    if (riskDenied) {
+      return reply.status(riskDenied.status).send({ error: { code: riskDenied.code, message: riskDenied.message } });
     }
     // Trust policy (#491): admin only, checked before anything is written.
     let trust: { policy: TrustPolicy | null } | undefined;

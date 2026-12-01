@@ -6,6 +6,7 @@
  */
 
 import type { LinkedPrState } from './types.js';
+import type { MergeDecision, MergeRiskTier } from './mergeRisk.js';
 
 export type PrCheckState = 'success' | 'failure' | 'pending' | 'neutral';
 /** Roll-up of a PR head's checks; `none` = no CI reported at all. */
@@ -21,6 +22,8 @@ export interface PrFileStat {
   path: string;
   additions: number;
   deletions: number;
+  /** A renamed file's old path — merge risk (#740) checks it too. */
+  previousPath?: string;
 }
 
 /** pr_summary: everything a person needs to decide a merge. */
@@ -52,7 +55,19 @@ export interface PrSummary {
   filesTotal: number;
   additions: number;
   deletions: number;
+  /** The newest merge-risk review of this head (#740); null = not reviewed (or only an older head was). */
+  risk: PrRisk | null;
   readAt: string;
+}
+
+/** A PR head's merge-risk level as surfaces show it (#740). */
+export interface PrRisk {
+  tier: MergeRiskTier;
+  reasons: string[];
+  summary: string | null;
+  decision: MergeDecision;
+  headSha: string;
+  reviewedAt: string;
 }
 
 export const PR_SUMMARY_FILES = 20;
@@ -104,6 +119,8 @@ export interface PrWaiting {
   title: string | null;
   ci: PrCiResult | 'unknown';
   waits: string;
+  /** The newest merge-risk review of this PR (#740), whichever head it was for; null = none. */
+  risk?: Pick<PrRisk, 'tier' | 'reasons' | 'headSha'> | null;
   /** Since when it waits: the fleet's phase start, else the PR's last activity MindBlown saw. */
   since: string | null;
 }

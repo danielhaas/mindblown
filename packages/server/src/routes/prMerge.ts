@@ -6,6 +6,8 @@
  *   GET  /api/prs/waiting                      — prs_waiting, every map the reader can view
  *   GET  /api/maps/:id/prs/waiting             — one map
  *   GET  /api/fleets/:id/prs/waiting           — a fleet's maps the reader can view
+ *   POST /api/maps/:id/nodes/:nodeId/merge-review — the reviewer's level for a head (#740) { headSha, tier, reasons?, summary? } (edit)
+ *   GET  /api/maps/:id/nodes/:nodeId/merge-review — the newest review of the ticket's PR (view)
  *
  * The merge takes a person's API key — Tracer, the voice avatar, calls it
  * with one after the person said yes. A fleet key is refused in the
@@ -19,8 +21,10 @@ import * as nodeDb from '../db/nodes.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { mergePr, prSummary, prsWaiting, type PrMergeError } from '../services/prMerge.js';
 import type { MergeMethod } from '@mindblown/integrations';
+import { checkReviewInput, getReview, recordReview, type MergeRiskError } from '../services/mergeRisk.js';
 
 const fail = (reply: FastifyReply, e: PrMergeError) => reply.status(e.status).send({ error: { code: e.code, message: e.message } });
+const failRisk = (reply: FastifyReply, e: MergeRiskError) => reply.status(e.status).send({ error: { code: e.code, message: e.message } });
 const unauthorized = (reply: FastifyReply) => reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
 
 export async function prMergeRoutes(app: FastifyInstance): Promise<void> {
@@ -48,6 +52,21 @@ export async function prMergeRoutes(app: FastifyInstance): Promise<void> {
       return fail(reply, out);
     },
   );
+
+  // Merge risk (#740): the answer carries the decision the worker acts on.
+  app.post<{ Params: { id: string; nodeId: string }; Body: unknown }>('/api/maps/:id/nodes/:nodeId/merge-review', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const input = checkReviewInput(req.body);
+    if ('code' in input) return failRisk(reply, input);
+    const out = await recordReview(req.userId, req.params.id, req.params.nodeId, input);
+    return 'code' in out ? failRisk(reply, out) : reply.send(out);
+  });
+
+  app.get<{ Params: { id: string; nodeId: string } }>('/api/maps/:id/nodes/:nodeId/merge-review', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await getReview(req.params.id, req.params.nodeId);
+    return 'code' in out ? failRisk(reply, out) : reply.send(out);
+  });
 
   app.get('/api/prs/waiting', async (req, reply) => {
     if (!req.userId) return unauthorized(reply);

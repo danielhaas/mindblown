@@ -183,6 +183,13 @@ const MERGEABLE_WAITS = new Set(['Needs a human merge', 'No CI']);
 
 const CI_WORDS: Record<string, string> = { success: 'CI green', failure: 'CI red', pending: 'CI running', none: 'no CI', unknown: 'CI unknown' };
 
+/** "Merge risk high: database migration: db/migrate.ts; …" (#740), plain text — escaped where it is shown. */
+function riskLine(risk: { tier: string; reasons: string[]; headSha: string }): string {
+  const reasons = risk.reasons.slice(0, 4).join('; ');
+  // The newest review of any head: say which — the merge dialog shows the current head's.
+  return `Merge risk ${risk.tier} (head ${risk.headSha.slice(0, 7)})${reasons ? `: ${reasons}` : ''}${risk.reasons.length > 4 ? ` (+${risk.reasons.length - 4} more)` : ''}`;
+}
+
 /** PRs waiting on a person (#711), on live maps in `maps` — the caller passes only maps whose PRs this person may merge. */
 export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, frontendUrl: string): SlackItem[] {
   return list
@@ -196,7 +203,8 @@ export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, front
       groupName: maps.get(p.mapId)!,
       question: `PR ${p.repo ? `${p.repo}` : ''}#${p.number} — ${p.waits} · ${CI_WORDS[p.ci] ?? p.ci}`,
       title: p.title ?? p.ticket,
-      detail: p.title && p.title !== p.ticket ? `Ticket: ${p.ticket}` : null,
+      detail:
+        [p.title && p.title !== p.ticket ? `Ticket: ${p.ticket}` : null, p.risk ? riskLine(p.risk) : null].filter(Boolean).join('\n') || null,
       options: [],
       since: p.since,
       url: `${frontendUrl}/?map=${p.mapId}&node=${p.nodeId}`,
@@ -574,6 +582,10 @@ export function slackMergeView(ctx: SlackMergeContext, pr: PrSummary): Record<st
     `${slackEscape(pr.head)} → ${slackEscape(pr.base)} · head \`${pr.headSha.slice(0, 7)}\`${pr.author ? ` · by ${slackEscape(pr.author)}` : ''}`,
     `${pr.filesTotal} files · +${pr.additions} −${pr.deletions}${pr.draft ? ' · *draft*' : ''}${pr.mergeable === false ? ' · *conflicts*' : ''}`,
   ].join('\n');
+  // #740: why this head waits for a person, and what the fleet's review said.
+  const risk = pr.risk
+    ? [`*Merge risk: ${pr.risk.tier}*`, ...pr.risk.reasons.map((r) => `• ${slackEscape(r)}`), ...(pr.risk.summary ? [`_${slackEscape(pr.risk.summary)}_`] : [])].join('\n')
+    : null;
   return {
     type: 'modal',
     callback_id: SLACK_MERGE_VIEW,
@@ -583,6 +595,7 @@ export function slackMergeView(ctx: SlackMergeContext, pr: PrSummary): Record<st
     close: { type: 'plain_text', text: 'Cancel' },
     blocks: [
       { type: 'section', text: { type: 'mrkdwn', text: shorten(head, SLACK_TEXT_MAX) } },
+      ...(risk ? [{ type: 'section', text: { type: 'mrkdwn', text: shorten(risk, SLACK_TEXT_MAX) } }] : []),
       { type: 'section', text: { type: 'mrkdwn', text: shorten(`*Checks*\n${checks}`, SLACK_TEXT_MAX) } },
       ...(files ? [{ type: 'section', text: { type: 'mrkdwn', text: shorten(`*Files*\n${files}${pr.filesTotal > 12 ? `\n… ${pr.filesTotal - 12} more` : ''}`, SLACK_TEXT_MAX) } }] : []),
       { type: 'context', elements: [{ type: 'mrkdwn', text: `Merges exactly head \`${pr.headSha.slice(0, 7)}\`. If the PR changes before you press Merge, nothing is merged.` }] },

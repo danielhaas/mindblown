@@ -38,6 +38,7 @@ import * as fleetTelemetry from '../services/fleetTelemetry.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as fleetService from '../services/fleets.js';
 import * as trustService from '../services/trustPolicy.js';
+import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
 import { authorizeFleetCiChange } from '../services/mapRepoBinding.js';
 import type { AskKey } from '../db/asks.js';
 import { answerAsk as answerAskService } from '../services/asks.js';
@@ -80,6 +81,7 @@ function toMapSummary(m: MindMap, computedProgress = 0, healthSignal = 'on_track
     createdAt: toIsoString((m as unknown as { createdAt: unknown }).createdAt),
     updatedAt: toIsoString((m as unknown as { updatedAt: unknown }).updatedAt),
     archivedAt: m.archivedAt ?? null,
+    mergeRisk: m.mergeRisk ?? null,
   };
 }
 
@@ -229,12 +231,15 @@ export function createChatBackend(userId: string): ToolBackend {
       if (fleetDenied) throw new Error(fleetDenied.message);
       const ciDenied = await authorizeFleetCiChange(userId, mapId, fields);
       if (ciDenied) throw new Error(ciDenied.message);
+      const riskDenied = await authorizeMergeRiskChange(userId, mapId, fields);
+      if (riskDenied) throw new Error(riskDenied.message);
       // Trust policy (#491): admin only, checked before anything is written.
       const trust = fields.trustPolicy !== undefined
         ? await trustService.checkTrustPolicyInput(userId, mapId, fields.trustPolicy)
         : undefined;
       if (trust && !('policy' in trust)) throw new Error(trust.message);
-      const updated = await mapDb.updateMap(mapId, fields, userId);
+      // authorizeMergeRiskChange replaced a sent (partial) mergeRisk with the full, checked policy.
+      const updated = await mapDb.updateMap(mapId, fields as mapDb.UpdateMapInput, userId);
       if (!updated) throw new Error(`Map ${mapId} not found`);
       broadcast(mapId, { type: 'map:updated', map: updated });
       if (trust) {

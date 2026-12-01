@@ -224,7 +224,12 @@ export interface ForgePullRequestFile {
   path: string;
   additions: number;
   deletions: number;
+  /** A renamed file's old path (both forges send `previous_filename`). */
+  previousPath?: string;
 }
+
+/** Pages of PR files read at most (100 per page on GitHub, the server's cap on Gitea). */
+export const PR_FILE_MAX_PAGES = 30;
 
 /** One CI check on a commit: a GitHub check run or a commit status (both forges). */
 export interface ForgeCheck {

@@ -27,6 +27,15 @@ vi.mock('../../db/permissions.js', () => ({
     return actual != null && rank[actual] >= rank[required];
   },
 }));
+const recordMock = vi.fn();
+const getReviewMock = vi.fn();
+vi.mock('../../services/mergeRisk.js', async (importOriginal) => ({
+  // checkReviewInput is the route's body parsing — real; the DB work stubbed.
+  checkReviewInput: (await importOriginal<typeof import('../../services/mergeRisk.js')>()).checkReviewInput,
+  recordReview: (...a: unknown[]) => recordMock(...a),
+  getReview: (...a: unknown[]) => getReviewMock(...a),
+}));
+vi.mock('../../db/connection.js', () => ({ db: {} }));
 vi.mock('../../db/nodes.js', () => ({ getNodeMapId: async (id: string) => (id === 'foreign' ? OTHER : MAP) }));
 
 import { prMergeRoutes } from '../prMerge.js';
@@ -103,3 +112,48 @@ describe('PR merge routes', () => {
     expect(waitingMock.mock.calls).toEqual([['u1', {}], ['u1', { mapId: MAP }], ['u1', { fleetId: 'f1' }]]);
   });
 });
+
+describe('merge-review routes (#740)', () => {
+  const SHA = '0cd8f910799de3b216d420a490c541cf575b18f6';
+  beforeEach(() => {
+    recordMock.mockReset().mockResolvedValue({ tier: 'low', decision: 'merge-notify' });
+    getReviewMock.mockReset().mockResolvedValue({ tier: 'low' });
+  });
+
+  it('POST needs edit, parses the body and passes the user, map and node', async () => {
+    const app = await buildApp();
+    state.perm = { [MAP]: 'view' };
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/merge-review`, payload: { headSha: SHA, tier: 'low' } })).statusCode).toBe(403);
+    state.perm = { [MAP]: 'edit' };
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/merge-review`, payload: { headSha: ` ${SHA.toUpperCase()} `, tier: 'safe', reasons: [' small ', ''], summary: 'ok' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ tier: 'low', decision: 'merge-notify' });
+    expect(recordMock).toHaveBeenCalledWith('u1', MAP, 'n1', { headSha: SHA, tier: 'safe', reasons: ['small'], summary: 'ok' });
+  });
+
+  it('a bad body is a 400 before the service', async () => {
+    const app = await buildApp();
+    for (const payload of [{ tier: 'low' }, { headSha: 'xyz', tier: 'low' }, { headSha: SHA, tier: 'none' }, { headSha: SHA, tier: 'low', reasons: 'x' }]) {
+      expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/merge-review`, payload })).statusCode).toBe(400);
+    }
+    expect(recordMock).not.toHaveBeenCalled();
+  });
+
+  it('a service refusal keeps its status (409 head moved); a node of another map 404s', async () => {
+    recordMock.mockResolvedValueOnce({ status: 409, code: 'HEAD_MOVED', message: 'review the new head' });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/merge-review`, payload: { headSha: SHA, tier: 'low' } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('HEAD_MOVED');
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/foreign/merge-review`, payload: { headSha: SHA, tier: 'low' } })).statusCode).toBe(404);
+  });
+
+  it('GET reads the newest review with view', async () => {
+    state.perm = { [MAP]: 'view' };
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/nodes/n1/merge-review` });
+    expect(res.statusCode).toBe(200);
+    expect(getReviewMock).toHaveBeenCalledWith(MAP, 'n1');
+  });
+});
+

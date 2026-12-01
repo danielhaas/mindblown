@@ -56,6 +56,7 @@ import {
   type ForgeCheck,
   type ForgePullRequestDetail,
   type ForgePullRequestFile,
+  PR_FILE_MAX_PAGES,
   type MergePullRequestInput,
   type RepoMergeSettings,
 } from './types.js';
@@ -552,10 +553,20 @@ export class GiteaForge implements ForgeClient {
     return pullRequestDetail(await this.requestJson<RawPullRequest>(`/repos/${owner}/${repo}/pulls/${prNumber}`));
   }
 
+  /**
+   * Every page — the server caps `limit` (MAX_RESPONSE_ITEMS, default 50),
+   * so a full page of 50 or more means there may be another. Merge risk
+   * (#740) must see every file.
+   */
   async listPullRequestFileStats(owner: string, repo: string, prNumber: number): Promise<ForgePullRequestFile[]> {
-    return pullRequestFiles(
-      await this.requestList<{ filename: string; additions: number; deletions: number }>(`/repos/${owner}/${repo}/pulls/${prNumber}/files?limit=100`),
-    );
+    type Row = { filename: string; additions: number; deletions: number; previous_filename?: string | null };
+    const rows: Row[] = [];
+    for (let page = 1; page <= PR_FILE_MAX_PAGES; page++) {
+      const batch = await this.requestList<Row>(`/repos/${owner}/${repo}/pulls/${prNumber}/files?limit=100${page > 1 ? `&page=${page}` : ''}`);
+      rows.push(...batch);
+      if (batch.length < 50) break;
+    }
+    return pullRequestFiles(rows);
   }
 
   /** Gitea / Forgejo Actions report as commit statuses; the combined read keeps the latest per context. */

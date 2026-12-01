@@ -7,7 +7,7 @@ import { dbMapToCore, dbNodeToCore } from './helpers.js';
 import { notDeleted } from './nodes.js';
 import { recordMapFieldChanges } from './events.js';
 import { FLEET_RETIRED, FleetUserForbiddenError, isFleetUser } from './fleets.js';
-import type { MindMap, Node as CoreNode, StatusDef, PhaseDef, CustomFieldDef, LayoutMode, EffortUnit, Baseline, ProfilePolicy, AiPolicy, TrustPolicy, LintAutoFix } from '@mindblown/core';
+import type { MindMap, Node as CoreNode, StatusDef, PhaseDef, CustomFieldDef, LayoutMode, EffortUnit, Baseline, ProfilePolicy, AiPolicy, TrustPolicy, LintAutoFix, MergeRiskPolicy } from '@mindblown/core';
 import { capOnFleetConnect, clampFleetShare, clampFocusFactor, isAiPolicy, sanitizeLintAutoFix } from '@mindblown/core';
 
 // ── Create ─────────────────────────────────────────────────────────
@@ -246,6 +246,12 @@ export interface UpdateMapInput {
    * services/trustPolicy.ts.
    */
   trustPolicy?: TrustPolicy | null;
+  /**
+   * Merge risk levels (#740); null = back to the defaults. Admin and a
+   * person only: callers gate and normalize it first
+   * (services/mergeRisk `authorizeMergeRiskChange`).
+   */
+  mergeRisk?: MergeRiskPolicy | null;
 }
 
 // The archive check lives in ./archived.ts (kept out of this module's
@@ -311,6 +317,7 @@ export async function updateMap(
   // CI access was granted for one repo; another repo may hold secrets.
   if (typeof input.fleetCanEditCi === 'boolean') updates.fleetCanEditCi = input.fleetCanEditCi;
   else if (repoBindingChanges(before, input)) updates.fleetCanEditCi = false;
+  if (input.mergeRisk !== undefined) updates.mergeRisk = input.mergeRisk;
   if (input.holidayJurisdiction !== undefined) updates.holidayJurisdiction = input.holidayJurisdiction;
   if (input.holidayOverrides !== undefined) updates.holidayOverrides = input.holidayOverrides;
   if (input.deployProbe !== undefined) updates.deployProbe = input.deployProbe;

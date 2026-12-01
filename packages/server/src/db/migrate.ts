@@ -1900,5 +1900,30 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   // pushing only its own questions: a push replaces only the rows it pushed.
   await db.execute(sql`ALTER TABLE asks ADD COLUMN IF NOT EXISTS pushed_by TEXT`);
 
+  // ── Merge risk levels (#740) ─────────────────────────────────────
+  // maps.merge_risk: NULL = defaults (only high waits). merge_reviews: one
+  // row per review of a PR head, the newest per head counts.
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS merge_risk JSONB`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS merge_reviews (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      node_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+      repo TEXT NOT NULL,
+      pr_number INTEGER NOT NULL,
+      head_sha TEXT NOT NULL,
+      floor_tier TEXT NOT NULL,
+      reviewer_tier TEXT NOT NULL,
+      tier TEXT NOT NULL,
+      reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
+      summary TEXT,
+      decision TEXT NOT NULL,
+      reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS merge_reviews_node_idx ON merge_reviews (node_id, created_at)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS merge_reviews_map_idx ON merge_reviews (map_id, created_at)`);
+
   console.log('[db] Migrations complete.');
 }
