@@ -2,7 +2,7 @@
  * slack_ticket_threads: a ticket's thread in a Slack channel (a connection
  * with groupByTicket). The rules live in services/slackChannel.ts.
  */
-import { and, eq, inArray, isNull, lt } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
 import { db } from './connection.js';
 import { slackTicketThreads } from './schema.js';
 
@@ -14,6 +14,17 @@ export async function openThread(subscriptionId: string, nodeId: string): Promis
     .select()
     .from(slackTicketThreads)
     .where(and(eq(slackTicketThreads.subscriptionId, subscriptionId), eq(slackTicketThreads.nodeId, nodeId), isNull(slackTicketThreads.closedAt)));
+  return row ?? null;
+}
+
+/** The ticket's most recently ended thread for this connection, if any. */
+export async function lastClosedThread(subscriptionId: string, nodeId: string): Promise<TicketThread | null> {
+  const [row] = await db
+    .select()
+    .from(slackTicketThreads)
+    .where(and(eq(slackTicketThreads.subscriptionId, subscriptionId), eq(slackTicketThreads.nodeId, nodeId), isNotNull(slackTicketThreads.closedAt)))
+    .orderBy(desc(slackTicketThreads.closedAt))
+    .limit(1);
   return row ?? null;
 }
 
