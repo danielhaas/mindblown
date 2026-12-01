@@ -519,6 +519,26 @@ describe('Slack channel targets: one thread per ticket', () => {
     expect(rows.filter((r) => r.closedAt === null)).toHaveLength(1);
   });
 
+  it('the events of one finish arriving apart go into the thread they ended — no second parent (Loke #357, 01.12.2026)', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.status_changed', 'node.done'] }, owner.id);
+    const n = await ticket(map, owner);
+
+    // Done twice, apart (status → done, then the done signal again): one parent, its thread holds both.
+    await update(map.id, { ...n, status: 'done', percentComplete: 100 }, ['status']);
+    await vi.waitFor(async () => expect((await threads())[0]?.closedAt).toBeTruthy());
+    const before = replies().length;
+    await update(map.id, { ...n, status: 'done', percentComplete: 100 }, ['status', 'percentComplete']);
+    await vi.waitFor(() => expect(replies().length).toBeGreaterThan(before));
+    expect(parents()).toHaveLength(1);
+    expect(replies().every((r) => r.body.thread_ts === parents()[0].ts)).toBe(true);
+    expect(await threads()).toHaveLength(1);
+
+    // Reopened: a new parent as before — the finished thread only takes the same final state.
+    await update(map.id, { ...n, status: 'in_progress', percentComplete: 20 }, ['status']);
+    await vi.waitFor(() => expect(parents()).toHaveLength(2));
+  });
+
   it('a question is a thread reply also sent to the channel, with its buttons; the ledger holds that reply, edited once answered', async () => {
     const { owner, fleet, map } = await seed();
     const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
@@ -627,6 +647,32 @@ describe('Slack channel targets: one thread per ticket', () => {
       expect(rows.find((r) => r.parentTs === gone)!.closedAt).not.toBeNull();
       expect(rows.find((r) => r.parentTs === parents()[1].ts)!.closedAt).toBeNull();
     });
+  });
+
+  it('the rejoin is only for a finish: a thread quiet for a day starts a new parent even in the same state', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked'] }, owner.id);
+    const n = await ticket(map, owner);
+    await update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    // A day and more of quiet, then the same state again (another worker picks it up).
+    await db.update(slackTicketThreads).set({ lastPostAt: new Date(Date.now() - 25 * 3_600_000) });
+    await update(map.id, { ...n, claimedBySession: 'w-2' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(parents()).toHaveLength(2));
+    await vi.waitFor(() => expect(replies().at(-1)!.body.thread_ts).toBe(parents()[1].ts));
+  });
+
+  it('a finished ticket whose parent was deleted: the rest of the finish opens a new parent, not the dead one', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.status_changed', 'node.done'] }, owner.id);
+    const n = await ticket(map, owner);
+    await update(map.id, { ...n, status: 'done', percentComplete: 100 }, ['status']);
+    await vi.waitFor(async () => expect((await threads())[0]?.closedAt).toBeTruthy());
+    const gone = parents()[0].ts;
+    replyFor = (method, body) => (method === 'chat.postMessage' && body.thread_ts === gone ? { ok: false, error: 'thread_not_found' } : undefined);
+    await update(map.id, { ...n, status: 'done', percentComplete: 100 }, ['status', 'percentComplete']);
+    await vi.waitFor(() => expect(parents()).toHaveLength(2));
+    await vi.waitFor(() => expect(replies().at(-1)!.body.thread_ts).toBe(parents()[1].ts));
   });
 
   it('recording the parent fails once: retried — the next event replies under the same parent, no second one', async () => {
