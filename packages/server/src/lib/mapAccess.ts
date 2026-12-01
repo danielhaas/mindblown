@@ -43,6 +43,7 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import * as permDb from '../db/permissions.js';
+import { parentErrorFor, type ParentValidationError } from './parentError.js';
 
 export type MapAccessLevel = permDb.PermissionLevel;
 
@@ -88,6 +89,11 @@ export async function checkMapAccess(
     return { status: 403, code: 'FORBIDDEN', message: DENIED_MESSAGE[level] };
   }
   return null;
+}
+
+/** A refused parent as this user may hear it: another map is named only when they can view it. */
+export function parentErrorForUser(err: ParentValidationError, userId: string | undefined): Promise<ParentValidationError> {
+  return parentErrorFor(err, async (mapId) => (await checkMapAccess(userId, mapId, 'view')) === null);
 }
 
 function sendDenied(reply: FastifyReply, denied: MapAccessDenied): FastifyReply {

@@ -2,7 +2,7 @@
  * slack_ticket_threads: a ticket's thread in a Slack channel (a connection
  * with groupByTicket). The rules live in services/slackChannel.ts.
  */
-import { and, desc, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { db } from './connection.js';
 import { slackTicketThreads } from './schema.js';
 
@@ -37,13 +37,24 @@ export async function claimThread(t: { subscriptionId: string; mapId: string; no
   return rows[0] ?? null;
 }
 
+/**
+ * The parent is posted: its ts on the claim, before setParent — any process
+ * (this one after a restart too) that finds the claim takes it up instead
+ * of letting it go stale into a second parent.
+ */
+export async function setPendingParent(id: string, parentTs: string): Promise<void> {
+  await db.update(slackTicketThreads).set({ pendingParentTs: parentTs }).where(and(eq(slackTicketThreads.id, id), isNull(slackTicketThreads.parentTs)));
+}
+
 export async function setParent(id: string, parentTs: string): Promise<void> {
-  await db.update(slackTicketThreads).set({ parentTs, lastPostAt: new Date() }).where(eq(slackTicketThreads.id, id));
+  await db.update(slackTicketThreads).set({ parentTs, pendingParentTs: null, lastPostAt: new Date() }).where(eq(slackTicketThreads.id, id));
 }
 
 /** A claim whose parent could not be posted: gone, so the next event tries again. */
 export async function dropClaim(id: string): Promise<void> {
-  await db.delete(slackTicketThreads).where(and(eq(slackTicketThreads.id, id), isNull(slackTicketThreads.parentTs)));
+  await db
+    .delete(slackTicketThreads)
+    .where(and(eq(slackTicketThreads.id, id), isNull(slackTicketThreads.parentTs), isNull(slackTicketThreads.pendingParentTs)));
 }
 
 /** A claim left by a delivery that died before posting its parent (older than `before`). */
@@ -55,6 +66,7 @@ export async function dropStaleClaim(subscriptionId: string, nodeId: string, bef
         eq(slackTicketThreads.subscriptionId, subscriptionId),
         eq(slackTicketThreads.nodeId, nodeId),
         isNull(slackTicketThreads.parentTs),
+        isNull(slackTicketThreads.pendingParentTs),
         isNull(slackTicketThreads.closedAt),
         lt(slackTicketThreads.openedAt, before),
       ),
@@ -73,7 +85,7 @@ export async function setStateLine(id: string, stateLine: string): Promise<void>
 export async function closeThread(id: string, stateLine?: string): Promise<boolean> {
   const rows = await db
     .update(slackTicketThreads)
-    .set({ closedAt: new Date(), ...(stateLine ? { stateLine } : {}) })
+    .set({ closedAt: new Date(), pendingParentTs: null, ...(stateLine ? { stateLine } : {}) })
     .where(and(eq(slackTicketThreads.id, id), isNull(slackTicketThreads.closedAt)))
     .returning({ id: slackTicketThreads.id });
   return rows.length > 0;
@@ -93,11 +105,16 @@ export async function openThreadsOf(subscriptionId: string, channel: string): Pr
     .where(and(eq(slackTicketThreads.subscriptionId, subscriptionId), eq(slackTicketThreads.channel, channel), isNull(slackTicketThreads.closedAt)));
 }
 
-/** The ticket thread under this parent message (open or ended), if it is one. */
+/** The ticket thread under this parent message (open or ended, recorded or still pending), if it is one. */
 export async function threadByParent(channel: string, parentTs: string): Promise<TicketThread | null> {
   const [row] = await db
     .select()
     .from(slackTicketThreads)
-    .where(and(eq(slackTicketThreads.channel, channel), eq(slackTicketThreads.parentTs, parentTs)));
+    .where(
+      and(
+        eq(slackTicketThreads.channel, channel),
+        or(eq(slackTicketThreads.parentTs, parentTs), eq(slackTicketThreads.pendingParentTs, parentTs)),
+      ),
+    );
   return row ?? null;
 }

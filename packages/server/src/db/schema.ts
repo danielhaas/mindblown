@@ -1051,6 +1051,8 @@ export const slackTicketThreads = pgTable('slack_ticket_threads', {
   nodeText: text('node_text').notNull(),
   channel: text('channel').notNull(),
   parentTs: text('parent_ts'),
+  /** The parent is posted, its parent_ts not written yet (services/slackChannel.ts ticketThread). */
+  pendingParentTs: text('pending_parent_ts'),
   stateLine: text('state_line').notNull(),
   openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
   lastPostAt: timestamp('last_post_at', { withTimezone: true }).notNull().defaultNow(),

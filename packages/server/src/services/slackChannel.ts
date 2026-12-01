@@ -119,13 +119,6 @@ interface Job {
 }
 
 const queues = new Map<string, Job[]>();
-/**
- * Parents this process posted whose ts never reached their claim (setParent
- * failed SET_PARENT_TRIES times): claim id → ts. The ticket's next delivery
- * attaches it, so the claim does not go stale into a second parent and
- * replies under the first are found (threadByParent).
- */
-const unrecordedParents = new Map<string, string>();
 const draining = new Set<string>();
 let pause = (): Promise<void> => new Promise((r) => setTimeout(r, 1100));
 let claimWait = (): Promise<void> => new Promise((r) => setTimeout(r, 250));
@@ -137,7 +130,6 @@ export function setSlackChannelPauseForTests(fn: () => Promise<void>): void {
   queues.clear();
   draining.clear();
   derivedMissingSince.clear();
-  unrecordedParents.clear();
 }
 
 /** Tests: how many deliveries wait in a channel's queue. */
@@ -243,14 +235,13 @@ async function ticketThread(
     return fresh ? ended : null;
   };
   let open = await threadDb.openThread(subscriptionId, t.nodeId);
-  const unrecorded = open && !open.parentTs ? unrecordedParents.get(open.id) : undefined;
+  const unrecorded = open && !open.parentTs ? open.pendingParentTs : null;
   if (open && unrecorded) {
-    // Our own parent, its ts not recorded then: record it now — replies go under it either way.
-    const id = open.id;
-    await threadDb.setParent(id, unrecorded).then(
-      () => unrecordedParents.delete(id),
-      (err) => console.warn(`[slack-channel] ticket ${t.nodeId}: parent ${unrecorded} still not recorded: ${err instanceof Error ? err.message : err}`),
-    );
+    // A parent posted (by any process, before a restart too) whose parent_ts write failed: record it now —
+    // replies go under it either way.
+    await threadDb
+      .setParent(open.id, unrecorded)
+      .catch((err) => console.warn(`[slack-channel] ticket ${t.nodeId}: parent ${unrecorded} still not recorded: ${err instanceof Error ? err.message : err}`));
     open = { ...open, parentTs: unrecorded };
   }
   if (open?.parentTs && (open.channel !== channel || Date.now() - open.lastPostAt.getTime() > TICKET_THREAD_STALE_MS)) {
@@ -271,19 +262,29 @@ async function ticketThread(
         return res;
       }
       // The parent is out: its ts must reach the claim, or the claim goes stale and a second parent follows.
-      for (let i = 1; ; i++) {
-        try {
-          await threadDb.setParent(claimed.id, res.ts);
-          break;
-        } catch (err) {
-          if (i >= SET_PARENT_TRIES) {
-            // Replies still go under this parent; the ticket's next delivery records it (unrecordedParents).
-            console.warn(`[slack-channel] ticket ${t.nodeId}: parent ${res.ts} posted, not recorded yet: ${err instanceof Error ? err.message : err}`);
-            unrecordedParents.set(claimed.id, res.ts);
-            break;
+      // First on the claim as pending (a stale claim with it is not dropped; the ticket's next delivery, in
+      // any process, records it), then as the parent. Only when both writes fail all their tries is it lost.
+      const parentTs = res.ts;
+      const tries = async (write: () => Promise<void>): Promise<unknown> => {
+        for (let i = 1; ; i++) {
+          try {
+            await write();
+            return null;
+          } catch (err) {
+            if (i >= SET_PARENT_TRIES) return err;
+            await claimWait();
           }
-          await claimWait();
         }
+      };
+      const pendingErr = await tries(() => threadDb.setPendingParent(claimed.id, parentTs));
+      const parentErr = await tries(() => threadDb.setParent(claimed.id, parentTs));
+      if (parentErr) {
+        const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+        console.warn(
+          pendingErr
+            ? `[slack-channel] ticket ${t.nodeId}: parent ${parentTs} posted, not recorded: ${why(parentErr)} — the next event may post a second parent`
+            : `[slack-channel] ticket ${t.nodeId}: parent ${parentTs} posted, kept as pending: ${why(parentErr)} — the next event records it`,
+        );
       }
       return { ...claimed, parentTs: res.ts };
     }
@@ -293,6 +294,8 @@ async function ticketThread(
     await claimWait();
     const now = (await threadDb.openThread(subscriptionId, t.nodeId)) ?? (await rejoinable());
     if (now?.parentTs) return now;
+    // Posted there, its parent_ts not written (yet): reply under it; that delivery or the next records it.
+    if (now?.pendingParentTs) return { ...now, parentTs: now.pendingParentTs };
   }
   await threadDb.dropStaleClaim(subscriptionId, t.nodeId, new Date(Date.now() - CLAIM_STALE_MS));
   return null;
