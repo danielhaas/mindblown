@@ -184,9 +184,10 @@ const MERGEABLE_WAITS = new Set(['Needs a human merge', 'No CI']);
 const CI_WORDS: Record<string, string> = { success: 'CI green', failure: 'CI red', pending: 'CI running', none: 'no CI', unknown: 'CI unknown' };
 
 /** "Merge risk high: database migration: db/migrate.ts; …" (#740), plain text — escaped where it is shown. */
-function riskLine(risk: { tier: string; reasons: string[] }): string {
+function riskLine(risk: { tier: string; reasons: string[]; headSha: string }): string {
   const reasons = risk.reasons.slice(0, 4).join('; ');
-  return `Merge risk ${risk.tier}${reasons ? `: ${reasons}` : ''}${risk.reasons.length > 4 ? ` (+${risk.reasons.length - 4} more)` : ''}`;
+  // The newest review of any head: say which — the merge dialog shows the current head's.
+  return `Merge risk ${risk.tier} (head ${risk.headSha.slice(0, 7)})${reasons ? `: ${reasons}` : ''}${risk.reasons.length > 4 ? ` (+${risk.reasons.length - 4} more)` : ''}`;
 }
 
 /** PRs waiting on a person (#711), on live maps in `maps` — the caller passes only maps whose PRs this person may merge. */

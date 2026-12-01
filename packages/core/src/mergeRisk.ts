@@ -62,8 +62,16 @@ export const DEFAULT_HIGH_RISK_PATHS: ReadonlyArray<{ glob: string; reason: stri
   { glob: '.github/workflows/**', reason: 'CI workflow' },
   { glob: '.gitea/workflows/**', reason: 'CI workflow' },
   { glob: '.forgejo/workflows/**', reason: 'CI workflow' },
+  { glob: '.github/actions/**', reason: 'CI workflow' },
+  { glob: '.husky/**', reason: 'git hooks' },
   { glob: '.claude/**', reason: 'agent settings' },
+  { glob: '**/.mcp.json', reason: 'agent settings' },
   { glob: '**/CLAUDE.md', reason: 'agent instructions' },
+  { glob: '**/AGENTS.md', reason: 'agent instructions' },
+  { glob: '**/.npmrc', reason: 'dependencies' },
+  { glob: '**/pnpm-workspace.yaml', reason: 'dependencies' },
+  { glob: '**/turbo.json', reason: 'build' },
+  { glob: '**/Makefile', reason: 'build' },
   { glob: '**/package.json', reason: 'dependencies' },
   { glob: '**/pnpm-lock.yaml', reason: 'dependencies' },
   { glob: '**/package-lock.json', reason: 'dependencies' },
@@ -155,16 +163,20 @@ export function riskFloor(
     if (!reasons.includes(r)) reasons.push(r);
   };
   if (opts.filesComplete === false) add('file list incomplete');
+  // A rename counts with both paths: moving a workflow into docs/ switches it off.
+  const pathsOf = (f: PrFileStat) => (f.previousPath ? [f.previousPath, f.path] : [f.path]);
   for (const f of files) {
-    for (const h of DEFAULT_HIGH_RISK_PATHS) if (pathMatches(f.path, h.glob)) add(`${h.reason}: ${f.path}`);
-    for (const g of policy.highPaths) if (pathMatches(f.path, g)) add(`sensitive path (${g}): ${f.path}`);
+    for (const path of pathsOf(f)) {
+      for (const h of DEFAULT_HIGH_RISK_PATHS) if (pathMatches(path, h.glob)) add(`${h.reason}: ${path}`);
+      for (const g of policy.highPaths) if (pathMatches(path, g)) add(`sensitive path (${g}): ${path}`);
+    }
   }
   const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
   if (lines > HIGH_RISK_LINES) add(`large change: ${lines} lines`);
   // One reason per file is plenty; cap what goes to a person.
   if (reasons.length > 0) return { tier: 'high', reasons: capReasons(reasons) };
   const safeGlobs = [...DEFAULT_SAFE_PATHS, ...policy.safePaths];
-  if (files.length > 0 && files.every((f) => safeGlobs.some((g) => pathMatches(f.path, g)))) {
+  if (files.length > 0 && files.every((f) => pathsOf(f).every((p) => safeGlobs.some((g) => pathMatches(p, g))))) {
     return { tier: 'safe', reasons: ['only docs and tests'] };
   }
   return { tier: 'low', reasons: [] };
@@ -254,9 +266,23 @@ export function checkMergeRiskPolicy(input: unknown): { value: MergeRiskPolicy |
   return { value: { approvalAt, highPaths, safePaths } };
 }
 
-/** A stored value as a policy; anything unreadable is the default. */
+/**
+ * A stored value as a policy. Nothing stored = the defaults; something
+ * stored that no longer reads is the strictest setting (every PR waits) —
+ * falling back to the defaults could let through what the map meant to hold.
+ */
 export function readMergeRiskPolicy(stored: unknown): MergeRiskPolicy {
   if (stored == null) return DEFAULT_MERGE_RISK_POLICY;
   const r = checkMergeRiskPolicy(stored);
-  return 'value' in r && r.value ? r.value : DEFAULT_MERGE_RISK_POLICY;
+  return 'value' in r && r.value ? r.value : { ...DEFAULT_MERGE_RISK_POLICY, approvalAt: 'safe' };
+}
+
+/**
+ * The ticket's merge rule as the pull hands it to the worker: no approval
+ * stamp = trusted (core dispatch), an approved stamp says its rule, any
+ * other state (proposed, rejected) never merges by itself.
+ */
+export function ticketMergeRule(approval: { state?: string; merge?: string } | null | undefined): 'auto' | 'pr-only' {
+  if (!approval) return 'auto';
+  return approval.state === 'approved' && approval.merge === 'auto' ? 'auto' : 'pr-only';
 }

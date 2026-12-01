@@ -21,6 +21,7 @@ import {
   maxTier,
   mergeDecision,
   riskFloor,
+  ticketMergeRule,
   MERGE_REVIEW_MAX_REASONS,
   MERGE_REVIEW_MAX_REASON_LEN,
   MERGE_REVIEW_MAX_SUMMARY,
@@ -74,17 +75,27 @@ export async function recordReview(
   } catch (err) {
     return forgeError(err, `read PR #${number}`);
   }
+  // The files must be the reviewed head's: a push between the two reads would score one head under another's sha.
+  try {
+    const again = await ctx.forge.getPullRequestDetail(ctx.owner, ctx.repo, number);
+    if (again.headSha !== detail.headSha) {
+      return fail(409, 'HEAD_MOVED', `PR #${number} moved to ${again.headSha.slice(0, 10)} while it was read — review the new head.`);
+    }
+  } catch (err) {
+    return forgeError(err, `read PR #${number}`);
+  }
   if (detail.merged || detail.state !== 'open') return fail(409, 'NOT_OPEN', `PR #${number} is ${detail.merged ? 'already merged' : 'closed'}.`);
   if (!detail.headSha.toLowerCase().startsWith(input.headSha)) {
     return fail(409, 'HEAD_MOVED', `PR #${number}'s head is now ${detail.headSha.slice(0, 10)}, not ${input.headSha.slice(0, 10)} — review the new head.`);
   }
   const policy = await mapMergeRiskPolicy(mapId);
   const floor = riskFloor(files, policy, {
-    filesComplete: detail.changedFiles == null || files.length >= detail.changedFiles,
+    // A forge that doesn't say how many files the PR has can't vouch the list is whole.
+    filesComplete: detail.changedFiles != null && files.length >= detail.changedFiles,
   });
   const tier = maxTier(floor.tier, input.tier);
   const reasons = [...floor.reasons, ...(input.reasons ?? []).map((r) => `review: ${r}`)];
-  const ticketMerge = node.approval?.merge === 'pr-only' ? 'pr-only' : 'auto';
+  const ticketMerge = ticketMergeRule(node.approval);
   return reviewDb.insertReview({
     mapId,
     nodeId: node.id,

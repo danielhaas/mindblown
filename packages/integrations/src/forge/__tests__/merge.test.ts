@@ -49,6 +49,22 @@ describe('GitHubForge — a person merges', () => {
     expect(t.calls[0].url).toBe('https://api.github.com/repos/o/r/pulls/7/files?per_page=100');
   });
 
+  it('file stats read every page and keep a rename\'s old path (#740)', async () => {
+    const { t, forge } = make();
+    const page = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ filename: `f${from + i}.ts`, additions: 1, deletions: 0 }));
+    t.respond(
+      { status: 200, body: page(100, 0) },
+      { status: 200, body: [...page(4, 100), { filename: 'docs/ci.yml', previous_filename: '.github/workflows/ci.yml', additions: 0, deletions: 0 }] },
+    );
+    const files = await forge.listPullRequestFileStats('o', 'r', 7);
+    expect(files).toHaveLength(105);
+    expect(files[104]).toEqual({ path: 'docs/ci.yml', previousPath: '.github/workflows/ci.yml', additions: 0, deletions: 0 });
+    expect(t.calls.map((c) => c.url)).toEqual([
+      'https://api.github.com/repos/o/r/pulls/7/files?per_page=100',
+      'https://api.github.com/repos/o/r/pulls/7/files?per_page=100&page=2',
+    ]);
+  });
+
   it('checks = check runs + commit statuses', async () => {
     const { t, forge } = make();
     t.respond(
@@ -110,6 +126,18 @@ describe('GiteaForge — a person merges', () => {
     expect(files.map((f) => f.path)).toEqual(['NOTES.md', 'packages/two.ts']);
     expect(t.calls[0].url).toBe('https://git.example/api/v1/repos/dan/r/pulls/4/files?limit=100');
     expect(await forge.listPullRequestFileStats('dan', 'r', 4)).toEqual([]);
+  });
+
+  it('file stats page past the server cap of 50 (#740)', async () => {
+    const { t, forge } = make();
+    const page = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ filename: `f${from + i}.ts`, additions: 1, deletions: 0 }));
+    t.respond({ status: 200, body: page(50, 0) }, { status: 200, body: page(50, 50) }, { status: 200, body: page(3, 100) });
+    expect(await forge.listPullRequestFileStats('dan', 'r', 4)).toHaveLength(103);
+    expect(t.calls.map((c) => c.url)).toEqual([
+      'https://git.example/api/v1/repos/dan/r/pulls/4/files?limit=100',
+      'https://git.example/api/v1/repos/dan/r/pulls/4/files?limit=100&page=2',
+      'https://git.example/api/v1/repos/dan/r/pulls/4/files?limit=100&page=3',
+    ]);
   });
 
   it('checks come from the combined status, Gitea says `status`', async () => {

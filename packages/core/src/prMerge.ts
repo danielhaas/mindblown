@@ -22,6 +22,8 @@ export interface PrFileStat {
   path: string;
   additions: number;
   deletions: number;
+  /** A renamed file's old path — merge risk (#740) checks it too. */
+  previousPath?: string;
 }
 
 /** pr_summary: everything a person needs to decide a merge. */

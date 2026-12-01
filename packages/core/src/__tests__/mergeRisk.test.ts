@@ -8,6 +8,7 @@ import {
   pathMatches,
   readMergeRiskPolicy,
   riskFloor,
+  ticketMergeRule,
 } from '../mergeRisk.js';
 
 const f = (path: string, additions = 5, deletions = 1) => ({ path, additions, deletions });
@@ -41,7 +42,7 @@ describe('riskFloor', () => {
     expect(riskFloor([f('packages/mindmap/src/Kanban.tsx'), f('docs/a.md')])).toEqual({ tier: 'low', reasons: [] });
   });
   it('a migration, CI, agent settings or dependencies → high with the path named', () => {
-    for (const path of ['packages/server/src/db/migrate.ts', '.github/workflows/ci.yml', '.claude/settings.json', 'packages/x/package.json', 'CLAUDE.md']) {
+    for (const path of ['packages/server/src/db/migrate.ts', '.github/workflows/ci.yml', '.github/actions/setup/action.yml', '.claude/settings.json', '.mcp.json', 'packages/x/package.json', '.npmrc', 'CLAUDE.md', 'AGENTS.md']) {
       const r = riskFloor([f(path)]);
       expect(r.tier, path).toBe('high');
       expect(r.reasons.join(' ')).toContain(path);
@@ -71,6 +72,31 @@ describe('riskFloor', () => {
     const r = riskFloor(files);
     expect(r.reasons.length).toBe(10);
     expect(r.reasons[9]).toMatch(/more$/);
+  });
+});
+
+describe('renames (#740 review)', () => {
+  it('moving a workflow or a migration into docs/ is high by its old path', () => {
+    const r = riskFloor([{ path: 'docs/deploy.yml', previousPath: '.github/workflows/deploy.yml', additions: 0, deletions: 0 }]);
+    expect(r.tier).toBe('high');
+    expect(r.reasons).toEqual(['CI workflow: .github/workflows/deploy.yml']);
+  });
+  it('code moved into docs/ is not safe', () => {
+    expect(riskFloor([{ path: 'docs/a.ts', previousPath: 'src/a.ts', additions: 0, deletions: 0 }]).tier).toBe('low');
+  });
+  it('a rename inside docs stays safe', () => {
+    expect(riskFloor([{ path: 'docs/b.md', previousPath: 'docs/a.md', additions: 0, deletions: 0 }]).tier).toBe('safe');
+  });
+});
+
+describe('ticketMergeRule', () => {
+  it('no stamp = trusted; approved says its rule; proposed or rejected never merges', () => {
+    expect(ticketMergeRule(undefined)).toBe('auto');
+    expect(ticketMergeRule({ state: 'approved', merge: 'auto' })).toBe('auto');
+    expect(ticketMergeRule({ state: 'approved', merge: 'pr-only' })).toBe('pr-only');
+    expect(ticketMergeRule({ state: 'approved' })).toBe('pr-only');
+    expect(ticketMergeRule({ state: 'proposed', merge: 'auto' })).toBe('pr-only');
+    expect(ticketMergeRule({ state: 'rejected', merge: 'auto' })).toBe('pr-only');
   });
 });
 
@@ -108,8 +134,8 @@ describe('checkMergeRiskPolicy', () => {
     expect(checkMergeRiskPolicy({ highPaths: 'a/**' })).toHaveProperty('error');
     expect(checkMergeRiskPolicy([])).toHaveProperty('error');
   });
-  it('an unreadable stored value reads as the default', () => {
-    expect(readMergeRiskPolicy({ approvalAt: 7 })).toEqual(DEFAULT_MERGE_RISK_POLICY);
+  it('nothing stored is the default; a stored value that no longer reads is the strictest setting', () => {
     expect(readMergeRiskPolicy(undefined)).toEqual(DEFAULT_MERGE_RISK_POLICY);
+    expect(readMergeRiskPolicy({ approvalAt: 7 }).approvalAt).toBe('safe');
   });
 });

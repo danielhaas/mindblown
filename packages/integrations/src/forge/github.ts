@@ -31,6 +31,7 @@ import {
   type ForgeCheck,
   type ForgePullRequestDetail,
   type ForgePullRequestFile,
+  PR_FILE_MAX_PAGES,
   type MergePullRequestInput,
   type RepoMergeSettings,
 } from './types.js';
@@ -292,10 +293,16 @@ export class GitHubForge implements ForgeClient {
     return pullRequestDetail(await this.requestJson<RawPullRequest>(`/repos/${owner}/${repo}/pulls/${prNumber}`));
   }
 
+  /** Every page (GitHub lists up to 3000 files, 100 a page) — merge risk (#740) must see them all. */
   async listPullRequestFileStats(owner: string, repo: string, prNumber: number): Promise<ForgePullRequestFile[]> {
-    return pullRequestFiles(
-      await this.requestJson<Array<{ filename: string; additions: number; deletions: number }>>(`/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=100`),
-    );
+    type Row = { filename: string; additions: number; deletions: number; previous_filename?: string | null };
+    const rows: Row[] = [];
+    for (let page = 1; page <= PR_FILE_MAX_PAGES; page++) {
+      const batch = await this.requestJson<Row[]>(`/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=100${page > 1 ? `&page=${page}` : ''}`);
+      rows.push(...(batch ?? []));
+      if (!batch || batch.length < 100) break;
+    }
+    return pullRequestFiles(rows);
   }
 
   /** Check runs (Actions and other apps) plus classic commit statuses — GitHub keeps them apart. */

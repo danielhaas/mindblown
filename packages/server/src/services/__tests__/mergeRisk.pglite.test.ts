@@ -30,16 +30,20 @@ import { prSummary, prsWaiting } from '../prMerge.js';
 const SHA = '0cd8f910799de3b216d420a490c541cf575b18f6';
 
 /** GitHub with PR #12 on o/r touching `files`; `changedFiles` = what the PR says it has. */
-function github(files: Array<[string, number, number]>, over: { headSha?: string; changedFiles?: number; state?: string } = {}) {
+function github(
+  files: Array<[string, number, number]>,
+  over: { headSha?: string; changedFiles?: number | null; state?: string; secondHeadSha?: string } = {},
+) {
   const head = over.headSha ?? SHA;
+  let detailReads = 0;
   const routes: Record<string, () => { status: number; body: unknown }> = {
     'GET /repos/o/r/pulls/12': () => ({
       status: 200,
       body: {
         number: 12, title: 'Dark mode', body: '', state: over.state ?? 'open', merged: false, draft: false,
         html_url: 'https://github.com/o/r/pull/12', user: { login: 'fleet-bot' },
-        base: { ref: 'main' }, head: { ref: 'fleet/dark', sha: head }, mergeable: true,
-        additions: 10, deletions: 1, changed_files: over.changedFiles ?? files.length, merge_commit_sha: null, merged_at: null, created_at: 'x', updated_at: 'x',
+        base: { ref: 'main' }, head: { ref: 'fleet/dark', sha: detailReads++ > 0 && over.secondHeadSha ? over.secondHeadSha : head }, mergeable: true,
+        additions: 10, deletions: 1, changed_files: over.changedFiles === null ? undefined : (over.changedFiles ?? files.length), merge_commit_sha: null, merged_at: null, created_at: 'x', updated_at: 'x',
       },
     }),
     'GET /repos/o/r/pulls/12/files': () => ({ status: 200, body: files.map(([filename, additions, deletions]) => ({ filename, additions, deletions })) }),
@@ -124,6 +128,26 @@ describe('merge risk on PGlite (#740)', () => {
     github([['src/a.ts', 1, 1]], { state: 'closed' });
     expect(await recordReview(s.fleetUser.id, s.map.id, s.leaf.id, { headSha: SHA, tier: 'safe' })).toMatchObject({ status: 409, code: 'NOT_OPEN' });
     expect(await db.select().from(mergeReviews)).toHaveLength(0);
+  });
+
+  it('a push between reading the head and its files is refused, nothing stored', async () => {
+    const s = await seed();
+    github([['docs/a.md', 1, 0]], { secondHeadSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' });
+    expect(await recordReview(s.fleetUser.id, s.map.id, s.leaf.id, { headSha: SHA, tier: 'safe' })).toMatchObject({ status: 409, code: 'HEAD_MOVED' });
+    expect(await db.select().from(mergeReviews)).toHaveLength(0);
+  });
+
+  it('a forge that does not say how many files the PR has: high', async () => {
+    const s = await seed();
+    github([['docs/a.md', 1, 0]], { changedFiles: null });
+    expect(await recordReview(s.fleetUser.id, s.map.id, s.leaf.id, { headSha: SHA, tier: 'safe' })).toMatchObject({ tier: 'high', reasons: ['file list incomplete'] });
+  });
+
+  it('a ticket whose approval is only proposed waits even when safe', async () => {
+    const s = await seed();
+    await db.update(nodes).set({ approval: { state: 'proposed', merge: 'auto' } }).where(eq(nodes.id, s.leaf.id));
+    github([['docs/a.md', 3, 0]]);
+    expect(await recordReview(s.fleetUser.id, s.map.id, s.leaf.id, { headSha: SHA, tier: 'safe' })).toMatchObject({ tier: 'safe', decision: 'wait-approval' });
   });
 
   it('a file list shorter than the PR is high', async () => {

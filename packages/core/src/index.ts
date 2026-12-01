@@ -551,6 +551,7 @@ export {
   mergeDecision,
   checkMergeRiskPolicy,
   readMergeRiskPolicy,
+  ticketMergeRule,
 } from './mergeRisk.js';
 export type { MergeRiskTier, MergeRiskPolicy, MergeDecision, MergeReview, MergeReviewInput, RiskAssessment } from './mergeRisk.js';
 

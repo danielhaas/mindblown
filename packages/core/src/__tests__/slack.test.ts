@@ -314,7 +314,7 @@ describe('PR DMs show the merge risk (#740)', () => {
   it('the DM names the level and up to four reasons, escaped', () => {
     const reasons = ['database migration: db/<x>.sql', 'CI workflow: .github/workflows/ci.yml', 'r3', 'r4', 'r5'];
     const [item] = prItems([{ ...base, risk: { tier: 'high', reasons, headSha: 'abc' } }], new Map([['m1', 'Navy']]), 'https://mb');
-    expect(item.detail).toBe('Merge risk high: database migration: db/<x>.sql; CI workflow: .github/workflows/ci.yml; r3; r4 (+1 more)');
+    expect(item.detail).toBe('Merge risk high (head abc): database migration: db/<x>.sql; CI workflow: .github/workflows/ci.yml; r3; r4 (+1 more)');
     expect(JSON.stringify(itemMessage(item, { interactive: true }).blocks)).toContain('db/&lt;x&gt;.sql');
   });
   it('the merge dialog lists every reason and the review', () => {
