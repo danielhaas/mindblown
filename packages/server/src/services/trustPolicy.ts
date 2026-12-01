@@ -16,6 +16,7 @@ import {
   automationFor,
   defaultTrustPolicy,
   parseTrustPolicy,
+  trustLevel,
   type ForgeUserLink,
   type NodeApproval,
   type NodeReporter,
@@ -179,4 +180,16 @@ export function approvalFor(ctx: TrustContext, reportedBy: NodeReporter | null, 
 export async function approvalForNewNode(mapId: string, reportedBy: NodeReporter | null, at: Date): Promise<NodeApproval | null> {
   const ctx = await loadTrustContext(mapId);
   return ctx ? approvalFor(ctx, reportedBy, at) : null;
+}
+
+/**
+ * Whether a reporter is trusted on the map (#599) — the same check the
+ * approval stamp uses (#492). Trusted only: a policy that lets `known` or
+ * `external` work dispatch on its own does not make its reporters trusted.
+ * An unreadable map trusts nobody.
+ */
+export async function isTrustedReporter(mapId: string, reporter: NodeReporter | null): Promise<boolean> {
+  const ctx = await loadTrustContext(mapId);
+  if (!ctx) return false;
+  return trustLevel({ reportedBy: reporter }, ctx.policy, ctx.memberIds, ctx.forgeUsers) === 'trusted';
 }

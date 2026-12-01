@@ -46,7 +46,7 @@ import { extractVersionFromMilestone, importGitHubIssues, type ForgeClient } fro
 import { forgeFromInstallation, forgeFromIntegration, forgeKindForRepo, forgeKindForRepoCached, isServableIntegrationConfig, pickForgeRow, FORGE_PROVIDERS } from '../lib/forge.js';
 import type { ExternalLink, NodeReporter } from '@mindblown/core';
 import { isForgeLink, forgeLabel, trustLevel, userReporter } from '@mindblown/core';
-import { loadTrustContext } from '../services/trustPolicy.js';
+import { isTrustedReporter, loadTrustContext } from '../services/trustPolicy.js';
 import { getMapForgeKind } from '../lib/githubContext.js';
 
 import { stampMirrorHash } from '../lib/descriptionMirror.js';
@@ -369,16 +369,6 @@ function issueReporter(issue: GitHubIssue, ctx: IngestContext): NodeReporter | n
   const login = issue.user?.login;
   if (!login) return null;
   return { kind: 'forge', provider: forgeKindForRepoCached(ctx.owner, ctx.repo), login };
-}
-
-/**
- * Whether the issue author is trusted on the map (#599) — the same check
- * the approval stamp uses (#492). An unknown author is not trusted.
- */
-async function isTrustedReporter(mapId: string, reporter: NodeReporter | null): Promise<boolean> {
-  const trust = await loadTrustContext(mapId);
-  if (!trust) return false;
-  return trustLevel({ reportedBy: reporter }, trust.policy, trust.memberIds, trust.forgeUsers) === 'trusted';
 }
 
 /**
@@ -788,7 +778,7 @@ async function ensureNodeForIssueViaTriage(
           {
             externalLinks: [parkLink],
             description: issue.body ?? null,
-            tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, parked.approval),
+            tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, await isTrustedReporter(mapId, issueReporter(issue, ctx))),
           },
           undefined,
           tx,
@@ -1225,7 +1215,7 @@ async function ensureNodeForIssueViaTriage(
         {
           externalLinks: [parkLink],
           description: issue.body ?? null,
-          tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, parked.approval),
+          tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, await isTrustedReporter(mapId, issueReporter(issue, ctx))),
         },
         undefined,
         tx,
@@ -1301,7 +1291,7 @@ async function ensureNodeForIssueViaTriage(
       {
         externalLinks: [link],
         description: issue.body ?? null,
-        tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, created.approval),
+        tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, await isTrustedReporter(mapId, issueReporter(issue, ctx))),
         ...(triageVersionId ? { versionId: triageVersionId } : {}),
       },
       undefined,
@@ -1738,7 +1728,7 @@ export async function ensureNodeForIssue(
       {
         externalLinks: [link],
         description: issue.body ?? null,
-        tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, created.approval),
+        tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, await isTrustedReporter(mapId, issueReporter(issue, ctx))),
         ...(versionId ? { versionId } : {}),
       },
       undefined,
