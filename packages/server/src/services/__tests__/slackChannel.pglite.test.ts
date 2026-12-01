@@ -649,6 +649,32 @@ describe('Slack channel targets: one thread per ticket', () => {
     });
   });
 
+  it('the rejoin is only for a finish: a thread quiet for a day starts a new parent even in the same state', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked'] }, owner.id);
+    const n = await ticket(map, owner);
+    await update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    // A day and more of quiet, then the same state again (another worker picks it up).
+    await db.update(slackTicketThreads).set({ lastPostAt: new Date(Date.now() - 25 * 3_600_000) });
+    await update(map.id, { ...n, claimedBySession: 'w-2' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(parents()).toHaveLength(2));
+    await vi.waitFor(() => expect(replies().at(-1)!.body.thread_ts).toBe(parents()[1].ts));
+  });
+
+  it('a finished ticket whose parent was deleted: the rest of the finish opens a new parent, not the dead one', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.status_changed', 'node.done'] }, owner.id);
+    const n = await ticket(map, owner);
+    await update(map.id, { ...n, status: 'done', percentComplete: 100 }, ['status']);
+    await vi.waitFor(async () => expect((await threads())[0]?.closedAt).toBeTruthy());
+    const gone = parents()[0].ts;
+    replyFor = (method, body) => (method === 'chat.postMessage' && body.thread_ts === gone ? { ok: false, error: 'thread_not_found' } : undefined);
+    await update(map.id, { ...n, status: 'done', percentComplete: 100 }, ['status', 'percentComplete']);
+    await vi.waitFor(() => expect(parents()).toHaveLength(2));
+    await vi.waitFor(() => expect(replies().at(-1)!.body.thread_ts).toBe(parents()[1].ts));
+  });
+
   it('recording the parent fails once: retried — the next event replies under the same parent, no second one', async () => {
     const { owner, map } = await seed();
     await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked'] }, owner.id);

@@ -30,7 +30,8 @@
  * The thread ends when the ticket is done, deleted, or the connection
  * leaves the channel; a ticket whose thread ended, or went quiet for
  * TICKET_THREAD_STALE_MS, starts a new parent — except the rest of the
- * finish that ended it (same final state, TICKET_THREAD_REJOIN_MS). slack_ticket_threads holds
+ * finish that ended it (a final event in the same state within
+ * TICKET_THREAD_REJOIN_MS, its parent not known deleted). slack_ticket_threads holds
  * the threads; a reply there reaches the chat with the ticket known
  * (services/slackEvents.ts).
  *
@@ -213,8 +214,17 @@ async function drain(channel: string): Promise<void> {
  * = another delivery holds the claim and its parent did not come — this
  * one goes top-level.
  */
-async function ticketThread(channel: string, subscriptionId: string, t: TicketJob, stateLine: string): Promise<threadDb.TicketThread | SlackResult | null> {
+async function ticketThread(
+  channel: string,
+  subscriptionId: string,
+  t: TicketJob,
+  stateLine: string,
+  rejoin: boolean,
+): Promise<threadDb.TicketThread | SlackResult | null> {
+  // Only the rest of a finish rejoins (`rejoin`: a final batch whose thread's parent is not known gone): a day-quiet
+  // thread or a deleted parent must start a new one.
   const rejoinable = async (): Promise<threadDb.TicketThread | null> => {
+    if (!rejoin) return null;
     const ended = await threadDb.lastClosedThread(subscriptionId, t.nodeId);
     const fresh =
       ended?.parentTs &&
@@ -280,12 +290,12 @@ async function postInTicketThread(channel: string, batch: Job[], msg: SlackMessa
   const t = head.ticket!;
   const finalJob = batch.find((j) => j.ticket!.state.final);
   const stateLine = (finalJob ?? batch[batch.length - 1]).ticket!.state.line;
-  const lookup = () =>
-    ticketThread(channel, head.subscriptionId, t, stateLine).catch((err) => {
+  const lookup = (rejoin: boolean) =>
+    ticketThread(channel, head.subscriptionId, t, stateLine, rejoin).catch((err) => {
       console.warn(`[slack-channel] ticket ${t.nodeId}: thread lookup failed, posting top-level: ${err instanceof Error ? err.message : err}`);
       return null;
     });
-  let thread = await lookup();
+  let thread = await lookup(finalJob !== undefined);
   if (thread === null) return postToChannel(channel, msg);
   if (!('id' in thread)) return thread;
   const replyIn = (parentTs: string) =>
@@ -301,7 +311,7 @@ async function postInTicketThread(channel: string, batch: Job[], msg: SlackMessa
   if (!res.ok && PARENT_GONE.has(res.error ?? '')) {
     // Someone deleted the parent in Slack: that thread is over — a new parent, this event its first reply.
     await threadDb.closeThread(thread.id).catch(() => false);
-    thread = await lookup();
+    thread = await lookup(false);
     if (thread === null) return postToChannel(channel, msg);
     if (!('id' in thread)) return thread;
     res = await replyIn(thread.parentTs!);
