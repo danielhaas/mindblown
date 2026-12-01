@@ -99,6 +99,9 @@ beforeEach(async () => {
     if (kind === 'raw') throw pg;
     if (kind === 'wrapped') throw Object.assign(new Error('Failed query: select …'), { cause: pg });
     if (kind === 'parent') throw new ParentValidationError('PARENT_IN_OTHER_MAP', `Parent ${UNKNOWN} is in another map`);
+    if (kind === 'hidden-parent') {
+      throw new ParentValidationError('PARENT_IN_OTHER_MAP', `Parent ${UNKNOWN} is in another map (map-secret)`, { parentId: UNKNOWN, mapId: 'map-secret' });
+    }
     throw new Error('something else');
   });
   await app.ready();
@@ -197,6 +200,13 @@ describe('error handler: Postgres 22P02 is a 400, not a 500', () => {
     const res = await app.inject({ method: 'GET', url: '/boom/parent' });
     expect(res.statusCode).toBe(400);
     expect(res.json().error).toEqual({ code: 'PARENT_IN_OTHER_MAP', message: `Parent ${UNKNOWN} is in another map` });
+  });
+
+  it("a parent in a map the caller can't view: 404 not found, that map not named", async () => {
+    m.getPermission.mockImplementation(async (mapId: string) => (mapId === 'map-secret' ? null : 'admin'));
+    const res = await app.inject({ method: 'GET', url: '/boom/hidden-parent' });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error).toEqual({ code: 'PARENT_NOT_FOUND', message: `Parent ${UNKNOWN} not found in this map` });
   });
 
   it('anything else is still a 500', async () => {

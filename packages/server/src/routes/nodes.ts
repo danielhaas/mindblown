@@ -25,7 +25,7 @@ import { extractAutoLinkIssueNumber } from '../lib/autoLink.js';
 import { stampMirrorHash } from '../lib/descriptionMirror.js';
 import { discardStoredMedia, mediaDir, storeMediaBytes } from '../lib/media.js';
 import { readAttachmentText } from '../lib/attachmentText.js';
-import { guardMapRoutes } from '../lib/mapAccess.js';
+import { guardMapRoutes, parentErrorForUser } from '../lib/mapAccess.js';
 import { issueCloseHeld } from '../db/reporterChecks.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap, MoveToMapError } from '../services/moveToMap.js';
@@ -293,7 +293,8 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       });
     } catch (err) {
       if (err instanceof ParentValidationError) {
-        return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+        const e = await parentErrorForUser(err, req.userId);
+        return reply.status(e.status).send({ error: { code: e.code, message: e.message } });
       }
       if (err instanceof RequirementIdConflictError) {
         return reply.status(400).send({
@@ -408,7 +409,8 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         success = await nodeDb.reorderChildren(req.params.id, body.parentId, body.childrenIds);
       } catch (err) {
         if (err instanceof ParentValidationError) {
-          return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+          const e = await parentErrorForUser(err, req.userId);
+          return reply.status(e.status).send({ error: { code: e.code, message: e.message } });
         }
         throw err;
       }
@@ -848,7 +850,8 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         moved = await nodeDb.moveNode(req.params.nodeId, body.newParentId, body.position);
       } catch (err) {
         if (err instanceof ParentValidationError) {
-          return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+          const e = await parentErrorForUser(err, req.userId);
+          return reply.status(e.status).send({ error: { code: e.code, message: e.message } });
         }
         throw err;
       }

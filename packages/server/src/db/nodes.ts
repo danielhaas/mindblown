@@ -228,6 +228,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * foreign key, so nothing else would stop an orphan: a missing, trashed
  * or other-map parent used to be saved as-is, outside any childrenOrder.
  * Returns the parent row so the caller needn't read it again.
+ *
+ * A plain read, no row lock — accepted: create, move and reorder mostly
+ * run outside a transaction, so a FOR SHARE would hold nothing past this
+ * statement. A parent deleted in the same instant can still end up with
+ * a child the delete didn't see (a live node under a trashed parent); that
+ * needs two people or agents acting on the same node within milliseconds.
  */
 export async function assertParentInMap(
   handle: DbHandle,
@@ -250,6 +256,8 @@ export async function assertParentInMap(
     throw new ParentValidationError(
       'PARENT_IN_OTHER_MAP',
       `Parent ${parentId} is in another map (${parent.mapId}), not in map ${mapId} — use move_node_to_map to move a node between maps`,
+      // The routes name that map only to a caller who can view it (parentErrorFor).
+      { parentId, mapId: parent.mapId },
     );
   }
   return parent;

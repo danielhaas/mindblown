@@ -691,7 +691,7 @@ describe('Slack channel targets: one thread per ticket', () => {
     expect(replies()[1].body.thread_ts).toBe(parents()[0].ts);
   });
 
-  it('recording the parent gives up: the ts is kept — the next event records it and replies under the same parent', async () => {
+  it('recording the parent gives up: the ts is kept on the claim — after a restart the next event records it and replies under the same parent', async () => {
     const { owner, map } = await seed();
     await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked'] }, owner.id);
     const n = await ticket(map, owner);
@@ -699,13 +699,17 @@ describe('Slack channel targets: one thread per ticket', () => {
     await update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']);
     await vi.waitFor(() => expect(replies()).toHaveLength(1));
     expect(replies()[0].body.thread_ts).toBe(parents()[0].ts);
-    expect((await threads())[0].parentTs).toBeNull();
+    expect((await threads())[0]).toMatchObject({ parentTs: null, pendingParentTs: parents()[0].ts });
+
+    // A restart: nothing of this process's state is left; the claim is past stale.
+    setSlackChannelPauseForTests(async () => {});
+    await db.update(slackTicketThreads).set({ openedAt: new Date(Date.now() - 3_600_000) });
 
     await update(map.id, { ...n, claimedBySession: 'w-1', blockedReason: 'No key' }, ['blockedReason']);
     await vi.waitFor(() => expect(replies()).toHaveLength(2));
     expect(parents()).toHaveLength(1);
     expect(replies()[1].body.thread_ts).toBe(parents()[0].ts);
-    expect((await threads())[0].parentTs).toBe(parents()[0].ts);
+    expect((await threads())[0]).toMatchObject({ parentTs: parents()[0].ts, pendingParentTs: null });
   });
 
   it("a ticket's question waiting in the queue keeps its place: later plain events of that ticket are not grouped ahead of it", async () => {

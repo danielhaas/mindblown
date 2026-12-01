@@ -29,6 +29,7 @@ vi.mock('../../db/permissions.js', () => {
   const levels: Record<string, number> = { view: 1, edit: 2, admin: 3 };
   return {
     getPermission: async (mapId: string, userId: string) => {
+      if (mapId === 'map-secret') return null;
       if (userId === 'dan') return 'admin';
       if (userId === 'source-only') return mapId === 'map-mindblown' ? 'edit' : 'view';
       return null;
@@ -289,6 +290,15 @@ describe('POST /api/maps/:id/nodes/:nodeId/move-to-map', () => {
     expect(missing.json().error.code).toBe('PARENT_NOT_FOUND');
     expect(missing.json().error.message).toContain('no-such-node');
     expect(h.moveWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it("a parent in a map the caller can't view: 404 not found, that map not named", async () => {
+    h.nodes.set('hidden', node('hidden', 'map-secret', { parentId: 'secret-root' }));
+    const res = await move('ticket', { toMapId: CF, parentId: 'hidden' });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe('PARENT_NOT_FOUND');
+    expect(res.json().error.message).not.toContain('map-secret');
+    expect(h.moveWrite).not.toHaveBeenCalled();
   });
 
   it('refuses while an agent runs on the ticket; a claim with no agent running is released', async () => {

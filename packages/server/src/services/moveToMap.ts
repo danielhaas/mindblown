@@ -105,7 +105,9 @@ export async function moveNodeToMap(input: {
     // Same codes as create_node / move_node: a live node elsewhere is the
     // wrong map (400), anything else — missing, in the Trash — is not found.
     const elsewhere = toParentId ? await nodeDb.getNode(toParentId).catch(() => null) : null;
-    if (elsewhere) {
+    // That map is named only to a caller who can view it; to anyone else the
+    // parent is just not found here, so the answer doesn't confirm it exists.
+    if (elsewhere && !(await checkMapAccess(userId ?? undefined, elsewhere.mapId, 'view'))) {
       throw new MoveToMapError(400, 'PARENT_IN_OTHER_MAP', `Parent ${toParentId} is in another map (${elsewhere.mapId}), not in map ${toMapId}`);
     }
     throw new MoveToMapError(404, 'PARENT_NOT_FOUND', `Parent ${toParentId ?? '(root)'} not found on map ${toMapId} — missing or deleted`);

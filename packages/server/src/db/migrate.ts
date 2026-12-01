@@ -1859,6 +1859,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     CREATE UNIQUE INDEX IF NOT EXISTS slack_ticket_threads_open_idx ON slack_ticket_threads (subscription_id, node_id) WHERE closed_at IS NULL
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS slack_ticket_threads_parent_idx ON slack_ticket_threads (channel, parent_ts)`);
+  // A posted parent whose parent_ts write failed: kept on the claim, so any process (also after a restart) takes it up.
+  await db.execute(sql`ALTER TABLE slack_ticket_threads ADD COLUMN IF NOT EXISTS pending_parent_ts TEXT`);
 
   // A conversation with the bot in Slack (#707): a channel thread or the DM, its turns for the chat.
   await db.execute(sql`
