@@ -219,9 +219,13 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<voi
   await reply(channel, threadTs, out);
 }
 
-/** The text @mentions this user (the bot): such a message also comes as app_mention. Bot unknown = any mention counts. */
-function mentions(text: string | undefined, botUserId: string | undefined): boolean {
-  return botUserId ? (text ?? '').includes(`<@${botUserId}`) : /<@[A-Z0-9]+/.test(text ?? '');
+/**
+ * The text @mentions someone. In a thread reply: the bot — that copy comes as
+ * app_mention and is answered there — or a colleague: people talking to each
+ * other, not to MindBlown.
+ */
+function mentionsAnyone(text: string | undefined): boolean {
+  return /<@[A-Z0-9]+/.test(text ?? '');
 }
 
 /**
@@ -243,7 +247,6 @@ export function handleSlackEvent(body: unknown, chat: SlackChatRunner, now = Dat
     challenge?: unknown;
     event_id?: string;
     event?: SlackMessageEvent;
-    authorizations?: Array<{ user_id?: string; is_bot?: boolean }>;
   };
   if (b.type === 'url_verification') return { ack: { challenge: typeof b.challenge === 'string' ? b.challenge : '' } };
   if (b.type !== 'event_callback' || !b.event) return { ack: {} };
@@ -254,13 +257,14 @@ export function handleSlackEvent(body: unknown, chat: SlackChatRunner, now = Dat
   }
   const ev = b.event;
   // Not the bot itself, not edits / joins / other subtypes.
-  if (ev.bot_id || ev.subtype || !ev.user || !ev.channel || !ev.ts) return { ack: {} };
-  const wanted = ev.type === 'app_mention' || (ev.type === 'message' && ev.channel_type === 'im');
+  // A thread reply also sent to the channel (thread_broadcast) is still a reply.
+  const broadcast = ev.subtype === 'thread_broadcast';
+  if (ev.bot_id || (ev.subtype && !broadcast) || !ev.user || !ev.channel || !ev.ts) return { ack: {} };
+  const wanted = !broadcast && (ev.type === 'app_mention' || (ev.type === 'message' && ev.channel_type === 'im'));
   if (wanted) return { ack: {}, after: () => answer(ev, chat) };
-  // message.channels / message.groups: only a thread reply that does not @mention the bot (that one is the app_mention).
+  // message.channels / message.groups: only a thread reply that @mentions nobody.
   const inChannel = ev.type === 'message' && (ev.channel_type === 'channel' || ev.channel_type === 'group');
-  const botUserId = b.authorizations?.find((a) => a.is_bot)?.user_id ?? b.authorizations?.[0]?.user_id;
-  if (inChannel && ev.thread_ts && ev.thread_ts !== ev.ts && !mentions(ev.text, botUserId)) {
+  if (inChannel && ev.thread_ts && ev.thread_ts !== ev.ts && !mentionsAnyone(ev.text)) {
     return { ack: {}, after: () => answerThreadReply(ev, chat, now) };
   }
   return { ack: {} };
