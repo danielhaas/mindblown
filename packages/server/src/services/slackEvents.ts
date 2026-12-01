@@ -282,6 +282,18 @@ async function answerThreadReply(ev: SlackMessageEvent, chat: SlackChatRunner, n
   await answer(ev, chat, ticket ? { mapId: ticket.mapId, nodeId: ticket.nodeId, nodeText: ticket.nodeText } : undefined);
 }
 
+/**
+ * An @mention. In a ticket's thread it is about that ticket, as a reply
+ * without the mention is (answerThreadReply) — also when only a
+ * workspace-wide connection posts there and channelMapIds has no map.
+ * chooseMap still checks the writer may view the ticket's map.
+ */
+async function answerMention(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<void> {
+  const inThread = ev.thread_ts && ev.thread_ts !== ev.ts;
+  const ticket = inThread ? await ticketThreadHere(ev.channel!, ev.thread_ts!) : null;
+  await answer(ev, chat, ticket ? { mapId: ticket.mapId, nodeId: ticket.nodeId, nodeText: ticket.nodeText } : undefined);
+}
+
 /** One Events API request (already signature-checked). */
 export function handleSlackEvent(body: unknown, chat: SlackChatRunner, now = Date.now()): SlackEventOutcome {
   const b = (body ?? {}) as {
@@ -303,7 +315,7 @@ export function handleSlackEvent(body: unknown, chat: SlackChatRunner, now = Dat
   const broadcast = ev.subtype === 'thread_broadcast';
   if (ev.bot_id || (ev.subtype && !broadcast) || !ev.user || !ev.channel || !ev.ts) return { ack: {} };
   const wanted = !broadcast && (ev.type === 'app_mention' || (ev.type === 'message' && ev.channel_type === 'im'));
-  if (wanted) return { ack: {}, after: () => answer(ev, chat) };
+  if (wanted) return { ack: {}, after: () => (ev.type === 'app_mention' ? answerMention(ev, chat) : answer(ev, chat)) };
   // message.channels / message.groups: only a thread reply that @mentions nobody.
   const inChannel = ev.type === 'message' && (ev.channel_type === 'channel' || ev.channel_type === 'group');
   if (inChannel && ev.thread_ts && ev.thread_ts !== ev.ts && !mentionsAnyone(ev.text)) {

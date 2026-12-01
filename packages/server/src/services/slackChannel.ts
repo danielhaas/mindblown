@@ -119,6 +119,13 @@ interface Job {
 }
 
 const queues = new Map<string, Job[]>();
+/**
+ * Parents this process posted whose ts never reached their claim (setParent
+ * failed SET_PARENT_TRIES times): claim id → ts. The ticket's next delivery
+ * attaches it, so the claim does not go stale into a second parent and
+ * replies under the first are found (threadByParent).
+ */
+const unrecordedParents = new Map<string, string>();
 const draining = new Set<string>();
 let pause = (): Promise<void> => new Promise((r) => setTimeout(r, 1100));
 let claimWait = (): Promise<void> => new Promise((r) => setTimeout(r, 250));
@@ -130,6 +137,7 @@ export function setSlackChannelPauseForTests(fn: () => Promise<void>): void {
   queues.clear();
   draining.clear();
   derivedMissingSince.clear();
+  unrecordedParents.clear();
 }
 
 /** Tests: how many deliveries wait in a channel's queue. */
@@ -235,6 +243,16 @@ async function ticketThread(
     return fresh ? ended : null;
   };
   let open = await threadDb.openThread(subscriptionId, t.nodeId);
+  const unrecorded = open && !open.parentTs ? unrecordedParents.get(open.id) : undefined;
+  if (open && unrecorded) {
+    // Our own parent, its ts not recorded then: record it now — replies go under it either way.
+    const id = open.id;
+    await threadDb.setParent(id, unrecorded).then(
+      () => unrecordedParents.delete(id),
+      (err) => console.warn(`[slack-channel] ticket ${t.nodeId}: parent ${unrecorded} still not recorded: ${err instanceof Error ? err.message : err}`),
+    );
+    open = { ...open, parentTs: unrecorded };
+  }
   if (open?.parentTs && (open.channel !== channel || Date.now() - open.lastPostAt.getTime() > TICKET_THREAD_STALE_MS)) {
     // Quiet for a day (or left in another channel): that thread is over, a new parent starts.
     await threadDb.closeThread(open.id);
@@ -259,8 +277,9 @@ async function ticketThread(
           break;
         } catch (err) {
           if (i >= SET_PARENT_TRIES) {
-            // Replies still go under this parent; the next event of the ticket may start another.
-            console.warn(`[slack-channel] ticket ${t.nodeId}: parent ${res.ts} posted, not recorded: ${err instanceof Error ? err.message : err}`);
+            // Replies still go under this parent; the ticket's next delivery records it (unrecordedParents).
+            console.warn(`[slack-channel] ticket ${t.nodeId}: parent ${res.ts} posted, not recorded yet: ${err instanceof Error ? err.message : err}`);
+            unrecordedParents.set(claimed.id, res.ts);
             break;
           }
           await claimWait();

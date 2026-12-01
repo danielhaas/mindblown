@@ -16,6 +16,7 @@ import { AgentOutputSection } from './AgentOutputSection.js';
 import { NeedsYouSection } from './NeedsYouSection.js';
 import { BlockedParentSection } from './BlockedParentSection.js';
 import { BlockerKindChoices } from './BlockerKindChoices.js';
+import { parentStepWaitsOn } from './kanban.js';
 
 // ── Styles ───────────────────────────────────────────────────────
 
@@ -341,11 +342,12 @@ function PropertyPanelInner({
 
   const applyServerNode = useMindmapStore((s) => s.applyServerNode);
   const allNodes = useMindmapStore((s) => s.nodes);
-  const predecessorTitles = (computedValues?.blockedBy?.predecessorIds ?? [])
-    .map((pid) => allNodes[pid]?.text ?? pid);
-
   const workflow = useMindmapStore((s) => s.currentMap?.statusWorkflow);
   const nodeMap = useMemo(() => new Map(Object.entries(allNodes)), [allNodes]);
+  // A parent person's step: its own predecessors (computeIsBlocked reads them on leaves only).
+  const computedPreds = computedValues?.blockedBy?.predecessorIds ?? [];
+  const predecessorTitles = (computedPreds.length > 0 ? computedPreds : parentStepWaitsOn(node, nodeMap, workflow ?? []))
+    .map((pid) => allNodes[pid]?.text ?? pid);
   const selectNode = useMindmapStore((s) => s.selectNode);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
 

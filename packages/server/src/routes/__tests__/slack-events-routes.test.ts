@@ -300,6 +300,34 @@ describe('POST /api/slack/events', () => {
     expect(m.chatBodies).toHaveLength(1);
   });
 
+  it('an @mention in a ticket thread of a workspace-wide connection: answered on the ticket\'s map, with the same view check', async () => {
+    m.channelMapIds.mockResolvedValue([]);
+    m.subs.set('sub-ws', { active: true, groupByTicket: true, url: 'slack:C0LOKE', mapId: null, workspaceId: 'w1' });
+    m.mapWorkspace.set('m-navy', 'w1');
+    m.ticketThreads.set('C0LOKE|900.1', { subscriptionId: 'sub-ws', mapId: 'm-navy', nodeId: 'node-90', nodeText: 'Fix the refund retry', lastPostAt: new Date() });
+
+    await app.inject(signed(mention('<@U0BOT> why is this blocked?', { ts: '900.2', thread_ts: '900.1' })));
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+    const first = m.chatBodies[0] as { body: { mapId: string; messages: Array<{ content: string }> } };
+    expect(first.body.mapId).toBe('m-navy');
+    expect(first.body.messages[0].content).toContain('node id node-90');
+    expect(posts()[0]).toMatchObject({ channel: 'C0LOKE', thread_ts: '900.1' });
+
+    // A writer who cannot see the ticket's map: told so, no chat.
+    m.listMapsForUser.mockResolvedValue([LOKE]);
+    await app.inject(signed(mention('<@U0BOT> and now?', { ts: '900.3', thread_ts: '900.1' })));
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()[1].text).toMatch(/not connected to a map you can see/);
+    expect(m.chatBodies).toHaveLength(1);
+
+    // Top level in that channel: no ticket — the channel still has no map.
+    m.listMapsForUser.mockResolvedValue([LOKE, NAVY]);
+    await app.inject(signed(mention('<@U0BOT> status?', { ts: '901.1' })));
+    await vi.waitFor(() => expect(posts()).toHaveLength(3));
+    expect(posts()[2].text).toMatch(/not connected to a map you can see/);
+    expect(m.chatBodies).toHaveLength(1);
+  });
+
   it('the DM reads like a chat: top-level replies, one conversation until another map is named', async () => {
     const dm = (text: string, ts: string) => mention(text, { type: 'message', channel_type: 'im', channel: 'D0DM', ts });
     await app.inject(signed(dm('Loke-Support: status?', '1.1')));

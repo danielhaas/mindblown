@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Node, StatusDef } from '@mindblown/core';
-import { groupDone, groupByPriority, doneGroupBounds, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, durationLabels, formatSpan, outsideGate, personHolds, nodeWaits, nothingWaits } from '../kanban.js';
+import { groupDone, groupByPriority, doneGroupBounds, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, durationLabels, formatSpan, outsideGate, personHolds, nodeWaits, nothingWaits, parentStepWaitsOn } from '../kanban.js';
 
 describe('needsBriefOnBoard — the pull queue\'s empty-brief guard', () => {
   const issue = { id: 'l', provider: 'github', url: 'https://github.com/o/r/issues/1', externalId: 'o/r#1', isPullRequest: false, syncEnabled: true };
@@ -321,6 +321,30 @@ describe('personHolds', () => {
     const title = (id: string) => id;
     expect(cardBlockState(nodes[3], { manual: false, predecessorIds: ['build'] }, false, title, holds.get('review') ?? null)).toEqual({ kind: 'waiting', detail: 'Waiting on: build' });
     expect(cardBlockState(nodes[5], { manual: false, predecessorIds: [] }, false, title, holds.get('pilot') ?? null)).toEqual({ kind: 'later', detail: "A person's step, due from 2099-01-15" });
+  });
+
+  it('a parent person\'s step with an open predecessor of its own: no "Needs you", but Waiting on it (parentStepWaitsOn)', () => {
+    const fs = (targetNodeId: string) => [{ targetNodeId, type: 'FS', lag: 0 }];
+    const nodes = [
+      node('root', { parentId: null }),
+      node('build', { percentComplete: 40 }),
+      node('built', { status: 'done', percentComplete: 100 }),
+      node('review', { tags: ['needs-human'], childrenIds: ['r1'], dependencies: fs('build') }),
+      node('r1', { parentId: 'review' }),
+      node('review-built', { tags: ['needs-human'], childrenIds: ['r2'], dependencies: fs('built') }),
+      node('r2', { parentId: 'review-built' }),
+      node('plain', { childrenIds: ['p1'], dependencies: fs('build') }),
+      node('p1', { parentId: 'plain' }),
+    ];
+    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+    expect(personHolds(nodes, workflow).has('review')).toBe(false);
+    expect(parentStepWaitsOn(nodes[3], nodeMap, workflow)).toEqual(['build']);
+    // Its predecessor done: nothing to wait on (and "Needs you" again).
+    expect(parentStepWaitsOn(nodes[5], nodeMap, workflow)).toEqual([]);
+    expect(personHolds(nodes, workflow).has('review-built')).toBe(true);
+    // Not a person's step, or a leaf (computeIsBlocked has those): left alone.
+    expect(parentStepWaitsOn(nodes[7], nodeMap, workflow)).toEqual([]);
+    expect(parentStepWaitsOn(node('leaf', { tags: ['needs-human'], dependencies: fs('build') }), nodeMap, workflow)).toEqual([]);
   });
 
   it('the not-due rule leaves a park and an approval hold alone', () => {
