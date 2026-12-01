@@ -9,10 +9,15 @@ import { eq } from 'drizzle-orm';
 vi.mock('../../db/connection.js', async () =>
   (await import('../../test/pgliteDb.js')).pgliteConnection());
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+// setParent spied on: a test makes it fail once.
+vi.mock('../../db/slackTicketThreads.js', async (orig) => {
+  const actual = await orig<typeof import('../../db/slackTicketThreads.js')>();
+  return { ...actual, setParent: vi.fn(actual.setParent) };
+});
 
 import { db } from '../../db/connection.js';
 import { users, workspaces, maps, nodes, fleets, slackChannelPosts, slackLinks, slackTicketThreads, webhookSubscriptions, mapPermissions } from '../../db/schema.js';
-import { claimThread } from '../../db/slackTicketThreads.js';
+import { claimThread, setParent } from '../../db/slackTicketThreads.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import { dbNodeToCore } from '../../db/helpers.js';
 import { replaceAsks, setAnswer } from '../../db/asks.js';
@@ -55,11 +60,13 @@ interface Call {
 }
 let calls: Call[] = [];
 let reply: Record<string, unknown> = {};
+/** Per call: a Slack answer of its own, or undefined for the default. */
+let replyFor: (method: string, body: Call['body']) => Record<string, unknown> | undefined = () => undefined;
 let ts = 0;
 const fetchMock = vi.fn(async (url: string, init: { body: string }) => {
   const method = url.replace('https://slack.com/api/', '');
   const body = init.body.startsWith('{') ? JSON.parse(init.body) : Object.fromEntries(new URLSearchParams(init.body));
-  const r = (reply[method] ?? { ok: true, channel: body.channel, ts: `${++ts}.0001` }) as { ts?: string };
+  const r = (replyFor(method, body) ?? reply[method] ?? { ok: true, channel: body.channel, ts: `${++ts}.0001` }) as { ts?: string };
   calls.push({ method, body, ts: r.ts });
   return new Response(JSON.stringify(r), { status: 200, headers: { 'content-type': 'application/json' } });
 });
@@ -96,6 +103,7 @@ describe('Slack channel targets', () => {
     vi.stubEnv('SLACK_SIGNING_SECRET', 'sig');
     calls = [];
     reply = {};
+    replyFor = () => undefined;
     fetchMock.mockClear();
     vi.stubGlobal('fetch', fetchMock);
     setSlackChannelPauseForTests(async () => {});
@@ -435,6 +443,7 @@ describe('Slack channel targets: one thread per ticket', () => {
     vi.stubEnv('SLACK_SIGNING_SECRET', 'sig');
     calls = [];
     reply = {};
+    replyFor = () => undefined;
     fetchMock.mockClear();
     vi.stubGlobal('fetch', fetchMock);
     setSlackChannelPauseForTests(async () => {});
@@ -595,6 +604,72 @@ describe('Slack channel targets: one thread per ticket', () => {
     await deleteWebhook(sub, owner.id);
     expect(edits()).toHaveLength(2);
     expect(edits()[1].body).toMatchObject({ ts: pb.ts, text: '▶️ Beta — in progress · Channel disconnected from MindBlown' });
+  });
+
+  it('a parent deleted in Slack: the thread ends, the event opens a new parent and is its first reply — not a failure for 24 h', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked'] }, owner.id);
+    const n = await ticket(map, owner);
+    await update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    const gone = parents()[0].ts;
+
+    // Someone deleted the parent: a reply under it is refused.
+    replyFor = (method, body) => (method === 'chat.postMessage' && body.thread_ts === gone ? { ok: false, error: 'thread_not_found' } : undefined);
+    await update(map.id, { ...n, claimedBySession: 'w-1', blockedReason: 'No key' }, ['blockedReason']);
+    await vi.waitFor(() => expect(parents()).toHaveLength(2));
+    await vi.waitFor(() => expect(replies().at(-1)!.body.thread_ts).toBe(parents()[1].ts));
+    expect(replies().at(-1)!.body.text).toContain('Blocked: Fix the refund retry — No key');
+    expect(parents()[1].body.text).toBe('⛔ Fix the refund retry — blocked');
+    await vi.waitFor(async () => {
+      const rows = await threads();
+      expect(rows).toHaveLength(2);
+      expect(rows.find((r) => r.parentTs === gone)!.closedAt).not.toBeNull();
+      expect(rows.find((r) => r.parentTs === parents()[1].ts)!.closedAt).toBeNull();
+    });
+  });
+
+  it('recording the parent fails once: retried — the next event replies under the same parent, no second one', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked'] }, owner.id);
+    const n = await ticket(map, owner);
+    vi.mocked(setParent).mockRejectedValueOnce(new Error('connection reset'));
+    await update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    expect(replies()[0].body.thread_ts).toBe(parents()[0].ts);
+    expect((await threads())[0].parentTs).toBe(parents()[0].ts);
+
+    await update(map.id, { ...n, claimedBySession: 'w-1', blockedReason: 'No key' }, ['blockedReason']);
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    expect(parents()).toHaveLength(1);
+    expect(replies()[1].body.thread_ts).toBe(parents()[0].ts);
+  });
+
+  it("a ticket's question waiting in the queue keeps its place: later plain events of that ticket are not grouped ahead of it", async () => {
+    const { owner, fleet, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked', 'node.status_changed', 'node.question'] }, owner.id);
+    const n = await ticket(map, owner, 'Payments');
+    let hold = true;
+    let release: (() => void) | undefined;
+    setSlackChannelPauseForTests(() => (hold ? new Promise<void>((r) => (release = r)) : Promise.resolve()));
+    await update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    // Queued behind it, in this order: blocked, a question of the ticket, a status change.
+    await update(map.id, { ...n, claimedBySession: 'w-1', blockedReason: 'No key' }, ['blockedReason']);
+    await vi.waitFor(() => expect(slackChannelQueueLength('C0123ABCD')).toBe(1));
+    const q = { ...ask('q1'), unblocks: { ...ask('q1').unblocks, node_id: n.id, node_title: 'Payments' } } as Ask;
+    await emitOpenedAsks((await replaceAsks(fleet.id, map.id, [{ ask: q, mapId: map.id }], {} as never)).opened);
+    await vi.waitFor(() => expect(slackChannelQueueLength('C0123ABCD')).toBe(2));
+    await update(map.id, { ...n, claimedBySession: 'w-1', blockedReason: 'No key', status: 'review' }, ['status']);
+    await vi.waitFor(() => expect(slackChannelQueueLength('C0123ABCD')).toBe(3));
+    hold = false;
+    release!();
+    await vi.waitFor(() => expect(replies()).toHaveLength(4));
+    const texts = replies().map((r) => r.body.text ?? '');
+    expect(texts[1]).toContain('Blocked: Payments');
+    expect(replies()[2].body.reply_broadcast).toBe(true); // the question, in its place
+    expect(texts[3]).not.toContain('Blocked');
+    expect(replies().every((r) => r.body.thread_ts === parents()[0].ts)).toBe(true);
   });
 
   it('the toggle: off is one top-level message per event, as before; REST round-trips it', async () => {

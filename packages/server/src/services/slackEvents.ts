@@ -129,13 +129,22 @@ export function slackEscape(s: string): string {
 }
 
 /** Which map a Slack question is about (see the header). Exported for tests. */
-export async function chooseMap(userId: string, slackUserId: string, text: string, channel: string | null, threadMapId?: string | null): Promise<MapChoice> {
+export async function chooseMap(
+  userId: string,
+  slackUserId: string,
+  text: string,
+  channel: string | null,
+  threadMapId?: string | null,
+  ticketMapId?: string | null,
+): Promise<MapChoice> {
   const mine = (await mapDb.listMapsForUser(userId)).filter((m) => !m.archivedAt);
   const pick = (id: string | undefined) => (id ? mine.find((m) => m.id === id) : undefined);
   // In a channel the answer is posted where everyone in it reads along, and
   // they need not be MindBlown users: only the maps connected to that channel
-  // (whose activity it gets already) — any other map in a DM.
-  const allowed = channel ? (await channelMapIds(channel)).map(pick).filter((m): m is NonNullable<typeof m> => !!m) : mine;
+  // (whose activity it gets already) — any other map in a DM. A ticket thread
+  // there also has its ticket's map: a workspace-wide connection posts it.
+  const connected = channel ? [...new Set([...(await channelMapIds(channel)), ...(ticketMapId ? [ticketMapId] : [])])] : [];
+  const allowed = channel ? connected.map(pick).filter((m): m is NonNullable<typeof m> => !!m) : mine;
   if (channel && allowed.length === 0) {
     return { ask: 'This channel is not connected to a map you can see. Ask me in a DM, or connect the channel in the map\'s Settings → Slack channels.' };
   }
@@ -197,7 +206,7 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner, ticket?: Tic
   }
   let thread = await slackDb.getThread(channel, threadKey);
   if (thread && threadKey === 'dm' && Date.now() - thread.updatedAt.getTime() > DM_CONVERSATION_IDLE_MS) thread = null;
-  const choice = await chooseMap(userId, ev.user!, text, isDm ? null : channel, thread?.mapId ?? ticket?.mapId);
+  const choice = await chooseMap(userId, ev.user!, text, isDm ? null : channel, thread?.mapId ?? ticket?.mapId, ticket?.mapId);
   if ('ask' in choice) {
     await reply(channel, threadTs, choice.ask);
     return;
@@ -246,14 +255,17 @@ function mentionsAnyone(text: string | undefined): boolean {
 
 /**
  * A ticket thread under this parent of a connection still pointed at this
- * channel (active, grouping by ticket) — not one a moved or removed
- * connection left behind.
+ * channel (active, grouping by ticket) and still covering the ticket's map
+ * (that map; a workspace-wide one: a map of that workspace) — not one a
+ * moved or removed connection left behind.
  */
 async function ticketThreadHere(channel: string, parentTs: string): Promise<threadDb.TicketThread | null> {
   const t = await threadDb.threadByParent(channel, parentTs);
   if (!t) return null;
   const sub = await hookDb.getSubscription(t.subscriptionId);
-  return sub?.active && sub.groupByTicket && sub.url === `slack:${channel}` ? t : null;
+  if (!sub?.active || !sub.groupByTicket || sub.url !== `slack:${channel}`) return null;
+  const covers = sub.mapId ? sub.mapId === t.mapId : (await hookDb.workspaceOfMap(t.mapId)) === sub.workspaceId;
+  return covers ? t : null;
 }
 
 /**
