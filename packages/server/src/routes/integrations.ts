@@ -73,6 +73,7 @@ import { publicWebhookUrl, setUpWebhookAfterBind } from '../lib/forgeWebhook.js'
 import { onRepoPush } from '../services/repoDocs.js';
 import { reproposeOnIssueEdit } from '../services/editReapproval.js';
 import { keepIngestHold, ownerOfExternalId, withIngestHold } from '../lib/forgeTrust.js';
+import { isTrustedReporter } from '../services/trustPolicy.js';
 import { keepLocalTags } from '../lib/localTags.js';
 import { askingOnIssue } from '../db/reporterChecks.js';
 
@@ -1095,6 +1096,7 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
             item.issue.labels.map((l) => l.name).filter((n) => !n.startsWith('priority:')),
             item.issue,
             ownerOfExternalId(item.externalLink.externalId),
+            await isTrustedReporter(req.params.mapId, childNode.reportedBy ?? null),
           ),
           description: item.issue.body,
           ...(priority ? { priority: priority as import('@mindblown/core').Priority } : {}),

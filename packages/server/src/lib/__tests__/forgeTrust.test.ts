@@ -26,9 +26,17 @@ describe('forgeTrust (#489)', () => {
   });
 
   it('withIngestHold adds the tag once, only for outsiders', () => {
-    expect(withIngestHold(['bug'], stranger, 'dan')).toEqual(['bug', 'needs-human']);
-    expect(withIngestHold(['Needs-Human'], stranger, 'dan')).toEqual(['Needs-Human']);
-    expect(withIngestHold(['bug'], { user: { login: 'dan' } }, 'dan')).toEqual(['bug']);
+    expect(withIngestHold(['bug'], stranger, 'dan', false)).toEqual(['bug', 'needs-human']);
+    expect(withIngestHold(['Needs-Human'], stranger, 'dan', false)).toEqual(['Needs-Human']);
+    expect(withIngestHold(['bug'], { user: { login: 'dan' } }, 'dan', false)).toEqual(['bug']);
+  });
+
+  it('withIngestHold adds no hold for a reporter trusted on the map', () => {
+    // An org repo (LOKE-Future/…) never matches a member's login, so the
+    // map's trusted member landed with a hold the approval gate had lifted.
+    const member = { user: { login: 'danielhaas' } };
+    expect(withIngestHold(['bug'], member, 'SomeOrg', true)).toEqual(['bug']);
+    expect(withIngestHold(['bug'], member, 'SomeOrg', false)).toEqual(['bug', 'needs-human']);
   });
 
   it('keepIngestHold keeps an existing hold for outsiders and never adds one', () => {

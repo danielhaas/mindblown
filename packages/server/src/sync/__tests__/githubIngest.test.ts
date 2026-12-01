@@ -11,7 +11,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { GitHubIssue } from '@mindblown/integrations';
-import { defaultTrustPolicy } from '@mindblown/core';
+import { defaultTrustPolicy, type NodeReporter } from '@mindblown/core';
 import type { TrustContext } from '../../services/trustPolicy.js';
 
 // ── Module mocks (declared before SUT import for vitest hoisting) ──
@@ -651,9 +651,15 @@ vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
 // Trust (#599): null = map unreadable → nobody trusted, so every other
 // test keeps the untrusted behaviour. Core `trustLevel` runs for real.
 let trustContextMock: TrustContext | null = null;
-vi.mock('../../services/trustPolicy.js', () => ({
-  loadTrustContext: async () => trustContextMock,
-}));
+vi.mock('../../services/trustPolicy.js', async () => {
+  const { trustLevel } = await import('@mindblown/core');
+  return {
+    loadTrustContext: async () => trustContextMock,
+    isTrustedReporter: async (_mapId: string, reporter: NodeReporter | null) =>
+      trustContextMock !== null &&
+      trustLevel({ reportedBy: reporter }, trustContextMock.policy, trustContextMock.memberIds, trustContextMock.forgeUsers) === 'trusted',
+  };
+});
 
 // The repo's forge kind decides the reporter's provider (GitHub / Gitea).
 let forgeKindMock: 'github' | 'gitea' = 'github';
@@ -2194,6 +2200,23 @@ describe('outside-author hold (#489)', () => {
     await ensureNodeForIssue('m1', 'inbox-1', issue(2, { user: { login: 'OWNER' } }), ctx);
     await ensureNodeForIssue('m1', 'inbox-1', issue(3, { user: { login: 'fleet-bot' } }), ctx);
     expect(tagsWritten()).toEqual([[], []]);
+  });
+
+  it('a login trusted on the map lands without the hold, even on an org repo', async () => {
+    // LOKE-Future/loke-support#341: owner is the org, author a trusted
+    // login — the approval gate approved it, a hold only made a question.
+    trustContextMock = { policy: defaultTrustPolicy('u1', ['member']), memberIds: ['u1'], forgeUsers: [] };
+    await ensureNodeForIssue('m1', 'inbox-1', issue(4, { user: { login: 'Member' }, labels: [{ name: 'bug' }] }), ctx);
+    await ingestNewIssuesForRepo({ owner: 'owner', repo: 'repo' }, [issue(5, { user: { login: 'member' } })]);
+    expect(tagsWritten()).toEqual([['bug'], []]);
+  });
+
+  it('a policy that auto-dispatches external work still holds a stranger', async () => {
+    const policy = defaultTrustPolicy('u1', []);
+    policy.levels.external = { dispatch: 'auto', merge: 'pr-only' };
+    trustContextMock = { policy, memberIds: ['u1'], forgeUsers: [] };
+    await ensureNodeForIssue('m1', 'inbox-1', issue(6, { user: { login: 'stranger' } }), ctx);
+    expect(tagsWritten()).toEqual([['needs-human']]);
   });
 
   it('catch-up path: ingestNewIssuesForRepo holds the stranger, not the owner', async () => {

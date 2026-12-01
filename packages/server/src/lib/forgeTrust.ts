@@ -39,8 +39,17 @@ function hasHoldTag(tags: string[]): boolean {
   return tags.some((t) => t.toLowerCase() === OUTSIDE_AUTHOR_HOLD_TAG);
 }
 
-/** Tags for a freshly ingested node: the label tags, plus the hold for an outside author. */
-export function withIngestHold(tags: string[], issue: IssueAuthor, owner: string): string[] {
+/**
+ * Tags for a freshly ingested node: the label tags, plus the hold for an
+ * outside author. A reporter the map's trust policy (#492) calls trusted
+ * gets no hold: the hold would only turn plain fleet work into a person's
+ * question. The policy knows the map's members and their linked logins —
+ * an org repo's owner never matches its members' logins. Only `trusted`
+ * counts, not an `approved` stamp: a policy that auto-dispatches
+ * `external` work must not lift the hold for strangers on a public repo.
+ */
+export function withIngestHold(tags: string[], issue: IssueAuthor, owner: string, trustedOnMap: boolean): string[] {
+  if (trustedOnMap) return tags;
   if (!isOutsideAuthor(issue, owner) || hasHoldTag(tags)) return tags;
   return [...tags, OUTSIDE_AUTHOR_HOLD_TAG].sort();
 }
