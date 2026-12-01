@@ -1095,6 +1095,7 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
             item.issue.labels.map((l) => l.name).filter((n) => !n.startsWith('priority:')),
             item.issue,
             ownerOfExternalId(item.externalLink.externalId),
+            childNode.approval,
           ),
           description: item.issue.body,
           ...(priority ? { priority: priority as import('@mindblown/core').Priority } : {}),

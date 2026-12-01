@@ -26,9 +26,18 @@ describe('forgeTrust (#489)', () => {
   });
 
   it('withIngestHold adds the tag once, only for outsiders', () => {
-    expect(withIngestHold(['bug'], stranger, 'dan')).toEqual(['bug', 'needs-human']);
-    expect(withIngestHold(['Needs-Human'], stranger, 'dan')).toEqual(['Needs-Human']);
-    expect(withIngestHold(['bug'], { user: { login: 'dan' } }, 'dan')).toEqual(['bug']);
+    expect(withIngestHold(['bug'], stranger, 'dan', null)).toEqual(['bug', 'needs-human']);
+    expect(withIngestHold(['Needs-Human'], stranger, 'dan', null)).toEqual(['Needs-Human']);
+    expect(withIngestHold(['bug'], { user: { login: 'dan' } }, 'dan', null)).toEqual(['bug']);
+  });
+
+  it('withIngestHold adds no hold when the approval gate already approved the node', () => {
+    // An org repo (LOKE-Future/…) never matches a member's login, so the
+    // map's trusted member landed with a hold the gate had already lifted.
+    const member = { user: { login: 'danielhaas' } };
+    expect(withIngestHold(['bug'], member, 'SomeOrg', { state: 'approved' })).toEqual(['bug']);
+    expect(withIngestHold(['bug'], member, 'SomeOrg', { state: 'proposed' })).toEqual(['bug', 'needs-human']);
+    expect(withIngestHold(['bug'], member, 'SomeOrg', undefined)).toEqual(['bug', 'needs-human']);
   });
 
   it('keepIngestHold keeps an existing hold for outsiders and never adds one', () => {

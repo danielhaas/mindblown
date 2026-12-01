@@ -39,8 +39,21 @@ function hasHoldTag(tags: string[]): boolean {
   return tags.some((t) => t.toLowerCase() === OUTSIDE_AUTHOR_HOLD_TAG);
 }
 
-/** Tags for a freshly ingested node: the label tags, plus the hold for an outside author. */
-export function withIngestHold(tags: string[], issue: IssueAuthor, owner: string): string[] {
+/**
+ * Tags for a freshly ingested node: the label tags, plus the hold for an
+ * outside author. A node the approval gate (#492) already stamped
+ * `approved` gets no hold: its reporter is trusted on the map, and the
+ * hold would only turn plain fleet work into a person's question. The
+ * gate is the newer check and knows the map's members and their linked
+ * logins — an org repo's owner never matches its members' logins.
+ */
+export function withIngestHold(
+  tags: string[],
+  issue: IssueAuthor,
+  owner: string,
+  approval: { state: string } | null | undefined,
+): string[] {
+  if (approval?.state === 'approved') return tags;
   if (!isOutsideAuthor(issue, owner) || hasHoldTag(tags)) return tags;
   return [...tags, OUTSIDE_AUTHOR_HOLD_TAG].sort();
 }

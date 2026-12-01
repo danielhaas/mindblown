@@ -77,6 +77,9 @@ let nextTriageDecisionId = 1;
 const updateNodeCalls: Array<{ nodeId: string; input: Record<string, unknown> }> = [];
 const moveNodeCalls: Array<{ nodeId: string; newParentId: string }> = [];
 const createNodeCalls: Array<Record<string, unknown>> = [];
+// The approval stamp the mocked createNode hands back (#492 — the real one
+// computes it from the map's trust policy).
+let createApproval: { state: string } | null = null;
 const getNodeMock = vi.fn();
 
 // db.execute logs the SQL for inspection
@@ -571,6 +574,7 @@ vi.mock('../../db/nodes.js', () => ({
       externalLinks: [],
       attachments: [],
       autoProgress: 'off' as const,
+      approval: createApproval,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
       createdBy: input.createdBy as string,
@@ -2180,6 +2184,7 @@ describe('outside-author hold (#489)', () => {
 
   beforeEach(() => {
     delete process.env.FORGE_TRUSTED_LOGINS;
+    createApproval = null;
     dbState.maps.set('m1', { rootNodeId: 'root-1', inboxId: 'inbox-1', createdBy: 'u1' });
     dbState.nodes.set('inbox-1', { id: 'inbox-1', mapId: 'm1', parentId: 'root-1', externalLinks: [] });
   });
@@ -2194,6 +2199,15 @@ describe('outside-author hold (#489)', () => {
     await ensureNodeForIssue('m1', 'inbox-1', issue(2, { user: { login: 'OWNER' } }), ctx);
     await ensureNodeForIssue('m1', 'inbox-1', issue(3, { user: { login: 'fleet-bot' } }), ctx);
     expect(tagsWritten()).toEqual([[], []]);
+  });
+
+  it('a member of an org repo the approval gate approved lands without the hold', async () => {
+    // LOKE-Future/loke-support#341: owner is the org, author a trusted map
+    // member — the gate approved it, so a hold would only make a question.
+    createApproval = { state: 'approved' };
+    await ensureNodeForIssue('m1', 'inbox-1', issue(4, { user: { login: 'member' }, labels: [{ name: 'bug' }] }), ctx);
+    await ingestNewIssuesForRepo({ owner: 'owner', repo: 'repo' }, [issue(5, { user: { login: 'member' } })]);
+    expect(tagsWritten()).toEqual([['bug'], []]);
   });
 
   it('catch-up path: ingestNewIssuesForRepo holds the stranger, not the owner', async () => {

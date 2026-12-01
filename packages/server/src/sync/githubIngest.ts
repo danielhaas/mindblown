@@ -788,7 +788,7 @@ async function ensureNodeForIssueViaTriage(
           {
             externalLinks: [parkLink],
             description: issue.body ?? null,
-            tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner),
+            tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, parked.approval),
           },
           undefined,
           tx,
@@ -1225,7 +1225,7 @@ async function ensureNodeForIssueViaTriage(
         {
           externalLinks: [parkLink],
           description: issue.body ?? null,
-          tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner),
+          tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, parked.approval),
         },
         undefined,
         tx,
@@ -1301,7 +1301,7 @@ async function ensureNodeForIssueViaTriage(
       {
         externalLinks: [link],
         description: issue.body ?? null,
-        tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner),
+        tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, created.approval),
         ...(triageVersionId ? { versionId: triageVersionId } : {}),
       },
       undefined,
@@ -1738,7 +1738,7 @@ export async function ensureNodeForIssue(
       {
         externalLinks: [link],
         description: issue.body ?? null,
-        tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner),
+        tags: withIngestHold(ghLabelsToTags(issue.labels), issue, ctx.owner, created.approval),
         ...(versionId ? { versionId } : {}),
       },
       undefined,
