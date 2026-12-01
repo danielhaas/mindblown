@@ -19,6 +19,8 @@ import { stalledAnswerAction, stalledAnswerNote, stalledAskNodeId } from './stal
 import { DEPLOY_PROBE_NONE, deployProbeAskMapId, deployProbeFromAnswer } from './deployProbe.js';
 import { externalAnswerAction, externalAskNodeId, questionAskNodeId } from './blockerKinds.js';
 import { lintAskNodeId } from './lint.js';
+import { computeProgress } from './compute.js';
+import type { Node, NodeMap } from './types.js';
 
 export const STEP_ASK_PREFIX = 'step-';
 export const STEP_ASK_OPTIONS = ['Done', 'Fleet can do it'] as const;
@@ -206,6 +208,30 @@ export function stepParts(text: string): StepParts {
     if (run) return { ...run, ordered: true };
   }
   return { lead: t, items: [], tail: '', ordered: false };
+}
+
+/**
+ * Whether a person's step cannot be done yet, so nobody is asked about it.
+ * On Loke-Support (01.12.2026) "Review M4" asked Dan every day while M4 was
+ * not built: the step is planned, not due. It is due once every
+ * Finish-to-Start predecessor is done and its start date (if any) has come.
+ * The tag stays and the ticket stays in the plan with its dates — only the
+ * question waits. Parking is for work with no date at all. `isDone` is
+ * the map's done predicate (buildIsDonePredicate).
+ */
+export function stepNotYetDue(
+  node: Pick<Node, 'dependencies' | 'startDate'>,
+  nodeMap: NodeMap,
+  now: Date,
+  isDone: (status: string | null) => boolean = () => false,
+): boolean {
+  if (node.startDate && Date.parse(node.startDate) > now.getTime()) return true;
+  return node.dependencies.some((dep) => {
+    if (dep.type !== 'FS') return false;
+    const target = nodeMap.get(dep.targetNodeId);
+    // Done by its status (a custom done column) counts even below 100 %.
+    return target !== undefined && !isDone(target.status ?? null) && computeProgress(target, nodeMap) < 100;
+  });
 }
 
 export function buildStepAsk(

@@ -486,6 +486,7 @@ export {
   gatedOutSplit,
   buildGateAsk,
   gateAnswerAction,
+  stepNotYetDue,
 } from './humanSteps.js';
 export type { StepAnswer, StepParts, BlockerAnswer, BriefAnswer, GateAnswer } from './humanSteps.js';
 

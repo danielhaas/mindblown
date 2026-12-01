@@ -25,9 +25,32 @@ import {
   stepAskNodeId,
   stepParts,
   stepSummaryOf,
+  stepNotYetDue,
 } from '../humanSteps.js';
 import { dispatchHold, dispatchSkipTag, holdTagPerson } from '../dispatch.js';
 import { splitOptionAnswer } from '../asks.js';
+
+describe('stepNotYetDue', () => {
+  const now = new Date('2026-12-01T12:00:00Z');
+  const n = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, parentId: 'r', childrenIds: [], dependencies: [], percentComplete: 0, effortEstimate: 1, ...extra }) as never;
+  const map = (...nodes: Array<{ id: string }>) => new Map(nodes.map((x) => [x.id, x])) as never;
+  const fs = (targetNodeId: string, type: 'FS' | 'SS' = 'FS') => [{ targetNodeId, type, lag: 0 }];
+
+  it('waits on an open FS predecessor, not on a done one, an SS one or a missing one', () => {
+    const nodes = map(n('open', { percentComplete: 40 }), n('done', { percentComplete: 100 }));
+    expect(stepNotYetDue({ dependencies: fs('open'), startDate: null }, nodes, now)).toBe(true);
+    expect(stepNotYetDue({ dependencies: fs('done'), startDate: null }, nodes, now)).toBe(false);
+    expect(stepNotYetDue({ dependencies: fs('open', 'SS'), startDate: null }, nodes, now)).toBe(false);
+    expect(stepNotYetDue({ dependencies: fs('gone'), startDate: null }, nodes, now)).toBe(false);
+  });
+
+  it('waits until its start date', () => {
+    expect(stepNotYetDue({ dependencies: [], startDate: '2026-12-08' }, map(), now)).toBe(true);
+    expect(stepNotYetDue({ dependencies: [], startDate: '2026-12-01' }, map(), now)).toBe(false);
+    expect(stepNotYetDue({ dependencies: [], startDate: null }, map(), now)).toBe(false);
+  });
+});
 
 describe('a step for reading', () => {
   it('without a next-step line the row shows the description\'s first paragraph, headings skipped', () => {
