@@ -98,9 +98,23 @@ export function reopensOnNewText(a: Pick<Ask, 'sources'>): boolean {
   return (a.sources ?? []).includes('fleet-worker');
 }
 
+/** An open row no collector has pushed for this long is gone: its host stopped pushing. */
+export const ASK_ORPHAN_MS = 30 * 60_000;
+
+/** Which collector a push comes from: its sources, e.g. "fleet-worker@host-b". Null = unnamed. */
+export function pusherOf(meta: AskDocumentMeta): string | null {
+  const s = [...new Set((meta?.sources_read ?? []).filter((x) => typeof x === 'string' && x.trim()))].sort();
+  return s.length > 0 ? s.join(',') : null;
+}
+
 /**
  * Replace the open set the push covers: `mapId` = one map's rows (every
  * item belongs to it), null = the whole fleet (each item's own map). A
+ * fleet with workers on several hosts has a collector on each, and each
+ * sends only its own questions: a push replaces the rows the same collector
+ * (`meta.sources_read`) pushed, plus unnamed ones — another host's open
+ * questions stay until that host stops sending them, or sends nothing for
+ * ASK_ORPHAN_MS. A
  * fleet worker's new question under an answered id opens again
  * (reopensOnNewText); the same text pushed again stays answered.
  */
@@ -111,8 +125,13 @@ export async function replaceAsks(
   meta: AskDocumentMeta,
 ): Promise<AskPushResult> {
   const now = new Date();
+  const by = pusherOf(meta);
   return db.transaction(async (tx) => {
     const covered = mapId ? and(eq(asks.fleetId, fleetId), eq(asks.mapId, mapId)) : eq(asks.fleetId, fleetId);
+    // This collector's rows (and unnamed ones); another collector's only once it stopped pushing them.
+    const mine = by
+      ? sql`(${asks.pushedBy} IS NULL OR ${asks.pushedBy} = ${by} OR ${asks.pushedAt} < ${new Date(now.getTime() - ASK_ORPHAN_MS).toISOString()}::timestamptz)`
+      : sql`true`;
     const keys = items.map((i) => keyOf(i.ask.id, i.mapId));
     // Open rows the collector stopped sending were resolved elsewhere — gone.
     // Answered/deferred/delegated rows stay ANSWER_RETENTION_DAYS after the
@@ -126,6 +145,7 @@ export async function replaceAsks(
         and(
           covered,
           notSent,
+          mine,
           sql`(${asks.status} = 'open' OR ${asks.answeredAt} IS NULL OR ${asks.answeredAt} < now() - make_interval(days => ${ANSWER_RETENTION_DAYS}))`,
         ),
       )
@@ -138,13 +158,14 @@ export async function replaceAsks(
       const reopen = (fresh: SQL, kept: unknown) => sql`CASE WHEN ${asked} THEN ${fresh} ELSE ${kept} END`;
       const [row] = await tx
         .insert(asks)
-        .values({ fleetId, mapId: itemMap, askId: a.id, payload: a, pushedAt: now, firstSeenAt: now })
+        .values({ fleetId, mapId: itemMap, askId: a.id, payload: a, pushedAt: now, firstSeenAt: now, pushedBy: by })
         .onConflictDoUpdate({
           target: [asks.fleetId, asks.askId, asks.mapId],
           set: reopensOnNewText(a)
             ? {
                 payload: a,
                 pushedAt: now,
+                pushedBy: by,
                 status: reopen(sql`'open'`, asks.status),
                 answer: reopen(sql`NULL`, asks.answer),
                 answeredBy: reopen(sql`NULL`, asks.answeredBy),
@@ -153,7 +174,7 @@ export async function replaceAsks(
                 workerPending: reopen(sql`false`, asks.workerPending),
                 firstSeenAt: reopen(sql`${now.toISOString()}::timestamptz`, asks.firstSeenAt),
               }
-            : { payload: a, pushedAt: now },
+            : { payload: a, pushedAt: now, pushedBy: by },
         })
         .returning({ status: asks.status, firstSeenAt: asks.firstSeenAt });
       if (row && row.status !== 'open') kept++;
