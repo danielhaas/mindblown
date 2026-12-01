@@ -263,6 +263,13 @@ export interface LinkedPrState {
     state: string | null;
     failures: string[];
   };
+  /**
+   * ISO time the mirror's head was last pushed — set when the mirror is
+   * created and on `opened` / `synchronize` / `reopened`, kept otherwise.
+   * "No checks yet" within NO_CI_GRACE_MS of it means CI has not started,
+   * not that there is no CI (#750). Absent on older mirrors.
+   */
+  headSince?: string;
   /** ISO timestamp of the most recent webhook update. */
   lastSyncedAt: string;
 }

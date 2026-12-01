@@ -194,6 +194,19 @@ describe('merge_pr on PGlite', () => {
     expect(Date.parse(pr.lastSyncedAt)).toBeGreaterThan(Date.parse('2026-11-01T00:00:00Z'));
   });
 
+  it('prs_waiting: a fresh PR with no checks waits on CI, not a person; after the grace it reads "No CI" (#750)', async () => {
+    const s = await seed();
+    const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+    const n = await leaf(s, { linkedPr: snapshot({ checks: { state: null, failures: [] }, headSince: ago(1) }) });
+    expect(await prsWaiting(s.owner.id, { mapId: s.map.id })).toMatchObject({ items: [] });
+    github({ checks: [] });
+    expect(await prSummary(s.map.id, n.id)).toMatchObject({ ci: 'none', waits: null });
+
+    await db.update(nodes).set({ linkedPr: snapshot({ checks: { state: null, failures: [] }, headSince: ago(11) }) }).where(eq(nodes.id, n.id));
+    expect(await prsWaiting(s.owner.id, { mapId: s.map.id })).toMatchObject({ items: [{ nodeId: n.id, ci: 'none', waits: 'No CI' }] });
+    expect(await prSummary(s.map.id, n.id)).toMatchObject({ ci: 'none', waits: 'No CI' });
+  });
+
   describe('refusals — nothing reaches the forge merge', () => {
     const noMerge = (calls: Call[]) => expect(calls.some((c) => c.path.endsWith('/merge'))).toBe(false);
 

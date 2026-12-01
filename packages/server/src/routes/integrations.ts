@@ -2040,7 +2040,7 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
           } catch {
             /* best-effort */
           }
-          await PrSync.handlePrSnapshot(repoFullName, pr, changedFiles);
+          await PrSync.handlePrSnapshot(repoFullName, pr, changedFiles, payloadAction ?? null);
         }
       } catch (err) {
         console.warn(
