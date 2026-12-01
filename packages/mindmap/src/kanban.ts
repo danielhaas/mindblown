@@ -18,6 +18,7 @@ import {
   buildIsDonePredicate,
   buildTodoIds,
   dispatchHold,
+  dispatchSkipTag,
   effectiveVersionId,
   EPIC_HOLD_TAG,
   SESSION_HOLD_TAG,
@@ -26,6 +27,7 @@ import {
   hasBrief,
   matchesDispatchGate,
   parseGateEntry,
+  stepNotYetDue,
   type BlockedBy,
   type Node,
   type NodeMap,
@@ -259,6 +261,7 @@ interface BlockableNode {
   status: string | null;
   blockedReason?: string | null;
   tags: string[];
+  startDate?: string | null;
 }
 
 /**
@@ -268,13 +271,15 @@ interface BlockableNode {
  * or a proposed / rejected approval stamp (#492). An epic leaf is held
  * too, but for the fleet, not for a person: left out. So is a node with no
  * stamp at all (the root, an optimistic stub before the server answers).
+ * Nor is a person's step that cannot be done yet (core `stepNotYetDue`,
+ * the rule the Questions card asks by): the card says Waiting or Later.
  */
-export function personHolds(nodes: Node[], workflow: StatusDef[]): Map<string, string> {
+export function personHolds(nodes: Node[], workflow: StatusDef[], now: Date = new Date()): Map<string, string> {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const ancestors = { nodeMap, isDone: buildIsDonePredicate(workflow) };
   const holds = new Map<string, string>();
   for (const n of nodes) {
-    const text = personHold(n, ancestors)?.detail;
+    const text = personHold(n, ancestors, now)?.detail;
     if (text) holds.set(n.id, text);
   }
   return holds;
@@ -284,6 +289,7 @@ export function personHolds(nodes: Node[], workflow: StatusDef[]): Map<string, s
 function personHold(
   n: Node,
   ancestors: { nodeMap: NodeMap; isDone: (status: string | null) => boolean },
+  now: Date = new Date(),
 ): { detail: string; heldBy: { id: string; text: string } | null } | null {
   const hold = dispatchHold(n, ancestors);
   if (!hold) return null;
@@ -297,7 +303,14 @@ function personHold(
         : `is ${hold.approval} — waits for approval`;
     return { detail: `Needs a person: parent "${hold.heldBy.text}" ${why}`, heldBy: hold.heldBy };
   }
-  if (hold.tag && hold.tag !== EPIC_HOLD_TAG) return { detail: `Needs a person: tagged ${hold.tag}`, heldBy: null };
+  if (hold.tag && hold.tag !== EPIC_HOLD_TAG) {
+    // Only a real skip tag (not a park) and only with no approval hold of its own:
+    // a proposed or rejected step still needs a person now.
+    const notDue =
+      dispatchSkipTag(n) !== null && !(hold.approval && n.approval) && stepNotYetDue(n, ancestors.nodeMap, now, ancestors.isDone);
+    if (notDue) return null;
+    return { detail: `Needs a person: tagged ${hold.tag}`, heldBy: null };
+  }
   if (hold.approval && n.approval) {
     return { detail: hold.approval === 'rejected' ? 'Rejected: the fleet will not run it' : 'Needs a person: waits for approval', heldBy: null };
   }
@@ -398,6 +411,10 @@ export function cardBlockState(
     return { kind: 'waiting', detail: `Waiting on: ${preds.map(titleOf).join(', ')}` };
   }
   if (laterNote) return { kind: 'later', detail: laterNote };
+  // A person's step whose start date is ahead (personHolds left it out): planned, not due.
+  if (node.startDate && Date.parse(node.startDate) > Date.now() && dispatchSkipTag(node) !== null) {
+    return { kind: 'later', detail: `A person's step, due from ${node.startDate.slice(0, 10)}` };
+  }
   if (node.tags.some((t) => t.toLowerCase() === SESSION_HOLD_TAG)) {
     return { kind: 'session', detail: 'A session builds it — the fleet stays off. Remove the session tag to hand it to the fleet' };
   }

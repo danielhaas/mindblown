@@ -305,6 +305,41 @@ describe('personHolds', () => {
     });
   });
 
+  it('a person\'s step that cannot be done yet is not "Needs you": Waiting on its predecessor, Later before its start date', () => {
+    const fs = (targetNodeId: string) => [{ targetNodeId, type: 'FS', lag: 0 }];
+    const now = new Date('2026-12-01T12:00:00Z');
+    const nodes = [
+      node('root', { parentId: null }),
+      node('build', { percentComplete: 40 }),
+      node('built', { status: 'done', percentComplete: 100 }),
+      node('review', { tags: ['needs-human'], dependencies: fs('build') }),
+      node('review-built', { tags: ['needs-human'], dependencies: fs('built') }),
+      node('pilot', { tags: ['needs-human'], startDate: '2099-01-15' }),
+    ];
+    const holds = personHolds(nodes, workflow, now);
+    expect([...holds.keys()].sort()).toEqual(['review-built']);
+    const title = (id: string) => id;
+    expect(cardBlockState(nodes[3], { manual: false, predecessorIds: ['build'] }, false, title, holds.get('review') ?? null)).toEqual({ kind: 'waiting', detail: 'Waiting on: build' });
+    expect(cardBlockState(nodes[5], { manual: false, predecessorIds: [] }, false, title, holds.get('pilot') ?? null)).toEqual({ kind: 'later', detail: "A person's step, due from 2099-01-15" });
+  });
+
+  it('the not-due rule leaves a park and an approval hold alone', () => {
+    const now = new Date('2026-12-01T12:00:00Z');
+    const holds = personHolds(
+      [
+        node('root', { parentId: null }),
+        node('parked', { parked: true, startDate: '2099-01-15' }),
+        node('proposed-step', { tags: ['needs-human'], startDate: '2099-01-15', approval: { ...APPROVED, state: 'proposed' } }),
+      ],
+      workflow,
+      now,
+    );
+    expect(Object.fromEntries(holds)).toEqual({
+      parked: 'Needs a person: tagged parked',
+      'proposed-step': 'Needs a person: tagged needs-human',
+    });
+  });
+
   it('skip tags on the ticket or an open parent; not epics, not plain blockers, not under a done parent', () => {
     const holds = personHolds(
       [

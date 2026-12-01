@@ -226,7 +226,8 @@ export function stepNotYetDue(
   isDone: (status: string | null) => boolean = () => false,
 ): boolean {
   if (node.startDate && Date.parse(node.startDate) > now.getTime()) return true;
-  return node.dependencies.some((dep) => {
+  // `?? []`: optimistic stubs and fixtures may come without dependencies.
+  return (node.dependencies ?? []).some((dep) => {
     if (dep.type !== 'FS') return false;
     const target = nodeMap.get(dep.targetNodeId);
     // Done by its status (a custom done column) counts even below 100 %.
