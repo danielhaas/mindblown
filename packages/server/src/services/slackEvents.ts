@@ -17,11 +17,15 @@
  * (follow-ups @mention the bot again — it hears nothing else there), or the
  * DM, which ends after DM_CONVERSATION_IDLE_MS of quiet. The chat gets the
  * earlier turns; a follow-up stays on the conversation's map unless it
- * names another, which starts a new one. The route acks at once (Slack gives up after three seconds and
+ * names another, which starts a new one. A ticket's thread in a connected
+ * channel (slack_ticket_threads) is a conversation too: a reply there goes
+ * to the chat on that ticket's map, the first turn naming the ticket. The route acks at once (Slack gives up after three seconds and
  * retries); the work runs after it (`after`).
  */
 import * as slackDb from '../db/slack.js';
 import { channelMapIds } from '../db/slackChannel.js';
+import * as threadDb from '../db/slackTicketThreads.js';
+import * as hookDb from '../db/webhooks.js';
 import * as mapDb from '../db/maps.js';
 import * as permDb from '../db/permissions.js';
 import { slackCall } from '../lib/slack.js';
@@ -168,7 +172,14 @@ function reply(channel: string, threadTs: string | undefined, text: string) {
   return slackCall('chat.postMessage', { channel, ...(threadTs ? { thread_ts: threadTs } : {}), text, unfurl_links: false });
 }
 
-async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<void> {
+/** A ticket thread a reply came in: which map and ticket "this" is. */
+interface TicketContext {
+  mapId: string;
+  nodeId: string;
+  nodeText: string;
+}
+
+async function answer(ev: SlackMessageEvent, chat: SlackChatRunner, ticket?: TicketContext): Promise<void> {
   const channel = ev.channel!;
   const isDm = ev.channel_type === 'im';
   // A channel answers in the thread under the question; the DM reads like a chat (a reply in a DM thread stays in it).
@@ -186,7 +197,7 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<voi
   }
   let thread = await slackDb.getThread(channel, threadKey);
   if (thread && threadKey === 'dm' && Date.now() - thread.updatedAt.getTime() > DM_CONVERSATION_IDLE_MS) thread = null;
-  const choice = await chooseMap(userId, ev.user!, text, isDm ? null : channel, thread?.mapId);
+  const choice = await chooseMap(userId, ev.user!, text, isDm ? null : channel, thread?.mapId ?? ticket?.mapId);
   if ('ask' in choice) {
     await reply(channel, threadTs, choice.ask);
     return;
@@ -197,7 +208,12 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<voi
   try {
     // Another map named: a new conversation.
     const history = thread && thread.mapId === choice.mapId ? thread.messages : [];
-    const asked: slackDb.SlackTurn = { role: 'user', content: text };
+    // A ticket thread's first turn names the ticket: "this" means it.
+    const aboutTicket = ticket && history.length === 0 && choice.mapId === ticket.mapId;
+    const asked: slackDb.SlackTurn = {
+      role: 'user',
+      content: aboutTicket ? `(This Slack thread is about the ticket "${ticket.nodeText}", node id ${ticket.nodeId}.)\n${text}` : text,
+    };
     const r = await chat(userId, choice.mapId, [...history, asked]);
     const said = r.text.trim();
     out = said ? `*${choice.mapName}* · ${toSlackMrkdwn(said)}` : `*${choice.mapName}* · (no answer)`;
@@ -229,15 +245,29 @@ function mentionsAnyone(text: string | undefined): boolean {
 }
 
 /**
+ * A ticket thread under this parent of a connection still pointed at this
+ * channel (active, grouping by ticket) — not one a moved or removed
+ * connection left behind.
+ */
+async function ticketThreadHere(channel: string, parentTs: string): Promise<threadDb.TicketThread | null> {
+  const t = await threadDb.threadByParent(channel, parentTs);
+  if (!t) return null;
+  const sub = await hookDb.getSubscription(t.subscriptionId);
+  return sub?.active && sub.groupByTicket && sub.url === `slack:${channel}` ? t : null;
+}
+
+/**
  * A reply in a channel thread, no @mention: answered when it is MindBlown's
- * conversation there, recent, and the writer is linked. Anything else in the
- * channel is dropped unread — no reply, nothing stored.
+ * conversation there — or a ticket's thread of a connection to this
+ * channel — recent (the last post in it), and the writer is linked.
+ * Anything else in the channel is dropped unread — no reply, nothing stored.
  */
 async function answerThreadReply(ev: SlackMessageEvent, chat: SlackChatRunner, now: number): Promise<void> {
-  const thread = await slackDb.getThread(ev.channel!, ev.thread_ts!);
-  if (!thread || now - thread.updatedAt.getTime() > THREAD_FOLLOWUP_MS) return;
+  const [thread, ticket] = await Promise.all([slackDb.getThread(ev.channel!, ev.thread_ts!), ticketThreadHere(ev.channel!, ev.thread_ts!)]);
+  const last = Math.max(thread?.updatedAt.getTime() ?? 0, ticket?.lastPostAt.getTime() ?? 0);
+  if ((!thread && !ticket) || now - last > THREAD_FOLLOWUP_MS) return;
   if (!(await slackDb.linkedPerson(ev.user!))) return;
-  await answer(ev, chat);
+  await answer(ev, chat, ticket ? { mapId: ticket.mapId, nodeId: ticket.nodeId, nodeText: ticket.nodeText } : undefined);
 }
 
 /** One Events API request (already signature-checked). */

@@ -3,7 +3,9 @@
  *
  * Connect a channel by its ID and pick which of the map's events go there
  * (#692: questions arrive with answer buttons and are edited once answered;
- * other events as one line, bursts as a digest). Per connection: events,
+ * other events as one line, bursts as a digest). "Group by ticket": one
+ * thread per ticket — a live status line in the channel, the ticket's events
+ * in its thread (on for new connections). Per connection: events, grouping,
  * pause / resume, a test message, remove. The server decides who may
  * connect a channel (a system admin, or a linked member of it) and says
  * why not; that message is shown as is.
@@ -91,6 +93,17 @@ function toggled(current: WebhookEvent[], event: WebhookEvent, on: boolean): Web
   return WEBHOOK_EVENTS.filter((e) => next.includes(e));
 }
 
+/** One thread per ticket: a live status line in the channel, the ticket's events in its thread. */
+function GroupByTicket({ checked, disabled, onChange, testId }: { checked: boolean; disabled?: boolean; onChange: (on: boolean) => void; testId: string }) {
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, color: '#1e293b', marginTop: 6 }}>
+      <input type="checkbox" data-testid={testId} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      Group by ticket
+      <span style={hint}>— one line per ticket with its live state; its updates go in that line&apos;s thread</span>
+    </label>
+  );
+}
+
 export function MapSlackPanel() {
   const mapId = useMindmapStore((s) => s.currentMap?.id ?? null);
   // Settings acts on the map that is open — say which, so a channel isn't connected to the wrong one.
@@ -98,6 +111,7 @@ export function MapSlackPanel() {
   const [hooks, setHooks] = useState<WebhookSubscription[] | null>(null);
   const [channel, setChannel] = useState('');
   const [events, setEvents] = useState<WebhookEvent[]>(DEFAULT_EVENTS);
+  const [grouped, setGrouped] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -137,10 +151,11 @@ export function MapSlackPanel() {
     if (bad) return setError(bad);
     if (events.length === 0) return setError('Pick at least one event');
     void run(async () => {
-      const h = await connectSlackChannel(mapId, id, events);
+      const h = await connectSlackChannel(mapId, id, events, grouped);
       setHooks((list) => [...(list ?? []), h]);
       setChannel('');
       setEvents(DEFAULT_EVENTS);
+      setGrouped(true);
     });
   };
 
@@ -221,6 +236,12 @@ export function MapSlackPanel() {
                 void run(async () => replace(await updateMapWebhook(mapId, h.id, { events: next })));
               }}
             />
+            <GroupByTicket
+              testId={`map-slack-group-${h.slackChannel}`}
+              checked={h.groupByTicket}
+              disabled={busy || workspaceWide}
+              onChange={(on) => void run(async () => replace(await updateMapWebhook(mapId, h.id, { groupByTicket: on })))}
+            />
             {notes[h.id] && <div style={{ ...hint, marginTop: 6 }}>{notes[h.id]}</div>}
           </div>
         );
@@ -249,6 +270,7 @@ export function MapSlackPanel() {
             setEvents((cur) => SLACK_EVENT_CHOICES.map((c) => c.event).filter((e) => (e === event ? on : cur.includes(e))))
           }
         />
+        <GroupByTicket testId="map-slack-new-group" checked={grouped} disabled={busy} onChange={setGrouped} />
         <div style={{ ...hint, marginTop: 6 }}>
           In Slack: open the channel → its name → About → Channel ID at the bottom. Invite the bot first with{' '}
           <code>/invite @MindBlown</code>. Only a member of the channel (with Slack linked under Settings) or a system admin

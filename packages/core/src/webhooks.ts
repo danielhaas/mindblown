@@ -101,6 +101,12 @@ export interface WebhookSubscription {
   slackChannel: string | null;
   /** Empty = every event except the opt-in ones (OPT_IN_WEBHOOK_EVENTS). */
   events: WebhookEvent[];
+  /**
+   * A Slack channel target only: one thread per ticket — a parent message
+   * holding the ticket's live state, its events as replies in the thread.
+   * On for connections made since; false = one top-level message per event.
+   */
+  groupByTicket: boolean;
   active: boolean;
   description: string | null;
   createdAt: string;
@@ -164,6 +170,8 @@ export interface WebhookNodeRef {
   blockedReason: string | null;
   dueDate: string | null;
   percentComplete: number | null;
+  /** The node's linked PR, if any — a Slack ticket thread shows it in its state line. */
+  pr?: { number: number; state: 'open' | 'closed' | 'merged'; url: string } | null;
 }
 
 export function webhookNodeRef(n: Node): WebhookNodeRef {
@@ -175,6 +183,7 @@ export function webhookNodeRef(n: Node): WebhookNodeRef {
     blockedReason: n.blockedReason,
     dueDate: n.dueDate,
     percentComplete: n.percentComplete,
+    pr: n.linkedPr ? { number: n.linkedPr.number, state: n.linkedPr.state, url: n.linkedPr.url } : null,
   };
 }
 

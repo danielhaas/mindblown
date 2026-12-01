@@ -111,6 +111,24 @@ describe('webhook routes', () => {
     expect(svc.create).not.toHaveBeenCalled();
   });
 
+  it('groupByTicket (one thread per ticket): forwarded on POST and PATCH, returned', async () => {
+    const app = await buildApp();
+    const slack = { ...sub, url: 'slack:C0123ABCD', slackChannel: 'C0123ABCD', groupByTicket: true };
+    svc.create.mockResolvedValue({ ...slack, secret: 'x' });
+    const body = { slackChannel: 'C0123ABCD', groupByTicket: true };
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/webhooks`, payload: body });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().webhook.groupByTicket).toBe(true);
+    expect(svc.create).toHaveBeenCalledWith(MAP, body, 'u1');
+
+    svc.get.mockResolvedValue(slack);
+    svc.update.mockResolvedValue({ ...slack, groupByTicket: false });
+    const patched = await app.inject({ method: 'PATCH', url: `/api/maps/${MAP}/webhooks/w1`, payload: { groupByTicket: false } });
+    expect(patched.statusCode).toBe(200);
+    expect(patched.json().webhook.groupByTicket).toBe(false);
+    expect(svc.update).toHaveBeenCalledWith(slack, { groupByTicket: false }, 'u1');
+  });
+
   it('maps validation → 400, forbidden → 403', async () => {
     const app = await buildApp();
     svc.create.mockRejectedValueOnce(new service.WebhookValidationError('url must be http(s)'));

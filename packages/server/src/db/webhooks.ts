@@ -21,6 +21,7 @@ export function rowToSubscription(r: Row): WebhookSubscription {
     url: r.url,
     slackChannel: slackChannelOfTarget(r.url),
     events: (r.events as WebhookEvent[]) ?? [],
+    groupByTicket: r.groupByTicket,
     active: r.active,
     description: r.description,
     createdAt: iso(r.createdAt)!,
@@ -37,6 +38,7 @@ export interface CreateSubscriptionRow {
   /** Stored as given — the service encrypts. */
   secret: string;
   events: WebhookEvent[];
+  groupByTicket: boolean;
   description: string | null;
   createdBy: string | null;
 }
@@ -69,6 +71,7 @@ export async function getSubscription(id: string): Promise<WebhookSubscription |
 export interface UpdateSubscriptionPatch {
   url?: string;
   events?: WebhookEvent[];
+  groupByTicket?: boolean;
   active?: boolean;
   description?: string | null;
 }
@@ -89,11 +92,13 @@ export interface DeliveryTarget {
   url: string;
   secret: string;
   events: WebhookEvent[];
+  /** A Slack channel target: one thread per ticket. */
+  groupByTicket: boolean;
 }
 
 export async function getDeliveryTargets(mapId: string, workspaceId: string): Promise<DeliveryTarget[]> {
   const rows = await db
-    .select({ id: webhookSubscriptions.id, url: webhookSubscriptions.url, secret: webhookSubscriptions.secret, events: webhookSubscriptions.events })
+    .select({ id: webhookSubscriptions.id, url: webhookSubscriptions.url, secret: webhookSubscriptions.secret, events: webhookSubscriptions.events, groupByTicket: webhookSubscriptions.groupByTicket })
     .from(webhookSubscriptions)
     .where(
       and(
@@ -108,7 +113,7 @@ export async function getDeliveryTargets(mapId: string, workspaceId: string): Pr
 /** The one target by id, active or not — for the test delivery. */
 export async function getDeliveryTarget(id: string): Promise<DeliveryTarget | null> {
   const [r] = await db
-    .select({ id: webhookSubscriptions.id, url: webhookSubscriptions.url, secret: webhookSubscriptions.secret, events: webhookSubscriptions.events })
+    .select({ id: webhookSubscriptions.id, url: webhookSubscriptions.url, secret: webhookSubscriptions.secret, events: webhookSubscriptions.events, groupByTicket: webhookSubscriptions.groupByTicket })
     .from(webhookSubscriptions)
     .where(eq(webhookSubscriptions.id, id));
   return r ? { ...r, events: (r.events as WebhookEvent[]) ?? [] } : null;

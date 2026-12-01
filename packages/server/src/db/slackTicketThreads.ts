@@ -1,0 +1,92 @@
+/**
+ * slack_ticket_threads: a ticket's thread in a Slack channel (a connection
+ * with groupByTicket). The rules live in services/slackChannel.ts.
+ */
+import { and, eq, inArray, isNull, lt } from 'drizzle-orm';
+import { db } from './connection.js';
+import { slackTicketThreads } from './schema.js';
+
+export type TicketThread = typeof slackTicketThreads.$inferSelect;
+
+/** The ticket's open thread for this connection, if any (its parent may still be on its way: parentTs null). */
+export async function openThread(subscriptionId: string, nodeId: string): Promise<TicketThread | null> {
+  const [row] = await db
+    .select()
+    .from(slackTicketThreads)
+    .where(and(eq(slackTicketThreads.subscriptionId, subscriptionId), eq(slackTicketThreads.nodeId, nodeId), isNull(slackTicketThreads.closedAt)));
+  return row ?? null;
+}
+
+/**
+ * Claim the ticket's thread before its parent is posted: null when another
+ * delivery holds it already (the partial unique index on open rows).
+ */
+export async function claimThread(t: { subscriptionId: string; mapId: string; nodeId: string; nodeText: string; channel: string; stateLine: string }): Promise<TicketThread | null> {
+  const rows = await db.insert(slackTicketThreads).values(t).onConflictDoNothing().returning();
+  return rows[0] ?? null;
+}
+
+export async function setParent(id: string, parentTs: string): Promise<void> {
+  await db.update(slackTicketThreads).set({ parentTs, lastPostAt: new Date() }).where(eq(slackTicketThreads.id, id));
+}
+
+/** A claim whose parent could not be posted: gone, so the next event tries again. */
+export async function dropClaim(id: string): Promise<void> {
+  await db.delete(slackTicketThreads).where(and(eq(slackTicketThreads.id, id), isNull(slackTicketThreads.parentTs)));
+}
+
+/** A claim left by a delivery that died before posting its parent (older than `before`). */
+export async function dropStaleClaim(subscriptionId: string, nodeId: string, before: Date): Promise<void> {
+  await db
+    .delete(slackTicketThreads)
+    .where(
+      and(
+        eq(slackTicketThreads.subscriptionId, subscriptionId),
+        eq(slackTicketThreads.nodeId, nodeId),
+        isNull(slackTicketThreads.parentTs),
+        isNull(slackTicketThreads.closedAt),
+        lt(slackTicketThreads.openedAt, before),
+      ),
+    );
+}
+
+export async function noteReply(id: string): Promise<void> {
+  await db.update(slackTicketThreads).set({ lastPostAt: new Date() }).where(eq(slackTicketThreads.id, id));
+}
+
+export async function setStateLine(id: string, stateLine: string): Promise<void> {
+  await db.update(slackTicketThreads).set({ stateLine }).where(eq(slackTicketThreads.id, id));
+}
+
+/** End a thread; true when this caller ended it (the lock for its last edit). */
+export async function closeThread(id: string, stateLine?: string): Promise<boolean> {
+  const rows = await db
+    .update(slackTicketThreads)
+    .set({ closedAt: new Date(), ...(stateLine ? { stateLine } : {}) })
+    .where(and(eq(slackTicketThreads.id, id), isNull(slackTicketThreads.closedAt)))
+    .returning({ id: slackTicketThreads.id });
+  return rows.length > 0;
+}
+
+/** Open threads of these tickets, any connection. */
+export async function openThreadsOfNodes(nodeIds: string[]): Promise<TicketThread[]> {
+  if (nodeIds.length === 0) return [];
+  return db.select().from(slackTicketThreads).where(and(inArray(slackTicketThreads.nodeId, nodeIds), isNull(slackTicketThreads.closedAt)));
+}
+
+/** Open threads of one connection in one channel. */
+export async function openThreadsOf(subscriptionId: string, channel: string): Promise<TicketThread[]> {
+  return db
+    .select()
+    .from(slackTicketThreads)
+    .where(and(eq(slackTicketThreads.subscriptionId, subscriptionId), eq(slackTicketThreads.channel, channel), isNull(slackTicketThreads.closedAt)));
+}
+
+/** The ticket thread under this parent message (open or ended), if it is one. */
+export async function threadByParent(channel: string, parentTs: string): Promise<TicketThread | null> {
+  const [row] = await db
+    .select()
+    .from(slackTicketThreads)
+    .where(and(eq(slackTicketThreads.channel, channel), eq(slackTicketThreads.parentTs, parentTs)));
+  return row ?? null;
+}

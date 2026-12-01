@@ -11,7 +11,8 @@ vi.mock('../../db/connection.js', async () =>
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
 
 import { db } from '../../db/connection.js';
-import { users, workspaces, maps, nodes, fleets, slackChannelPosts, slackLinks, webhookSubscriptions, mapPermissions } from '../../db/schema.js';
+import { users, workspaces, maps, nodes, fleets, slackChannelPosts, slackLinks, slackTicketThreads, webhookSubscriptions, mapPermissions } from '../../db/schema.js';
+import { claimThread } from '../../db/slackTicketThreads.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import { dbNodeToCore } from '../../db/helpers.js';
 import { replaceAsks, setAnswer } from '../../db/asks.js';
@@ -22,6 +23,7 @@ import {
   emitOpenedAsks,
   handleBroadcast,
   listWebhooks,
+  noteQueueState,
   pingWebhook,
   resetWebhooksForTests,
   runDerivedQuestionSweep,
@@ -40,7 +42,16 @@ import type { Ask, Node as CoreNode, NodeApproval } from '@mindblown/core';
 
 interface Call {
   method: string;
-  body: { channel?: string; ts?: string; text?: string; blocks?: Array<{ type: string; elements?: Array<{ value?: string }> }> };
+  body: {
+    channel?: string;
+    ts?: string;
+    text?: string;
+    thread_ts?: string;
+    reply_broadcast?: boolean;
+    blocks?: Array<{ type: string; elements?: Array<{ value?: string }> }>;
+  };
+  /** The ts Slack answered with. */
+  ts?: string;
 }
 let calls: Call[] = [];
 let reply: Record<string, unknown> = {};
@@ -48,8 +59,8 @@ let ts = 0;
 const fetchMock = vi.fn(async (url: string, init: { body: string }) => {
   const method = url.replace('https://slack.com/api/', '');
   const body = init.body.startsWith('{') ? JSON.parse(init.body) : Object.fromEntries(new URLSearchParams(init.body));
-  calls.push({ method, body });
-  const r = reply[method] ?? { ok: true, channel: body.channel, ts: `${++ts}.0001` };
+  const r = (reply[method] ?? { ok: true, channel: body.channel, ts: `${++ts}.0001` }) as { ts?: string };
+  calls.push({ method, body, ts: r.ts });
   return new Response(JSON.stringify(r), { status: 200, headers: { 'content-type': 'application/json' } });
 });
 const posts = () => calls.filter((c) => c.method === 'chat.postMessage');
@@ -97,21 +108,21 @@ describe('Slack channel targets', () => {
 
   it('create: a channel id instead of a URL; refused without a bot token, with both, or with a bad id', async () => {
     const { owner, map } = await seed();
-    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const sub = await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
     expect(sub).toMatchObject({ url: 'slack:C0123ABCD', slackChannel: 'C0123ABCD' });
     expect((await listWebhooks(map.id))[0]).toMatchObject({ slackChannel: 'C0123ABCD' });
 
-    await expect(createWebhook(map.id, { slackChannel: '#general' }, owner.id)).rejects.toThrow(WebhookValidationError);
-    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD', url: 'https://x.example' }, owner.id)).rejects.toThrow(/not both/);
+    await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: '#general' }, owner.id)).rejects.toThrow(WebhookValidationError);
+    await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', url: 'https://x.example' }, owner.id)).rejects.toThrow(/not both/);
     const moved = await updateWebhook(sub, { slackChannel: 'C0999ZZZZ' }, owner.id);
     expect(moved?.slackChannel).toBe('C0999ZZZZ');
     vi.stubEnv('SLACK_BOT_TOKEN', '');
-    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD' }, owner.id)).rejects.toThrow(/not configured/);
+    await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD' }, owner.id)).rejects.toThrow(/not configured/);
   });
 
   it('node.question posts once with answer buttons for the channel; edited once answered, from anywhere', async () => {
     const { owner, fleet, map } = await seed();
-    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const sub = await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
 
     const pushed = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }], {} as never);
     await emitOpenedAsks(pushed.opened);
@@ -151,7 +162,7 @@ describe('Slack channel targets', () => {
 
   it('a burst of plain events in one channel goes out as one digest; the first goes alone', async () => {
     const { owner, map, leaf } = await seed();
-    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.done'] }, owner.id);
+    await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.done'] }, owner.id);
     let release!: () => void;
     setSlackChannelPauseForTests(() => new Promise<void>((r) => (release = r)));
     const done = await Promise.all(['A', 'B', 'C', 'D'].map((t) => leaf(t)));
@@ -171,18 +182,18 @@ describe('Slack channel targets', () => {
   it('who may connect a channel: a system admin, or a linked member of that channel — map admin alone is not enough', async () => {
     const { rita, map } = await seed();
     await db.insert(mapPermissions).values({ mapId: map.id, userId: rita.id, permission: 'admin' });
-    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD' }, rita.id)).rejects.toThrow(/Link your Slack account/);
+    await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD' }, rita.id)).rejects.toThrow(/Link your Slack account/);
 
     await db.insert(slackLinks).values({ userId: rita.id, slackUserId: 'U0RITA001', verifiedAt: new Date() });
     reply['conversations.members'] = { ok: true, members: ['U0OTHER01'], response_metadata: { next_cursor: '' } };
-    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD' }, rita.id)).rejects.toThrow(WebhookForbiddenError);
+    await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD' }, rita.id)).rejects.toThrow(WebhookForbiddenError);
     expect(calls.find((c) => c.method === 'conversations.members')!.body).toMatchObject({ channel: 'C0123ABCD' });
 
     reply['conversations.members'] = { ok: false, error: 'missing_scope' };
-    await expect(createWebhook(map.id, { slackChannel: 'C0123ABCD' }, rita.id)).rejects.toThrow(/missing_scope/);
+    await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD' }, rita.id)).rejects.toThrow(/missing_scope/);
 
     reply['conversations.members'] = { ok: true, members: ['U0OTHER01', 'U0RITA001'] };
-    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD' }, rita.id);
+    const sub = await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD' }, rita.id);
     expect(sub.slackChannel).toBe('C0123ABCD');
     // Moving it to another channel checks again.
     reply['conversations.members'] = { ok: true, members: ['U0OTHER01'] };
@@ -191,7 +202,7 @@ describe('Slack channel targets', () => {
 
   it('the sweep closes a channel question answered past announceAnswer at once, one gone from the push only after 24 h', async () => {
     const { owner, fleet, map } = await seed();
-    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const sub = await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
     const pushed = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }, { ask: ask('q2'), mapId: map.id }], {} as never);
     await emitOpenedAsks(pushed.opened);
     await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(2));
@@ -212,7 +223,7 @@ describe('Slack channel targets', () => {
 
   it('a blocker question MindBlown derives: posted, kept past 24 h and past an older answer, closed at once when it stops waiting (#696)', async () => {
     const { owner, fleet, map } = await seed();
-    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
     const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
     const [n] = await db
       .insert(nodes)
@@ -244,7 +255,7 @@ describe('Slack channel targets', () => {
     await emitOpenedAsks(pushed.opened);
     expect(posts()).toHaveLength(0);
 
-    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const sub = await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
     await vi.waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0].body.channel).toBe('C0123ABCD');
     await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(1));
@@ -272,7 +283,7 @@ describe('Slack channel targets', () => {
 
   it('ticket.proposed: posted once with Approve / Reject; edited when decided elsewhere; a re-proposal is news again (#714)', async () => {
     const { owner, map } = await seed();
-    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
+    const sub = await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
     await createWebhook(map.id, { url: 'https://hub.example/hook', events: ['ticket.proposed'] }, owner.id);
     const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
     const proposed: NodeApproval = { state: 'proposed', merge: 'pr-only', by: null, at: new Date().toISOString() };
@@ -328,9 +339,9 @@ describe('Slack channel targets', () => {
 
   it('ticket.proposed is opt-in: subscriptions to "every event" (empty list), channel or URL, do not get it (#714)', async () => {
     const { owner, map } = await seed();
-    await createWebhook(map.id, { slackChannel: 'C0123ABCD' }, owner.id);
+    await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD' }, owner.id);
     await createWebhook(map.id, { url: 'https://hub.example/all' }, owner.id);
-    await createWebhook(map.id, { slackChannel: 'C0999ZZZZ', events: ['ticket.proposed'] }, owner.id);
+    await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0999ZZZZ', events: ['ticket.proposed'] }, owner.id);
     const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
     const [row] = await db
       .insert(nodes)
@@ -345,7 +356,7 @@ describe('Slack channel targets', () => {
 
   it('the sweep closes the old map\'s approval post when the ticket moved to another map — its buttons name the old one (#714)', async () => {
     const { owner, map } = await seed();
-    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
+    await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
     const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
     const [row] = await db
       .insert(nodes)
@@ -364,7 +375,7 @@ describe('Slack channel targets', () => {
 
   it('the sweep closes an approval post whose ticket stopped waiting past announceApproval: decided, finished, deleted (#714)', async () => {
     const { owner, map } = await seed();
-    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
+    await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['ticket.proposed'] }, owner.id);
     const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
     const proposed: NodeApproval = { state: 'proposed', merge: 'pr-only', by: null, at: new Date().toISOString() };
     const make = async (text: string) => {
@@ -392,7 +403,7 @@ describe('Slack channel targets', () => {
 
   it('a very long question still fits Slack\'s 3000-character section', async () => {
     const { owner, fleet, map } = await seed();
-    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
     const long = { ...ask('q9'), question: '<x>'.repeat(2000) } as Ask;
     await emitOpenedAsks((await replaceAsks(fleet.id, map.id, [{ ask: long, mapId: map.id }], {} as never)).opened);
     await vi.waitFor(() => expect(posts()).toHaveLength(1));
@@ -403,7 +414,7 @@ describe('Slack channel targets', () => {
 
   it('ping posts a "connected" message; a channel the bot is not in fails with Slack\'s reason', async () => {
     const { owner, map } = await seed();
-    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD' }, owner.id);
+    const sub = await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD' }, owner.id);
     const ok = await pingWebhook(sub.id, map.id);
     expect(ok).toMatchObject({ ok: true, status: 200 });
     expect(posts()[0].body).toMatchObject({ channel: 'C0123ABCD' });
@@ -412,5 +423,196 @@ describe('Slack channel targets', () => {
     reply['chat.postMessage'] = { ok: false, error: 'not_in_channel' };
     const bad = await pingWebhook(sub.id, map.id);
     expect(bad).toMatchObject({ ok: false, retry: false, error: 'slack: not_in_channel' });
+  });
+});
+
+describe('Slack channel targets: one thread per ticket', () => {
+  beforeEach(async () => {
+    await truncateAll(db);
+    resetWebhooksForTests();
+    startWebhooks({ sweepMs: 0 });
+    vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
+    vi.stubEnv('SLACK_SIGNING_SECRET', 'sig');
+    calls = [];
+    reply = {};
+    fetchMock.mockClear();
+    vi.stubGlobal('fetch', fetchMock);
+    setSlackChannelPauseForTests(async () => {});
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    resetWebhooksForTests();
+  });
+
+  const parents = () => posts().filter((c) => !c.body.thread_ts);
+  const replies = () => posts().filter((c) => c.body.thread_ts);
+  const edits = () => calls.filter((c) => c.method === 'chat.update');
+  const threads = () => db.select().from(slackTicketThreads);
+
+  async function ticket(map: { id: string }, owner: { id: string }, text = 'Fix the refund retry') {
+    const [root] = await db.select().from(nodes).where(eq(nodes.mapId, map.id));
+    const [row] = await db.insert(nodes).values({ mapId: map.id, parentId: root.id, text, createdBy: owner.id, status: 'todo' }).returning();
+    return dbNodeToCore(row as unknown as Record<string, unknown>);
+  }
+  const update = (mapId: string, node: CoreNode, fields: string[]) => handleBroadcast(mapId, { type: 'node:updated', nodeId: node.id, fields, node });
+
+  it('the first event posts a parent with the live state; later events are thread replies; the parent is edited as the state changes; done ends it; a reopen starts a new parent', async () => {
+    const { owner, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked', 'node.done', 'node.released'] }, owner.id);
+    expect(sub.groupByTicket).toBe(true); // on for a new connection
+    const n = await ticket(map, owner);
+
+    await update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    expect(parents()).toHaveLength(1);
+    const parent = parents()[0];
+    expect(parent.body.text).toBe('▶️ Fix the refund retry — in progress');
+    expect(JSON.stringify(parent.body.blocks)).toContain(`node=${n.id}|Fix the refund retry>`);
+    expect(replies()[0].body).toMatchObject({ channel: 'C0123ABCD', thread_ts: parent.ts });
+    expect(replies()[0].body.text).toContain('Started: Fix the refund retry');
+    expect(replies()[0].body.reply_broadcast).toBeUndefined();
+    expect(edits()).toHaveLength(0); // posted with its state: nothing to edit
+
+    // Blocked: a reply in the same thread, the parent says so.
+    await update(map.id, { ...n, claimedBySession: 'w-1', blockedReason: 'Waiting for the API key' }, ['blockedReason']);
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    expect(parents()).toHaveLength(1);
+    expect(replies()[1].body).toMatchObject({ thread_ts: parent.ts });
+    expect(replies()[1].body.text).toContain('Blocked: Fix the refund retry — Waiting for the API key');
+    await vi.waitFor(() => expect(edits()).toHaveLength(1));
+    expect(edits()[0].body).toMatchObject({ channel: 'C0123ABCD', ts: parent.ts, text: '⛔ Fix the refund retry — blocked' });
+
+    // A PR opened (no event of its own): the parent shows it, the thread says so.
+    await update(map.id, { ...n, claimedBySession: 'w-1', linkedPr: { number: 742, state: 'open', url: 'https://gh.example/pr/742' } as CoreNode['linkedPr'] }, ['linkedPr']);
+    await vi.waitFor(() => expect(edits()).toHaveLength(2));
+    expect(edits()[1].body.text).toBe('🔀 Fix the refund retry — PR #742 open');
+    expect(replies()).toHaveLength(3);
+    // The same PR state again: nothing new.
+    await update(map.id, { ...n, claimedBySession: 'w-1', linkedPr: { number: 742, state: 'open', url: 'https://gh.example/pr/742' } as CoreNode['linkedPr'] }, ['linkedPr']);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(replies()).toHaveLength(3);
+
+    // Done: the last reply, the parent's final state, the thread over.
+    await update(map.id, { ...n, status: 'done' }, ['status']);
+    await vi.waitFor(() => expect(edits().map((e) => e.body.text)).toContain('✅ Fix the refund retry — done'));
+    expect(parents()).toHaveLength(1);
+    expect(replies().at(-1)!.body.thread_ts).toBe(parent.ts);
+    await vi.waitFor(async () => expect((await threads())[0].closedAt).not.toBeNull());
+
+    // Reopened and picked up again: a new parent, not a reply in the finished thread.
+    await update(map.id, { ...n, status: 'todo', claimedBySession: 'w-2' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(parents()).toHaveLength(2));
+    await vi.waitFor(() => expect(replies().at(-1)!.body.thread_ts).toBe(parents()[1].ts));
+    expect(parents()[1].body.text).toBe('▶️ Fix the refund retry — in progress');
+    const rows = await threads();
+    expect(rows).toHaveLength(2);
+    expect(rows.filter((r) => r.closedAt === null)).toHaveLength(1);
+  });
+
+  it('a question is a thread reply also sent to the channel, with its buttons; the ledger holds that reply, edited once answered', async () => {
+    const { owner, fleet, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const n = await ticket(map, owner, 'Payments');
+    const q = { ...ask('q1'), unblocks: { ...ask('q1').unblocks, node_id: n.id, node_title: 'Payments' } } as Ask;
+
+    await emitOpenedAsks((await replaceAsks(fleet.id, map.id, [{ ask: q, mapId: map.id }], {} as never)).opened);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    expect(parents()).toHaveLength(1);
+    expect(parents()[0].body.text).toBe('❓ Payments — waiting on a person');
+    const question = replies()[0];
+    expect(question.body).toMatchObject({ thread_ts: parents()[0].ts, reply_broadcast: true });
+    const buttons = question.body.blocks!.find((b) => b.type === 'actions')!.elements!.map((e) => JSON.parse(e.value!));
+    expect(buttons[0]).toMatchObject({ key: `ask:${map.id}:q1`, decision: 'Stripe', sub: sub.id });
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.subscriptionId, sub.id));
+      expect(row).toMatchObject({ itemKey: `ask:${map.id}:q1`, ts: question.ts, resolvedAt: null });
+    });
+
+    // A broadcast reply is one message (one ts) in the thread and the channel: one edit changes both.
+    await slackChannelAnswered(map.id, 'q1', { status: 'answered', answeredBy: 'Dan', answer: { action: 'answered', decision: 'Stripe' } });
+    expect(edits()).toHaveLength(1);
+    expect(edits()[0].body).toMatchObject({ channel: 'C0123ABCD', ts: question.ts, text: 'Dan answered: Stripe — Navy App: Payments' });
+  });
+
+  it('two simultaneous first events of a ticket post one parent; the thread is claimed before its parent is posted', async () => {
+    const { owner, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked'] }, owner.id);
+    const n = await ticket(map, owner);
+    await Promise.all([
+      update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']),
+      update(map.id, { ...n, blockedReason: 'No key' }, ['blockedReason']),
+    ]);
+    await vi.waitFor(() => expect(replies().length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(parents()).toHaveLength(1);
+    expect(replies().every((r) => r.body.thread_ts === parents()[0].ts)).toBe(true);
+    expect(await threads()).toHaveLength(1);
+
+    // Another server process racing for a new ticket's thread: only one claim wins.
+    const m = await ticket(map, owner, 'Other');
+    const claim = () => claimThread({ subscriptionId: sub.id, mapId: map.id, nodeId: m.id, nodeText: 'Other', channel: 'C0123ABCD', stateLine: 'x' });
+    const [a, b] = await Promise.all([claim(), claim()]);
+    expect([a, b].filter(Boolean)).toHaveLength(1);
+  });
+
+  it('a burst of one ticket is one thread reply; events of no ticket stay top-level', async () => {
+    const { owner, map } = await seed();
+    await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed', 'node.blocked', 'node.status_changed', 'queue.empty'] }, owner.id);
+    const n = await ticket(map, owner);
+    let release!: () => void;
+    setSlackChannelPauseForTests(() => new Promise<void>((r) => (release = r)));
+    await update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    await update(map.id, { ...n, claimedBySession: 'w-1', blockedReason: 'No key' }, ['blockedReason']);
+    await update(map.id, { ...n, claimedBySession: 'w-1', blockedReason: 'No key', status: 'review' }, ['status']);
+    await vi.waitFor(() => expect(slackChannelQueueLength('C0123ABCD')).toBe(2));
+    release();
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    expect(replies()[1].body.text).toBe('2 updates from MindBlown');
+    setSlackChannelPauseForTests(async () => {});
+
+    await noteQueueState(map.id, true);
+    await vi.waitFor(() => expect(parents()).toHaveLength(2));
+    expect(parents()[1].body.text).toContain('Nothing left to pick up');
+  });
+
+  it('a deleted ticket ends its thread; removing the connection ends the rest', async () => {
+    const { owner, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed'] }, owner.id);
+    const a = await ticket(map, owner, 'Alpha');
+    const b = await ticket(map, owner, 'Beta');
+    await update(map.id, { ...a, claimedBySession: 'w-1' }, ['claimedBySession']);
+    await update(map.id, { ...b, claimedBySession: 'w-2' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(replies()).toHaveLength(2));
+    const [pa, pb] = parents();
+
+    await handleBroadcast(map.id, { type: 'node:deleted', nodeId: a.id, deletedIds: [a.id] });
+    await vi.waitFor(() => expect(edits()).toHaveLength(1));
+    expect(edits()[0].body).toMatchObject({ ts: pa.ts, text: '🗑️ Alpha — deleted or moved off the map' });
+
+    await deleteWebhook(sub, owner.id);
+    expect(edits()).toHaveLength(2);
+    expect(edits()[1].body).toMatchObject({ ts: pb.ts, text: '▶️ Beta — in progress · Channel disconnected from MindBlown' });
+  });
+
+  it('the toggle: off is one top-level message per event, as before; REST round-trips it', async () => {
+    const { owner, map } = await seed();
+    const sub = await createWebhook(map.id, { slackChannel: 'C0123ABCD', events: ['node.claimed'], groupByTicket: false }, owner.id);
+    expect(sub.groupByTicket).toBe(false);
+    expect((await listWebhooks(map.id))[0].groupByTicket).toBe(false);
+    const n = await ticket(map, owner);
+    await update(map.id, { ...n, claimedBySession: 'w-1' }, ['claimedBySession']);
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0].body.thread_ts).toBeUndefined();
+    expect(posts()[0].body.text).toContain('Started: Fix the refund retry');
+    expect(await threads()).toHaveLength(0);
+
+    const on = await updateWebhook(sub, { groupByTicket: true }, owner.id);
+    expect(on?.groupByTicket).toBe(true);
+    await expect(updateWebhook(sub, { groupByTicket: 'yes' }, owner.id)).rejects.toThrow(WebhookValidationError);
+    // A URL target: off unless asked.
+    expect((await createWebhook(map.id, { url: 'https://hub.example/x' }, owner.id)).groupByTicket).toBe(false);
   });
 });

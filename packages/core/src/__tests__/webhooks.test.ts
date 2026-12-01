@@ -75,7 +75,7 @@ describe('ticketProposedData', () => {
       approval: { state: 'proposed', merge: 'pr-only', by: null, at: '2026-11-30T10:00:00Z' },
     } as unknown as Partial<Node>);
     expect(ticketProposedData(n)).toEqual({
-      node: { id: 'n1', text: 'Ship it', status: 'todo', claimedBySession: null, blockedReason: null, dueDate: null, percentComplete: null },
+      node: { id: 'n1', text: 'Ship it', status: 'todo', claimedBySession: null, blockedReason: null, dueDate: null, percentComplete: null, pr: null },
       revision: 4,
       description: 'Add a CSV export',
       reportedBy: { kind: 'forge', provider: 'github', login: 'someone' },

@@ -18,7 +18,7 @@ export function renderWebhook(w: WebhookSubscription): string {
     ? `last ${w.lastDeliveryAt.slice(0, 16).replace('T', ' ')} → ${w.lastStatus ?? 'no response'}${w.lastError ? ` (${w.lastError})` : ''}`
     : 'never delivered';
   return [
-    `- ${w.id} · ${w.active ? 'active' : 'paused'} · ${scope} · ${w.slackChannel ? `Slack channel ${w.slackChannel}` : w.url}`,
+    `- ${w.id} · ${w.active ? 'active' : 'paused'} · ${scope} · ${w.slackChannel ? `Slack channel ${w.slackChannel}${w.groupByTicket ? ' (one thread per ticket)' : ''}` : w.url}`,
     `  ${events} · ${last}${w.description ? ` · ${w.description}` : ''}`,
   ].join('\n');
 }
@@ -74,6 +74,9 @@ export const createWebhookTool = defineTool({
     'Reject (a click acts as the clicking person, whose Slack account must be linked in MindBlown; approving needs a place',
     'on the map\'s trusted list); both are edited once answered or decided; bursts of other events arrive as one',
     'digest message. Channel members need not be MindBlown users — admin on the map decides who reads its activity.',
+    'groupByTicket (Slack channel only, default true): one thread per ticket — a parent message with the ticket\'s live',
+    'state (in progress, blocked, waiting on a person, PR open, done), edited as it changes; the ticket\'s events are',
+    'replies in its thread, questions and approvals also sent to the channel. false = one message per event.',
   ].join('\n'),
   schema: {
     mapId: z.string().describe('The map'),
@@ -83,10 +86,11 @@ export const createWebhookTool = defineTool({
     scope: z.enum(['map', 'workspace']).optional().describe("'map' (default) or 'workspace'"),
     description: z.string().optional().describe('What listens here, e.g. "Tracer session hub"'),
     secret: z.string().min(16).optional().describe('Your own signing secret (≥ 16 chars); omit to have one generated'),
+    groupByTicket: z.boolean().optional().describe('Slack channel only: one thread per ticket (default true); false = one message per event'),
   },
-  handler: async (backend, { mapId, url, slackChannel, events, scope, description, secret }) => {
+  handler: async (backend, { mapId, url, slackChannel, events, scope, description, secret, groupByTicket }) => {
     if ((url === undefined) === (slackChannel === undefined)) throw new Error('Give either url or slackChannel');
-    const w = await backend.createWebhook(mapId, { url, slackChannel, events, scope, description, secret });
+    const w = await backend.createWebhook(mapId, { url, slackChannel, events, scope, description, secret, groupByTicket });
     if (w.slackChannel) {
       return ['Webhook created — posting to the Slack channel.', renderWebhook(w), '  Invite the bot to the channel, then ping_webhook to check.'].join('\n');
     }
@@ -96,18 +100,19 @@ export const createWebhookTool = defineTool({
 
 export const updateWebhookTool = defineTool({
   name: 'update_webhook',
-  description: 'Change a webhook: URL or Slack channel (slackChannel), events (empty array = all), pause/resume (active), description.',
+  description: 'Change a webhook: URL or Slack channel (slackChannel), events (empty array = all), one thread per ticket in a Slack channel (groupByTicket), pause/resume (active), description.',
   schema: {
     mapId: z.string().describe('The map the webhook hears'),
     webhookId: z.string().describe('The webhook id'),
     url: z.string().optional(),
     slackChannel: z.string().optional().describe('Slack channel id — the webhook posts there instead of a URL'),
     events: z.array(eventEnum).optional(),
+    groupByTicket: z.boolean().optional().describe('Slack channel: true = one thread per ticket, false = one message per event'),
     active: z.boolean().optional().describe('false pauses deliveries'),
     description: z.string().nullable().optional(),
   },
-  handler: async (backend, { mapId, webhookId, url, slackChannel, events, active, description }) => {
-    const w = await backend.updateWebhook(mapId, webhookId, { url, slackChannel, events, active, description });
+  handler: async (backend, { mapId, webhookId, url, slackChannel, events, groupByTicket, active, description }) => {
+    const w = await backend.updateWebhook(mapId, webhookId, { url, slackChannel, events, groupByTicket, active, description });
     return ['Webhook updated.', renderWebhook(w)].join('\n');
   },
 });

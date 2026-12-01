@@ -948,6 +948,8 @@ export const webhookSubscriptions = pgTable('webhook_subscriptions', {
   secret: text('secret').notNull(),
   events: jsonb('events').notNull().default([]),
   active: boolean('active').notNull().default(true),
+  /** A Slack channel target: one thread per ticket (slack_ticket_threads). Existing rows keep false. */
+  groupByTicket: boolean('group_by_ticket').notNull().default(false),
   description: text('description'),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1002,6 +1004,28 @@ export const slackChannelPosts = pgTable(
   // + slack_channel_posts_key_idx on item_key (migrate.ts): "answered" looks rows up by key.
   (t) => [primaryKey({ columns: [t.subscriptionId, t.itemKey] })],
 );
+
+/**
+ * A ticket's thread in a Slack channel (a groupByTicket connection): the
+ * parent message holding its state line, the events as replies. One open
+ * row per (subscription, node) — slack_ticket_threads_open_idx, partial
+ * unique (migrate.ts); claimed before the parent is posted (parent_ts
+ * null meanwhile), so two racing first events post one parent.
+ */
+export const slackTicketThreads = pgTable('slack_ticket_threads', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  subscriptionId: uuid('subscription_id').notNull().references(() => webhookSubscriptions.id, { onDelete: 'cascade' }),
+  mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+  /** No foreign key: a deleted ticket's thread is still edited to its end. */
+  nodeId: text('node_id').notNull(),
+  nodeText: text('node_text').notNull(),
+  channel: text('channel').notNull(),
+  parentTs: text('parent_ts'),
+  stateLine: text('state_line').notNull(),
+  openedAt: timestamp('opened_at', { withTimezone: true }).notNull().defaultNow(),
+  lastPostAt: timestamp('last_post_at', { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+});
 
 /** A conversation with the bot in Slack (#707): a channel thread (key = its root ts) or the DM (key 'dm'). */
 export const slackThreads = pgTable(

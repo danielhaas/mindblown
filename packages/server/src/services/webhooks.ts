@@ -221,6 +221,8 @@ export interface CreateWebhookInput {
   /** A Slack channel id (#692): post to that channel with the bot token instead of a URL. */
   slackChannel?: unknown;
   events?: unknown;
+  /** A Slack channel: one thread per ticket. Default true for a channel (false for a URL, where it means nothing). */
+  groupByTicket?: unknown;
   /** 'workspace' = every map of the map's workspace. Default 'map'. */
   scope?: unknown;
   description?: unknown;
@@ -237,6 +239,7 @@ export async function createWebhook(
   const url = validateTarget(input.url, input.slackChannel);
   if (slackChannelOfTarget(url)) await (await import('./slackChannel.js')).requireSlackChannelRight(url, userId);
   const events = validateEvents(input.events);
+  if (input.groupByTicket !== undefined) validateGroupByTicket(input.groupByTicket);
   const scope = input.scope ?? 'map';
   if (scope !== 'map' && scope !== 'workspace') throw new WebhookValidationError("scope must be 'map' or 'workspace'");
   if (input.secret !== undefined && (typeof input.secret !== 'string' || input.secret.length < 16)) {
@@ -252,12 +255,18 @@ export async function createWebhook(
     url,
     secret: sealSecret(secret),
     events,
+    groupByTicket: input.groupByTicket === undefined ? !!slackChannelOfTarget(url) : validateGroupByTicket(input.groupByTicket),
     description: typeof input.description === 'string' && input.description.trim() ? input.description.trim().slice(0, 500) : null,
     createdBy: userId,
   });
   scopeCache = null;
   if (sub.mapId && hearsChannelQuestions(sub)) void backfillOpenQuestions(sub.id, sub.mapId).catch(() => {});
   return { ...sub, secret };
+}
+
+function validateGroupByTicket(v: unknown): boolean {
+  if (typeof v !== 'boolean') throw new WebhookValidationError('groupByTicket must be a boolean');
+  return v;
 }
 
 /** A subscription seen through a map: its own, or one of its workspace. Null = not visible there. */
@@ -276,7 +285,7 @@ export async function listWebhooks(mapId: string): Promise<WebhookSubscription[]
 
 export async function updateWebhook(
   sub: WebhookSubscription,
-  patch: { url?: unknown; slackChannel?: unknown; events?: unknown; active?: unknown; description?: unknown },
+  patch: { url?: unknown; slackChannel?: unknown; events?: unknown; groupByTicket?: unknown; active?: unknown; description?: unknown },
   userId: string | null,
 ): Promise<WebhookSubscription | null> {
   if (sub.mapId === null) await requireWorkspaceOwner(sub.workspaceId, userId);
@@ -286,6 +295,7 @@ export async function updateWebhook(
     if (slackChannelOfTarget(out.url)) await (await import('./slackChannel.js')).requireSlackChannelRight(out.url, userId);
   }
   if (patch.events !== undefined) out.events = validateEvents(patch.events);
+  if (patch.groupByTicket !== undefined) out.groupByTicket = validateGroupByTicket(patch.groupByTicket);
   if (patch.active !== undefined) {
     if (typeof patch.active !== 'boolean') throw new WebhookValidationError('active must be a boolean');
     out.active = patch.active;
@@ -293,7 +303,7 @@ export async function updateWebhook(
   if (patch.description !== undefined) {
     out.description = typeof patch.description === 'string' && patch.description.trim() ? patch.description.trim().slice(0, 500) : null;
   }
-  if (Object.keys(out).length === 0) throw new WebhookValidationError('Nothing to update (url or slackChannel, events, active, description)');
+  if (Object.keys(out).length === 0) throw new WebhookValidationError('Nothing to update (url or slackChannel, events, groupByTicket, active, description)');
   const updated = await hookDb.updateSubscription(sub.id, out);
   scopeCache = null;
   if (!updated) return updated;
@@ -572,11 +582,25 @@ export async function handleBroadcast(mapId: string, message: unknown): Promise<
     }
     return;
   }
+  if (m?.type === 'node:deleted') {
+    // Deleted (or moved off the map): a Slack ticket thread of it ends.
+    const d = message as { nodeId?: unknown; deletedIds?: unknown };
+    const ids = (Array.isArray(d.deletedIds) ? d.deletedIds : [d.nodeId]).filter((x): x is string => typeof x === 'string');
+    try {
+      if (ids.length === 0 || !(await listened(mapId))) return;
+      await (await import('./slackChannel.js')).slackTicketsGone(ids);
+    } catch (err) {
+      console.warn(`[webhooks] node:deleted on map ${mapId} failed:`, err instanceof Error ? err.message : err);
+    }
+    return;
+  }
   if (m?.type !== 'node:updated' || !Array.isArray(m.fields) || !m.node) return;
   try {
     if (!(await listened(mapId))) return;
     const fields = m.fields as string[];
     const node = m.node as CoreNode;
+    // A PR opened / merged is no event; a Slack ticket thread shows it in its state line.
+    if (fields.includes('linkedPr')) await (await import('./slackChannel.js')).slackTicketRefresh(node);
     const approval = fields.includes('approval');
     const workflow = fields.includes('status') || approval ? ((await mapDb.getStatusWorkflow(mapId)) ?? []) : [];
     // A blocker announces once; clearing it makes the next one news.

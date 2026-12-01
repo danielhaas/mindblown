@@ -20,7 +20,7 @@ import { MapSlackPanel } from '../MapSlackPanel.js';
 
 const hook = (over: Partial<WebhookSubscription> = {}): WebhookSubscription => ({
   id: 'w1', workspaceId: 'ws', mapId: 'm1', url: 'slack:C0CNR0PRZBJ', slackChannel: 'C0CNR0PRZBJ',
-  events: ['node.question', 'node.done'], active: true, description: null, createdAt: '2026-11-30T00:00:00Z',
+  events: ['node.question', 'node.done'], groupByTicket: false, active: true, description: null, createdAt: '2026-11-30T00:00:00Z',
   lastDeliveryAt: '2026-11-30T06:00:00Z', lastStatus: 200, lastError: null,
   ...over,
 } as WebhookSubscription);
@@ -62,7 +62,7 @@ describe('MapSlackPanel', () => {
     fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: ' c0123abcd ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Connect channel' }));
     await screen.findByTestId('map-slack-row-C0123ABCD');
-    expect(api.connectSlackChannel).toHaveBeenCalledWith('m1', 'C0123ABCD', ['node.question', 'node.blocked']);
+    expect(api.connectSlackChannel).toHaveBeenCalledWith('m1', 'C0123ABCD', ['node.question', 'node.blocked'], true);
   });
 
   it('offers tickets waiting for approval (#714): off by default, sent when ticked', async () => {
@@ -76,8 +76,29 @@ describe('MapSlackPanel', () => {
     fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: 'C0123ABCD' } });
     fireEvent.click(screen.getByRole('button', { name: 'Connect channel' }));
     await screen.findByTestId('map-slack-row-C0123ABCD');
-    expect(api.connectSlackChannel).toHaveBeenCalledWith('m1', 'C0123ABCD', ['node.question', 'ticket.proposed', 'node.done']);
+    expect(api.connectSlackChannel).toHaveBeenCalledWith('m1', 'C0123ABCD', ['node.question', 'ticket.proposed', 'node.done'], true);
     expect((screen.getByTestId('map-slack-events-C0123ABCD-ticket.proposed') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('"Group by ticket": on for a new connection (untick to keep one message per event), toggled per connection', async () => {
+    setup([hook()]);
+    await screen.findByTestId('map-slack-row-C0CNR0PRZBJ');
+    // An existing connection keeps what it has until someone ticks it.
+    const existing = screen.getByTestId('map-slack-group-C0CNR0PRZBJ') as HTMLInputElement;
+    expect(existing.checked).toBe(false);
+    api.updateMapWebhook.mockResolvedValueOnce(hook({ groupByTicket: true }));
+    fireEvent.click(existing);
+    await vi.waitFor(() => expect(api.updateMapWebhook).toHaveBeenCalledWith('m1', 'w1', { groupByTicket: true }));
+    await vi.waitFor(() => expect((screen.getByTestId('map-slack-group-C0CNR0PRZBJ') as HTMLInputElement).checked).toBe(true));
+
+    const fresh = screen.getByTestId('map-slack-new-group') as HTMLInputElement;
+    expect(fresh.checked).toBe(true);
+    fireEvent.click(fresh);
+    api.connectSlackChannel.mockResolvedValue(hook({ id: 'w9', slackChannel: 'C0123ABCD', url: 'slack:C0123ABCD' }));
+    fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: 'C0123ABCD' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect channel' }));
+    await screen.findByTestId('map-slack-row-C0123ABCD');
+    expect(api.connectSlackChannel).toHaveBeenCalledWith('m1', 'C0123ABCD', ['node.question', 'node.done'], false);
   });
 
   it('shows the server\'s refusal (who may connect) as is', async () => {

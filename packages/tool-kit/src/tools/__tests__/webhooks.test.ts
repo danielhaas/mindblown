@@ -11,7 +11,7 @@ import type { ToolBackend } from '../../backend.js';
 import type { WebhookSubscription } from '@mindblown/core';
 
 const sub: WebhookSubscription = {
-  id: 'w1', workspaceId: 'ws', mapId: 'm1', url: 'https://hub.example/hook', slackChannel: null, events: ['node.done', 'queue.empty'],
+  id: 'w1', workspaceId: 'ws', mapId: 'm1', url: 'https://hub.example/hook', slackChannel: null, events: ['node.done', 'queue.empty'], groupByTicket: false,
   active: true, description: 'Tracer', createdAt: '2026-11-12T00:00:00Z',
   lastDeliveryAt: '2026-11-12T01:02:03Z', lastStatus: 200, lastError: null,
 };
@@ -56,6 +56,26 @@ describe('webhook tools', () => {
     await expect(createWebhookTool.handler(b, { mapId: 'm1', url: 'https://x', slackChannel: 'C0123ABCD' } as never)).rejects.toThrow(/url or slackChannel/);
     await updateWebhookTool.handler(b, { mapId: 'm1', webhookId: 'w1', slackChannel: 'C0999ZZZZ' } as never);
     expect(calls.at(-1)).toEqual(['update', 'm1', 'w1', { url: undefined, slackChannel: 'C0999ZZZZ', events: undefined, active: undefined, description: undefined }]);
+  });
+
+  it('groupByTicket: in the schema on create and update, forwarded both ways, shown in the listing', async () => {
+    expect(z.object(createWebhookTool.schema).safeParse({ mapId: 'm', slackChannel: 'C0123ABCD', groupByTicket: false }).success).toBe(true);
+    expect(z.object(updateWebhookTool.schema).safeParse({ mapId: 'm', webhookId: 'w1', groupByTicket: true }).success).toBe(true);
+    expect(z.object(updateWebhookTool.schema).safeParse({ mapId: 'm', webhookId: 'w1', groupByTicket: 'yes' }).success).toBe(false);
+    const calls: unknown[][] = [];
+    const slack = { ...sub, url: 'slack:C0123ABCD', slackChannel: 'C0123ABCD', groupByTicket: true, secret: 'unused' };
+    const b = {
+      ...backend(calls),
+      createWebhook: async (...a: unknown[]) => (calls.push(['create', ...a]), slack),
+      updateWebhook: async (...a: unknown[]) => (calls.push(['update', ...a]), { ...slack, groupByTicket: false }),
+    } as unknown as ToolBackend;
+    const out = await createWebhookTool.handler(b, { mapId: 'm1', slackChannel: 'C0123ABCD', groupByTicket: true } as never);
+    expect(calls[0]).toEqual(['create', 'm1', expect.objectContaining({ slackChannel: 'C0123ABCD', groupByTicket: true })]);
+    expect(out).toContain('Slack channel C0123ABCD (one thread per ticket)');
+    const upd = await updateWebhookTool.handler(b, { mapId: 'm1', webhookId: 'w1', groupByTicket: false } as never);
+    expect(calls.at(-1)).toEqual(['update', 'm1', 'w1', expect.objectContaining({ groupByTicket: false })]);
+    expect(upd).not.toContain('one thread per ticket');
+    expect(createWebhookTool.description).toMatch(/groupByTicket/);
   });
 
   it('ticket.proposed (#714): in the schema on create and update, forwarded to the backend, described', async () => {
