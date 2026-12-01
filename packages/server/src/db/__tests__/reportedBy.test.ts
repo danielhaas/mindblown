@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../services/trustPolicy.js', () => ({ approvalForNewNode: async () => null }));
 
 import { createNode, updateNode, type DbHandle, type UpdateNodeInput } from '../nodes.js';
+import { PARENT_ID, withLiveParent } from './liveParent.js';
 import { dbNodeToCore } from '../helpers.js';
 
 function stubHandle(): { handle: DbHandle; inserted: () => Record<string, unknown> | null } {
@@ -30,8 +31,8 @@ describe('reportedBy round trip (#490)', () => {
     const { handle, inserted } = stubHandle();
     const reporter = { kind: 'forge', provider: 'github', login: 'octocat' } as const;
     const node = await createNode(
-      { mapId: 'm1', parentId: 'p1', text: '#1 bug', createdBy: 'owner', reportedBy: reporter },
-      handle,
+      { mapId: 'm1', parentId: PARENT_ID, text: '#1 bug', createdBy: 'owner', reportedBy: reporter },
+      withLiveParent(handle),
     );
     expect(inserted()).toMatchObject({ reportedBy: reporter });
     expect(node.reportedBy).toEqual(reporter);
@@ -39,7 +40,7 @@ describe('reportedBy round trip (#490)', () => {
 
   it('defaults to null when no reporter is given', async () => {
     const { handle, inserted } = stubHandle();
-    const node = await createNode({ mapId: 'm1', parentId: 'p1', text: 't', createdBy: 'u1' }, handle);
+    const node = await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1' }, withLiveParent(handle));
     expect(inserted()).toMatchObject({ reportedBy: null });
     expect(node.reportedBy).toBeNull();
   });

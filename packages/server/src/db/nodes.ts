@@ -8,6 +8,7 @@ import { defaultVersionForNewLeaf, hasCycle, resolveStatusDef, isForgeLink, isPr
 import type { Node as CoreNode, BlockerInfo, Dependency, DependencyType, ExternalLink, LinkedPrState, NodeApproval, NodeReporter, Priority, CustomFieldValue, NodeMap, StatusDef } from '@mindblown/core';
 import { invalidateMapContext } from '../sync/mapContext.js';
 import { approvalForNewNode } from '../services/trustPolicy.js';
+import { ParentValidationError } from '../lib/parentError.js';
 
 // Soft-delete filter shared by every read that returns user-visible nodes.
 // Audit / pre-delete-snapshot paths in routes/nodes.ts deliberately bypass
@@ -217,6 +218,43 @@ export async function assertPhaseIdKnown(
   }
 }
 
+export { ParentValidationError };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Assert `parentId` is a live node of `mapId` — every path that sets a
+ * parent goes through here before it writes. nodes.parent_id has no
+ * foreign key, so nothing else would stop an orphan: a missing, trashed
+ * or other-map parent used to be saved as-is, outside any childrenOrder.
+ * Returns the parent row so the caller needn't read it again.
+ */
+export async function assertParentInMap(
+  handle: DbHandle,
+  mapId: string,
+  parentId: string,
+): Promise<typeof nodes.$inferSelect> {
+  const [parent] = UUID.test(parentId)
+    ? await handle.select().from(nodes).where(eq(nodes.id, parentId))
+    : [];
+  if (!parent) {
+    throw new ParentValidationError('PARENT_NOT_FOUND', `Parent ${parentId} not found — no node has that id`);
+  }
+  if (parent.deletedAt != null) {
+    throw new ParentValidationError(
+      'PARENT_NOT_FOUND',
+      `Parent ${parentId} not found — it is deleted (in the Trash); restore it or pick another parent`,
+    );
+  }
+  if (parent.mapId !== mapId) {
+    throw new ParentValidationError(
+      'PARENT_IN_OTHER_MAP',
+      `Parent ${parentId} is in another map (${parent.mapId}), not in map ${mapId} — use move_node_to_map to move a node between maps`,
+    );
+  }
+  return parent;
+}
+
 // ── Auto-status from progress ─────────────────────────────────────
 //
 // When percentComplete moves but status is left untouched, we promote
@@ -381,6 +419,12 @@ export async function createNode(
 ): Promise<CoreNode> {
   const handle: DbHandle = txHandle ?? db;
   const now = new Date();
+
+  // Refuse before anything is written: a node under a parent that isn't a
+  // live node of this map would be saved as an invisible orphan.
+  if (input.parentId != null) {
+    await assertParentInMap(handle, input.mapId, input.parentId);
+  }
 
   if (input.requirementId != null) {
     await assertRequirementIdAvailable(handle, input.mapId, input.requirementId);
@@ -1895,6 +1939,9 @@ export async function moveNode(
     .where(and(eq(nodes.id, nodeId), notDeleted));
   if (!node) return null;
 
+  // Before the old parent lets go: a refused move leaves the node where it was.
+  await assertParentInMap(db, node.mapId, newParentId);
+
   const now = new Date();
 
   // Remove from old parent's children_order
@@ -2041,14 +2088,11 @@ export async function moveSubtreeToMap(w: MoveToMapWrite): Promise<CoreNode[]> {
 // ── Reorder children ───────────────────────────────────────────────
 
 export async function reorderChildren(
+  mapId: string,
   parentId: string,
   newChildrenIds: string[],
 ): Promise<boolean> {
-  const [parent] = await db
-    .select()
-    .from(nodes)
-    .where(and(eq(nodes.id, parentId), notDeleted));
-  if (!parent) return false;
+  const parent = await assertParentInMap(db, mapId, parentId);
 
   const existing = new Set((parent.childrenOrder as string[]) ?? []);
   const incoming = new Set(newChildrenIds);

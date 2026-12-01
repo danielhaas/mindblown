@@ -21,6 +21,7 @@ import {
   type DbHandle,
   type UpdateNodeInput,
 } from '../nodes.js';
+import { PARENT_ID, withLiveParent } from './liveParent.js';
 
 const workflow: StatusDef[] = [
   { id: 'todo', name: 'Todo', category: 'todo', color: '#94a3b8', position: 0 },
@@ -85,7 +86,7 @@ async function update(input: UpdateNodeInput, current: Current = {}): Promise<Re
 
 async function create(input: Partial<CreateNodeInput>): Promise<Record<string, unknown>> {
   const s = stub({});
-  await createNode({ mapId: 'm1', parentId: 'p1', text: 'x', createdBy: 'u1', ...input }, s.handle);
+  await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 'x', createdBy: 'u1', ...input }, withLiveParent(s.handle));
   return s.inserted();
 }
 

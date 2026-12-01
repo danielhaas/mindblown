@@ -13,6 +13,7 @@ import type { StatusDef } from '@mindblown/core';
 
 vi.mock('../../services/trustPolicy.js', () => ({ approvalForNewNode: async () => null }));
 import { createNode, updateNode, type CreateNodeInput, type DbHandle, type UpdateNodeInput } from '../nodes.js';
+import { PARENT_ID, withLiveParent } from './liveParent.js';
 
 const workflow: StatusDef[] = [
   { id: 'todo', name: 'Todo', category: 'todo', color: '#94a3b8', position: 0 },
@@ -123,7 +124,7 @@ describe('createNode startedAt', () => {
         from: () => ({ where: async () => (cols && 'statusWorkflow' in cols ? [{ statusWorkflow: workflow }] : []) }),
       }),
     } as unknown as DbHandle;
-    await createNode({ mapId: 'm1', parentId: 'p1', text: 't', createdBy: 'u1', ...input }, handle);
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1', ...input }, withLiveParent(handle));
     return inserted;
   }
 

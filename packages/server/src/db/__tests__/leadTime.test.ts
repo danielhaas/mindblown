@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../services/trustPolicy.js', () => ({ approvalForNewNode: async () => null }));
 
 import { createNode, updateNode, type DbHandle } from '../nodes.js';
+import { PARENT_ID, withLiveParent } from './liveParent.js';
 import { dbNodeToCore } from '../helpers.js';
 
 const fields = { leadTime: 5, requestedAt: '2026-11-12', waitingOn: 'LOKE engineering' };
@@ -25,7 +26,7 @@ describe('lead-time round trip (#654)', () => {
       }),
       select: () => ({ from: () => ({ where: async () => [] }) }),
     } as unknown as DbHandle;
-    const node = await createNode({ mapId: 'm1', parentId: 'p1', text: '[External] VM', createdBy: 'u1', ...fields }, handle);
+    const node = await createNode({ mapId: 'm1', parentId: PARENT_ID, text: '[External] VM', createdBy: 'u1', ...fields }, withLiveParent(handle));
     expect(inserted).toMatchObject(fields);
     expect(node).toMatchObject(fields);
   });

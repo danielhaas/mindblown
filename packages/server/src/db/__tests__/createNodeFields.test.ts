@@ -18,6 +18,7 @@ const { STAMP, approvalForNewNode } = vi.hoisted(() => {
 vi.mock('../../services/trustPolicy.js', () => ({ approvalForNewNode }));
 
 import { createNode, descriptionSourceUpdate, estimateSourceUpdate, type DbHandle } from '../nodes.js';
+import { PARENT_ID, withLiveParent } from './liveParent.js';
 
 function stubHandle(): { handle: DbHandle; inserted: () => Record<string, unknown> | null } {
   let inserted: Record<string, unknown> | null = null;
@@ -40,7 +41,7 @@ describe('createNode forwards every data field to the INSERT (#389)', () => {
     await createNode(
       {
         mapId: 'm1',
-        parentId: 'p1',
+        parentId: PARENT_ID,
         text: 'ticket',
         createdBy: 'u1',
         description: '## Why\n\nbecause',
@@ -49,7 +50,7 @@ describe('createNode forwards every data field to the INSERT (#389)', () => {
         versionId: 'v1',
         cycleId: 'c1',
       },
-      handle,
+      withLiveParent(handle),
     );
     expect(inserted()).toMatchObject({
       text: 'ticket',
@@ -63,7 +64,7 @@ describe('createNode forwards every data field to the INSERT (#389)', () => {
 
   it('defaults them when omitted (unchanged behaviour for existing callers)', async () => {
     const { handle, inserted } = stubHandle();
-    await createNode({ mapId: 'm1', parentId: 'p1', text: 'bare', createdBy: 'u1' }, handle);
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 'bare', createdBy: 'u1' }, withLiveParent(handle));
     expect(inserted()).toMatchObject({
       description: null,
       tags: [],
@@ -76,7 +77,7 @@ describe('createNode forwards every data field to the INSERT (#389)', () => {
   it('stamps the approval from the reporter against the map (#492)', async () => {
     const { handle, inserted } = stubHandle();
     const reportedBy = { kind: 'user', userId: 'fleet-user' } as const;
-    await createNode({ mapId: 'm1', parentId: 'p1', text: 'follow-up', createdBy: 'u1', reportedBy }, handle);
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 'follow-up', createdBy: 'u1', reportedBy }, withLiveParent(handle));
     expect(approvalForNewNode).toHaveBeenLastCalledWith('m1', reportedBy, expect.any(Date));
     expect(inserted()).toMatchObject({ approval: STAMP });
   });
@@ -85,13 +86,13 @@ describe('createNode forwards every data field to the INSERT (#389)', () => {
 describe('estimate drafts (#318): the source marker', () => {
   it('create keeps an AI marker only alongside an estimate', async () => {
     const a = stubHandle();
-    await createNode({ mapId: 'm1', parentId: 'p1', text: 't', createdBy: 'u1', effortEstimate: 2, estimateSource: 'ai' }, a.handle);
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1', effortEstimate: 2, estimateSource: 'ai' }, withLiveParent(a.handle));
     expect(a.inserted()).toMatchObject({ effortEstimate: 2, estimateSource: 'ai' });
     const b = stubHandle();
-    await createNode({ mapId: 'm1', parentId: 'p1', text: 't', createdBy: 'u1', estimateSource: 'ai' }, b.handle);
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1', estimateSource: 'ai' }, withLiveParent(b.handle));
     expect(b.inserted()).toMatchObject({ effortEstimate: null, estimateSource: null });
     const c = stubHandle();
-    await createNode({ mapId: 'm1', parentId: 'p1', text: 't', createdBy: 'u1', effortEstimate: 3 }, c.handle);
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1', effortEstimate: 3 }, withLiveParent(c.handle));
     expect(c.inserted()).toMatchObject({ estimateSource: null });
   });
 
@@ -107,10 +108,10 @@ describe('estimate drafts (#318): the source marker', () => {
 describe('AI brief drafts: the description source marker', () => {
   it('create keeps an AI marker only alongside a description', async () => {
     const a = stubHandle();
-    await createNode({ mapId: 'm1', parentId: 'p1', text: 't', createdBy: 'u1', description: 'Brief.', descriptionSource: 'ai' }, a.handle);
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1', description: 'Brief.', descriptionSource: 'ai' }, withLiveParent(a.handle));
     expect(a.inserted()).toMatchObject({ descriptionSource: 'ai' });
     const b = stubHandle();
-    await createNode({ mapId: 'm1', parentId: 'p1', text: 't', createdBy: 'u1', descriptionSource: 'ai' }, b.handle);
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1', descriptionSource: 'ai' }, withLiveParent(b.handle));
     expect(b.inserted()).toMatchObject({ descriptionSource: null });
   });
 

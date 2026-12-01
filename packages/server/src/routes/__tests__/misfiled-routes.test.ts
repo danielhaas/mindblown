@@ -282,7 +282,13 @@ describe('POST /api/maps/:id/nodes/:nodeId/move-to-map', () => {
     expect(h.moveWrite.mock.calls[0][0].toParentId).toBe('cf-epic');
     const bad = await move('ticket', { toMapId: CF, parentId: 'stays' });
     expect(bad.statusCode).toBe(400);
-    expect(bad.json().error.code).toBe('PARENT_NOT_FOUND');
+    expect(bad.json().error.code).toBe('PARENT_IN_OTHER_MAP');
+    expect(bad.json().error.message).toContain('stays');
+    const missing = await move('ticket', { toMapId: CF, parentId: 'no-such-node' });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().error.code).toBe('PARENT_NOT_FOUND');
+    expect(missing.json().error.message).toContain('no-such-node');
+    expect(h.moveWrite).toHaveBeenCalledTimes(1);
   });
 
   it('refuses while an agent runs on the ticket; a claim with no agent running is released', async () => {

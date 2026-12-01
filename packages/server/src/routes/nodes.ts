@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import * as nodeDb from '../db/nodes.js';
-import { DependencyValidationError, DoneProgressConflictError, PhaseIdValidationError, RequirementIdConflictError, RevisionConflictError, TagsModeConflictError } from '../db/nodes.js';
+import { DependencyValidationError, DoneProgressConflictError, ParentValidationError, PhaseIdValidationError, RequirementIdConflictError, RevisionConflictError, TagsModeConflictError } from '../db/nodes.js';
 import * as mapDb from '../db/maps.js';
 import * as events from '../db/events.js';
 import { unblockNode, UnblockNotFoundError } from '../services/unblock.js';
@@ -292,6 +292,9 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         reportedBy: userReporter(req.userId),
       });
     } catch (err) {
+      if (err instanceof ParentValidationError) {
+        return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+      }
       if (err instanceof RequirementIdConflictError) {
         return reply.status(400).send({
           error: { code: 'REQUIREMENT_ID_CONFLICT', message: err.message },
@@ -400,7 +403,15 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
-      const success = await nodeDb.reorderChildren(body.parentId, body.childrenIds);
+      let success: boolean;
+      try {
+        success = await nodeDb.reorderChildren(req.params.id, body.parentId, body.childrenIds);
+      } catch (err) {
+        if (err instanceof ParentValidationError) {
+          return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+        }
+        throw err;
+      }
       if (!success) {
         return reply.status(400).send({
           error: { code: 'REORDER_FAILED', message: 'Invalid parent or children IDs' },
@@ -832,11 +843,15 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const beforeMove = await nodeDb.getNode(req.params.nodeId);
-      const moved = await nodeDb.moveNode(
-        req.params.nodeId,
-        body.newParentId,
-        body.position,
-      );
+      let moved: CoreNode | null;
+      try {
+        moved = await nodeDb.moveNode(req.params.nodeId, body.newParentId, body.position);
+      } catch (err) {
+        if (err instanceof ParentValidationError) {
+          return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+        }
+        throw err;
+      }
 
       if (!moved) {
         return reply.status(404).send({
