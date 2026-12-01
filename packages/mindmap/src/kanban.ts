@@ -318,6 +318,21 @@ function personHold(
 }
 
 /**
+ * A parent tagged as a person's step waits on its own open Finish-to-Start
+ * predecessors (the stepNotYetDue rule). Core computeIsBlocked reads those
+ * on leaves only, so without this the parent's detail view said neither
+ * "Needs you" (personHold: not due yet) nor "Waiting on". Ids, [] otherwise.
+ */
+export function parentStepWaitsOn(node: Node, nodeMap: NodeMap, workflow: StatusDef[]): string[] {
+  if (node.childrenIds.length === 0 || dispatchSkipTag(node) === null) return [];
+  const isDone = buildIsDonePredicate(workflow);
+  if (isDone(node.status)) return [];
+  return (node.dependencies ?? [])
+    .filter((dep) => stepNotYetDue({ dependencies: [dep], startDate: null }, nodeMap, new Date(), isDone))
+    .map((dep) => dep.targetNodeId);
+}
+
+/**
  * What a ticket's detail view puts on top (#610): the things that hold it
  * for a person, each with the action that resolves it. Same rules as the
  * card badge (`cardBlockState`, `personHolds`), so the section shows when

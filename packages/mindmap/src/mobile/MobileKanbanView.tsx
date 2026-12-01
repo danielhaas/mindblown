@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useClock } from '../useClock.js';
 import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, startedLabel, etaLabel, durationLabels, outsideGate, personHolds } from '../kanban.js';
 import { computeIsBlocked, type NodeMap } from '@mindblown/core';
 import type { MindMap, StatusDef } from '@mindblown/core';
@@ -44,7 +45,9 @@ export function MobileKanbanView({ nodes, map, onSelect }: Props) {
     setOpenGroups((o) => ({ ...o, [col]: { ...o[col], [g.key]: !isOpen(col, g) } }));
   // Same rule as the Blocked panel: computeIsBlocked over the whole map.
   const nodeMap: NodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])) as NodeMap, [nodes]);
-  const holds = useMemo(() => personHolds(nodes, map.statusWorkflow), [nodes, map.statusWorkflow]);
+  // The clock too: a step whose start date passes turns from Later to "Needs you" on an open board.
+  const now = useClock();
+  const holds = useMemo(() => personHolds(nodes, map.statusWorkflow, new Date(now)), [nodes, map.statusWorkflow, now]);
   const later = useMemo(() => outsideGate(nodes, map.dispatchGate ?? [], map.statusWorkflow), [nodes, map.dispatchGate, map.statusWorkflow]);
 
   const breadcrumbs = useMemo(() => {

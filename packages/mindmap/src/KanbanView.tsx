@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useClock } from './useClock.js';
 import { useMindmapStore } from './store.js';
 import { collectScopeMatches, hasActiveScopeFilter } from './scopeFilter.js';
 import type { Node, NodeId, StatusDef, HealthSignal, Priority, BlockedBy } from '@mindblown/core';
@@ -756,7 +757,9 @@ export function KanbanView() {
   const effortUnit = currentMap?.effortUnit ?? 'days';
 
   const workflow = currentMap?.statusWorkflow;
-  const holds = useMemo(() => personHolds(Object.values(nodes), workflow ?? []), [nodes, workflow]);
+  // The clock too: a step whose start date passes turns from Later to "Needs you" on an open board.
+  const now = useClock();
+  const holds = useMemo(() => personHolds(Object.values(nodes), workflow ?? [], new Date(now)), [nodes, workflow, now]);
   const phases = useTicketPhases();
   const versions = useMindmapStore((s) => s.versions);
   const gate = currentMap?.dispatchGate;
