@@ -34,6 +34,7 @@ const node = (id: string, extra: Record<string, unknown> = {}) => ({
   status: 'wip',
   percentComplete: 0,
   externalLinks: [],
+  dependencies: [],
   description: null,
   updatedAt: hoursAgo(3),
   ...extra,
@@ -232,6 +233,21 @@ describe('a person\'s steps', () => {
     expect(steps[0].ask).toMatchObject({ hint: 'ops-task', options: ['Done', 'Fleet can do it'], question: 'Next step: check on a real phone' });
     state.archived = true;
     expect(await derivedAskRows(['m1'])).toEqual([]);
+  });
+
+  it('a step that cannot be done yet is not asked: open predecessor or start date ahead (Loke "Review M4")', async () => {
+    const fs = (target: string) => [{ targetNodeId: target, type: 'FS', lag: 0 }];
+    state.nodes = [
+      node('build-m4', { percentComplete: 40 }),
+      node('built', { status: 'done', percentComplete: 100 }),
+      node('review-m4', { tags: ['needs-human'], dependencies: fs('build-m4') }),
+      node('review-built', { tags: ['needs-human'], dependencies: fs('built') }),
+      node('review-ss', { tags: ['needs-human'], dependencies: [{ targetNodeId: 'build-m4', type: 'SS', lag: 0 }] }),
+      node('pilot', { tags: ['needs-human'], startDate: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10) }),
+      node('due-now', { tags: ['needs-human'], startDate: hoursAgo(48) }),
+    ];
+    const steps = (await derivedAskRows(['m1'])).filter((r) => r.ask.id.startsWith('step-'));
+    expect(steps.map((r) => r.ask.id)).toEqual(['step-review-built', 'step-review-ss', 'step-due-now']);
   });
 
   it('no step row for a node a collector\'s open question already names', async () => {
