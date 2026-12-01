@@ -288,6 +288,8 @@ oauth_config:
       - groups:read     # the same for private channels
       - app_mentions:read   # asking MindBlown: @MindBlown in a channel
       - im:history          # asking MindBlown: a message in the bot's DM
+      - channels:history    # a reply in MindBlown's thread without @MindBlown
+      - groups:history      # the same in private channels
 settings:
   interactivity:
     is_enabled: true
@@ -297,15 +299,17 @@ settings:
     bot_events:
       - app_mention
       - message.im
+      - message.channels
+      - message.groups
 ```
 
 ### Asking MindBlown from Slack (optional)
 
-`@MindBlown what is blocked?` in a channel, or any message in the bot's DM, goes to the in-app AI chat as the person who wrote it — their linked MindBlown account, their rights, the map's AI policy — and the answer comes back in a thread under the message. A conversation is remembered: in a channel, the thread under the first question (follow-ups @mention the bot again — it hears nothing else in a channel); in the DM, replies come as plain messages and the conversation runs until 30 minutes of quiet or until another map is named. A follow-up stays on the conversation's map. Answers link the tickets and maps they name back to MindBlown. A new ticket asked for ("new ticket: payments fail on expired cards") goes through ticket intake, as in the web dialog: the bot shows the draft, any existing ticket it duplicates and its questions, and creates it only after you say yes. Conversations idle for a week are deleted. In a DM it may be asked about any map the person can view; in a channel only about the maps connected to that channel — the answer is read by everyone there, who already get those maps' activity — and another map is refused with "ask me in a DM". Among those, the chat works on the map the message names ("Loke-Support: what's open?"), else the only one, else the one the person asked about last; otherwise the reply asks which.
+`@MindBlown what is blocked?` in a channel, or any message in the bot's DM, goes to the in-app AI chat as the person who wrote it — their linked MindBlown account, their rights, the map's AI policy — and the answer comes back in a thread under the message. A conversation is remembered: in a channel, the thread under the first question (a reply there is answered without @MindBlown while the conversation is less than 30 minutes quiet and the writer is linked, unless it @mentions a colleague; later, @mention the bot again. Every other channel message is dropped unread); in the DM, replies come as plain messages and the conversation runs until 30 minutes of quiet or until another map is named. A follow-up stays on the conversation's map. Answers link the tickets and maps they name back to MindBlown. A new ticket asked for ("new ticket: payments fail on expired cards") goes through ticket intake, as in the web dialog: the bot shows the draft, any existing ticket it duplicates and its questions, and creates it only after you say yes. Conversations idle for a week are deleted. In a DM it may be asked about any map the person can view; in a channel only about the maps connected to that channel — the answer is read by everyone there, who already get those maps' activity — and another map is refused with "ask me in a DM". Among those, the chat works on the map the message names ("Loke-Support: what's open?"), else the only one, else the one the person asked about last; otherwise the reply asks which.
 
-1. In the Slack app: *Event Subscriptions* → on, Request URL `https://<your host>/api/slack/events` (Slack checks it at once — the API must be running with `SLACK_SIGNING_SECRET`), and under *Subscribe to bot events* add `app_mention` and `message.im`.
+1. In the Slack app: *Event Subscriptions* → on, Request URL `https://<your host>/api/slack/events` (Slack checks it at once — the API must be running with `SLACK_SIGNING_SECRET`), and under *Subscribe to bot events* add `app_mention`, `message.im`, `message.channels` and `message.groups` (the last two: replies in MindBlown's threads without @MindBlown — Slack then sends every message of the channels the bot is in; MindBlown keeps only those replies).
 2. *App Home* → *Show Tabs* → *Messages Tab*: tick "Allow users to send Slash commands and messages from the messages tab" (otherwise nobody can write to the bot).
-3. Reinstall the app (the two events add the scopes `app_mentions:read` and `im:history`).
+3. Reinstall the app (the events add the scopes `app_mentions:read`, `im:history`, `channels:history` and `groups:history`).
 
 A Slack account that is not linked gets a reply saying how to link it, and nothing runs.
 

@@ -40,6 +40,12 @@ const INTAKE_RESULT_CHARS_MAX = 6000;
 
 /** A DM conversation ends after this much quiet; a channel thread is its own conversation. */
 export const DM_CONVERSATION_IDLE_MS = 30 * 60_000;
+/**
+ * A reply in a channel thread without @MindBlown is answered only while the
+ * bot's conversation there is this fresh: a question it just asked gets its
+ * answer, people talking among themselves in an old thread are left alone.
+ */
+export const THREAD_FOLLOWUP_MS = 30 * 60_000;
 /** Turns kept per conversation (question + answer = 2), and the length of one kept answer. */
 export const THREAD_TURNS_MAX = 20;
 const TURN_CHARS_MAX = 2000;
@@ -213,9 +219,35 @@ async function answer(ev: SlackMessageEvent, chat: SlackChatRunner): Promise<voi
   await reply(channel, threadTs, out);
 }
 
+/**
+ * The text @mentions someone. In a thread reply: the bot — that copy comes as
+ * app_mention and is answered there — or a colleague: people talking to each
+ * other, not to MindBlown.
+ */
+function mentionsAnyone(text: string | undefined): boolean {
+  return /<@[A-Z0-9]+/.test(text ?? '');
+}
+
+/**
+ * A reply in a channel thread, no @mention: answered when it is MindBlown's
+ * conversation there, recent, and the writer is linked. Anything else in the
+ * channel is dropped unread — no reply, nothing stored.
+ */
+async function answerThreadReply(ev: SlackMessageEvent, chat: SlackChatRunner, now: number): Promise<void> {
+  const thread = await slackDb.getThread(ev.channel!, ev.thread_ts!);
+  if (!thread || now - thread.updatedAt.getTime() > THREAD_FOLLOWUP_MS) return;
+  if (!(await slackDb.linkedPerson(ev.user!))) return;
+  await answer(ev, chat);
+}
+
 /** One Events API request (already signature-checked). */
 export function handleSlackEvent(body: unknown, chat: SlackChatRunner, now = Date.now()): SlackEventOutcome {
-  const b = (body ?? {}) as { type?: string; challenge?: unknown; event_id?: string; event?: SlackMessageEvent };
+  const b = (body ?? {}) as {
+    type?: string;
+    challenge?: unknown;
+    event_id?: string;
+    event?: SlackMessageEvent;
+  };
   if (b.type === 'url_verification') return { ack: { challenge: typeof b.challenge === 'string' ? b.challenge : '' } };
   if (b.type !== 'event_callback' || !b.event) return { ack: {} };
   for (const [id, at] of seen) if (now - at > SEEN_MS) seen.delete(id);
@@ -225,8 +257,15 @@ export function handleSlackEvent(body: unknown, chat: SlackChatRunner, now = Dat
   }
   const ev = b.event;
   // Not the bot itself, not edits / joins / other subtypes.
-  if (ev.bot_id || ev.subtype || !ev.user || !ev.channel || !ev.ts) return { ack: {} };
-  const wanted = ev.type === 'app_mention' || (ev.type === 'message' && ev.channel_type === 'im');
-  if (!wanted) return { ack: {} };
-  return { ack: {}, after: () => answer(ev, chat) };
+  // A thread reply also sent to the channel (thread_broadcast) is still a reply.
+  const broadcast = ev.subtype === 'thread_broadcast';
+  if (ev.bot_id || (ev.subtype && !broadcast) || !ev.user || !ev.channel || !ev.ts) return { ack: {} };
+  const wanted = !broadcast && (ev.type === 'app_mention' || (ev.type === 'message' && ev.channel_type === 'im'));
+  if (wanted) return { ack: {}, after: () => answer(ev, chat) };
+  // message.channels / message.groups: only a thread reply that @mentions nobody.
+  const inChannel = ev.type === 'message' && (ev.channel_type === 'channel' || ev.channel_type === 'group');
+  if (inChannel && ev.thread_ts && ev.thread_ts !== ev.ts && !mentionsAnyone(ev.text)) {
+    return { ack: {}, after: () => answerThreadReply(ev, chat, now) };
+  }
+  return { ack: {} };
 }
