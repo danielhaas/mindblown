@@ -173,6 +173,37 @@ describe('POST /api/slack/events', () => {
     expect(posts()[1]).toMatchObject({ thread_ts: '100.1' });
   });
 
+  it('a reply in the thread without @MindBlown is answered while the conversation is fresh; other channel messages are dropped', async () => {
+    const msg = (text: string, over: Record<string, unknown> = {}) => ({
+      ...mention(text, { type: 'message', channel_type: 'channel', ...over }),
+      authorizations: [{ user_id: 'U0BOT', is_bot: true }],
+    });
+    await app.inject(signed(mention('<@U0BOT> what is blocked?')));
+    await vi.waitFor(() => expect(updates()).toHaveLength(1));
+
+    // The answer to its question, no mention: same thread, earlier turns, same map.
+    await app.inject(signed(msg('the payments one', { ts: '100.5', thread_ts: '100.1' })));
+    await vi.waitFor(() => expect(updates()).toHaveLength(2));
+    expect(m.chatBodies[1]).toMatchObject({ body: { mapId: 'm-loke', messages: [{}, {}, { role: 'user', content: 'the payments one' }] } });
+    expect(posts()[1]).toMatchObject({ thread_ts: '100.1' });
+
+    const before = m.slackCall.mock.calls.length;
+    // A reply that @mentions the bot comes as app_mention too: the message copy is skipped.
+    await app.inject(signed(msg('<@U0BOT> and who owns it?', { ts: '100.6', thread_ts: '100.1' })));
+    // A top-level channel message, and a reply in a thread that is not MindBlown's: dropped.
+    await app.inject(signed(msg('lunch?', { ts: '200.1' })));
+    await app.inject(signed(msg('agreed', { ts: '300.2', thread_ts: '300.1' })));
+    // An unlinked writer in MindBlown's thread: dropped, no "link your account" reply to people talking among themselves.
+    m.linkedPerson.mockResolvedValueOnce(null);
+    await app.inject(signed(msg('nice', { ts: '100.7', thread_ts: '100.1', user: 'U0GUEST' })));
+    // A conversation quiet for more than 30 minutes: dropped.
+    m.threads.get('C0LOKE|100.1')!.updatedAt = new Date(Date.now() - 31 * 60_000);
+    await app.inject(signed(msg('still there?', { ts: '100.8', thread_ts: '100.1' })));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(m.slackCall.mock.calls.length).toBe(before);
+    expect(m.chatBodies).toHaveLength(2);
+  });
+
   it('the DM reads like a chat: top-level replies, one conversation until another map is named', async () => {
     const dm = (text: string, ts: string) => mention(text, { type: 'message', channel_type: 'im', channel: 'D0DM', ts });
     await app.inject(signed(dm('Loke-Support: status?', '1.1')));
