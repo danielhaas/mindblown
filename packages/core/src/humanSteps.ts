@@ -216,14 +216,21 @@ export function stepParts(text: string): StepParts {
  * not built: the step is planned, not due. It is due once every
  * Finish-to-Start predecessor is done and its start date (if any) has come.
  * The tag stays and the ticket stays in the plan with its dates — only the
- * question waits. Parking is for work with no date at all.
+ * question waits. Parking is for work with no date at all. `isDone` is
+ * the map's done predicate (buildIsDonePredicate).
  */
-export function stepNotYetDue(node: Pick<Node, 'dependencies' | 'startDate'>, nodeMap: NodeMap, now: Date): boolean {
+export function stepNotYetDue(
+  node: Pick<Node, 'dependencies' | 'startDate'>,
+  nodeMap: NodeMap,
+  now: Date,
+  isDone: (status: string | null) => boolean = () => false,
+): boolean {
   if (node.startDate && Date.parse(node.startDate) > now.getTime()) return true;
   return node.dependencies.some((dep) => {
     if (dep.type !== 'FS') return false;
     const target = nodeMap.get(dep.targetNodeId);
-    return target !== undefined && computeProgress(target, nodeMap) < 100;
+    // Done by its status (a custom done column) counts even below 100 %.
+    return target !== undefined && !isDone(target.status ?? null) && computeProgress(target, nodeMap) < 100;
   });
 }
 

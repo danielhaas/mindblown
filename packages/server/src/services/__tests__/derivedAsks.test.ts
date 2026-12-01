@@ -240,6 +240,8 @@ describe('a person\'s steps', () => {
     state.nodes = [
       node('build-m4', { percentComplete: 40 }),
       node('built', { status: 'done', percentComplete: 100 }),
+      node('closed-low', { status: 'done', percentComplete: 60 }),
+      node('review-closed', { tags: ['needs-human'], dependencies: fs('closed-low') }),
       node('review-m4', { tags: ['needs-human'], dependencies: fs('build-m4') }),
       node('review-built', { tags: ['needs-human'], dependencies: fs('built') }),
       node('review-ss', { tags: ['needs-human'], dependencies: [{ targetNodeId: 'build-m4', type: 'SS', lag: 0 }] }),
@@ -247,7 +249,7 @@ describe('a person\'s steps', () => {
       node('due-now', { tags: ['needs-human'], startDate: hoursAgo(48) }),
     ];
     const steps = (await derivedAskRows(['m1'])).filter((r) => r.ask.id.startsWith('step-'));
-    expect(steps.map((r) => r.ask.id)).toEqual(['step-review-built', 'step-review-ss', 'step-due-now']);
+    expect(steps.map((r) => r.ask.id)).toEqual(['step-review-closed', 'step-review-built', 'step-review-ss', 'step-due-now']);
   });
 
   it('no step row for a node a collector\'s open question already names', async () => {

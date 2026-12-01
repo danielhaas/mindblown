@@ -200,7 +200,7 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
       const kind = node.blockedReason?.trim() ? node.blockerInfo?.kind : undefined;
       // A step that cannot be done yet (open predecessor, start date ahead) is planned, not asked.
       if (dispatchSkipTag(node) !== null) {
-        if (!stepNotYetDue(node, byId, now)) out.push(openRow(buildStepAsk(node, mapId), mapId, now, node.updatedAt));
+        if (!stepNotYetDue(node, byId, now, isDone)) out.push(openRow(buildStepAsk(node, mapId), mapId, now, node.updatedAt));
       }
       // A blocker with a kind reaches its person as a question — on a parent too.
       else if (kind === 'question') out.push(openRow(buildQuestionAsk(node, mapId, await answerer()), mapId, now, node.blockedAt ?? node.updatedAt));
