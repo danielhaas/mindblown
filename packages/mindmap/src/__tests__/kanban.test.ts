@@ -323,6 +323,23 @@ describe('personHolds', () => {
     expect(cardBlockState(nodes[5], { manual: false, predecessorIds: [] }, false, title, holds.get('pilot') ?? null)).toEqual({ kind: 'later', detail: "A person's step, due from 2099-01-15" });
   });
 
+  it('the not-due rule leaves a park and an approval hold alone', () => {
+    const now = new Date('2026-12-01T12:00:00Z');
+    const holds = personHolds(
+      [
+        node('root', { parentId: null }),
+        node('parked', { parked: true, startDate: '2099-01-15' }),
+        node('proposed-step', { tags: ['needs-human'], startDate: '2099-01-15', approval: { ...APPROVED, state: 'proposed' } }),
+      ],
+      workflow,
+      now,
+    );
+    expect(Object.fromEntries(holds)).toEqual({
+      parked: 'Needs a person: tagged parked',
+      'proposed-step': 'Needs a person: tagged needs-human',
+    });
+  });
+
   it('skip tags on the ticket or an open parent; not epics, not plain blockers, not under a done parent', () => {
     const holds = personHolds(
       [

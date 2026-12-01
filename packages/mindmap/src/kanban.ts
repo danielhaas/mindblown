@@ -304,7 +304,11 @@ function personHold(
     return { detail: `Needs a person: parent "${hold.heldBy.text}" ${why}`, heldBy: hold.heldBy };
   }
   if (hold.tag && hold.tag !== EPIC_HOLD_TAG) {
-    if (stepNotYetDue(n, ancestors.nodeMap, now, ancestors.isDone)) return null;
+    // Only a real skip tag (not a park) and only with no approval hold of its own:
+    // a proposed or rejected step still needs a person now.
+    const notDue =
+      dispatchSkipTag(n) !== null && !(hold.approval && n.approval) && stepNotYetDue(n, ancestors.nodeMap, now, ancestors.isDone);
+    if (notDue) return null;
     return { detail: `Needs a person: tagged ${hold.tag}`, heldBy: null };
   }
   if (hold.approval && n.approval) {
