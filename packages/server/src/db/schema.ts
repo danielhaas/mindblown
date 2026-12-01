@@ -767,6 +767,8 @@ export const asks = pgTable(
     answeredAt: timestamp('answered_at', { withTimezone: true }),
     writes: jsonb('writes').notNull().default([]), // AskWrite[]
     workerPending: boolean('worker_pending').notNull().default(false),
+    // Which collector pushed it (meta.sources_read): a push replaces only its own rows.
+    pushedBy: text('pushed_by'),
   },
   (t) => [unique('asks_fleet_ask_map_uq').on(t.fleetId, t.askId, t.mapId).nullsNotDistinct()],
 );

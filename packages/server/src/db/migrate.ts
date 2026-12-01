@@ -1896,5 +1896,9 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // A fleet with workers on several hosts has one collector per host, each
+  // pushing only its own questions: a push replaces only the rows it pushed.
+  await db.execute(sql`ALTER TABLE asks ADD COLUMN IF NOT EXISTS pushed_by TEXT`);
+
   console.log('[db] Migrations complete.');
 }
