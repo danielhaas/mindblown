@@ -150,7 +150,11 @@ export async function handlePrSnapshot(
   repo: string,
   pr: GhPrPayload,
   changedFiles: string[],
+  /** The webhook's action: `opened` / `synchronize` / `reopened` mean the head was (re)pushed now. */
+  action: string | null = null,
 ): Promise<number> {
+  const now = new Date().toISOString();
+  const headPushed = action === 'opened' || action === 'synchronize' || action === 'reopened';
   // Snapshot only IN-FLIGHT PRs. An `edited`/`synchronize` event on an
   // already-closed or merged PR must not rewrite the mirror: a post-
   // merge title edit used to resurrect a mirror handlePrClosed had
@@ -182,6 +186,9 @@ export async function handlePrSnapshot(
     const prevChecks = samePr
       ? (ref.linkedPr?.checks ?? { state: null, failures: [] })
       : { state: null, failures: [] };
+    // When the head was pushed (#750): a new mirror or a push restarts the
+    // no-CI grace; an edit, draft toggle etc. keeps it.
+    const headSince = headPushed || !samePr ? now : ref.linkedPr?.headSince;
     const next: LinkedPrState = {
       number: pr.number,
       repo,
@@ -195,7 +202,8 @@ export async function handlePrSnapshot(
       changedFiles,
       reviews: prevReviews,
       checks: prevChecks,
-      lastSyncedAt: new Date().toISOString(),
+      ...(headSince ? { headSince } : {}),
+      lastSyncedAt: now,
     };
     await nodeDb.updateNode(ref.id, { linkedPr: next });
     updated += 1;

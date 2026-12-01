@@ -131,7 +131,8 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
   }
   const ci = ciResult(checks);
   const state = detail.merged ? 'merged' : detail.state;
-  const waits = state !== 'open' ? null : phase && waitsOnPerson(phase.label) ? phase.label : waitLabel(detail, ci);
+  const headSince = snapshot?.number === number ? snapshot.headSince : undefined;
+  const waits = state !== 'open' ? null : phase && waitsOnPerson(phase.label) ? phase.label : waitLabel({ ...detail, headSince }, ci);
 
   // Refresh a stale mirror from what was just read; reviews stay (webhook-fed).
   const now = new Date();

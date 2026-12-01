@@ -26,7 +26,7 @@ vi.mock('../../db/nodes.js', () => ({
   onActiveMap: {},
 }));
 
-import { handlePrClosed } from '../prSync.js';
+import { handleCheckSuiteCompleted, handlePrClosed, handlePrSnapshot } from '../prSync.js';
 
 const pr = { number: 9, title: 't', body: 'Closes #5', state: 'closed', merged: false, draft: false, head: { ref: 'h', sha: 's' }, base: { ref: 'main' }, html_url: 'u', user: null, mergeable: null } as const;
 
@@ -60,5 +60,35 @@ describe('handlePrClosed onlyNodeId (#308)', () => {
     expect(updateNode.mock.calls.map((c) => c[0])).toEqual(['n1']);
     updateNode.mockReset();
     expect(await handlePrClosed('o/r', both, 'main')).toBe(2); // the live webhook: every referenced node
+  });
+});
+
+describe('headSince — when the head was pushed (#750)', () => {
+  const open = { ...pr, state: 'open' as const };
+  const written = () => (updateNode.mock.calls.at(-1)![1] as { linkedPr: LinkedPrState }).linkedPr;
+
+  it('opened / synchronize / reopened stamp it; a later edit and a checks update keep it', async () => {
+    rows = [{ id: 'n1', externalLinks: [link], linkedPr: { ...mirror, headSince: '2026-10-01T00:00:00Z' } }];
+    for (const action of ['opened', 'synchronize', 'reopened']) {
+      const before = Date.now();
+      await handlePrSnapshot('o/r', open, [], action);
+      expect(Date.parse(written().headSince!)).toBeGreaterThanOrEqual(before - 1000);
+    }
+
+    await handlePrSnapshot('o/r', open, [], 'edited');
+    expect(written().headSince).toBe('2026-10-01T00:00:00Z');
+
+    await handleCheckSuiteCompleted('o/r', { status: 'completed', conclusion: 'success', head_sha: 's', head_branch: 'h', pull_requests: [{ number: 9 }] } as never, async () => 'Closes #5');
+    expect(written()).toMatchObject({ headSince: '2026-10-01T00:00:00Z', checks: { state: 'success' } });
+  });
+
+  it('a new mirror gets it even on an edit; an older mirror without it stays without on an edit', async () => {
+    rows = [{ id: 'n1', externalLinks: [link], linkedPr: { ...mirror, number: 8 } }];
+    await handlePrSnapshot('o/r', open, [], 'edited');
+    expect(written().headSince).toBeDefined();
+
+    rows = [{ id: 'n1', externalLinks: [link], linkedPr: mirror }];
+    await handlePrSnapshot('o/r', open, [], 'edited');
+    expect(written().headSince).toBeUndefined();
   });
 });

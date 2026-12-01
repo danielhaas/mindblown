@@ -152,12 +152,25 @@ export function snapshotCi(state: string | null | undefined): PrCiResult {
   return 'failure';
 }
 
-/** Why a PR without a fleet phase waits — the same labels ticketPhase uses; null = it waits on CI, not a person. */
-export function waitLabel(pr: { draft?: boolean; mergeable: boolean | null }, ci: PrCiResult): string | null {
+/** How long after a push "no checks" still means CI has not started yet — the fleet worker's grace, too. */
+export const NO_CI_GRACE_MS = 10 * 60 * 1000;
+
+/**
+ * Why a PR without a fleet phase waits — the same labels ticketPhase uses; null = it waits on CI, not a person.
+ * No checks within NO_CI_GRACE_MS of `headSince` (the head's push) waits on CI too: it has not started yet (#750).
+ */
+export function waitLabel(
+  pr: { draft?: boolean; mergeable: boolean | null; headSince?: string | null },
+  ci: PrCiResult,
+  now: Date = new Date(),
+): string | null {
   if (pr.draft) return null;
   if (pr.mergeable === false) return 'Merge conflict';
   if (ci === 'failure') return 'CI red';
-  if (ci === 'none') return 'No CI';
+  if (ci === 'none') {
+    const pushed = pr.headSince ? Date.parse(pr.headSince) : NaN;
+    return !Number.isNaN(pushed) && now.getTime() - pushed < NO_CI_GRACE_MS ? null : 'No CI';
+  }
   if (ci === 'pending') return null;
   return 'Needs a human merge';
 }
