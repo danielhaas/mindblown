@@ -102,7 +102,13 @@ export async function moveNodeToMap(input: {
 
   const toParentId = input.parentId ?? target.map.rootNodeId;
   if (!toParentId || !target.nodes.some((n) => n.id === toParentId)) {
-    throw new MoveToMapError(400, 'PARENT_NOT_FOUND', `Parent ${toParentId ?? '(root)'} not found on map ${toMapId}`);
+    // Same codes as create_node / move_node: a live node elsewhere is the
+    // wrong map (400), anything else — missing, in the Trash — is not found.
+    const elsewhere = toParentId ? await nodeDb.getNode(toParentId).catch(() => null) : null;
+    if (elsewhere) {
+      throw new MoveToMapError(400, 'PARENT_IN_OTHER_MAP', `Parent ${toParentId} is in another map (${elsewhere.mapId}), not in map ${toMapId}`);
+    }
+    throw new MoveToMapError(404, 'PARENT_NOT_FOUND', `Parent ${toParentId ?? '(root)'} not found on map ${toMapId} — missing or deleted`);
   }
 
   const subtree = subtreeOf(root, byId);

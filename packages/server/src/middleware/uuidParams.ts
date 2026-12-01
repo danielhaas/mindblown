@@ -16,6 +16,7 @@
  * (invalid_text_representation) into a 400 instead of a 500.
  */
 import type { FastifyError, FastifyInstance, FastifyRequest } from 'fastify';
+import { ParentValidationError } from '../lib/parentError.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -113,11 +114,17 @@ function pgMessage(err: unknown): string {
 /**
  * Global error handler: a value Postgres can't parse (22P02 — a non-UUID
  * where a uuid goes, "abc" for an integer) is the caller's mistake, a 400
- * INVALID_INPUT — not a 500. Everything else goes on to Fastify's default
+ * INVALID_INPUT — not a 500. A ParentValidationError keeps its own status
+ * and code (PARENT_NOT_FOUND / PARENT_IN_OTHER_MAP). Everything else goes on to Fastify's default
  * handler unchanged.
  */
 export function registerInvalidInputErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((err: FastifyError, req, reply) => {
+    // A parent that isn't a live node of the map, from any create/move path
+    // whose route doesn't map it itself (AI breakdown, braindump, triage).
+    if (err instanceof ParentValidationError) {
+      return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+    }
     if (pgCode(err) === '22P02') {
       const detail = pgMessage(err);
       req.log.warn({ code: '22P02', detail }, 'invalid input reached the database');

@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('../../services/trustPolicy.js', () => ({ approvalForNewNode: async () => null }));
 
 import { createNode, updateNode, type DbHandle } from '../nodes.js';
+import { PARENT_ID, withLiveParent } from './liveParent.js';
 import { dbNodeToCore } from '../helpers.js';
 
 function insertHandle(): { handle: DbHandle; inserted: () => Record<string, unknown> | null } {
@@ -27,14 +28,14 @@ function insertHandle(): { handle: DbHandle; inserted: () => Record<string, unkn
 describe('parked round trip (#655)', () => {
   it('createNode writes parked and returns it', async () => {
     const { handle, inserted } = insertHandle();
-    const node = await createNode({ mapId: 'm1', parentId: 'p1', text: 'Later', createdBy: 'u1', parked: true }, handle);
+    const node = await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 'Later', createdBy: 'u1', parked: true }, withLiveParent(handle));
     expect(inserted()).toMatchObject({ parked: true });
     expect(node.parked).toBe(true);
   });
 
   it('defaults to false', async () => {
     const { handle, inserted } = insertHandle();
-    const node = await createNode({ mapId: 'm1', parentId: 'p1', text: 't', createdBy: 'u1' }, handle);
+    const node = await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1' }, withLiveParent(handle));
     expect(inserted()).toMatchObject({ parked: false });
     expect(node.parked).toBe(false);
   });

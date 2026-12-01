@@ -71,6 +71,7 @@ import { mapRoutes } from '../maps.js';
 import { nodeRoutes } from '../nodes.js';
 import { versionRoutes } from '../versions.js';
 import { registerInvalidInputErrorHandler, registerUuidParamGuard } from '../../middleware/uuidParams.js';
+import { ParentValidationError } from '../../lib/parentError.js';
 
 let app: FastifyInstance;
 
@@ -97,6 +98,7 @@ beforeEach(async () => {
     const kind = (req.params as { kind: string }).kind;
     if (kind === 'raw') throw pg;
     if (kind === 'wrapped') throw Object.assign(new Error('Failed query: select …'), { cause: pg });
+    if (kind === 'parent') throw new ParentValidationError('PARENT_IN_OTHER_MAP', `Parent ${UNKNOWN} is in another map`);
     throw new Error('something else');
   });
   await app.ready();
@@ -189,6 +191,12 @@ describe('error handler: Postgres 22P02 is a 400, not a 500', () => {
     const res = await app.inject({ method: 'GET', url: '/boom/wrapped' });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.code).toBe('INVALID_INPUT');
+  });
+
+  it('a refused parent from any create/move path keeps its status and code', async () => {
+    const res = await app.inject({ method: 'GET', url: '/boom/parent' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error).toEqual({ code: 'PARENT_IN_OTHER_MAP', message: `Parent ${UNKNOWN} is in another map` });
   });
 
   it('anything else is still a 500', async () => {
