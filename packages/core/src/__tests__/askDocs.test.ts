@@ -37,6 +37,11 @@ describe('isDocsMarkdownPath', () => {
     expect(isDocsMarkdownPath('/docs/api.md')).toBe(false);
     expect(isDocsMarkdownPath('packages/x/docs/api.md')).toBe(false);
   });
+
+  it('never the showcase draft file — it is the showcase import, not a doc', () => {
+    expect(isDocsMarkdownPath('docs/showcase-draft.md')).toBe(false);
+    expect(isDocsMarkdownPath('docs/Showcase-Draft.md')).toBe(false);
+  });
 });
 
 describe('validateDocChangeInput', () => {

@@ -22,6 +22,7 @@
  */
 import { DEFAULT_MERGE_RISK_POLICY, mergeDecision, riskFloor, type MergeRiskPolicy } from './mergeRisk.js';
 import type { PrFileStat } from './prMerge.js';
+import { SHOWCASE_DRAFT_PATH } from './showcaseDraft.js';
 
 /** Doc changes per reader per map per day that may merge on their own. */
 export const ASK_DOCS_PER_DAY = 5;
@@ -108,8 +109,14 @@ export function validateDocChangeInput(input: unknown): string | null {
   return null;
 }
 
-/** Markdown under docs/ — the only place an asked-for doc change may write. */
+/**
+ * Markdown under docs/ — the only place an asked-for doc change may write.
+ * Not the showcase's own draft file (SHOWCASE_DRAFT_PATH): it is the
+ * fleet's input for the showcase import, not a doc (seen on Navy 02.12:
+ * the writer appended a "Dive:" section to it).
+ */
 export function isDocsMarkdownPath(path: string): boolean {
+  if (path.toLowerCase() === SHOWCASE_DRAFT_PATH) return false;
   if (!/^docs\/[\w.\-/]+\.(md|markdown)$/i.test(path)) return false;
   return path.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..' && !seg.startsWith('.'));
 }
