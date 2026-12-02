@@ -2022,6 +2022,21 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE showcase_chapters ADD COLUMN IF NOT EXISTS stale JSONB`);
   await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS source_commit TEXT`);
   await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS stale JSONB`);
+  // "This is wrong" → a change ticket on a paragraph or a dive (Showcase 8/12).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS showcase_change_requests (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      showcase_id UUID NOT NULL REFERENCES showcases(id) ON DELETE CASCADE,
+      chapter_id UUID NOT NULL REFERENCES showcase_chapters(id) ON DELETE CASCADE,
+      paragraph INTEGER,
+      dive_id UUID REFERENCES showcase_dives(id) ON DELETE CASCADE,
+      node_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+      requested_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      done_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_change_requests_showcase_idx ON showcase_change_requests (showcase_id)`);
 
   console.log('[db] Migrations complete.');
 }

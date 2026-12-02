@@ -50,6 +50,10 @@ import type {
   ShowcaseDecisionInput,
   ShowcaseReview,
   ShowcaseSuggestion,
+  ShowcaseWrongCheck,
+  ShowcaseWrongCheckInput,
+  ShowcaseWrongInput,
+  ShowcaseWrongOutcome,
 } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 
@@ -3185,6 +3189,16 @@ export interface ShowcaseQuestionOutcome {
 /** Send a question the showcase chat could not answer to the map owner (view is enough). */
 export function askShowcaseOwner(mapId: string, question: string, context?: string | null): Promise<ShowcaseQuestionOutcome> {
   return request(`/api/maps/${mapId}/showcase/questions`, { method: 'POST', body: JSON.stringify({ question, context: context ?? undefined }) });
+}
+
+/** "This is wrong" (Showcase 8/12): the map's AI says whether the reader wants a product change or a text fix (view is enough). */
+export function checkShowcaseWrong(mapId: string, input: ShowcaseWrongCheckInput): Promise<ShowcaseWrongCheck> {
+  return request(`/api/maps/${mapId}/showcase/wrong/check`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** File the reader's confirmed case: a ticket on the map (reported by them) or a text-fix suggestion. */
+export function reportShowcaseWrong(mapId: string, input: ShowcaseWrongInput): Promise<ShowcaseWrongOutcome> {
+  return request(`/api/maps/${mapId}/showcase/wrong`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 /** A private dive on a chapter (edit on the map): only its creator sees it until the owner keeps it. */

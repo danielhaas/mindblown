@@ -16,6 +16,9 @@
  *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject, text?, title?, body? } → { suggestion }
  *   POST   /api/maps/:id/showcase/questions                    view   { question, context? } → ShowcaseQuestionOutcome
  *          (a question the reader's chat could not answer, sent to the map owner — services/showcaseQuestion)
+ *   POST   /api/maps/:id/showcase/wrong/check                  view   { chapterId, paragraph? | diveId, wanted } → ShowcaseWrongCheck
+ *   POST   /api/maps/:id/showcase/wrong                        view   … + { case: product|text, title?, proposedText?, files?, reason? }
+ *          → ShowcaseWrongOutcome ("This is wrong", Showcase 8/12 — services/showcaseWrong)
  *   GET    /api/maps/:id/showcase/draft                        admin  → ShowcaseDraftReadiness (can it draft, why not)
  *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created } (services/showcaseDraft.ts)
  *
@@ -25,12 +28,21 @@
  * SHOWCASE_DECISION_NEEDS_SESSION before anything is read.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { ShowcaseChapterInput, ShowcaseDecisionInput, ShowcaseDiveInput, ShowcaseSettingsInput, ShowcaseSuggestionInput } from '@mindblown/core';
+import type {
+  ShowcaseChapterInput,
+  ShowcaseDecisionInput,
+  ShowcaseDiveInput,
+  ShowcaseSettingsInput,
+  ShowcaseSuggestionInput,
+  ShowcaseWrongCheckInput,
+  ShowcaseWrongInput,
+} from '@mindblown/core';
 import { isAgentRequest } from '../auth.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as showcase from '../services/showcase.js';
 import { askOwner, ShowcaseQuestionError } from '../services/showcaseQuestion.js';
 import * as showcaseDraft from '../services/showcaseDraft.js';
+import { checkWrong, reportWrong, ShowcaseWrongError } from '../services/showcaseWrong.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
 
@@ -191,6 +203,29 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
       }
     },
   );
+  // "This is wrong" is what a reader does: view is enough. The trust policy (ticket) or the owner (text fix) decides.
+  const READER = { config: { mapAccess: 'view' as const } };
+  const wrongError = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof ShowcaseWrongError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+    throw err;
+  };
+  app.post<MapParams & { Body: ShowcaseWrongCheckInput }>('/api/maps/:id/showcase/wrong/check', READER, async (req, reply) => {
+    if (!req.userId) return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+    try {
+      return reply.send(await checkWrong(req.params.id, req.userId, req.body ?? ({} as ShowcaseWrongCheckInput)));
+    } catch (err) {
+      return wrongError(reply, err);
+    }
+  });
+  app.post<MapParams & { Body: ShowcaseWrongInput }>('/api/maps/:id/showcase/wrong', READER, async (req, reply) => {
+    if (!req.userId) return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+    try {
+      return reply.status(201).send(await reportWrong(req.params.id, req.userId, req.body ?? ({} as ShowcaseWrongInput)));
+    } catch (err) {
+      return wrongError(reply, err);
+    }
+  });
+
   app.get<MapParams>('/api/maps/:id/showcase/draft', ADMIN, async (req, reply) => {
     const ready = await showcaseDraft.showcaseDraftReadiness(req.params.id);
     if (!ready) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: `Map ${req.params.id} not found` } });
