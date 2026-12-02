@@ -39,6 +39,8 @@ import type {
   SuggestionActResult,
   MapSetupView,
   PersonSetupView,
+  Showcase,
+  ShowcaseView,
 } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 
@@ -3074,7 +3076,8 @@ export function fetchVelocity(mapId: string, windowDays = 14): Promise<VelocityP
 // ── Repo docs (#550) — mirrors tool-kit RepoDocsList / RepoDocText ──
 
 export interface RepoDocsList {
-  repo: { owner: string; name: string; branch: string; webUrl: string };
+  /** `fileWebUrlBase` + an encoded repo path = that file on the branch, on the forge. */
+  repo: { owner: string; name: string; branch: string; webUrl: string; fileWebUrlBase: string };
   treeSha: string;
   docs: { path: string; sha: string; size: number }[];
   truncated: boolean;
@@ -3126,4 +3129,16 @@ export function getMapSetup(mapId: string): Promise<MapSetupView> {
 /** The signed-in person's own capabilities. */
 export function getMySetup(): Promise<PersonSetupView> {
   return request('/api/me/setup');
+}
+
+// ── Showcase (core showcase.ts; server routes/showcase.ts) ──────
+
+/** The map's showcase as this reader sees it; `showcase` null = none yet (or a draft, for a non-admin). */
+export function getShowcase(mapId: string): Promise<ShowcaseView> {
+  return request(`/api/maps/${mapId}/showcase`);
+}
+
+/** Publish or take back to draft (map admins). */
+export function setShowcaseStatus(mapId: string, status: Showcase['status']): Promise<{ showcase: Showcase }> {
+  return request(`/api/maps/${mapId}/showcase`, { method: 'PUT', body: JSON.stringify({ status }) });
 }

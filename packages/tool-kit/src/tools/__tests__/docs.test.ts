@@ -4,7 +4,7 @@ import { allTools } from '../../index.js';
 import { listDocsTool, proposeDocEditTool, readDocTool } from '../docs.js';
 
 const LIST: RepoDocsList = {
-  repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://github.com/o/r' },
+  repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://github.com/o/r', fileWebUrlBase: 'https://github.com/o/r/blob/main/' },
   treeSha: 't1',
   docs: [
     { path: 'README.md', sha: 'a', size: 120 },

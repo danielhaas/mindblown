@@ -175,7 +175,7 @@ describe('POST /api/maps/:id/docs/propose (#552)', () => {
 
 describe('GET /api/maps/:id/docs', () => {
   it('answers the service list for a viewer', async () => {
-    const list = { repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'w' }, treeSha: 't', docs: [], truncated: false };
+    const list = { repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'w', fileWebUrlBase: 'w/' }, treeSha: 't', docs: [], truncated: false };
     mocks.listRepoDocs.mockResolvedValue(list);
     const res = await (await buildApp()).inject({ method: 'GET', url: '/api/maps/m1/docs' });
     expect(res.statusCode).toBe(200);

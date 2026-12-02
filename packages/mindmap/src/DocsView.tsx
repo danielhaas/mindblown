@@ -20,11 +20,23 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
-import { baseName, defaultDoc, filterDocs, groupDocs, remarkHeadingIds, resolveRepoLink, restoreLineEndings, siblingWebUrl } from './docs.js';
+import {
+  baseName,
+  clearQueuedDoc,
+  defaultDoc,
+  filterDocs,
+  groupDocs,
+  queuedDoc,
+  remarkHeadingIds,
+  resolveRepoLink,
+  restoreLineEndings,
+  siblingWebUrl,
+} from './docs.js';
+import { MARKDOWN_CSS, Markdown } from './Markdown.js';
 import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 
@@ -297,7 +309,10 @@ export function DocsView() {
     setList(null);
     listRef.current = null;
     setListError(null);
-    setSelected(saved?.path ?? done?.path ?? null);
+    // A link from another tab (Showcase "Where this lives") names the doc to open.
+    const queued = mapId ? queuedDoc(mapId) : null;
+    pendingHash.current = queued?.hash ?? null;
+    setSelected(queued?.path ?? saved?.path ?? done?.path ?? null);
     setDoc(null);
     setDocError(null);
     setEdit(saved);
@@ -365,6 +380,9 @@ export function DocsView() {
 
   // A link to `other.md#section` lands on the section once the doc is in.
   useEffect(() => {
+    // The queued doc (if any) is open now — not read in the mount effect,
+    // which StrictMode runs twice.
+    if (doc) clearQueuedDoc();
     const hash = pendingHash.current;
     if (!doc || !hash) return;
     pendingHash.current = null;
@@ -635,10 +653,10 @@ export function DocsView() {
                     </div>
                   )}
                   {edit.preview ? (
-                    <article className="mb-docs-md">
-                      <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
+                    <article className="mb-md">
+                      <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
                         {edit.draft}
-                      </ReactMarkdown>
+                      </Markdown>
                     </article>
                   ) : (
                     <textarea
@@ -657,10 +675,10 @@ export function DocsView() {
                   )}
                 </div>
               ) : (
-                <article className="mb-docs-md">
-                  <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
+                <article className="mb-md">
+                  <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
                     {doc.text}
-                  </ReactMarkdown>
+                  </Markdown>
                 </article>
               )}
             </>
@@ -849,25 +867,7 @@ const docsCss = `
   .mb-docs-item { display: block; width: 100%; text-align: left; border: none; padding: 4px 14px; font-size: 12.5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; }
   .mb-docs-item:hover { background: ${PAPER}; }
   .mb-docs-body { overflow: auto; padding: 24px 32px 64px; min-height: 0; }
-  .mb-docs-md { max-width: 860px; font-size: 14px; line-height: 1.65; color: ${INK}; }
-  .mb-docs-md h1 { font-size: 26px; font-weight: 700; margin: 0 0 16px; color: #0f172a; }
-  .mb-docs-md h2 { font-size: 20px; font-weight: 700; margin: 32px 0 12px; color: #0f172a; padding-bottom: 6px; border-bottom: 1px solid ${HAIRLINE}; }
-  .mb-docs-md h3 { font-size: 16px; font-weight: 600; margin: 24px 0 8px; color: #0f172a; }
-  .mb-docs-md h4 { font-size: 14px; font-weight: 600; margin: 20px 0 6px; color: #0f172a; }
-  .mb-docs-md p { margin: 0 0 14px; }
-  .mb-docs-md ul, .mb-docs-md ol { margin: 0 0 14px; padding-left: 24px; }
-  .mb-docs-md li { margin-bottom: 4px; }
-  .mb-docs-md a { color: ${ACCENT}; text-decoration: none; }
-  .mb-docs-md a:hover { text-decoration: underline; }
-  .mb-docs-md code { font-family: Menlo, Monaco, monospace; font-size: 12.5px; background: #f1f5f9; padding: 1px 5px; border-radius: 3px; color: #0f172a; }
-  .mb-docs-md pre { background: #0f172a; color: #e2e8f0; padding: 14px 16px; border-radius: 8px; overflow-x: auto; margin: 0 0 16px; }
-  .mb-docs-md pre code { background: none; padding: 0; color: inherit; font-size: 12px; }
-  .mb-docs-md blockquote { border-left: 3px solid #cbd5e1; margin: 0 0 14px; padding: 2px 14px; color: #475569; }
-  .mb-docs-md table { border-collapse: collapse; margin: 0 0 16px; font-size: 13px; display: block; overflow-x: auto; }
-  .mb-docs-md th, .mb-docs-md td { border: 1px solid ${HAIRLINE}; padding: 6px 10px; text-align: left; vertical-align: top; }
-  .mb-docs-md th { background: ${PAPER}; font-weight: 600; }
-  .mb-docs-md hr { border: none; border-top: 1px solid ${HAIRLINE}; margin: 28px 0; }
-  .mb-docs-md img { max-width: 100%; }
+  ${MARKDOWN_CSS}
   .mb-docs-editor { max-width: 860px; }
   .mb-docs-editor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
   .mb-docs-textarea { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; padding: 12px 14px; font-family: Menlo, Monaco, monospace; font-size: 13px; line-height: 1.55; color: ${INK}; background: ${RAISED}; border: 1px solid ${HAIRLINE}; border-radius: 8px; resize: vertical; }

@@ -863,7 +863,8 @@ export interface WebhookPingResult {
 // ── Repo docs ──────────────────────────────────────────────────────
 
 export interface RepoDocsList {
-  repo: { owner: string; name: string; branch: string; webUrl: string };
+  /** `fileWebUrlBase` + a repo path (each segment URI-encoded) = that file on the branch, on the forge. */
+  repo: { owner: string; name: string; branch: string; webUrl: string; fileWebUrlBase: string };
   /** The branch tree's sha: unchanged = no file changed. */
   treeSha: string;
   /** Sorted by path. `sha` is the blob's — it changes exactly when the file does. */

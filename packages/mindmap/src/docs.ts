@@ -205,3 +205,22 @@ export function restoreLineEndings(original: string, draft: string): string {
   }
   return lines.map((l, j) => l + (eols[j] ?? '')).join('');
 }
+
+/**
+ * A doc another tab asked the Docs tab to open (Showcase "Where this
+ * lives"): set before switching tabs, read when the Docs tab mounts on
+ * that map, cleared once a doc is open there.
+ */
+let queued: { mapId: string; path: string; hash: string | null } | null = null;
+
+export function queueDocOpen(mapId: string, path: string, hash: string | null = null): void {
+  queued = { mapId, path, hash };
+}
+
+export function queuedDoc(mapId: string): { path: string; hash: string | null } | null {
+  return queued && queued.mapId === mapId ? { path: queued.path, hash: queued.hash } : null;
+}
+
+export function clearQueuedDoc(): void {
+  queued = null;
+}

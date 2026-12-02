@@ -1,0 +1,447 @@
+/**
+ * The Showcase tab: the map's guided read-through of what was built
+ * (core showcase.ts, GET /api/maps/:id/showcase).
+ *
+ * Left rail: the "I'm a" audience switch (its suggested chapters marked),
+ * the chapters with reading time and a ✓ once read (this browser), and
+ * "About this showcase". Right: one chapter — body (markdown, Mermaid
+ * drawn), "Example from the code", "Where this lives" (a doc opens in the
+ * Docs tab, any other file on the forge), Back / Next. At phone width the
+ * rail stacks above the chapter.
+ *
+ * No showcase: admins get "Draft a showcase" (drafting arrives with its
+ * own ticket; disabled until then), everyone else "No showcase yet". A
+ * draft reaches admins only (the server holds it back from the rest),
+ * with a Publish button.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
+import * as api from './api.js';
+import { useMindmapStore } from './store.js';
+import { useIsMapAdmin } from './SetupView.js';
+import { queueDocOpen } from './docs.js';
+import { MARKDOWN_CSS, Markdown } from './Markdown.js';
+import {
+  aboutLines,
+  isSuggested,
+  markChapterRead,
+  pickAudience,
+  readChapterIds,
+  readerChapters,
+  readStoredAudience,
+  sourceLabel,
+  sourceTarget,
+  writeStoredAudience,
+} from './showcase.js';
+
+const PAPER = '#f8fafc';
+const RAISED = '#ffffff';
+const INK = '#1e293b';
+const MUTED = '#64748b';
+const FAINT = '#94a3b8';
+const HAIRLINE = '#e2e8f0';
+const ACCENT = '#4f46e5';
+const ACCENT_SOFT = '#eef2ff';
+const GOOD = '#15803d';
+const WARN_SOFT = '#fffbeb';
+const WARN_LINE = '#fde68a';
+
+type RepoInfo = { docPaths: ReadonlySet<string>; fileWebUrlBase: string } | null;
+
+export function ShowcaseView() {
+  const mapId = useMindmapStore((s) => s.currentMapId);
+  const members = useMindmapStore((s) => s.members);
+  const setActiveView = useMindmapStore((s) => s.setActiveView);
+  const isAdmin = useIsMapAdmin();
+  const [data, setData] = useState<ShowcaseData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [repo, setRepo] = useState<RepoInfo>(null);
+  const [chapterId, setChapterId] = useState<string | null>(null);
+  const [audienceId, setAudienceId] = useState<string | null>(null);
+  const [read, setRead] = useState<Set<string>>(new Set());
+  const [publishing, setPublishing] = useState(false);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const mapRef = useRef(mapId);
+  mapRef.current = mapId;
+  const bodyRef = useRef<HTMLElement>(null);
+
+  const load = useCallback(async () => {
+    if (!mapId) return;
+    try {
+      const next = await api.getShowcase(mapId);
+      if (mapRef.current !== mapId) return;
+      setData(next);
+      setError(null);
+    } catch (err) {
+      if (mapRef.current === mapId) setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [mapId]);
+
+  useEffect(() => {
+    setData(null);
+    setError(null);
+    setRepo(null);
+    setChapterId(null);
+    setPublishError(null);
+    if (!mapId) return;
+    setRead(readChapterIds(mapId));
+    setAudienceId(readStoredAudience(mapId));
+    // The repo's docs tell a doc (opens in the Docs tab) from any other file
+    // (opens on the forge). No repo, or it cannot be read: paths stay text.
+    api.listRepoDocs(mapId).then(
+      (list) => {
+        if (mapRef.current === mapId) setRepo({ docPaths: new Set(list.docs.map((d) => d.path)), fileWebUrlBase: list.repo.fileWebUrlBase });
+      },
+      () => {},
+    );
+  }, [mapId]);
+
+  // On every map, and again once the admin status settles: the server
+  // shows a draft to admins only, and the draft chapters with it.
+  useEffect(() => {
+    void load();
+  }, [isAdmin, load]);
+
+  const showcase = data?.showcase ?? null;
+  const chapters = useMemo(() => readerChapters(data?.chapters ?? [], isAdmin), [data, isAdmin]);
+  const audience = pickAudience(showcase?.audiences ?? [], audienceId);
+  const current =
+    chapters.find((c) => c.id === chapterId) ?? chapters.find((c) => isSuggested(audience, c)) ?? chapters[0] ?? null;
+  const index = current ? chapters.indexOf(current) : -1;
+
+  const open = (c: ShowcaseChapterView) => {
+    setChapterId(c.id);
+    bodyRef.current?.scrollTo?.({ top: 0 });
+  };
+
+  const markRead = (c: ShowcaseChapterView) => {
+    if (mapId) setRead(markChapterRead(mapId, c.id));
+  };
+
+  const publish = async () => {
+    if (!mapId || publishing) return;
+    setPublishing(true);
+    setPublishError(null);
+    try {
+      await api.setShowcaseStatus(mapId, 'published');
+      await load();
+    } catch (err) {
+      setPublishError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const openDoc = (path: string, hash: string | null) => {
+    if (!mapId) return;
+    queueDocOpen(mapId, path, hash);
+    setActiveView('docs');
+  };
+
+  if (error) {
+    return (
+      <div style={containerStyle}>
+        <Placeholder title="Could not load the showcase" body={error} />
+      </div>
+    );
+  }
+  if (!data) {
+    return (
+      <div style={containerStyle}>
+        <Placeholder title="Loading showcase…" body="" />
+      </div>
+    );
+  }
+  if (!showcase) {
+    return (
+      <div style={containerStyle}>
+        {isAdmin ? (
+          <div style={{ padding: '48px 24px', textAlign: 'center', color: MUTED }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: INK, marginBottom: 6 }}>No showcase yet</div>
+            <div style={{ fontSize: 13, maxWidth: 380, margin: '0 auto 14px', lineHeight: 1.6 }}>
+              A showcase walks a reader through what this map built, chapter by chapter, from the code in its repo.
+            </div>
+            {/* Drafting from the repo is its own ticket (Showcase 4/12); the button is wired there. */}
+            <button type="button" disabled style={{ ...primaryButtonStyle, opacity: 0.5, cursor: 'default' }}>
+              Draft a showcase
+            </button>
+            <div style={{ fontSize: 12, color: FAINT, marginTop: 8 }}>Drafting from the repo is not available yet.</div>
+          </div>
+        ) : (
+          <Placeholder title="No showcase yet" body="This map has no showcase. When its owner publishes one, it shows up here." />
+        )}
+      </div>
+    );
+  }
+
+  const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name ?? null;
+
+  return (
+    <div style={containerStyle}>
+      <style>{showcaseCss}</style>
+      <div className="mb-showcase-grid">
+        <aside className="mb-showcase-rail" aria-label="Showcase chapters">
+          {showcase.audiences.length > 0 && (
+            <div style={{ padding: '12px 14px 10px', borderBottom: `1px solid ${HAIRLINE}` }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: MUTED }}>
+                I'm a
+                <select
+                  value={audience?.id ?? ''}
+                  onChange={(e) => {
+                    setAudienceId(e.target.value);
+                    if (mapId) writeStoredAudience(mapId, e.target.value);
+                  }}
+                  style={selectStyle}
+                >
+                  {showcase.audiences.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {audience && audience.suggestedPath.length > 0 && (
+                <div style={{ fontSize: 11, color: FAINT, marginTop: 6 }}>
+                  <span style={{ color: ACCENT }}>●</span> suggested for you
+                </div>
+              )}
+            </div>
+          )}
+          <nav style={{ padding: '6px 0' }}>
+            {chapters.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No chapters yet.</div>}
+            {chapters.map((c, i) => {
+              const active = c.id === current?.id;
+              const suggested = isSuggested(audience, c);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="mb-showcase-item"
+                  onClick={() => open(c)}
+                  aria-current={active ? 'true' : undefined}
+                  style={{
+                    background: active ? ACCENT_SOFT : 'transparent',
+                    color: active ? ACCENT : INK,
+                    fontWeight: active ? 600 : 400,
+                  }}
+                >
+                  <span style={{ width: 10, color: ACCENT, flex: 'none' }} title={suggested ? 'Suggested for you' : undefined}>
+                    {suggested ? '●' : ''}
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {i + 1}. {c.title}
+                    {c.status === 'draft' && <span style={{ color: FAINT, fontWeight: 400 }}> (draft)</span>}
+                  </span>
+                  <span style={{ fontSize: 11, color: FAINT, flex: 'none' }}>{Math.max(1, Math.round(c.readingMinutes))} min</span>
+                  <span style={{ width: 14, color: GOOD, flex: 'none', textAlign: 'right' }} aria-label={read.has(c.id) ? 'Read' : undefined}>
+                    {read.has(c.id) ? '✓' : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+          <div style={aboutStyle}>
+            <div style={{ fontWeight: 600, color: INK, marginBottom: 4 }}>About this showcase</div>
+            {aboutLines(showcase, nameOf).map((line) => (
+              <div key={line}>{line}</div>
+            ))}
+            {/* Freshness line ("the code moved on since") — Showcase 10/12 fills it in. */}
+          </div>
+        </aside>
+
+        <main className="mb-showcase-body" ref={bodyRef}>
+          {showcase.status === 'draft' && (
+            <div style={draftBannerStyle}>
+              <span style={{ flex: 1, minWidth: 200 }}>This showcase is a draft — only the map's admins see it.</span>
+              <button type="button" onClick={publish} disabled={publishing} style={primaryButtonStyle}>
+                {publishing ? 'Publishing…' : 'Publish'}
+              </button>
+              {publishError && <span style={{ flexBasis: '100%', color: '#b91c1c', fontSize: 12 }}>{publishError}</span>}
+            </div>
+          )}
+          {current ? (
+            <article className="mb-showcase-chapter">
+              <div style={{ fontSize: 12, color: FAINT, marginBottom: 4 }}>
+                Chapter {index + 1} of {chapters.length} · {Math.max(1, Math.round(current.readingMinutes))} min read
+              </div>
+              <h1 style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', margin: '0 0 18px' }}>{current.title}</h1>
+              <div className="mb-md">
+                {/* Live blocks (Showcase 3/12) plug into the body's markers here. */}
+                <Markdown>{current.body}</Markdown>
+              </div>
+              {current.example && (
+                <section style={exampleStyle} aria-label="Example from the code">
+                  <div style={{ fontSize: 12, fontWeight: 600, color: MUTED, marginBottom: 8 }}>Example from the code</div>
+                  <div className="mb-md">
+                    <Markdown>{current.example}</Markdown>
+                  </div>
+                </section>
+              )}
+              {current.sources.length > 0 && (
+                <p style={{ fontSize: 13, color: MUTED, margin: '18px 0 0', lineHeight: 1.7 }}>
+                  <span style={{ fontWeight: 600 }}>Where this lives: </span>
+                  {current.sources.map((s, i) => {
+                    const target = sourceTarget(s, repo);
+                    const label = sourceLabel(s);
+                    return (
+                      <span key={`${s.path}:${i}`}>
+                        {i > 0 && ', '}
+                        {target.kind === 'doc' ? (
+                          <a
+                            href="#"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              openDoc(target.path, target.hash);
+                            }}
+                            style={linkStyle}
+                          >
+                            {label}
+                          </a>
+                        ) : target.kind === 'forge' ? (
+                          <a href={target.url} target="_blank" rel="noreferrer" style={linkStyle}>
+                            {label}
+                          </a>
+                        ) : (
+                          <code>{label}</code>
+                        )}
+                      </span>
+                    );
+                  })}
+                </p>
+              )}
+              {/* Ask panel (Showcase 6/12), Dive in (7/12) and "This is wrong" (8/12) plug in here. */}
+              <div style={{ display: 'flex', gap: 8, marginTop: 28, paddingTop: 16, borderTop: `1px solid ${HAIRLINE}` }}>
+                <button type="button" disabled={index <= 0} onClick={() => open(chapters[index - 1])} style={secondaryButtonStyle}>
+                  ← Back
+                </button>
+                <span style={{ flex: 1 }} />
+                {index < chapters.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      markRead(current);
+                      open(chapters[index + 1]);
+                    }}
+                    style={primaryButtonStyle}
+                  >
+                    Next: {chapters[index + 1].title} →
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => markRead(current)} disabled={read.has(current.id)} style={primaryButtonStyle}>
+                    {read.has(current.id) ? 'Finished ✓' : 'Finish'}
+                  </button>
+                )}
+              </div>
+            </article>
+          ) : (
+            <Placeholder title="No chapters yet" body={isAdmin ? 'Add chapters through the API or an agent (update_showcase_chapter).' : ''} />
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function Placeholder({ title, body }: { title: string; body: string }) {
+  return (
+    <div style={{ padding: '48px 24px', textAlign: 'center', color: MUTED }}>
+      <div style={{ fontSize: 14, fontWeight: 600, color: INK, marginBottom: 6 }}>{title}</div>
+      {body && <div style={{ fontSize: 13, maxWidth: 380, margin: '0 auto', lineHeight: 1.6 }}>{body}</div>}
+    </div>
+  );
+}
+
+// ── Styles ───────────────────────────────────────────────────────
+
+const containerStyle: React.CSSProperties = { height: '100%', background: PAPER, overflow: 'hidden' };
+
+const selectStyle: React.CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  padding: '4px 6px',
+  fontSize: 12,
+  border: `1px solid ${HAIRLINE}`,
+  borderRadius: 6,
+  background: RAISED,
+  color: INK,
+  fontFamily: 'inherit',
+};
+
+const aboutStyle: React.CSSProperties = {
+  margin: '8px 14px 14px',
+  padding: '10px 12px',
+  fontSize: 12,
+  lineHeight: 1.6,
+  color: MUTED,
+  background: PAPER,
+  border: `1px solid ${HAIRLINE}`,
+  borderRadius: 8,
+};
+
+const draftBannerStyle: React.CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 10,
+  padding: '8px 12px',
+  marginBottom: 18,
+  fontSize: 13,
+  color: INK,
+  background: WARN_SOFT,
+  border: `1px solid ${WARN_LINE}`,
+  borderRadius: 8,
+  maxWidth: 860,
+  boxSizing: 'border-box',
+};
+
+const exampleStyle: React.CSSProperties = {
+  maxWidth: 860,
+  boxSizing: 'border-box',
+  margin: '8px 0 0',
+  padding: '12px 14px 2px',
+  background: RAISED,
+  border: `1px solid ${HAIRLINE}`,
+  borderLeft: `3px solid ${ACCENT}`,
+  borderRadius: 8,
+};
+
+const linkStyle: React.CSSProperties = { color: ACCENT, textDecoration: 'none' };
+
+const secondaryButtonStyle: React.CSSProperties = {
+  padding: '6px 12px',
+  fontSize: 12,
+  fontWeight: 600,
+  border: `1px solid ${HAIRLINE}`,
+  borderRadius: 6,
+  background: RAISED,
+  color: INK,
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+};
+
+const primaryButtonStyle: React.CSSProperties = {
+  ...secondaryButtonStyle,
+  border: `1px solid ${ACCENT}`,
+  background: ACCENT,
+  color: '#fff',
+  maxWidth: '100%',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+
+const showcaseCss = `
+  .mb-showcase-grid { display: grid; grid-template-columns: 280px minmax(0, 1fr); height: 100%; }
+  .mb-showcase-rail { overflow: auto; min-height: 0; border-right: 1px solid ${HAIRLINE}; background: ${RAISED}; }
+  .mb-showcase-item { display: flex; align-items: baseline; gap: 6px; width: 100%; text-align: left; border: none; padding: 6px 14px 6px 8px; font-size: 12.5px; cursor: pointer; font-family: inherit; }
+  .mb-showcase-item:hover { background: ${PAPER}; }
+  .mb-showcase-body { overflow: auto; padding: 24px 32px 64px; min-height: 0; }
+  .mb-showcase-chapter { max-width: 860px; }
+  .mb-showcase-body button:disabled { opacity: 0.5; cursor: default; }
+  ${MARKDOWN_CSS}
+  @media (max-width: 760px) {
+    .mb-showcase-grid { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+    .mb-showcase-rail { border-right: none; border-bottom: 1px solid ${HAIRLINE}; max-height: 40vh; }
+    .mb-showcase-body { padding: 16px; }
+  }
+`;

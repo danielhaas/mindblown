@@ -22,6 +22,7 @@ import { RequirementsView } from './RequirementsView.js';
 import { GuideView } from './GuideView.js';
 import { FilesView } from './FilesView.js';
 import { DocsView } from './DocsView.js';
+import { ShowcaseView } from './ShowcaseView.js';
 import { ImportExport } from './ImportExport.js';
 import { AuthScreen } from './AuthScreen.js';
 import { downloadWithSession } from './mediaDownload.js';
@@ -2374,6 +2375,7 @@ export function App() {
           {activeView === 'guide' && <GuideView />}
           {activeView === 'files' && <FilesView />}
           {activeView === 'docs' && <DocsView />}
+          {activeView === 'showcase' && <ShowcaseView />}
           {activeView === 'setup' && <SetupView onOpenSettings={openSettingsAt} />}
           {activeView === 'list' && (<div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}><PaceStrip /><div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}><ListView /></div></div>)}
           {activeView === 'calendar' && <CalendarView />}

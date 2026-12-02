@@ -23,6 +23,7 @@
   "dependencies": {
     "@capacitor/core": "^8.6.0",
     "@mindblown/core": "workspace:*",
+    "mermaid": "^11",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",

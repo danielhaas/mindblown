@@ -191,7 +191,13 @@ describe('listRepoDocs', () => {
   it('lists markdown files only, sorted, with the default branch and repo link', async () => {
     const res = await listRepoDocs('m1');
     expect(res.docs.map((d) => d.path)).toEqual(['CHANGES.MARKDOWN', 'docs/huge.md', 'docs/vision.md', 'README.md']);
-    expect(res.repo).toEqual({ owner: 'o', name: 'r', branch: 'main', webUrl: 'https://web.example/o/r' });
+    expect(res.repo).toEqual({
+      owner: 'o',
+      name: 'r',
+      branch: 'main',
+      webUrl: 'https://web.example/o/r',
+      fileWebUrlBase: 'https://web.example/o/r/blob/main/',
+    });
     expect(res.treeSha).toBe('tree1');
     expect(mocks.getRepoTree).toHaveBeenCalledWith('o', 'r', 'main');
   });
@@ -281,6 +287,7 @@ describe('readRepoDoc', () => {
   it('links Gitea files under src/branch', async () => {
     mocks.ctx = { owner: 'o', repo: 'r', token: 't', forge: forge('gitea') };
     expect((await readRepoDoc('m1', 'README.md')).webUrl).toBe('https://web.example/o/r/src/branch/main/README.md');
+    expect((await listRepoDocs('m1')).repo.fileWebUrlBase).toBe('https://web.example/o/r/src/branch/main/');
   });
 
   it('refuses a path that is not a doc in the tree — source files included', async () => {
