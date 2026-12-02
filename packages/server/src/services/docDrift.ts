@@ -53,7 +53,7 @@ import * as runsDb from '../db/docDriftRuns.js';
 import { recordEvent } from '../db/events.js';
 import { consumerOf, getMapAiPolicy, resolveProviderForMap } from '../ai/policy.js';
 import type { ChatProvider, NormalizedMessage, NormalizedToolCall } from '../ai/providers/types.js';
-import { listRepoDocs, readRepoDoc, snapshot, webUrl } from './repoDocs.js';
+import { listRepoDocs, readRepoDoc, snapshot } from './repoDocs.js';
 import { readRepoFile, searchRepo } from './repoCode.js';
 import { checkShowcaseForSweep, publishedShowcaseSections } from './showcaseFreshness.js';
 import { broadcast } from '../ws.js';
@@ -74,6 +74,12 @@ const DOC_TEXT_MAX = 30_000;
 const MAX_CONTRADICTIONS = 10;
 const TURN_TIMEOUT_MS = 3 * 60 * 1000;
 const DAY_MS = 86_400_000;
+const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
+
+/** The doc's page in the map's Wiki tab — where the ticket sends the reader, not the forge (Wiki 5/5). */
+export function wikiPageUrl(mapId: string, path: string): string {
+  return `${FRONTEND_URL.replace(/\/+$/, '')}/?map=${mapId}&view=wiki&page=${encodeURIComponent(path)}`;
+}
 
 /** Not docs about the code: changelogs, licences, templates, vendored trees. */
 const NOT_CHECKED = /(^|\/)(node_modules|vendor|third_party|\.github)\/|(^|\/)(CHANGELOG|CHANGES|HISTORY|LICEN[CS]E|COPYING|CODE_OF_CONDUCT|SECURITY)[^/]*$/i;
@@ -352,7 +358,7 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
           run.docs.push({ ...result, outcome: 'clean' });
           continue;
         }
-        const node = await fileTicket(map, doc.path, checkedDoc.summary, contradictions, { repo: `${snap.owner}/${snap.repo}`, branch: snap.branch, docUrl: webUrl(snap, doc.path) });
+        const node = await fileTicket(map, doc.path, checkedDoc.summary, contradictions, { repo: `${snap.owner}/${snap.repo}`, branch: snap.branch, pageUrl: wikiPageUrl(mapId, doc.path) });
         run.docs.push({ ...result, outcome: 'stale', contradictions, nodeId: node.id });
       } catch (err) {
         run.docs.push({ ...result, outcome: 'error', note: err instanceof Error ? err.message : String(err) });
@@ -378,7 +384,7 @@ async function fileTicket(
   path: string,
   summary: string,
   contradictions: DocDriftContradiction[],
-  ctx: { repo: string; branch: string; docUrl: string | null },
+  ctx: { repo: string; branch: string; pageUrl: string | null },
 ): Promise<CoreNode> {
   if (!map.rootNodeId) throw new Error('The map has no root node to file the ticket under.');
   const text = docDriftTicketTitle(path, summary || null, contradictions.length);

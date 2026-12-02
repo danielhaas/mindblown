@@ -20,6 +20,11 @@
  * the whole new text with the blob sha it was based on, and the server
  * opens a branch + pull request. A doc that moved on meanwhile is a
  * conflict, and the draft stays in the editor.
+ *
+ * Freshness (Wiki 5/5): the doc-drift sweep's stored runs say which pages
+ * contradict the code (core wikiFreshness.ts) — a flagged page shows "May
+ * be out of date" with the reason and its ticket, and a dot in the sidebar;
+ * a clean one "Checked against the code <date>" at its foot.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -27,7 +32,7 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
-import { buildWiki, searchWiki, wikiReadsText, type WikiPageLink } from '@mindblown/core';
+import { buildWiki, searchWiki, wikiFreshness, wikiReadsText, type DocDriftRun, type WikiFreshness, type WikiPageLink } from '@mindblown/core';
 import {
   clearQueuedDoc,
   queuedDoc,
@@ -53,6 +58,7 @@ const HAIRLINE = '#e2e8f0';
 const ACCENT = '#4f46e5';
 const ACCENT_SOFT = '#eef2ff';
 const DANGER = '#b91c1c';
+const WARN = '#b45309';
 
 const POLL_MS = 60_000;
 /** Pages read for titles and search: larger ones are listed by file name and found by path only. */
@@ -166,6 +172,10 @@ export function DocsView() {
   const [doc, setDoc] = useState<api.RepoDocText | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  /** The doc-drift sweep's runs on this map — the pages' freshness. Empty when the sweep never ran. */
+  const [driftRuns, setDriftRuns] = useState<DocDriftRun[]>([]);
+  const nodes = useMindmapStore((s) => s.nodes);
+  const selectNode = useMindmapStore((s) => s.selectNode);
   /** Texts of the wiki pages (titles, home, search), by blob sha. */
   const [texts, setTexts] = useState<PageTexts>(new Map());
   /** The first full read of the texts is in — the home page can be picked. */
@@ -350,6 +360,24 @@ export function DocsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadList]);
 
+  // The sweep runs weekly: its runs are read once per map.
+  useEffect(() => {
+    setDriftRuns([]);
+    if (!mapId) return;
+    let cancelled = false;
+    api.listDocDriftRuns(mapId).then(
+      (r) => {
+        if (!cancelled) setDriftRuns(r.runs);
+      },
+      () => {
+        // No runs to show (no access, server down) — the pages just carry no freshness.
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [mapId]);
+
   useEffect(() => {
     if (proposed && mapId) unseenProposals.delete(mapId);
   }, [proposed, mapId]);
@@ -402,6 +430,10 @@ export function DocsView() {
     [list, texts],
   );
   const home = textsLoaded ? wiki?.home ?? null : null;
+  const freshness = useMemo(
+    () => (list && driftRuns.length > 0 ? wikiFreshness(driftRuns, list.docs, (id) => nodes[id]?.text) : new Map<string, WikiFreshness>()),
+    [driftRuns, list, nodes],
+  );
 
   // First list, or the open doc deleted upstream → the home page. Not
   // while a draft is open: it stays on screen (see `editGone`).
@@ -568,6 +600,7 @@ export function DocsView() {
       )
     : null;
   const otherOpen = structure.other.some((p) => p.path === selected);
+  const fresh = doc && doc.path === selected ? freshness.get(doc.path) : undefined;
   const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
     <button
       key={p.path}
@@ -583,6 +616,9 @@ export function DocsView() {
         fontWeight: p.path === selected ? 600 : 400,
       }}
     >
+      {freshness.get(p.path)?.status === 'flagged' && (
+        <span className="mb-docs-drift-dot" role="img" aria-label="May be out of date" title="May be out of date — the doc-drift sweep found it contradicts the code" />
+      )}
       {p.title}
       {extra}
     </button>
@@ -683,6 +719,19 @@ export function DocsView() {
                   <button type="button" aria-label="Dismiss" onClick={() => setProposed(null)} style={linkButtonStyle}>
                     ×
                   </button>
+                </div>
+              )}
+              {fresh?.status === 'flagged' && (
+                <div role="status" aria-label="May be out of date" style={{ ...bannerStyle, background: '#fffbeb', borderColor: '#fde68a' }}>
+                  <span>
+                    <strong style={{ color: WARN }}>May be out of date:</strong> {fresh.reason}
+                  </span>
+                  {fresh.nodeId && nodes[fresh.nodeId] && (
+                    <button type="button" onClick={() => selectNode(fresh.nodeId)} style={linkButtonStyle} title={nodes[fresh.nodeId].text}>
+                      Open the ticket
+                    </button>
+                  )}
+                  <span style={{ fontSize: 12, color: MUTED }}>Checked against the code {formatDay(fresh.checkedAt)}</span>
                 </div>
               )}
               <div style={docHeaderStyle}>
@@ -795,11 +844,20 @@ export function DocsView() {
                   )}
                 </div>
               ) : (
-                <article className="mb-md">
-                  <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
-                    {doc.text}
-                  </Markdown>
-                </article>
+                <>
+                  <article className="mb-md">
+                    <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
+                      {doc.text}
+                    </Markdown>
+                  </article>
+                  {fresh && fresh.status !== 'flagged' && (
+                    <footer style={docFooterStyle}>
+                      {fresh.status === 'checked'
+                        ? `Checked against the code ${formatDay(fresh.checkedAt)}`
+                        : `Edited since the doc-drift check of ${formatDay(fresh.checkedAt)} — the next check looks at the new text`}
+                    </footer>
+                  )}
+                </>
               )}
             </>
           ) : docError ? (
@@ -865,6 +923,10 @@ function scrollToAnchor(container: HTMLElement | null, hash: string) {
     // Keep it as written.
   }
   container?.querySelector(`[id="${CSS.escape(id.toLowerCase())}"]`)?.scrollIntoView({ block: 'start' });
+}
+
+function formatDay(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function Placeholder({ title, body }: { title: string; body: string }) {
@@ -972,6 +1034,15 @@ const primaryButtonStyle: React.CSSProperties = {
   color: '#fff',
 };
 
+const docFooterStyle: React.CSSProperties = {
+  maxWidth: 860,
+  marginTop: 32,
+  paddingTop: 10,
+  borderTop: `1px solid ${HAIRLINE}`,
+  fontSize: 12,
+  color: FAINT,
+};
+
 const docHeaderStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'baseline',
@@ -986,6 +1057,7 @@ const docsCss = `
   .mb-docs-rail { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid ${HAIRLINE}; background: ${RAISED}; }
   .mb-docs-item { display: block; width: 100%; text-align: left; border: none; padding: 4px 14px; font-size: 12.5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; }
   .mb-docs-item:hover { background: ${PAPER}; }
+  .mb-docs-drift-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #f59e0b; vertical-align: middle; }
   .mb-docs-body { overflow: auto; padding: 24px 32px 64px; min-height: 0; }
   ${MARKDOWN_CSS}
   .mb-docs-editor { max-width: 860px; }

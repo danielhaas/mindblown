@@ -120,7 +120,8 @@ export function docDriftTicketTitle(path: string, summary: string | null, count:
 export function docDriftTicketBrief(
   path: string,
   contradictions: DocDriftContradiction[],
-  ctx: { repo: string; branch: string; docUrl?: string | null },
+  /** `pageUrl`: the doc's page in the map's Wiki tab (`?view=wiki&page=…`), where the reader sees the finding. */
+  ctx: { repo: string; branch: string; pageUrl?: string | null },
 ): string {
   const lines: string[] = [
     `\`${path}\` in ${ctx.repo} (branch ${ctx.branch}) contradicts the code. The weekly doc-drift sweep found:`,
@@ -135,6 +136,6 @@ export function docDriftTicketBrief(
     '',
     `Done when: \`${path}\` describes what the code does for each point above — corrected, or removed when it no longer applies. Change only these statements; check each against the files named.`,
   );
-  if (ctx.docUrl) lines.push('', `Doc: ${ctx.docUrl}`);
+  if (ctx.pageUrl) lines.push('', `Wiki page: ${ctx.pageUrl}`);
   return lines.join('\n');
 }
