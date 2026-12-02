@@ -204,15 +204,20 @@ export async function openSlackItemsForUser(userId: string, landedCheck: (mapId:
   for (const fleet of await listFleetsForUser(userId)) {
     const inbox = await fleetInbox(userId, fleet.id, { status: 'open' });
     if ('status' in inbox) throw new Error(`fleet ${fleet.id} inbox: ${inbox.status} ${inbox.message}`);
-    // Steps, daily-check findings and the gate question go to the digest only (#752).
-    items.push(...askSlackItems(inbox.items.filter((r) => slackDmWorthyAsk(r.ask)), live, fleet, answerer, FRONTEND_URL));
+    const asks = askSlackItems(inbox.items, live, fleet, answerer, FRONTEND_URL);
+    const worthy = new Set(inbox.items.filter((r) => slackDmWorthyAsk(r.ask)).map((r) => r.ask.id));
+    for (const a of asks) {
+      // Steps, daily-check findings and the gate question go to the digest only (#752). A DM sent for one
+      // before stays as it is (a hold): it is still true, and closes when the ask does.
+      items.push(a.ref.kind === 'ask' && !worthy.has(a.ref.askId) ? { ...a, holdPrefix: a.key } : a);
+    }
   }
   const approvals = await listPendingApprovals(userId, {});
   if ('status' in approvals) throw new Error(`approvals: ${approvals.status} ${approvals.message}`);
   items.push(...approvalSlackItems(approvals.items, live, FRONTEND_URL));
   items.push(...(await prItemsFor(userId, live)));
   items.push(...(await deployItemsFor(userId, live, new Date(), landedCheck)));
-  // One ask id may come through two fleets sharing a map: one DM. A blocker on a ticket with a PR DM rides in that DM (#752).
+  // One ask id may come through two fleets sharing a map: one DM. A blocker that only repeats a PR DM is left out (#752).
   return foldBlockerAsksIntoPrs([...new Map(items.map((i) => [i.key, i])).values()]);
 }
 

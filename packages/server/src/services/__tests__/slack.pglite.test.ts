@@ -68,6 +68,9 @@ describe('Slack DMs on PGlite', () => {
     const items = (await openSlackItemsForUser(s.owner.id)).filter((i) => !i.holdPrefix);
     expect(items.map((i) => i.key).sort()).toEqual([`approval:${s.live.proposed.id}`, `ask:${s.live.map.id}:#1`].sort());
     expect(items.find((i) => i.kind === 'ask')).toMatchObject({ groupName: 'Navy App', options: ['A', 'B'] });
+    // A step / finding is a hold (#752): no new DM, and one sent before stays as it is.
+    const holds = (await openSlackItemsForUser(s.owner.id)).flatMap((i) => (i.holdPrefix?.startsWith('ask:') ? [i.holdPrefix] : []));
+    expect(holds.sort()).toEqual([`ask:${s.live.map.id}:lint-done-parent-open-child-x`, `ask:${s.live.map.id}:step-x`].sort());
     expect((await openSlackItemsForUser(s.outsider.id)).filter((i) => !i.holdPrefix)).toEqual([]);
   });
 

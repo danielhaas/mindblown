@@ -471,7 +471,8 @@ export async function resolveHeldCloses(
   // stuck done node out of every tick.
   const candidates = (await nodeDb.findHeldCloseCandidates(repoFullName))
     .filter((c) => !heldCloseCheckedAt.has(c.nodeId))
-    .sort((a, b) => Number(b.done) - Number(a.done))
+    // A held close first; mirror-only ones (#752) hold nothing, like the not-done ones.
+    .sort((a, b) => Number(b.done && !b.mirrorOnly) - Number(a.done && !a.mirrorOnly))
     .slice(0, budget);
   let checked = 0;
   let closed = 0;
@@ -510,6 +511,10 @@ export async function resolveHeldCloses(
         // work reaches the node through the issue its merge closes.
         await replay(defaultBranch);
         mirrorsCleared++;
+        if (c.mirrorOnly && !merged && probe.landed == null) {
+          // Issue closed, this PR died and nothing landed: worth a look (the #295 shape) — the mirror no longer shows it.
+          console.warn(`[catchup] ${c.externalId}: issue closed, PR #${pr.number} closed unmerged and no landed work found`);
+        }
         console.log(`[catchup] stale PR mirror cleared: ${c.externalId} — PR #${pr.number} ${merged ? 'merged' : 'closed'}`);
         continue;
       }

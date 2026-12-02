@@ -1340,6 +1340,18 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
     expect(updateGitHubIssue).not.toHaveBeenCalled();
   });
 
+  it('a held close is asked before a mirror-only candidate (#752)', async () => {
+    forgePr = pr({ state: 'open', closed_at: null });
+    vi.mocked(nodeDb.findHeldCloseCandidates).mockResolvedValue([
+      { nodeId: 'mirror', externalId: 'o/r#1', prNumber: 1, mirrorSyncedAt: '2026-01-01T00:00:00Z', done: true, mirrorOnly: true },
+      { nodeId: 'held', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-09-01T00:00:00Z', done: true, mirrorOnly: false },
+    ]);
+    const asked = vi.mocked(forge.getPullRequest);
+    asked.mockClear();
+    await resolveHeldCloses(makeTarget('o', 'r'), forge, 1);
+    expect(asked.mock.calls.map((c) => c[2])).toEqual([9]);
+  });
+
   it('done nodes are asked first, and recently-asked nodes do not eat the budget (#308)', async () => {
     forgePr = pr({ state: 'open', closed_at: null });
     vi.mocked(nodeDb.findHeldCloseCandidates).mockResolvedValue([

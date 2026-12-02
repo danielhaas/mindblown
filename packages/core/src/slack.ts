@@ -141,27 +141,23 @@ export function slackDmWorthyAsk(ask: { id: string; hint: string }): boolean {
 }
 
 /**
- * A blocker ask on a ticket that has a PR DM is folded into that DM (#752):
- * the PR is what the person acts on; the blocker's question becomes a line
- * of it instead of a second DM about the same ticket.
+ * A blocker ask that only repeats a PR DM is left out (#752): the worker's
+ * note about the PR ("PR #12 is high risk … merge it by hand", "CI failed on
+ * PR #12 …") on a ticket of that PR — the PR DM says the same and carries the
+ * button. Any other blocker on the ticket stays a DM of its own, with its
+ * answer buttons.
  */
 export function foldBlockerAsksIntoPrs(items: SlackItem[]): SlackItem[] {
-  const prByNode = new Map<string, SlackItem>();
-  for (const i of items) if (i.kind === 'pr') for (const n of i.nodeIds ?? []) prByNode.set(n, i);
+  const prByNode = new Map<string, number[]>();
+  for (const i of items) {
+    if (i.kind !== 'pr' || i.ref.kind !== 'pr') continue;
+    for (const n of i.nodeIds ?? []) prByNode.set(n, [...(prByNode.get(n) ?? []), i.ref.number]);
+  }
   if (prByNode.size === 0) return items;
-  const folded = new Map<SlackItem, string[]>();
-  const out = items.filter((i) => {
+  return items.filter((i) => {
     if (i.kind !== 'ask' || i.ref.kind !== 'ask' || !i.ref.askId.startsWith(BLOCKER_ASK_PREFIX)) return true;
-    const pr = (i.nodeIds ?? []).map((n) => prByNode.get(n)).find(Boolean);
-    if (!pr) return true;
-    folded.set(pr, [...(folded.get(pr) ?? []), i.question]);
-    return false;
-  });
-  return out.map((i) => {
-    const qs = folded.get(i);
-    if (!qs) return i;
-    const lines = qs.map((q) => `Blocker: ${shorten(q.replace(/\s+/g, ' ').trim(), 300)}`);
-    return { ...i, detail: [i.detail, ...lines].filter(Boolean).join('\n') };
+    const numbers = (i.nodeIds ?? []).flatMap((n) => prByNode.get(n) ?? []);
+    return !numbers.some((n) => new RegExp(`PR #${n}(?!\\d)`).test(i.question));
   });
 }
 
@@ -241,11 +237,11 @@ export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, front
   const groups = new Map<string, PrWaiting[]>();
   for (const p of list) {
     if (!maps.has(p.mapId) || p.mapArchived) continue;
-    // A fleet row without a forge context has no repo: it stays one DM per ticket.
-    const id = p.repo ? `${p.repo}#${p.number}` : `${p.nodeId}:${p.number}`;
+    // Per map (mute and the View link follow the map). A fleet row without a forge context has no repo: one DM per ticket.
+    const id = p.repo ? `${p.mapId}\u0000${p.repo}#${p.number}` : `${p.nodeId}:${p.number}`;
     groups.set(id, [...(groups.get(id) ?? []), p]);
   }
-  return [...groups].map(([id, ps]) => {
+  return [...groups.values()].map((ps) => {
     // A ticket on it that still needs work decides: no merge button until all are mergeable.
     const p = ps.find((x) => !MERGEABLE_WAITS.has(x.waits)) ?? ps[0];
     const mergeable = MERGEABLE_WAITS.has(p.waits);
@@ -253,7 +249,8 @@ export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, front
     const risk = ps.find((x) => x.risk)?.risk;
     return {
       // Mergeable or not is part of the key: a PR whose CI turns green gets a fresh DM with the merge button (the old one closes).
-      key: `pr:${id}:${mergeable ? 'merge' : 'fix'}`,
+      // One ticket keeps the per-ticket key (a DM already sent stays as it is); several share one per PR.
+      key: `pr:${ps.length > 1 ? `${p.repo}#${p.number}` : `${p.nodeId}:${p.number}`}:${mergeable ? 'merge' : 'fix'}`,
       kind: 'pr' as const,
       ref: { kind: 'pr' as const, mapId: p.mapId, nodeId: p.nodeId, number: p.number },
       mapId: p.mapId,

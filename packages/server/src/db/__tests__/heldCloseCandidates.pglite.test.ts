@@ -36,11 +36,15 @@ describe('findHeldCloseCandidates (#752)', () => {
     const landedElsewhere = await add('done, issue closed', 'done', 100, link(340, 'closed'), 348);
     const held = await add('done, issue open', 'done', 100, link(5, 'open'), 9);
     const inReview = await add('in review', 'in_progress', 50, link(6, 'open'), 10);
+    // A done node's legacy link without a known state: left out, as before — not taken for a closed issue.
+    const legacy = (await db.insert(nodes).values({ mapId: map.id, text: 'legacy', createdBy: owner.id, status: 'done', percentComplete: 100,
+      externalLinks: [{ provider: 'github', externalId: 'o/r#7', url: 'u', syncEnabled: true, lastSyncedAt: null }], linkedPr: mirror(11) }).returning())[0];
 
     const got = await findHeldCloseCandidates('o/r');
     const by = new Map(got.map((c) => [c.nodeId, c]));
     expect(by.get(landedElsewhere.id)).toMatchObject({ externalId: 'o/r#340', prNumber: 348, done: true, mirrorOnly: true });
     expect(by.get(held.id)).toMatchObject({ prNumber: 9, done: true, mirrorOnly: false });
     expect(by.get(inReview.id)).toMatchObject({ prNumber: 10, done: false, mirrorOnly: false });
+    expect(by.has(legacy.id)).toBe(false);
   });
 });

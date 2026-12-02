@@ -284,15 +284,15 @@ describe('PRs waiting on a person (#711)', () => {
 
   it('one item per PR on a map in the list; Review & merge only where a merge can go through', () => {
     const [ok, red] = prItems([waiting(), waiting({ nodeId: 'n2', number: 13, waits: 'CI red', ci: 'failure' }), waiting({ mapId: 'other' })], maps, 'https://mb');
-    expect(red.key).toBe('pr:o/r#13:fix');
-    expect(ok).toMatchObject({ key: 'pr:o/r#12:merge', kind: 'pr', ref: { kind: 'pr', mapId: 'm1', nodeId: 'n1', number: 12 }, mergeable: true, title: 'Retry expired cards', detail: 'Ticket: Payments' });
+    expect(red.key).toBe('pr:n2:13:fix');
+    expect(ok).toMatchObject({ key: 'pr:n1:12:merge', kind: 'pr', ref: { kind: 'pr', mapId: 'm1', nodeId: 'n1', number: 12 }, mergeable: true, title: 'Retry expired cards', detail: 'Ticket: Payments' });
     expect(red.mergeable).toBe(false);
     const actions = (m: { blocks: unknown[] }) => JSON.stringify(m.blocks.find((b) => (b as { type: string }).type === 'actions') ?? null);
     expect(actions(itemMessage(ok, { interactive: true }))).toContain(ACTION.merge);
     expect(actions(itemMessage(ok, { interactive: true }))).toContain('https://github.com/o/r/pull/12');
     expect(actions(itemMessage(red, { interactive: true }))).not.toContain(ACTION.merge);
     expect(itemMessage(ok, { interactive: true }).text).toBe('PR waiting for you: Navy: Retry expired cards');
-    expect(decodeAction(encodeAction({ key: ok.key, ref: ok.ref }))).toEqual({ key: 'pr:o/r#12:merge', ref: ok.ref });
+    expect(decodeAction(encodeAction({ key: ok.key, ref: ok.ref }))).toEqual({ key: 'pr:n1:12:merge', ref: ok.ref });
   });
 
   it('a PR closing several tickets is one DM listing them; one not mergeable holds the button (#752)', () => {
@@ -304,6 +304,8 @@ describe('PRs waiting on a person (#711)', () => {
     expect(two).toMatchObject([{ key: 'pr:o/r#12:merge', mergeable: true, title: 'Retry expired cards' }]);
     // No repo known (a fleet row without a forge context): per ticket, as before.
     expect(prItems([waiting({ repo: '' }), waiting({ repo: '', nodeId: 'n2' })], maps, 'https://mb').map((i) => i.key)).toEqual(['pr:n1:12:merge', 'pr:n2:12:merge']);
+    // Tickets on two maps: one DM per map (mute and the link follow the map).
+    expect(prItems([waiting(), waiting({ nodeId: 'n2', mapId: 'm2' })], new Map([['m1', 'Navy'], ['m2', 'Roadmap']]), 'https://mb').map((i) => [i.key, i.mapId])).toEqual([['pr:n1:12:merge', 'm1'], ['pr:n2:12:merge', 'm2']]);
   });
 
   it('the merge dialog shows head, checks and files, and carries the head it showed', () => {
@@ -385,15 +387,19 @@ describe('only urgent asks are DMs; a blocker rides in its PR DM (#752)', () => 
     expect(slackDmWorthyAsk({ id: 'gate-m1-abc', hint: 'decision' })).toBe(false);
   });
 
-  it("a blocker ask on a PR DM's ticket becomes a line of that DM; other asks stay", () => {
+  it("a blocker that only repeats its ticket's PR DM is left out; any other ask stays", () => {
     const node = (id: string) => ({ node_id: id, node_title: null, node_status: null, claimed_by: null, worker: null, pr: null, pr_state: null });
     const asks = askItems2(
-      [row('blocker-n1', { unblocks: node('n1'), question: 'Could not get the code' }), row('fleet-n1', { unblocks: node('n1') }), row('blocker-n9', { unblocks: node('n9') })],
+      [
+        row('blocker-n1', { unblocks: node('n1'), question: 'Fleet worker claudia:slot1:fleet-worker: PR #12 is high risk (auth). Review it and merge it by hand.' }),
+        row('blocker-n2', { unblocks: node('n2'), question: 'Fleet worker claudia:slot1:fleet-worker: could not get the code of o/r' }),
+        row('blocker-n3', { unblocks: node('n3'), question: 'PR #120 waits' }),
+        row('fleet-n1', { unblocks: node('n1') }),
+      ],
       maps, fleet, 'Dan', 'https://mb',
     );
-    const prs = prItems([{ mapId: 'm1', mapName: 'Navy', nodeId: 'n1', ticket: 'Payments', repo: 'o/r', number: 12, url: null, title: null, ci: 'success', waits: 'Needs a human merge', since: null }], maps, 'https://mb');
-    const out = foldBlockerAsksIntoPrs([...asks, ...prs]);
-    expect(out.map((i) => i.key)).toEqual(['ask:m1:fleet-n1', 'ask:m1:blocker-n9', 'pr:o/r#12:merge']);
-    expect(out[2].detail).toBe('Blocker: Could not get the code');
+    const w = (nodeId: string): PrWaiting => ({ mapId: 'm1', mapName: 'Navy', nodeId, ticket: nodeId, repo: 'o/r', number: 12, url: null, title: null, ci: 'success', waits: 'Needs a human merge', since: null });
+    const out = foldBlockerAsksIntoPrs([...asks, ...prItems([w('n1'), w('n2'), w('n3')], maps, 'https://mb')]);
+    expect(out.map((i) => i.key)).toEqual(['ask:m1:blocker-n2', 'ask:m1:blocker-n3', 'ask:m1:fleet-n1', 'pr:o/r#12:merge']);
   });
 });

@@ -1506,12 +1506,14 @@ export async function findHeldCloseCandidates(
       (l) =>
         isForgeLink(l) &&
         l.syncEnabled &&
+        // A done node's link with no known state (legacy) is left out, as before.
+        (!looksDone || l.state === 'open' || l.state === 'closed') &&
         l.externalId.startsWith(`${repoFullName}#`),
     );
     if (!link) continue;
     // Done with its issue already closed: no close is held, but the mirror
     // still lists a PR that may be long gone (#752) — check it too.
-    const mirrorOnly = looksDone && link.state !== 'open';
+    const mirrorOnly = looksDone && link.state === 'closed';
     out.push({ nodeId: row.id, externalId: link.externalId, prNumber: pr.number, mirrorSyncedAt: pr.lastSyncedAt ?? null, done: looksDone, mirrorOnly });
   }
   out.sort((a, b) => (a.mirrorSyncedAt ?? '').localeCompare(b.mirrorSyncedAt ?? ''));
