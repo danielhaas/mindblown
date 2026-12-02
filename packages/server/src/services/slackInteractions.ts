@@ -182,6 +182,15 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
     await updateView(viewId, noteView(`PR #${number} is no longer the open PR of this ticket (now: #${pr.number}, ${pr.state}). Look in MindBlown.`));
     return;
   }
+  // A conflict refuses every submit: say so instead of offering Merge. mergeRefusal stays the guard (the head can move);
+  // null (the forge is still computing) opens the dialog as before.
+  if (pr.mergeable === false) {
+    const next = pr.worker
+      ? 'The fleet resolves them by itself (its conflict fix run); a new message comes once the PR can be merged again.'
+      : 'Resolve the conflicts on the branch, or close the PR.';
+    await updateView(viewId, noteView(`PR #${number} has merge conflicts with its base \`${pr.base}\` — it can't be merged.\n${next}`));
+    return;
+  }
   await updateView(viewId, slackMergeView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha }, pr));
 }
 

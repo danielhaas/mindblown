@@ -295,6 +295,15 @@ describe('PRs waiting on a person (#711)', () => {
     expect(decodeAction(encodeAction({ key: ok.key, ref: ok.ref }))).toEqual({ key: 'pr:n1:12:merge', ref: ok.ref });
   });
 
+  it('a PR waiting on a conflict fix: a plain line, no Review & merge', () => {
+    const [conflict] = prItems([waiting({ waits: 'Merge conflict' })], maps, 'https://mb');
+    expect(conflict).toMatchObject({ key: 'pr:n1:12:fix', mergeable: false, question: 'PR o/r#12 — Merge conflict · CI green' });
+    const msg = itemMessage(conflict, { interactive: true });
+    expect(JSON.stringify(msg.blocks)).not.toContain(ACTION.merge);
+    expect(JSON.stringify(msg.blocks)).not.toContain('Review & merge');
+    expect(JSON.stringify(msg.blocks)).toContain('Merge conflict');
+  });
+
   it('a PR closing several tickets is one DM listing them; one not mergeable holds the button (#752)', () => {
     const items = prItems([waiting(), waiting({ nodeId: 'n2', ticket: 'Refunds' }), waiting({ nodeId: 'n3', ticket: 'Invoices', waits: 'CI red', ci: 'failure' })], maps, 'https://mb');
     expect(items).toHaveLength(1);
