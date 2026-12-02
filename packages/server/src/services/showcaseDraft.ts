@@ -84,6 +84,7 @@ export function showcaseDraftBrief(ctx: { mapName: string; audience: string; pat
     '   - 3–5 points, each one sentence',
     '   Sources: `path/to/file.ts`, `other.ts`',
     '   ```',
+    '   Further topics worth a dive that you did not write out: only the `### Dive: <title>` heading, nothing under it — a reader opens it and has it built then.',
     '9. A last `## Open questions` section: a numbered list of what the code leaves unclear or where code and docs disagree — `1. **Short label.** The question, with the files that raise it.` Each becomes a question to the map owner.',
     '',
     '## Rules',

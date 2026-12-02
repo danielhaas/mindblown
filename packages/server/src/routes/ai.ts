@@ -505,6 +505,8 @@ Node to break down: "${targetNode.text}"`;
       surface?: 'slack' | 'showcase';
       /** surface 'showcase': the chapter the reader has open. */
       chapterId?: string | null;
+      /** surface 'showcase': "Dive in more" (Showcase 7/12) — build a dive section on this topic of the chapter. */
+      dive?: string | null;
     };
 
     if (!body.mapId || !Array.isArray(body.messages) || body.messages.length === 0) {
@@ -617,6 +619,10 @@ Node to break down: "${targetNode.text}"`;
           mapName: mapDetail.map.name,
           view: showcaseView,
           chapterTitle: showcaseView.chapters.find((c) => c.id === body.chapterId)?.title ?? null,
+          dive:
+            typeof body.dive === 'string' && body.dive.trim()
+              ? { topic: body.dive.trim().slice(0, 200), chapter: showcaseView.chapters.find((c) => c.id === body.chapterId) ?? null }
+              : null,
         });
       }
       // Tell the model to recover from typos with whatever search tool it

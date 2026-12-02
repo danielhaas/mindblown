@@ -43,6 +43,7 @@ import type {
   Showcase,
   ShowcaseView,
   ShowcaseDive,
+  ShowcaseDiveOpenResult,
   ShowcaseSource,
   ShowcaseAudience,
   ShowcaseChapter,
@@ -2477,6 +2478,8 @@ export async function* aiChat(
     surface?: 'showcase';
     /** surface 'showcase': the chapter the reader has open. */
     chapterId?: string | null;
+    /** surface 'showcase': "Dive in more" — build a dive section on this topic of the chapter. */
+    dive?: string | null;
   },
 ): AsyncGenerator<ChatSSEEvent> {
   const token = getToken();
@@ -2491,6 +2494,7 @@ export async function* aiChat(
       messages,
       selectedNodeId: options?.selectedNodeId ?? null,
       ...(options?.surface ? { surface: options.surface, chapterId: options.chapterId ?? null } : {}),
+      ...(options?.surface && options.dive ? { dive: options.dive } : {}),
     }),
     signal: options?.signal,
   });
@@ -3208,6 +3212,20 @@ export function createShowcaseDive(
   dive: { title: string; body: string; sources?: ShowcaseSource[] },
 ): Promise<{ dive: ShowcaseDive }> {
   return request(`/api/maps/${mapId}/showcase/chapters/${chapterId}/dives`, { method: 'POST', body: JSON.stringify(dive) });
+}
+
+/**
+ * "Dive in more": the dive this reader gets for a topic of a chapter — in
+ * the showcase, their own, or another reader's reused — counted as an
+ * open; `dive: null` = nobody built it, build it (edit on the map).
+ */
+export function openShowcaseDiveTopic(mapId: string, chapterId: string, title: string): Promise<ShowcaseDiveOpenResult> {
+  return request(`/api/maps/${mapId}/showcase/chapters/${chapterId}/dives/open`, { method: 'POST', body: JSON.stringify({ title }) });
+}
+
+/** A reader opened a dive they see: count it (the owner sees the count). */
+export function markShowcaseDiveOpened(mapId: string, diveId: string): Promise<void> {
+  return request(`/api/maps/${mapId}/showcase/dives/${diveId}/opened`, { method: 'POST' });
 }
 
 /** Ask the owner to keep a dive in the showcase (its creator, edit on the map). */

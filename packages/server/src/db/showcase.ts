@@ -62,6 +62,7 @@ function toChapter(r: ChapterRow): ShowcaseChapter {
     status: r.status as ShowcaseChapterStatus,
     sourceCommit: r.sourceCommit ?? null,
     stale: (r.stale ?? null) as ShowcaseStaleFlag | null,
+    diveTopics: (r.diveTopics ?? []) as string[],
     createdAt: iso(r.createdAt)!,
     updatedAt: iso(r.updatedAt)!,
   };
@@ -79,6 +80,7 @@ function toDive(r: DiveRow): ShowcaseDive {
     opens: r.opens ?? 0,
     sourceCommit: r.sourceCommit ?? null,
     stale: (r.stale ?? null) as ShowcaseStaleFlag | null,
+    reusedFrom: r.reusedFrom ?? null,
     createdAt: iso(r.createdAt)!,
     updatedAt: iso(r.updatedAt)!,
   };
@@ -196,7 +198,7 @@ export async function getDiveOnMap(mapId: string, diveId: string): Promise<Showc
 
 export async function insertDive(
   chapterId: string,
-  input: { title: string; body: string; sources: ShowcaseSource[]; state: ShowcaseDiveState; createdBy: string | null },
+  input: { title: string; body: string; sources: ShowcaseSource[]; state: ShowcaseDiveState; createdBy: string | null; reusedFrom?: string | null },
 ): Promise<ShowcaseDive> {
   const [r] = await db.insert(showcaseDives).values({ chapterId, ...input }).returning();
   return toDive(r);
@@ -215,9 +217,10 @@ export async function setDiveBody(diveId: string, body: string): Promise<void> {
   await db.update(showcaseDives).set({ body, updatedAt: new Date() }).where(eq(showcaseDives.id, diveId));
 }
 
-/** One more open of the dive (a reader opened it). */
-export async function incrementDiveOpens(diveId: string): Promise<void> {
-  await db.update(showcaseDives).set({ opens: sql`${showcaseDives.opens} + 1` }).where(eq(showcaseDives.id, diveId));
+/** One more open of the dive (a reader opened it) — and of the dive it is a reused copy of, if any. */
+export async function incrementDiveOpens(diveId: string, reusedFrom: string | null = null): Promise<void> {
+  const ids = reusedFrom ? [diveId, reusedFrom] : [diveId];
+  await db.update(showcaseDives).set({ opens: sql`${showcaseDives.opens} + 1` }).where(inArray(showcaseDives.id, ids));
 }
 
 // ── Suggestions ─────────────────────────────────────────────────
@@ -410,6 +413,7 @@ export interface DraftChapterRow {
   sources: ShowcaseSource[];
   readingMinutes: number;
   dives: Array<{ title: string; body: string; sources: ShowcaseSource[] }>;
+  diveTopics: string[];
 }
 
 /**
@@ -444,6 +448,7 @@ export async function replaceWithDraft(
           example: c.example,
           sources: c.sources,
           readingMinutes: c.readingMinutes,
+          diveTopics: c.diveTopics,
           status: 'draft',
         })
         .returning({ id: showcaseChapters.id });
