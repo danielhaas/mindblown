@@ -21,13 +21,15 @@
  * suggestions under the chapter they are about.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ShowcaseChapterView, ShowcaseSuggestion, ShowcaseView as ShowcaseData } from '@mindblown/core';
+import type { ShowcaseChapterView, ShowcaseSuggestion, ShowcaseView as ShowcaseData, FleetJournal } from '@mindblown/core';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { queueDocOpen } from './docs.js';
 import { MARKDOWN_CSS, Markdown } from './Markdown.js';
 import { ShowcaseReview } from './ShowcaseReview.js';
+import { ChapterBody, StatusStrip } from './LiveBlocks.js';
+import { LIVE_JOURNAL_DAYS, type LiveInput } from './liveBlocks.js';
 import {
   aboutLines,
   isSuggested,
@@ -60,6 +62,11 @@ type RepoInfo = { docPaths: ReadonlySet<string>; fileWebUrlBase: string } | null
 export function ShowcaseView() {
   const mapId = useMindmapStore((s) => s.currentMapId);
   const members = useMindmapStore((s) => s.members);
+  const currentMap = useMindmapStore((s) => s.currentMap);
+  const nodes = useMindmapStore((s) => s.nodes);
+  const computed = useMindmapStore((s) => s.computed);
+  const versions = useMindmapStore((s) => s.versions);
+  const [journal, setJournal] = useState<FleetJournal | null>(null);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
   const isAdmin = useIsMapAdmin();
   const me = useMindmapStore((s) => s.user?.id ?? null);
@@ -105,7 +112,16 @@ export function ShowcaseView() {
     setPublishError(null);
     setMine([]);
     setMode('read');
+    setJournal(null);
     if (!mapId) return;
+    // Live blocks: what was delivered (with its PR) and which fleet holds a claim.
+    // Unreadable: those numbers show "—", the rest still comes from the map.
+    api.fetchFleetJournal(mapId, { from: new Date(Date.now() - LIVE_JOURNAL_DAYS * 86_400_000).toISOString() }).then(
+      (r) => {
+        if (mapRef.current === mapId) setJournal(r.journal);
+      },
+      () => {},
+    );
     setRead(readChapterIds(mapId));
     setAudienceId(readStoredAudience(mapId));
     // The repo's docs tell a doc (opens in the Docs tab) from any other file
@@ -130,6 +146,23 @@ export function ShowcaseView() {
   const current =
     chapters.find((c) => c.id === chapterId) ?? chapters.find((c) => isSuggested(audience, c)) ?? chapters[0] ?? null;
   const index = current ? chapters.indexOf(current) : -1;
+  // Computed when the reader opens the tab, and again as the map changes under them.
+  const live = useMemo<LiveInput | null>(
+    () =>
+      currentMap && currentMap.id === mapId
+        ? {
+            nodes,
+            computed,
+            rootNodeId: currentMap.rootNodeId,
+            inboxNodeId: currentMap.githubInboxNodeId ?? null,
+            statusWorkflow: currentMap.statusWorkflow,
+            versions,
+            journal,
+            now: new Date(),
+          }
+        : null,
+    [currentMap, mapId, nodes, computed, versions, journal],
+  );
 
   const open = (c: ShowcaseChapterView) => {
     setChapterId(c.id);
@@ -311,9 +344,9 @@ export function ShowcaseView() {
                 Chapter {index + 1} of {chapters.length} · {Math.max(1, Math.round(current.readingMinutes))} min read
               </div>
               <h1 style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', margin: '0 0 18px' }}>{current.title}</h1>
+              {live && <StatusStrip input={live} />}
               <div className="mb-md">
-                {/* Live blocks (Showcase 3/12) plug into the body's markers here. */}
-                <Markdown>{current.body}</Markdown>
+                <ChapterBody body={current.body} input={live} />
               </div>
               {current.example && (
                 <section style={exampleStyle} aria-label="Example from the code">

@@ -67,14 +67,14 @@ export const getShowcaseTool = defineTool({
 export const updateShowcaseChapterTool = defineTool({
   name: 'update_showcase_chapter',
   description:
-    "Change one chapter of the map's showcase (map admins). Only the fields given change. body is markdown and may hold one ```mermaid block. get_showcase lists the chapter ids.",
+    "Change one chapter of the map's showcase (map admins). Only the fields given change. body is markdown and may hold one ```mermaid block. Never write the project's current state (progress, open counts, what shipped, who works on what) as text: put a live marker on a line of its own and the Showcase tab computes it from the map — :::live status, :::live open-by-area, :::live recently-shipped [count], :::live in-progress (an unknown marker shows nothing). get_showcase lists the chapter ids.",
   schema: {
     mapId: z.string().describe('The map ID'),
     chapterId: z.string().describe('The chapter id from get_showcase'),
     title: z.string().min(1).max(200).optional().describe('Chapter title'),
     position: z.number().int().min(0).optional().describe('0-based reading order'),
     readingMinutes: z.number().min(0).optional().describe('Reading time in minutes'),
-    body: z.string().optional().describe('Markdown body'),
+    body: z.string().optional().describe('Markdown body; :::live <status|open-by-area|recently-shipped|in-progress> lines become live blocks'),
     example: z.string().nullable().optional().describe('Example text; null clears it'),
     sources: z.array(sourceSchema).optional().describe('Replaces the list of sources'),
     status: z.enum(SHOWCASE_CHAPTER_STATUSES as unknown as [string, ...string[]]).optional().describe('draft | published'),

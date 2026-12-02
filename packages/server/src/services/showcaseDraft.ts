@@ -24,7 +24,7 @@ import {
   SHOWCASE_DEFAULT_AUDIENCE,
   SHOWCASE_DRAFT_PATH,
   SHOWCASE_DRAFT_TAG,
-  SHOWCASE_LIVE_BLOCKS,
+  LIVE_BLOCKS_GUIDE,
   ShowcaseDraftParseError,
   userReporter,
   type Node as CoreNode,
@@ -63,7 +63,6 @@ export function showcaseDraftTicketTitle(mapName: string): string {
  */
 export function showcaseDraftBrief(ctx: { mapName: string; audience: string; path?: string }): string {
   const path = ctx.path ?? SHOWCASE_DRAFT_PATH;
-  const live = SHOWCASE_LIVE_BLOCKS.map((b) => `\`<!-- live: ${b} -->\``).join(', ');
   return [
     `Write a short guided introduction to ${ctx.mapName} for **${ctx.audience}**, from the code in this repository, as \`${path}\`. MindBlown imports the file as the map's draft showcase when this PR merges, and the owner reviews it before anyone else sees it.`,
     '',
@@ -75,7 +74,10 @@ export function showcaseDraftBrief(ctx: { mapName: string; audience: string; pat
     '4. Each chapter has one `**Example.**` paragraph: a real example taken from the code or the tests (a value, a rule a test pins down, an API call) — never an invented one.',
     '5. Each chapter ends with a `Where this lives:` line: the files, back-ticked (`path/to/file.ts`), then `test` / `tests` with the test files that show it, then `docs:` with docs and their sections (`` `README.md` → "Section" ``). Separate the groups with `;`.',
     '6. **One Mermaid diagram** (a ```mermaid block) in the chapter on how it is built: the parts and what talks to what, external services included.',
-    `7. **Status goes live, not into text.** Wherever a chapter would say how far along something is — progress, health, dates, what is open, which version — put a live-block marker on its own line instead of writing the numbers: ${live}. MindBlown fills it from the map, so it never goes stale. Facts from the code (what is built, what is switched off) are text.`,
+    `7. **Status goes live, not into text.** Wherever a chapter would say how far along something is — progress, health, dates, what is open, which version — put a live-block marker on its own line instead of writing the numbers (the list follows). MindBlown fills it from the map, so it never goes stale. Facts from the code (what is built, what is switched off) are text.`,
+    '',
+    LIVE_BLOCKS_GUIDE,
+    '',
     '8. After each chapter\'s `Where this lives:` line, **3 suggested dive-in topics** for a reader who wants more, each:',
     '   ```',
     '   ### Dive: <title>',
