@@ -16,6 +16,14 @@
  * as a fallback for repos whose webhook lacks `push`, every minute while
  * the page is visible. The open doc reloads only when its blob sha moved.
  *
+ * Ask (Wiki 2/5): "Ask about this project" — the Showcase tab's Ask panel,
+ * the same component — sits at the top of every page when the map's AI
+ * policy lets the chat run. The open page goes along as context; sources
+ * that are wiki pages open here, code files on the forge. An "Add this to
+ * the docs" that merges lands in the sidebar through the `docs:updated`
+ * push (and a re-list right away for the asker). The map's admins reach
+ * "Docs written from questions" (with Revert) from the sidebar.
+ *
  * Editing (#552) never writes the default branch: "Propose change" sends
  * the whole new text with the blob sha it was based on, and the server
  * opens a branch + pull request. A doc that moved on meanwhile is a
@@ -46,6 +54,9 @@ import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 import { ShowcaseDraftButton } from './ShowcaseDraftButton.js';
 import { DocsFillButton } from './DocsFillButton.js';
+import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
+import { DocChangesSection } from './ShowcaseReview.js';
+import { useIsMapAdmin } from './SetupView.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -61,6 +72,8 @@ const DANGER = '#b91c1c';
 const WARN = '#b45309';
 
 const POLL_MS = 60_000;
+/** The wiki's Ask panel names no showcase chapters (the Showcase tab does). */
+const NO_CHAPTERS: [] = [];
 /** Pages read for titles and search: larger ones are listed by file name and found by path only. */
 const TEXT_MAX_BYTES = 512 * 1024;
 const TEXT_MAX_FILES = 300;
@@ -158,6 +171,11 @@ export function DocsView() {
   const mapId = useMindmapStore((s) => s.currentMapId);
   // The server decides in the end (the propose route needs edit).
   const canEdit = useCanEditMap();
+  const isAdmin = useIsMapAdmin();
+  // "Ask about this project": only where the map's AI policy lets the chat run.
+  const [askOn, setAskOn] = useState(false);
+  /** The main pane shows "Docs written from questions" instead of the page (admins). */
+  const [showChanges, setShowChanges] = useState(false);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState<{ code?: string; message: string } | null>(null);
@@ -238,6 +256,7 @@ export function DocsView() {
 
   const select = (path: string) => {
     if (edit && !leaveEdit()) return;
+    setShowChanges(false);
     setDocError(null);
     if (path === selected) setRetry((n) => n + 1);
     else setSelected(path);
@@ -383,6 +402,18 @@ export function DocsView() {
   }, [proposed, mapId]);
 
   useEffect(() => {
+    setAskOn(false);
+    setShowChanges(false);
+    if (!mapId) return;
+    api.aiConfig(mapId).then(
+      (cfg) => {
+        if (mapRef.current === mapId) setAskOn(cfg.capabilities.chat);
+      },
+      () => {},
+    );
+  }, [mapId]);
+
+  useEffect(() => {
     const onPush = () => void loadList();
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible') void loadList();
@@ -454,8 +485,10 @@ export function DocsView() {
   useEffect(() => {
     if (storePage === wrotePage.current) return;
     wrotePage.current = storePage;
+    // Home before the texts are in: `home` is not known yet — clear the
+    // selection and the first-list effect picks the home page once it is.
     const target = storePage ?? home;
-    if (target && target !== selected && leaveRef.current()) {
+    if (target !== selected && leaveRef.current()) {
       setDocError(null);
       setSelected(target);
     }
@@ -503,6 +536,25 @@ export function DocsView() {
   }, [doc]);
 
   const docPaths = useMemo(() => new Set(list?.docs.map((d) => d.path) ?? []), [list]);
+  const askRepo = useMemo(() => (list ? { docPaths, fileWebUrlBase: list.repo.fileWebUrlBase } : null), [list, docPaths]);
+
+  /** A wiki page an answer names (a source, the page an "Add this to the docs" wrote). */
+  const openFromAsk = async (path: string, hash: string | null) => {
+    const forMap = mapId;
+    // Just merged: not in the list on screen yet — re-list first.
+    if (!listRef.current?.docs.some((d) => d.path === path)) await loadList();
+    if (mapRef.current !== forMap) return;
+    if (path === selected) {
+      setShowChanges(false);
+      if (hash) scrollToAnchor(bodyRef.current, hash);
+      return;
+    }
+    if (edit && !leaveEdit()) return;
+    setShowChanges(false);
+    setDocError(null);
+    pendingHash.current = hash;
+    setSelected(path);
+  };
 
   // The renderers below read the current doc through this ref, so their
   // identities never change: a new identity makes React remount every
@@ -645,6 +697,16 @@ export function DocsView() {
             <ShowcaseDraftButton style={{ marginTop: 8 }} />
             {/* Fill the docs (Showcase 16): offered when the gap check finds reference pages missing. */}
             {textsLoaded && structure.missing.length > 0 && <DocsFillButton style={{ marginTop: 8 }} />}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowChanges((v) => !v)}
+                aria-pressed={showChanges}
+                style={{ ...linkButtonStyle, display: 'block', marginTop: 8, fontWeight: showChanges ? 700 : 600 }}
+              >
+                Docs written from questions
+              </button>
+            )}
           </div>
           <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
             {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
@@ -687,7 +749,29 @@ export function DocsView() {
         </aside>
 
         <main className="mb-docs-body" ref={bodyRef}>
-          {edit && editGone ? (
+          {askOn && mapId && (
+            <ShowcaseAskPanel
+              key={mapId}
+              placement="top"
+              mapId={mapId}
+              page={selected}
+              chapters={NO_CHAPTERS}
+              currentChapter={null}
+              repo={askRepo}
+              canSuggest={false}
+              onOpenChapter={() => {}}
+              onOpenDoc={(path, hash) => void openFromAsk(path, hash)}
+              onDocsChanged={() => void loadList()}
+            />
+          )}
+          {showChanges && mapId ? (
+            <div style={{ maxWidth: 860 }}>
+              <button type="button" onClick={() => setShowChanges(false)} style={{ ...linkButtonStyle, marginBottom: 12 }}>
+                ← Back to the page
+              </button>
+              <DocChangesSection mapId={mapId} />
+            </div>
+          ) : edit && editGone ? (
             <div className="mb-docs-editor">
               <div role="alert" style={{ ...bannerStyle, background: '#fef2f2', borderColor: '#fecaca', color: DANGER }}>
                 <span>
@@ -1060,6 +1144,7 @@ const docsCss = `
   .mb-docs-drift-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #f59e0b; vertical-align: middle; }
   .mb-docs-body { overflow: auto; padding: 24px 32px 64px; min-height: 0; }
   ${MARKDOWN_CSS}
+  ${SHOWCASE_ASK_CSS}
   .mb-docs-editor { max-width: 860px; }
   .mb-docs-editor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
   .mb-docs-textarea { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; padding: 12px 14px; font-family: Menlo, Monaco, monospace; font-size: 13px; line-height: 1.55; color: ${INK}; background: ${RAISED}; border: 1px solid ${HAIRLINE}; border-radius: 8px; resize: vertical; }

@@ -1,8 +1,11 @@
 /**
  * The system prompt of "Ask about this project" — the reader's chat on the
- * Showcase tab (POST /api/ai/chat with surface 'showcase'). Same chat loop
- * and providers as the map chat; read-only tools (ai/tools.ts
- * getShowcaseToolSpecs) and the answer contract of core showcaseAsk.ts.
+ * Showcase tab and at the top of the Wiki tab (POST /api/ai/chat with
+ * surface 'showcase'). Same chat loop and providers as the map chat;
+ * read-only tools (ai/tools.ts getShowcaseToolSpecs) and the answer
+ * contract of core showcaseAsk.ts. Asked from a wiki page, the page's path
+ * comes along (`page`): the model reads that page first; the reader's text
+ * stays the question.
  */
 import { DOCS_COVERED_MARKER, SHOWCASE_UNANSWERED_MARKER, type ShowcaseChapterView, type ShowcaseView } from '@mindblown/core';
 
@@ -53,22 +56,44 @@ One \`\`\`mermaid block after the points is allowed when a picture helps. If the
   ${SHOWCASE_UNANSWERED_MARKER} <one short sentence on what is missing>`;
 }
 
+const PAGE_MAX_CHARS = 300;
+
+/**
+ * The wiki page the reader has open, as the request names it — a markdown
+ * path of the repo, or null. It goes into the prompt, so anything that could
+ * break out of the quoted path (quotes, backticks, line breaks, control
+ * characters) or is no markdown file is dropped rather than cleaned.
+ */
+export function wikiPageContext(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const path = raw.trim().replace(/^\.?\/+/, '');
+  if (!path || path.length > PAGE_MAX_CHARS) return null;
+  if (/["`\\\u0000-\u001f\u007f]/.test(path) || path.split('/').includes('..')) return null;
+  return /\.(md|markdown|mdx)$/i.test(path) ? path : null;
+}
+
 export function showcaseSystemPrompt(opts: {
   mapId: string;
   mapName: string;
   view: ShowcaseView;
   chapterTitle: string | null;
+  /** The wiki page the reader asked from (wikiPageContext): read first. */
+  page?: string | null;
   /** Dive in more: build a section on this topic of the open chapter instead of a chat answer. */
   dive?: { topic: string; chapter: ShowcaseChapterView | null } | null;
 }): string {
-  const { mapId, mapName, view, chapterTitle, dive } = opts;
+  const { mapId, mapName, view, chapterTitle, page, dive } = opts;
   const showcase = view.showcase
     ? `The showcase (written from ${view.showcase.sourceCommit ? `commit ${view.showcase.sourceCommit.slice(0, 7)}` : 'the repo'}):\n\n${chapterDigest(view)}`
     : 'This map has no showcase yet.';
   return `You answer a reader's questions about the project "${mapName}". Reply ONLY in English. You can only read: you never change anything, and you never offer to.
 
 mapId = "${mapId}"
-${chapterTitle ? `\nThe reader is on the chapter "${chapterTitle}".\n` : ''}
+${chapterTitle ? `\nThe reader is on the chapter "${chapterTitle}".\n` : ''}${
+    page
+      ? `\nThe reader is on the wiki page "${page}" (a doc of the repo) and asks from there. Read that page first (read_doc) — "this", "here" and "it" mean that page — then answer the reader's question as asked, not a summary of the page; look further (the order below) when the page does not answer it.\n`
+      : ''
+  }
 Look for the answer in this order and stop as soon as you have it:
 1. the showcase below (get_showcase has every chapter in full and the published dive topics);
 2. the repo's docs (list_docs, read_doc);

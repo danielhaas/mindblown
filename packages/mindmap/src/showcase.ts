@@ -6,6 +6,7 @@
 import type { Showcase, ShowcaseAudience, ShowcaseChapterView, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
 import { showcaseFreshness, showcaseFreshnessLines, showcaseParagraphs, showcaseStaleCause } from '@mindblown/core';
 import { headingSlug } from './docs.js';
+import { EMPTY_URL_STATE, serializeUrlState } from './urlState.js';
 
 /** In reading order. A draft chapter is the owner's work in progress: admins only. */
 export function readerChapters(chapters: ShowcaseChapterView[], isAdmin: boolean): ShowcaseChapterView[] {
@@ -42,6 +43,16 @@ export function sourceTarget(
   if (!repo || !path) return { kind: 'text' };
   if (repo.docPaths.has(path)) return { kind: 'doc', path, hash: source.section ? headingSlug(source.section) : null };
   return { kind: 'forge', url: repo.fileWebUrlBase + path.split('/').map(encodeURIComponent).join('/') };
+}
+
+/**
+ * The app link of a wiki page (`?map=…&view=wiki&page=docs/api.md`): what a
+ * source the Ask panel names points at when it is one of the repo's docs —
+ * the wiki, not the forge. A click opens it in place; the href is what a
+ * new tab or a copied link gets.
+ */
+export function wikiPageHref(mapId: string, path: string): string {
+  return serializeUrlState('', { ...EMPTY_URL_STATE, map: mapId, view: 'wiki', page: path });
 }
 
 /** The label of a source: its path, then the section or test it points at. */

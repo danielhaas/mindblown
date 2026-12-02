@@ -1,11 +1,15 @@
 /**
  * "Ask about this project" — the reader's chat on the Showcase tab (right
- * panel). The in-app chat engine (api.aiChat → POST /api/ai/chat) with
+ * panel) and at the top of every Wiki page (`placement="top"`, Wiki 2/5):
+ * one component for both. Asked from a wiki page, the page's path goes
+ * along (`page`): the AI reads it first, the reader's text stays the
+ * question. The in-app chat engine (api.aiChat → POST /api/ai/chat) with
  * surface 'showcase': read-only tools, the answer contract of core
  * showcaseAsk.ts. Three outcomes per question:
  *
- *   - an answer, with its sources (chapters open here, docs in the Docs
- *     tab, other files on the forge) and Mermaid drawn by Markdown.tsx;
+ *   - an answer, with its sources (chapters open here, docs as wiki pages —
+ *     `?view=wiki&page=…` — other files on the forge) and Mermaid drawn by
+ *     Markdown.tsx;
  *   - "can't answer from the sources" → one click sends the question to
  *     the map owner (a question on the Questions card); the reader is told
  *     which ticket the answer will be written on;
@@ -37,7 +41,7 @@ import {
 } from '@mindblown/core';
 import * as api from './api.js';
 import { Markdown } from './Markdown.js';
-import { sourceLabel, sourceTarget, starterQuestions } from './showcase.js';
+import { sourceLabel, sourceTarget, starterQuestions, wikiPageHref } from './showcase.js';
 
 const INK = '#1e293b';
 const MUTED = '#64748b';
@@ -81,11 +85,31 @@ export interface ShowcaseAskPanelProps {
   canSuggest: boolean;
   onOpenChapter: (chapterId: string) => void;
   onOpenDoc: (path: string, hash: string | null) => void;
+  /** The wiki page the reader asks from: goes along as context, read first. */
+  page?: string | null;
+  /** 'side': the Showcase tab's right column; 'top': a box at the top of the wiki page. */
+  placement?: 'side' | 'top';
+  /** An "Add this to the docs" merged: the docs changed under the wiki. */
+  onDocsChanged?: (change: api.DocChangeResult) => void;
 }
+
+/** Ctrl / ⌘ / Shift / middle click: the browser opens the wiki link in a new tab or window. */
+const newTabClick = (e: React.MouseEvent) => e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0;
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSuggest, onOpenChapter, onOpenDoc }: ShowcaseAskPanelProps) {
+export function ShowcaseAskPanel({
+  mapId,
+  chapters,
+  currentChapter,
+  repo,
+  canSuggest,
+  onOpenChapter,
+  onOpenDoc,
+  page = null,
+  placement = 'side',
+  onDocsChanged,
+}: ShowcaseAskPanelProps) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const abortRef = useRef<AbortController | null>(null);
@@ -127,6 +151,7 @@ export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSug
       for await (const ev of api.aiChat(mapId, [...history, { role: 'user', content: question }], {
         surface: 'showcase',
         chapterId: currentChapter?.id ?? null,
+        page,
         signal: controller.signal,
       })) {
         if (ev.type === 'delta') {
@@ -163,7 +188,9 @@ export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSug
   const addToDocs = async (index: number) => {
     patch(index, { documented: { state: 'sending' } });
     try {
-      patch(index, { documented: { state: 'done', value: await api.addAnswerToDocs(mapId, turns[index].question) } });
+      const change = await api.addAnswerToDocs(mapId, turns[index].question);
+      patch(index, { documented: { state: 'done', value: change } });
+      if (change.status === 'merged') onDocsChanged?.(change);
     } catch (err) {
       patch(index, { documented: { state: 'error', message: errorText(err) } });
     }
@@ -184,74 +211,86 @@ export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSug
     }
   };
 
+  const top = placement === 'top';
+  const form = (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send(input);
+      }}
+      style={{ display: 'flex', gap: 6, padding: 10, ...(top ? {} : { borderTop: `1px solid ${HAIRLINE}` }) }}
+    >
+      <input
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder={page ? 'Ask about this page or the project…' : 'Ask a question…'}
+        aria-label="Your question"
+        disabled={running}
+        style={inputStyle}
+      />
+      {running ? (
+        <button type="button" onClick={() => abortRef.current?.abort()} style={buttonStyle}>
+          Stop
+        </button>
+      ) : (
+        <button type="submit" disabled={!input.trim()} style={{ ...buttonStyle, background: ACCENT, color: '#fff', border: `1px solid ${ACCENT}` }}>
+          Ask
+        </button>
+      )}
+    </form>
+  );
+
   return (
-    <aside className="mb-showcase-ask" aria-label="Ask about this project">
-      <div style={{ padding: '12px 14px 10px', borderBottom: `1px solid ${HAIRLINE}` }}>
+    <aside className={top ? 'mb-showcase-ask mb-showcase-ask--top' : 'mb-showcase-ask'} aria-label="Ask about this project">
+      <div style={{ padding: top ? '10px 10px 0' : '12px 14px 10px', borderBottom: top ? 'none' : `1px solid ${HAIRLINE}` }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: INK }}>Ask about this project</div>
         <div style={{ fontSize: 11.5, color: MUTED, marginTop: 2, lineHeight: 1.5 }}>
-          Answers from the showcase, the repo's docs and code — with sources. Only you see them.
+          {top
+            ? 'Answers from the wiki, the code and the showcase — with sources. Only you see them.'
+            : "Answers from the showcase, the repo's docs and code — with sources. Only you see them."}
         </div>
       </div>
+      {top && form}
 
-      <div className="mb-showcase-ask-log">
-        {turns.length === 0 && (
-          <div>
-            <div style={{ fontSize: 12, color: MUTED, marginBottom: 8 }}>Try asking:</div>
-            {starterQuestions().map((q) => (
-              <button key={q} type="button" className="mb-showcase-ask-starter" onClick={() => void send(q)}>
-                {q}
-              </button>
-            ))}
-          </div>
-        )}
-        {turns.map((t, i) => (
-          <TurnView
-            key={i}
-            turn={t}
-            chapters={chapters}
-            repo={repo}
-            canSuggest={canSuggest && chapters.length > 0}
-            onOpenChapter={onOpenChapter}
-            onOpenDoc={onOpenDoc}
-            onAskOwner={(reason) => void askOwner(i, reason)}
-            onSuggest={(body, sources) => void suggest(i, body, sources)}
-            onAddToDocs={() => void addToDocs(i)}
-          />
-        ))}
-        <div ref={endRef} />
-      </div>
+      {(!top || turns.length > 0) && (
+        <div className="mb-showcase-ask-log">
+          {!top && turns.length === 0 && (
+            <div>
+              <div style={{ fontSize: 12, color: MUTED, marginBottom: 8 }}>Try asking:</div>
+              {starterQuestions().map((q) => (
+                <button key={q} type="button" className="mb-showcase-ask-starter" onClick={() => void send(q)}>
+                  {q}
+                </button>
+              ))}
+            </div>
+          )}
+          {turns.map((t, i) => (
+            <TurnView
+              key={i}
+              turn={t}
+              mapId={mapId}
+              chapters={chapters}
+              repo={repo}
+              canSuggest={canSuggest && chapters.length > 0}
+              onOpenChapter={onOpenChapter}
+              onOpenDoc={onOpenDoc}
+              onAskOwner={(reason) => void askOwner(i, reason)}
+              onSuggest={(body, sources) => void suggest(i, body, sources)}
+              onAddToDocs={() => void addToDocs(i)}
+            />
+          ))}
+          <div ref={endRef} />
+        </div>
+      )}
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send(input);
-        }}
-        style={{ display: 'flex', gap: 6, padding: 10, borderTop: `1px solid ${HAIRLINE}` }}
-      >
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask a question…"
-          aria-label="Your question"
-          disabled={running}
-          style={inputStyle}
-        />
-        {running ? (
-          <button type="button" onClick={() => abortRef.current?.abort()} style={buttonStyle}>
-            Stop
-          </button>
-        ) : (
-          <button type="submit" disabled={!input.trim()} style={{ ...buttonStyle, background: ACCENT, color: '#fff', border: `1px solid ${ACCENT}` }}>
-            Ask
-          </button>
-        )}
-      </form>
+      {!top && form}
     </aside>
   );
 }
 
 function TurnView({
   turn,
+  mapId,
   chapters,
   repo,
   canSuggest,
@@ -262,6 +301,7 @@ function TurnView({
   onAddToDocs,
 }: {
   turn: Turn;
+  mapId: string;
   chapters: ShowcaseChapterView[];
   repo: RepoInfo;
   canSuggest: boolean;
@@ -321,7 +361,7 @@ function TurnView({
       {done && parsed.coveredBy && (
         <div style={{ fontSize: 12, color: GOOD, marginTop: 6 }}>
           From the docs:{' '}
-          <SourceLink source={{ kind: 'file', ...parsed.coveredBy }} repo={repo} onOpenChapter={() => {}} onOpenDoc={onOpenDoc} />
+          <SourceLink source={{ kind: 'file', ...parsed.coveredBy }} mapId={mapId} repo={repo} onOpenChapter={() => {}} onOpenDoc={onOpenDoc} />
         </div>
       )}
 
@@ -331,7 +371,7 @@ function TurnView({
           {parsed.sources.map((s, i) => (
             <span key={s.kind === 'chapter' ? s.chapterId : s.path}>
               {i > 0 && ', '}
-              <SourceLink source={s} repo={repo} onOpenChapter={onOpenChapter} onOpenDoc={onOpenDoc} />
+              <SourceLink source={s} mapId={mapId} repo={repo} onOpenChapter={onOpenChapter} onOpenDoc={onOpenDoc} />
             </span>
           ))}
         </div>
@@ -360,7 +400,7 @@ function TurnView({
       )}
 
       {done && !parsed.unanswered && parsed.body && !parsed.coveredBy && repo && (
-        <AddToDocs state={turn.documented} onAdd={onAddToDocs} onOpenDoc={onOpenDoc} />
+        <AddToDocs state={turn.documented} mapId={mapId} onAdd={onAddToDocs} onOpenDoc={onOpenDoc} />
       )}
 
       {turn.error && <div style={{ fontSize: 12, color: BAD, marginTop: 6 }}>{turn.error}</div>}
@@ -371,10 +411,12 @@ function TurnView({
 /** "Add this to the docs" and what came of it: merged (a link to the section), merging, waiting with the reasons, refused. */
 function AddToDocs({
   state,
+  mapId,
   onAdd,
   onOpenDoc,
 }: {
   state: Pending<api.DocChangeResult> | undefined;
+  mapId: string;
   onAdd: () => void;
   onOpenDoc: (path: string, hash: string | null) => void;
 }) {
@@ -408,8 +450,9 @@ function AddToDocs({
         <div style={{ color: GOOD }}>
           Added to the docs:{' '}
           <a
-            href="#"
+            href={wikiPageHref(mapId, c.path)}
             onClick={(e) => {
+              if (newTabClick(e)) return;
               e.preventDefault();
               onOpenDoc(c.path, c.anchor);
             }}
@@ -442,11 +485,13 @@ function AddToDocs({
 
 function SourceLink({
   source,
+  mapId,
   repo,
   onOpenChapter,
   onOpenDoc,
 }: {
   source: ShowcaseAnswerSource;
+  mapId: string;
   repo: RepoInfo;
   onOpenChapter: (chapterId: string) => void;
   onOpenDoc: (path: string, hash: string | null) => void;
@@ -469,10 +514,12 @@ function SourceLink({
   const target = sourceTarget(s, repo);
   const label = sourceLabel(s);
   if (target.kind === 'doc') {
+    // A wiki page: links into the wiki, opened in place on a plain click.
     return (
       <a
-        href="#"
+        href={wikiPageHref(mapId, target.path)}
         onClick={(e) => {
+          if (newTabClick(e)) return;
           e.preventDefault();
           onOpenDoc(target.path, target.hash);
         }}
@@ -559,4 +606,6 @@ export const SHOWCASE_ASK_CSS = `
   .mb-showcase-ask-starter:hover { border-color: ${ACCENT}; }
   .mb-showcase-ask-answer { font-size: 13px; }
   .mb-showcase-ask button:disabled { opacity: 0.5; cursor: default; }
+  .mb-showcase-ask--top { border-left: none; border: 1px solid ${HAIRLINE}; border-radius: 10px; margin: 0 0 18px; max-width: 860px; }
+  .mb-showcase-ask--top .mb-showcase-ask-log { max-height: 45vh; border-top: 1px solid ${HAIRLINE}; }
 `;

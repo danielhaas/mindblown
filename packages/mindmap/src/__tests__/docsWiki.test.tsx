@@ -15,6 +15,8 @@ vi.mock('../api.js', async (importOriginal) => ({
   readRepoDoc,
   getDocsFill,
   listDocDriftRuns,
+  // The Ask box (Wiki 2/5, tested in wikiAsk.test.tsx) is off here: no test reaches the real network.
+  aiConfig: vi.fn(async () => ({ capabilities: { chat: false } })),
 }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
@@ -97,6 +99,23 @@ describe('Wiki tab', () => {
     await screen.findByRole('heading', { name: 'API' });
     useMindmapStore.setState({ wikiPage: null });
     await screen.findByRole('heading', { name: 'Navy' });
+  });
+
+  it('Back to the home page before the page texts are in still lands on the home page', async () => {
+    let releaseReadme!: () => void;
+    const readmeHeld = new Promise<void>((r) => (releaseReadme = r));
+    const read = readRepoDoc.getMockImplementation()!;
+    readRepoDoc.mockImplementation(async (m: string, path: string) => {
+      if (path === 'README.md') await readmeHeld;
+      return read(m, path);
+    });
+    useMindmapStore.setState({ wikiPage: 'docs/api.md' });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    useMindmapStore.setState({ wikiPage: null });
+    releaseReadme();
+    await screen.findByRole('heading', { name: 'Navy' });
+    expect(useMindmapStore.getState().wikiPage).toBeNull();
   });
 
   it('searches the titles and text of the pages', async () => {

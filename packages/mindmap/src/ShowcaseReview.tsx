@@ -63,7 +63,6 @@ export function ShowcaseReview({
   const [review, setReview] = useState<ReviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [docChanges, setDocChanges] = useState<DocChange[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -79,18 +78,6 @@ export function ShowcaseReview({
   useEffect(() => {
     void load();
   }, [load]);
-
-  const loadDocChanges = useCallback(async () => {
-    try {
-      setDocChanges(await api.listDocChanges(mapId));
-    } catch {
-      setDocChanges([]);
-    }
-  }, [mapId]);
-
-  useEffect(() => {
-    void loadDocChanges();
-  }, [loadDocChanges]);
 
   /** Run a write; reload both on success; the error shows at the top. */
   const act = async (write: () => Promise<unknown>): Promise<boolean> => {
@@ -149,21 +136,7 @@ export function ShowcaseReview({
         ))}
       </section>
 
-      <section style={sectionStyle} aria-label="Docs written from questions">
-        <h2 style={h2Style}>Docs written from questions{docChanges ? ` (${docChanges.length})` : ''}</h2>
-        <div style={{ ...noteStyle, marginBottom: 8 }}>
-          Readers&rsquo; &ldquo;Add this to the docs&rdquo; and the pages of the docs fill: written from the code, checked a second time, and merged on their own when every guard held.
-        </div>
-        {docChanges && docChanges.length === 0 && <div style={noteStyle}>None yet.</div>}
-        {docChanges?.map((c) => (
-          <DocChangeRow
-            key={c.id}
-            change={c}
-            busy={busy}
-            onRevert={() => act(() => api.revertDocChange(mapId, c.id)).then(() => loadDocChanges())}
-          />
-        ))}
-      </section>
+      <DocChangesSection mapId={mapId} />
 
       <section style={sectionStyle} aria-label="Readers' dive topics">
         <h2 style={h2Style}>Readers&rsquo; dive topics</h2>
@@ -608,6 +581,63 @@ const DOC_STATUS: Record<DocChange['status'], string> = {
   waiting: 'Waits for a person',
   refused: 'Refused — no PR',
 };
+
+/**
+ * "Docs written from questions" (Showcase 15): every "Add this to the docs"
+ * and docs-fill page — merged on its own, waiting for a person (and why) or
+ * refused — with who asked, the PR, and Revert (opens a revert PR) on a
+ * merged one. For the map's admins: in the showcase review and in the Wiki
+ * tab (Wiki 2/5). The server holds the list and the revert to admins.
+ */
+export function DocChangesSection({ mapId }: { mapId: string }) {
+  const [docChanges, setDocChanges] = useState<DocChange[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setDocChanges(await api.listDocChanges(mapId));
+    } catch {
+      setDocChanges([]);
+    }
+  }, [mapId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const revert = async (id: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.revertDocChange(mapId, id);
+    } catch (err) {
+      setError(message(err));
+    } finally {
+      await load();
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section style={sectionStyle} aria-label="Docs written from questions">
+      <h2 style={h2Style}>Docs written from questions{docChanges ? ` (${docChanges.length})` : ''}</h2>
+      <div style={{ ...noteStyle, marginBottom: 8 }}>
+        Readers&rsquo; &ldquo;Add this to the docs&rdquo; and the pages of the docs fill: written from the code, checked a second time, and merged on their own when every guard held.
+      </div>
+      {error && (
+        <div role="alert" style={{ color: BAD, fontSize: 12, marginBottom: 8 }}>
+          {error}
+        </div>
+      )}
+      {!docChanges && <div style={noteStyle}>Loading…</div>}
+      {docChanges && docChanges.length === 0 && <div style={noteStyle}>None yet.</div>}
+      {docChanges?.map((c) => (
+        <DocChangeRow key={c.id} change={c} busy={busy} onRevert={() => void revert(c.id)} />
+      ))}
+    </section>
+  );
+}
 
 function DocChangeRow({ change: c, busy, onRevert }: { change: DocChange; busy: boolean; onRevert: () => void }) {
   return (
