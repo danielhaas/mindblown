@@ -729,3 +729,19 @@ export type {
   ShowcaseSuggestionInput,
   ShowcaseSettingsInput,
 } from './showcase.js';
+// Showcase draft: the file a map's fleet writes, imported on merge (server services/showcaseDraft.ts)
+export {
+  SHOWCASE_DRAFT_PATH,
+  SHOWCASE_DRAFT_TAG,
+  SHOWCASE_DEFAULT_AUDIENCE,
+  SHOWCASE_LIVE_MARKER,
+  SHOWCASE_LIVE_BLOCKS,
+  SHOWCASE_QUESTION_ASK_PREFIX,
+  ShowcaseDraftParseError,
+  parseShowcaseDraft,
+  parseShowcaseSources,
+  showcaseQuestionAskId,
+  showcaseQuestionAskMapId,
+  buildShowcaseQuestionAsk,
+} from './showcaseDraft.js';
+export type { ParsedShowcaseDraft, ParsedShowcaseChapter, ParsedShowcaseDive, ShowcaseDraftReadiness } from './showcaseDraft.js';

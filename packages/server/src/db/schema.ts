@@ -1164,6 +1164,7 @@ export const showcases = pgTable('showcases', {
   status: text('status').notNull().default('draft'),
   audiences: jsonb('audiences').notNull().default([]),
   sourceCommit: text('source_commit'),
+  openQuestions: jsonb('open_questions').notNull().default([]),
   publishedBy: uuid('published_by').references(() => users.id, { onDelete: 'set null' }),
   publishedAt: timestamp('published_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

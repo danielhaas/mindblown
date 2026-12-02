@@ -25,6 +25,7 @@ import * as nodeDb from '../db/nodes.js';
 import * as events from '../db/events.js';
 import { broadcast } from '../ws.js';
 import type { GitHubMapContext } from '../lib/githubContext.js';
+import { importShowcaseDraftsForMerge } from '../services/showcaseDraft.js';
 
 export interface MergedPr {
   number: number;
@@ -221,6 +222,15 @@ export async function applyMergedPr(
   }
 
   await applyNodeIdRefs(repoFullName, pr, opts, transitions);
+
+  // A "Draft a showcase" ticket's PR: import the file as the map's draft
+  // showcase (services/showcaseDraft.ts). Only on the first delivery
+  // (`recorded`) — a replay imports nothing. In the background: it reads
+  // the forge, and the webhook answers now.
+  const drafted = transitions.filter((t) => t.recorded && t.nodeId).map((t) => t.nodeId);
+  if (drafted.length > 0) {
+    void importShowcaseDraftsForMerge(repoFullName, drafted, { number: pr.number, mergeCommitSha }).catch(() => {});
+  }
 
   // GitHub's own auto-close honors closing keywords only in the PR
   // BODY. Title-only refs leave the issue open after the merge —
