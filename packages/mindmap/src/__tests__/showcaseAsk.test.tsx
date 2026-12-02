@@ -134,7 +134,8 @@ describe('Ask about this project', () => {
       expect.objectContaining({ surface: 'showcase', chapterId: 'c0' }),
     );
     s.push({ type: 'tool_call', id: 't1', name: 'read_repo_file', args: { path: 'lib/push-core.ts' } });
-    await panel.findByText(/Reading lib\/push-core\.ts…/);
+    // 5 s, not the 1 s default: on a loaded CI runner the first streamed render can take longer.
+    await panel.findByText(/Reading lib\/push-core\.ts…/, undefined, { timeout: 5000 });
     s.push({ type: 'tool_result', id: 't1', name: 'read_repo_file', result: '1\tpush()' });
     s.push({ type: 'delta', content: 'Start at `push()` in the core.\n\nSources: chapter "How pushes work"; docs/sync.md § Retries; lib/push-core.ts' });
     s.push({ type: 'done' });
