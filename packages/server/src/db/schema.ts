@@ -1120,6 +1120,8 @@ export const docDriftRuns = pgTable(
     provider: text('provider'),
     docsTotal: integer('docs_total').notNull().default(0),
     docs: jsonb('docs').notNull().default([]),
+    // The published showcase's sections it checked (Showcase 14).
+    showcase: jsonb('showcase').notNull().default([]),
     tokensUsed: integer('tokens_used').notNull().default(0),
     error: text('error'),
   },

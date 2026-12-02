@@ -485,15 +485,21 @@ export type ShowcaseStaleState = 'checking' | 'rewrite' | 'owner';
 export interface ShowcaseStaleFlag {
   state: ShowcaseStaleState;
   flaggedAt: string;
-  /** The merge that flagged it (the latest one, when several did). */
-  prNumber: number;
+  /** The merge that flagged it (the latest one, when several did); null = the weekly check (doc-drift sweep, Showcase 14). */
+  prNumber: number | null;
+  /** The commit it was checked against: the merge's, or the default branch head the weekly check read. */
   mergeCommit: string | null;
-  /** The merge's changed files that hit its sources. */
+  /** The merge's changed files that hit its sources (the weekly check: the section's sources). */
   files: string[];
   /** The rewrite suggestion waiting for the owner (state rewrite). */
   suggestionId: string | null;
   /** Why it is out of date, or why the AI could not check it. */
   note: string | null;
+}
+
+/** What flagged a section, for its note: "PR #42 changed the code it describes" or the weekly check. */
+export function showcaseStaleCause(stale: Pick<ShowcaseStaleFlag, 'prNumber'>): string {
+  return stale.prNumber == null ? 'the weekly check found it no longer matches the code' : `PR #${stale.prNumber} changed the code it describes`;
 }
 
 /** A file a merged PR changed (the forge's PR files). */

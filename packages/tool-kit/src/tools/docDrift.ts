@@ -8,6 +8,15 @@ import { z } from 'zod';
 import type { DocDriftRun } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
+const SHOWCASE_LABEL: Record<DocDriftRun['showcase'][number]['outcome'], string> = {
+  current: 'still true',
+  rewrite: 'OUT OF DATE — rewrite waits in the showcase review',
+  owner: 'OUT OF DATE — for the owner to check',
+  flagged: 'already flagged, waits for the owner',
+  skipped: 'not checked',
+  error: 'error',
+};
+
 const OUTCOME_LABEL: Record<DocDriftRun['docs'][number]['outcome'], string> = {
   clean: 'clean',
   stale: 'STALE',
@@ -31,13 +40,23 @@ export function renderDocDriftRun(run: DocDriftRun): string {
       lines.push(`      · ${c.claim} — code: ${c.actual} [${where}]`);
     }
   }
+  const showcase = run.showcase ?? [];
+  if (showcase.length > 0) {
+    const looked = showcase.filter((s) => s.outcome === 'current' || s.outcome === 'rewrite' || s.outcome === 'owner').length;
+    const drifted = showcase.filter((s) => s.outcome === 'rewrite' || s.outcome === 'owner').length;
+    lines.push(`  Showcase: ${looked} of ${showcase.length} sections checked, ${drifted} out of date`);
+    for (const s of showcase) {
+      const name = s.kind === 'chapter' ? `chapter "${s.title}"` : `dive "${s.title}" (in "${s.chapterTitle ?? ''}")`;
+      lines.push(`  - ${name} [id: ${s.id}]: ${SHOWCASE_LABEL[s.outcome]}${s.suggestionId ? ` → suggestion ${s.suggestionId}` : ''}${s.note ? ` (${s.note})` : ''}`);
+    }
+  }
   return lines.join('\n');
 }
 
 export const docDriftRunsTool = defineTool({
   name: 'doc_drift_runs',
   description:
-    "The doc-drift sweep of a map: once a week (when the map's docDriftSweep setting is on) the map's AI checks each markdown doc of the repo against the code, and every doc with concrete contradictions gets ONE ticket \"Docs: <path> …\" (tag doc-drift) with the evidence as its brief; a clean doc produces nothing. Lists the recent runs — each doc checked and what came of it. run: true starts a run now (needs edit on the map and the setting on); its result shows in this list a few minutes later.",
+    "The doc-drift sweep of a map: once a week (when the map's docDriftSweep setting is on) the map's AI checks each markdown doc of the repo against the code, and every doc with concrete contradictions gets ONE ticket \"Docs: <path> …\" (tag doc-drift) with the evidence as its brief; a clean doc produces nothing. The same run checks the map's published showcase: each chapter and published dive against the code — still true → confirmed, out of date → flagged with a rewrite in the showcase review (or for the owner to check by hand); a section naming no files gets a note. Lists the recent runs — each doc and showcase section checked and what came of it. run: true starts a run now (needs edit on the map and the setting on); its result shows in this list a few minutes later.",
   schema: {
     mapId: z.string().describe('The map ID'),
     run: z.boolean().optional().describe('Start a run now instead of only listing (default false)'),

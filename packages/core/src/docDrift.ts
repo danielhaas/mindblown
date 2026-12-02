@@ -53,6 +53,33 @@ export interface DocDriftDocResult {
   note: string | null;
 }
 
+/**
+ * One showcase section (a chapter or published dive) of a run (Showcase 14),
+ * checked against the code like a doc — same outcomes as the re-check on a
+ * merge (server services/showcaseFreshness.ts):
+ *   current  still true; its confirmed commit moved to the default branch head
+ *   rewrite  out of date; a rewrite suggestion waits in the owner's review (`suggestionId`)
+ *   owner    out of date (or not checkable) and no rewrite: flagged for the owner to check by hand
+ *   flagged  not checked: it is already flagged "may be out of date" and waits for the owner
+ *   skipped  not checked: the run's section or token cap was reached
+ *   error    the check failed (`note` says why)
+ */
+export type DocDriftShowcaseOutcome = 'current' | 'rewrite' | 'owner' | 'flagged' | 'skipped' | 'error';
+
+export interface DocDriftShowcaseResult {
+  kind: 'chapter' | 'dive';
+  /** The chapter's or dive's id. */
+  id: string;
+  title: string;
+  /** A dive's chapter; null for a chapter. */
+  chapterTitle: string | null;
+  outcome: DocDriftShowcaseOutcome;
+  /** The rewrite suggestion it left for the owner (rewrite). */
+  suggestionId: string | null;
+  /** Why — and for a section that names no files, that it cannot be checked on merge. */
+  note: string | null;
+}
+
 export interface DocDriftRun {
   id: string;
   mapId: string;
@@ -64,6 +91,8 @@ export interface DocDriftRun {
   /** Markdown docs in the repo, of which `docs` lists the ones this run looked at. */
   docsTotal: number;
   docs: DocDriftDocResult[];
+  /** The published showcase's sections this run looked at (Showcase 14); empty when the map has none. */
+  showcase: DocDriftShowcaseResult[];
   /** Rough token count the run used (prompt + answers, chars / 4). */
   tokensUsed: number;
   /** Set when the run failed as a whole (no repo, AI policy, …). */

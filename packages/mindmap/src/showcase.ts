@@ -4,7 +4,7 @@
  * the "About this showcase" lines, and the per-reader read marks.
  */
 import type { Showcase, ShowcaseAudience, ShowcaseChapterView, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
-import { showcaseFreshness, showcaseFreshnessLines } from '@mindblown/core';
+import { showcaseFreshness, showcaseFreshnessLines, showcaseStaleCause } from '@mindblown/core';
 import { headingSlug } from './docs.js';
 
 /** In reading order. A draft chapter is the owner's work in progress: admins only. */
@@ -220,9 +220,9 @@ export function freshnessLines(showcase: Showcase, chapters: ShowcaseChapterView
   return showcaseFreshnessLines(showcaseFreshness(showcase, sections), time);
 }
 
-/** The note on a flagged section: which merge, and where its re-check stands. */
+/** The note on a flagged section: which merge (or the weekly check), and where its re-check stands. */
 export function staleNote(stale: ShowcaseStaleFlag): string {
   const where =
     stale.state === 'checking' ? 'it is being re-checked' : stale.state === 'rewrite' ? 'a rewrite waits for the owner' : 'the owner checks it';
-  return `May be out of date — PR #${stale.prNumber} changed the code it describes; ${where}.`;
+  return `May be out of date — ${showcaseStaleCause(stale)}; ${where}.`;
 }

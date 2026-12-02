@@ -6,6 +6,7 @@ import {
   showcaseFreshness,
   showcaseFreshnessLines,
   showcaseSourceHits,
+  showcaseStaleCause,
   showcaseSuggestionLabel,
   showcaseTestNamed,
   validateShowcaseAudiences,
@@ -131,5 +132,12 @@ describe('showcase freshness (Showcase 10/12)', () => {
       'Not checked against a merge yet',
     ]);
     expect(showcaseFreshnessLines(showcaseFreshness({ freshnessCheckedAt: null }, []), String)[0]).toBe('Up to date');
+  });
+});
+
+describe('showcaseStaleCause', () => {
+  it('names the merge, or the weekly check when no PR flagged it', () => {
+    expect(showcaseStaleCause({ prNumber: 42 })).toBe('PR #42 changed the code it describes');
+    expect(showcaseStaleCause({ prNumber: null })).toBe('the weekly check found it no longer matches the code');
   });
 });
