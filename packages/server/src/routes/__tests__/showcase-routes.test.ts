@@ -26,6 +26,7 @@ const svc = vi.hoisted(() => ({
   fresh: vi.fn(),
   readiness: vi.fn(),
   startDraft: vi.fn(),
+  quick: vi.fn(),
 }));
 
 vi.mock('../../services/showcase.js', async () => {
@@ -100,6 +101,18 @@ vi.mock('../../services/showcaseDraft.js', async () => {
     startShowcaseDraft: (...a: unknown[]) => svc.startDraft(...a),
   };
 });
+vi.mock('../../services/showcaseQuick.js', async () => {
+  class ShowcaseQuickError extends Error {
+    constructor(
+      readonly status: number,
+      readonly code: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+  return { ShowcaseQuickError, buildQuickShowcase: (...a: unknown[]) => svc.quick(...a) };
+});
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
   hasPermission: (actual: string | null, required: string) => {
@@ -111,6 +124,7 @@ vi.mock('../../db/permissions.js', () => ({
 import { showcaseRoutes } from '../showcase.js';
 import * as service from '../../services/showcase.js';
 import * as draftService from '../../services/showcaseDraft.js';
+import * as quickService from '../../services/showcaseQuick.js';
 
 let userId: string | undefined = 'u1';
 
@@ -349,6 +363,28 @@ describe('showcase routes', () => {
     const refused = await app.inject({ method: 'POST', url: `${base}/draft`, payload: {} });
     expect(refused.statusCode).toBe(409);
     expect(refused.json().error).toEqual({ code: 'NO_REPO', message: 'no repo' });
+  });
+});
+
+describe('POST /showcase/quick — the quick version of a map with no showcase', () => {
+  it('needs admin; builds it for the map, 201 with what was built; a map with a showcase keeps its 409', async () => {
+    state.perm = { [MAP]: 'edit' };
+    const app = await buildApp();
+    expect((await app.inject({ method: 'POST', url: `${base}/quick` })).statusCode).toBe(403);
+    expect(svc.quick).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'admin' };
+    const out = { showcase: { id: 's1', quick: true }, chapters: 4, via: 'assembled', fallback: null };
+    svc.quick.mockResolvedValueOnce(out);
+    const built = await app.inject({ method: 'POST', url: `${base}/quick` });
+    expect(built.statusCode).toBe(201);
+    expect(built.json()).toEqual(out);
+    expect(svc.quick).toHaveBeenCalledWith(MAP);
+
+    svc.quick.mockRejectedValueOnce(new quickService.ShowcaseQuickError(409, 'CONFLICT', 'The map already has a showcase'));
+    const refused = await app.inject({ method: 'POST', url: `${base}/quick` });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toEqual({ code: 'CONFLICT', message: 'The map already has a showcase' });
   });
 });
 

@@ -55,6 +55,11 @@ export interface Showcase {
   sourceCommit: string | null;
   /** The draft's open questions (core showcaseDraft.ts); each is an ask to the map owner. */
   openQuestions: string[];
+  /**
+   * The quick version (Showcase 13, core showcaseQuick.ts): written from the
+   * README, docs and map, not from the code. The fleet's draft replaces it.
+   */
+  quick: boolean;
   /** When a merge was last compared with the sections' sources (Showcase 10/12); null = never. */
   freshnessCheckedAt: string | null;
   /** The merge commit last compared — a webhook replay of it changes nothing. */

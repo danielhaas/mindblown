@@ -786,6 +786,23 @@ export {
   buildShowcaseQuestionAsk,
 } from './showcaseDraft.js';
 export type { ParsedShowcaseDraft, ParsedShowcaseChapter, ParsedShowcaseDive, ShowcaseDraftReadiness } from './showcaseDraft.js';
+// Showcase 13: the quick version — from the README, docs and map, in seconds (server services/showcaseQuick.ts)
+export {
+  SHOWCASE_QUICK_NOTE,
+  QUICK_SHOWCASE_MAX_TOKENS,
+  QUICK_SHOWCASE_SYSTEM_PROMPT,
+  assembleQuickShowcase,
+  pickReadme,
+  quickDocSummary,
+  quickPlainText,
+  quickShowcaseAnswer,
+  quickShowcaseBranches,
+  quickShowcasePrompt,
+  quickShowcaseReplaceNote,
+  readmeOpening,
+  showcaseEditedChapters,
+} from './showcaseQuick.js';
+export type { QuickShowcaseBranch, QuickShowcaseDoc, QuickShowcaseInput } from './showcaseQuick.js';
 // "This is wrong" (Showcase 8/12): a reader's report → a change ticket or a text fix
 export {
   SHOWCASE_WRONG_CASES,

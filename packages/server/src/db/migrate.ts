@@ -2022,6 +2022,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE showcase_chapters ADD COLUMN IF NOT EXISTS stale JSONB`);
   await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS source_commit TEXT`);
   await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS stale JSONB`);
+  // Showcase 13: the quick version, written from the README, docs and map — the fleet's draft replaces it.
+  await db.execute(sql`ALTER TABLE showcases ADD COLUMN IF NOT EXISTS quick BOOLEAN NOT NULL DEFAULT false`);
   // Dive in (Showcase 7/12): a chapter's suggested topics nobody wrote yet, and a reader's reused copy.
   await db.execute(sql`ALTER TABLE showcase_chapters ADD COLUMN IF NOT EXISTS dive_topics JSONB NOT NULL DEFAULT '[]'::jsonb`);
   await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS reused_from UUID REFERENCES showcase_dives(id) ON DELETE SET NULL`);

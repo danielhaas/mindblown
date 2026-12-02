@@ -36,6 +36,7 @@ const showcase: Showcase = {
   audiences: [],
   sourceCommit: null,
   openQuestions: [],
+  quick: false,
   freshnessCheckedAt: null,
   freshnessMerge: null,
   publishedBy: null,

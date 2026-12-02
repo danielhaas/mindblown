@@ -77,6 +77,7 @@ const view = (c: ShowcaseChapterView = chapter()) => ({
     audiences: [],
     sourceCommit: 'abcdef1234567890',
     openQuestions: [],
+    quick: false,
     freshnessCheckedAt: null,
     freshnessMerge: null,
     publishedBy: null,

@@ -23,6 +23,8 @@
  *          → ShowcaseWrongOutcome ("This is wrong", Showcase 8/12 — services/showcaseWrong)
  *   GET    /api/maps/:id/showcase/draft                        admin  → ShowcaseDraftReadiness (can it draft, why not)
  *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created } (services/showcaseDraft.ts)
+ *   POST   /api/maps/:id/showcase/quick                        admin  → 201 { showcase, chapters, via, fallback } — the quick version
+ *          of a map with no showcase (services/showcaseQuick.ts); 409 when it has one
  *
  * A decision (and promoting a dive) needs a web session, like a fleet approval (#606): the
  * suggestion is a reader's untrusted text, and an agent deciding on it
@@ -44,6 +46,7 @@ import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as showcase from '../services/showcase.js';
 import { askOwner, ShowcaseQuestionError } from '../services/showcaseQuestion.js';
 import * as showcaseDraft from '../services/showcaseDraft.js';
+import { buildQuickShowcase, ShowcaseQuickError } from '../services/showcaseQuick.js';
 import { checkWrong, reportWrong, ShowcaseWrongError } from '../services/showcaseWrong.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
@@ -253,6 +256,15 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
       if (err instanceof showcaseDraft.ShowcaseDraftError) {
         return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
       }
+      throw err;
+    }
+  });
+
+  app.post<MapParams>('/api/maps/:id/showcase/quick', ADMIN, async (req, reply) => {
+    try {
+      return reply.status(201).send(await buildQuickShowcase(req.params.id));
+    } catch (err) {
+      if (err instanceof ShowcaseQuickError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
       throw err;
     }
   });
