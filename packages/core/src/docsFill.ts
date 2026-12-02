@@ -174,6 +174,11 @@ const RULES: Record<DocsPageKind, KindRule> = {
   },
 };
 
+/** Does the file name say the doc is this reference page as a whole (docs/api.md)? A README only ever is the overview. */
+export function isDocsPagePath(kind: DocsPageKind, path: string): boolean {
+  return RULES[kind].path.test(path) && (kind === 'overview' || !/(^|\/)readme\.(md|markdown)$/i.test(path));
+}
+
 const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 
 /** Docs about tests, fixtures or examples, not the project: never the overview or the setup page. */
@@ -273,7 +278,7 @@ export function docsGapCheck(docs: readonly RepoDocInput[]): DocsGap {
       if (!aboutTheProject(spec.kind, doc)) continue;
       const missingIn = (text: string) => rule.basics.filter((b) => !b.test(text)).map((b) => b.what);
       // README.md is the overview as a whole; for the other pages only its sections count.
-      if (rule.path.test(doc.path) && (spec.kind === 'overview' || !/(^|\/)readme\.(md|markdown)$/i.test(doc.path))) {
+      if (isDocsPagePath(spec.kind, doc.path)) {
         candidates.push({ path: doc.path, heading: null, missing: missingIn(doc.text), byPath: true });
         continue;
       }

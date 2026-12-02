@@ -1,61 +1,12 @@
 /**
- * Pure helpers for the Docs tab (#550): where a link inside a doc points,
- * how the file list groups, and the heading ids `#anchor` links land on.
+ * Pure helpers for the Wiki tab (#550): where a link inside a doc points,
+ * and the heading ids `#anchor` links land on. The sidebar's sections and
+ * search are core wiki.ts.
  */
-
-export interface DocEntry {
-  path: string;
-  sha: string;
-  size: number;
-}
-
-export interface DocGroup {
-  /** Directory, '' for the repo root. */
-  dir: string;
-  docs: DocEntry[];
-}
-
-/** `docs/a.md` → `a.md`. */
-export function baseName(path: string): string {
-  return path.slice(path.lastIndexOf('/') + 1);
-}
 
 function dirName(path: string): string {
   const i = path.lastIndexOf('/');
   return i < 0 ? '' : path.slice(0, i);
-}
-
-const isReadme = (path: string) => /^readme\.(md|markdown)$/i.test(baseName(path));
-
-/**
- * Group by directory — root first, then directories alphabetically; a
- * README leads its directory, the rest follow by name.
- */
-export function groupDocs(docs: DocEntry[]): DocGroup[] {
-  const byDir = new Map<string, DocEntry[]>();
-  for (const d of docs) {
-    const dir = dirName(d.path);
-    const list = byDir.get(dir) ?? [];
-    list.push(d);
-    byDir.set(dir, list);
-  }
-  return [...byDir.entries()]
-    .sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)))
-    .map(([dir, list]) => ({
-      dir,
-      docs: list.sort((a, b) => Number(isReadme(b.path)) - Number(isReadme(a.path)) || a.path.localeCompare(b.path)),
-    }));
-}
-
-/** Case-insensitive substring over the path. */
-export function filterDocs(docs: DocEntry[], query: string): DocEntry[] {
-  const q = query.trim().toLowerCase();
-  return q ? docs.filter((d) => d.path.toLowerCase().includes(q)) : docs;
-}
-
-/** The doc to open first: the root README, else the first doc listed. */
-export function defaultDoc(docs: DocEntry[]): string | null {
-  return docs.find((d) => !d.path.includes('/') && isReadme(d.path))?.path ?? groupDocs(docs)[0]?.docs[0]?.path ?? null;
 }
 
 export interface ResolvedLink {

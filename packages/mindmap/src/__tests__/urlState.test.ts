@@ -76,7 +76,7 @@ describe('parseUrlState', () => {
       'cockpit',
       'fleet',
       'files',
-      'docs',
+      'wiki',
       'setup',
     ]) {
       expect(parseUrlState(`?view=${view}`).view).toBe(view === 'mindmap' ? 'mindmap' : view);
@@ -87,6 +87,21 @@ describe('parseUrlState', () => {
     expect(parseUrlState('?view=asks').view).toBe('fleet');
     // Prototype keys are not legacy ids.
     expect(parseUrlState('?view=toString').view).toBe(null);
+  });
+
+  it('sends the retired docs view to the wiki, keeping its page', () => {
+    expect(parseUrlState('?map=m1&view=docs')).toEqual(state({ map: 'm1', view: 'wiki' }));
+    expect(parseUrlState('?view=docs&page=docs/api.md').page).toBe('docs/api.md');
+    // Written back, the link is the wiki's.
+    expect(serializeUrlState('?map=m1&view=docs', parseUrlState('?map=m1&view=docs'))).toBe('?map=m1&view=wiki');
+  });
+
+  it('reads the wiki page only with view=wiki, and round-trips it', () => {
+    expect(parseUrlState('?view=wiki&page=docs%2Fapi.md').page).toBe('docs/api.md');
+    expect(parseUrlState('?view=list&page=docs/api.md').page).toBeNull();
+    const s = state({ map: 'm1', view: 'wiki', page: 'docs/feature-tour/README.md' });
+    expect(parseUrlState(serializeUrlState('', s))).toEqual(s);
+    expect(serializeUrlState('?view=wiki&page=docs/api.md', state({ map: 'm1', view: 'list', page: 'docs/api.md' }))).toBe('?map=m1&view=list');
   });
 
   it('treats blank values as absent', () => {

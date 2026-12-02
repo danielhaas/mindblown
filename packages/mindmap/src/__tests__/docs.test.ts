@@ -1,43 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   createSlugger,
-  defaultDoc,
-  filterDocs,
-  groupDocs,
   headingSlug,
   remarkHeadingIds,
   resolveRepoLink,
   restoreLineEndings,
   siblingWebUrl,
 } from '../docs.js';
-
-const d = (path: string) => ({ path, sha: path, size: 1 });
-
-describe('groupDocs', () => {
-  it('root first, directories by name, README leading each', () => {
-    const groups = groupDocs([d('docs/zeta.md'), d('docs/README.md'), d('CHANGELOG.md'), d('README.md'), d('adr/001.md')]);
-    expect(groups.map((g) => g.dir)).toEqual(['', 'adr', 'docs']);
-    expect(groups[0].docs.map((x) => x.path)).toEqual(['README.md', 'CHANGELOG.md']);
-    expect(groups[2].docs.map((x) => x.path)).toEqual(['docs/README.md', 'docs/zeta.md']);
-  });
-});
-
-describe('defaultDoc', () => {
-  it('opens the root README', () => {
-    expect(defaultDoc([d('docs/a.md'), d('readme.md')])).toBe('readme.md');
-  });
-  it('else the first doc of the first group', () => {
-    expect(defaultDoc([d('docs/b.md'), d('docs/a.md')])).toBe('docs/a.md');
-    expect(defaultDoc([])).toBeNull();
-  });
-});
-
-describe('filterDocs', () => {
-  it('matches the path case-insensitively', () => {
-    expect(filterDocs([d('docs/Vision.md'), d('README.md')], 'vis').map((x) => x.path)).toEqual(['docs/Vision.md']);
-    expect(filterDocs([d('a.md')], '  ')).toHaveLength(1);
-  });
-});
 
 describe('resolveRepoLink', () => {
   it('resolves relative to the doc, with ./ and ../', () => {

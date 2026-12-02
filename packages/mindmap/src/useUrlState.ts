@@ -65,6 +65,7 @@ function readStoreUrlState(): UrlState {
     phase: s.activePhaseFilter,
     reqVersion: s.reqVersionFilter,
     reqVersionMode: s.reqVersionMode === 'exact' ? 'exact' : null,
+    page: s.activeView === 'wiki' ? s.wikiPage : null,
   };
 }
 
@@ -78,6 +79,7 @@ function applyToStore(state: UrlState): void {
   // A bare URL lands on the role's default view; an explicit ?view= wins
   // even when the role hides that tab (shared links must keep working).
   s.setActiveView(resolveView(state.view, s.viewRole));
+  s.setWikiPage(state.page);
   s.setMaxDepth(resolveDepth(state.depth));
   s.setActiveVersionFilter(state.version);
   s.setActiveCycleFilter(state.sprint);

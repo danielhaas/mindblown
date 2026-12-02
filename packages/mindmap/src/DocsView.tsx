@@ -1,12 +1,15 @@
 /**
- * The Docs tab (#550) — the markdown files of the map's connected repo,
- * read in place.
+ * The Wiki tab (#550, epic 99c56387) — the connected repo's `docs/` folder
+ * read as a wiki, its other markdown one click further.
  *
  * The plan lives in the map, but its specs, ADRs and READMEs live in the
- * repo; reading one meant leaving for the forge. This view lists every
- * `*.md` on the default branch and renders the one picked. Links between
- * docs stay inside the view, images come through the server (an <img src>
- * carries no token).
+ * repo; reading one meant leaving for the forge. The tab opens on the
+ * overview page and lists, in the sidebar, the reference pages in the docs
+ * fill's order, then the other `docs/` pages by subfolder, then — collapsed
+ * — the markdown outside `docs/` (core wiki.ts holds those rules). Search
+ * runs over the titles and text of the pages, read once per blob sha.
+ * Links between docs stay inside the view, images come through the server
+ * (an <img src> carries no token). The open page is `?page=` in the URL.
  *
  * In sync without a copy: the server re-reads the branch tree at most
  * every 15 s; this view re-lists on a `docs:updated` push broadcast and,
@@ -24,12 +27,9 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
+import { buildWiki, searchWiki, wikiReadsText, type WikiPageLink } from '@mindblown/core';
 import {
-  baseName,
   clearQueuedDoc,
-  defaultDoc,
-  filterDocs,
-  groupDocs,
   queuedDoc,
   remarkHeadingIds,
   resolveRepoLink,
@@ -40,6 +40,7 @@ import { MARKDOWN_CSS, Markdown } from './Markdown.js';
 import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 import { ShowcaseDraftButton } from './ShowcaseDraftButton.js';
+import { DocsFillButton } from './DocsFillButton.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -54,6 +55,12 @@ const ACCENT_SOFT = '#eef2ff';
 const DANGER = '#b91c1c';
 
 const POLL_MS = 60_000;
+/** Pages read for titles and search: larger ones are listed by file name and found by path only. */
+const TEXT_MAX_BYTES = 512 * 1024;
+const TEXT_MAX_FILES = 300;
+const TEXT_READS_AT_ONCE = 6;
+
+type PageTexts = Map<string, { sha: string; text: string | null }>;
 
 interface EditState {
   mapId: string;
@@ -159,6 +166,16 @@ export function DocsView() {
   const [doc, setDoc] = useState<api.RepoDocText | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  /** Texts of the wiki pages (titles, home, search), by blob sha. */
+  const [texts, setTexts] = useState<PageTexts>(new Map());
+  /** The first full read of the texts is in — the home page can be picked. */
+  const [textsLoaded, setTextsLoaded] = useState(false);
+  const textsRef = useRef(texts);
+  textsRef.current = texts;
+  const storePage = useMindmapStore((s) => s.wikiPage);
+  const setWikiPage = useMindmapStore((s) => s.setWikiPage);
+  /** The page this view last wrote to the store — a different one came from outside (Back, a link). */
+  const wrotePage = useRef<string | null | undefined>(undefined);
   /** Bumped to read the open doc again after a failed read. */
   const [retry, setRetry] = useState(0);
   const pendingHash = useRef<string | null>(null);
@@ -313,7 +330,13 @@ export function DocsView() {
     // A link from another tab (Showcase "Where this lives") names the doc to open.
     const queued = mapId ? queuedDoc(mapId) : null;
     pendingHash.current = queued?.hash ?? null;
-    setSelected(queued?.path ?? saved?.path ?? done?.path ?? null);
+    // A deep link (`?page=`) names the page too.
+    const linked = useMindmapStore.getState().wikiPage;
+    wrotePage.current = linked;
+    setSelected(queued?.path ?? linked ?? saved?.path ?? done?.path ?? null);
+    setTexts(new Map());
+    textsRef.current = new Map();
+    setTextsLoaded(false);
     setDoc(null);
     setDocError(null);
     setEdit(saved);
@@ -343,12 +366,69 @@ export function DocsView() {
     };
   }, [loadList]);
 
-  // First list, or the open doc deleted upstream → the default doc. Not
+  // Read the texts of the wiki pages — again only for a blob whose sha moved.
+  useEffect(() => {
+    if (!mapId || !list) return;
+    let cancelled = false;
+    const prev = textsRef.current;
+    const next: PageTexts = new Map();
+    const todo: api.RepoDocsList['docs'] = [];
+    for (const d of list.docs.filter((x) => wikiReadsText(x.path)).slice(0, TEXT_MAX_FILES)) {
+      const hit = prev.get(d.path);
+      if (hit && hit.sha === d.sha) next.set(d.path, hit);
+      else if (d.size > TEXT_MAX_BYTES) next.set(d.path, { sha: d.sha, text: null });
+      else todo.push(d);
+    }
+    let at = 0;
+    const worker = async () => {
+      while (at < todo.length && !cancelled) {
+        const d = todo[at++];
+        const read = await api.readRepoDoc(mapId, d.path).catch(() => null);
+        next.set(d.path, { sha: d.sha, text: read?.text ?? null });
+      }
+    };
+    void Promise.all(Array.from({ length: Math.min(TEXT_READS_AT_ONCE, todo.length) }, worker)).then(() => {
+      if (cancelled || mapRef.current !== mapId) return;
+      setTexts(next);
+      setTextsLoaded(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mapId, list]);
+
+  const wiki = useMemo(
+    () => (list ? buildWiki(list.docs.map((d) => ({ path: d.path, text: texts.get(d.path)?.text ?? null }))) : null),
+    [list, texts],
+  );
+  const home = textsLoaded ? wiki?.home ?? null : null;
+
+  // First list, or the open doc deleted upstream → the home page. Not
   // while a draft is open: it stays on screen (see `editGone`).
   useEffect(() => {
-    if (!list || edit) return;
-    if (!selected || !list.docs.some((d) => d.path === selected)) setSelected(defaultDoc(list.docs));
-  }, [list, selected, edit]);
+    if (!list || edit || !textsLoaded) return;
+    if (!selected || !list.docs.some((d) => d.path === selected)) setSelected(home);
+  }, [list, selected, edit, textsLoaded, home]);
+
+  // The open page goes to the URL (`?page=`); the home page is the bare `?view=wiki`.
+  useEffect(() => {
+    if (!textsLoaded || !selected || !list?.docs.some((d) => d.path === selected)) return;
+    const page = selected === home ? null : selected;
+    wrotePage.current = page;
+    if (useMindmapStore.getState().wikiPage !== page) setWikiPage(page);
+  }, [selected, home, textsLoaded, list, setWikiPage]);
+
+  // …and back: Back / Forward, or a link, changed the page.
+  useEffect(() => {
+    if (storePage === wrotePage.current) return;
+    wrotePage.current = storePage;
+    const target = storePage ?? home;
+    if (target && target !== selected && leaveRef.current()) {
+      setDocError(null);
+      setSelected(target);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storePage]);
 
   /** The doc being edited was deleted or renamed on the branch. */
   const editGone = !!edit && !!list && !list.docs.some((d) => d.path === edit.path);
@@ -460,7 +540,7 @@ export function DocsView() {
           title={listError.code === 'NO_REPO' ? 'No repository connected' : 'Could not read the repository'}
           body={
             listError.code === 'NO_REPO'
-              ? "Connect this map to a GitHub or Gitea repo (account menu → GitHub integration…) and its markdown files show up here."
+              ? 'Connect a GitHub or Gitea repo to this map (account menu → GitHub integration…) and its docs show up here as a wiki.'
               : listError.message
           }
         />
@@ -475,12 +555,38 @@ export function DocsView() {
   if (!list) {
     return (
       <div style={containerStyle}>
-        <Placeholder title="Loading docs…" body="" />
+        <Placeholder title="Loading the wiki…" body="" />
       </div>
     );
   }
 
-  const groups = groupDocs(filterDocs(list.docs, filter));
+  const structure = wiki ?? { home: null, reference: [], groups: [], other: [], missing: [] };
+  const hits = filter.trim()
+    ? searchWiki(
+        [...structure.reference, ...structure.groups.flatMap((g) => g.pages), ...structure.other].map((p) => ({ ...p, text: texts.get(p.path)?.text ?? null })),
+        filter,
+      )
+    : null;
+  const otherOpen = structure.other.some((p) => p.path === selected);
+  const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
+    <button
+      key={p.path}
+      type="button"
+      className="mb-docs-item"
+      onClick={() => select(p.path)}
+      title={p.path}
+      aria-current={p.path === selected ? 'page' : undefined}
+      style={{
+        paddingLeft: indent,
+        background: p.path === selected ? ACCENT_SOFT : 'transparent',
+        color: p.path === selected ? ACCENT : INK,
+        fontWeight: p.path === selected ? 600 : 400,
+      }}
+    >
+      {p.title}
+      {extra}
+    </button>
+  );
 
   return (
     <div style={containerStyle}>
@@ -495,46 +601,53 @@ export function DocsView() {
             <input
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder={`Filter ${list.docs.length} docs…`}
-              aria-label="Filter docs"
+              placeholder="Search the wiki…"
+              aria-label="Search the wiki"
+              type="search"
               style={searchStyle}
             />
             <ShowcaseDraftButton style={{ marginTop: 8 }} />
+            {/* Fill the docs (Showcase 16): offered when the gap check finds reference pages missing. */}
+            {textsLoaded && structure.missing.length > 0 && <DocsFillButton style={{ marginTop: 8 }} />}
           </div>
-          <div style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
-            {groups.length === 0 && (
-              <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>
-                {list.docs.length === 0 ? 'No markdown files on this branch.' : 'Nothing matches.'}
-              </div>
-            )}
-            {groups.map((g) => (
-              <div key={g.dir}>
-                {g.dir && <div style={dirStyle}>{g.dir}/</div>}
-                {g.docs.map((d) => (
-                  <button
-                    key={d.path}
-                    type="button"
-                    className="mb-docs-item"
-                    onClick={() => select(d.path)}
-                    title={d.path}
-                    style={{
-                      paddingLeft: g.dir ? 24 : 14,
-                      background: d.path === selected ? ACCENT_SOFT : 'transparent',
-                      color: d.path === selected ? ACCENT : INK,
-                      fontWeight: d.path === selected ? 600 : 400,
-                    }}
-                  >
-                    {baseName(d.path)}
-                  </button>
+          <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
+            {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
+            {hits ? (
+              hits.length === 0 ? (
+                <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>Nothing matches.</div>
+              ) : (
+                hits.map((h) =>
+                  pageButton(
+                    h,
+                    14,
+                    h.snippet && <span style={{ display: 'block', fontSize: 11, color: MUTED, fontWeight: 400, whiteSpace: 'normal' }}>{h.snippet}</span>,
+                  ),
+                )
+              )
+            ) : (
+              <>
+                {structure.reference.map((p) => pageButton(p, 14))}
+                {structure.groups.map((g) => (
+                  <div key={g.dir} role="group" aria-label={g.dir || 'docs'}>
+                    {g.dir ? <div style={dirStyle}>{g.dir}</div> : structure.reference.length > 0 && <div style={{ ...dirStyle, paddingTop: 10 }}>More pages</div>}
+                    {g.pages.map((p) => pageButton(p, g.dir ? 24 : 14))}
+                  </div>
                 ))}
-              </div>
-            ))}
+                {structure.other.length > 0 && (
+                  // Keyed by the open page: opening one of them unfolds the group.
+                  <details key={otherOpen ? 'open' : 'closed'} open={otherOpen} style={{ marginTop: 10 }}>
+                    <summary style={{ ...dirStyle, cursor: 'pointer' }}>Other files in the repo ({structure.other.length})</summary>
+                    {structure.other.map((p) => pageButton(p, 24))}
+                  </details>
+                )}
+              </>
+            )}
             {list.truncated && (
               <div style={{ padding: '10px 14px', fontSize: 11, color: DANGER }}>
                 The repository is too large to list in full — some docs are missing.
               </div>
             )}
-          </div>
+          </nav>
         </aside>
 
         <main className="mb-docs-body" ref={bodyRef}>
@@ -691,7 +804,7 @@ export function DocsView() {
             </>
           ) : docError ? (
             <Placeholder title="Could not open this doc" body={docError} />
-          ) : selected ? (
+          ) : selected || (list.docs.length > 0 && !textsLoaded) ? (
             <Placeholder title="Loading…" body="" />
           ) : (
             <Placeholder title="No docs" body="This branch has no markdown files yet." />
