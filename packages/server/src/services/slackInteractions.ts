@@ -110,9 +110,13 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
     const view = obj(p.view);
     if (view.callback_id === SLACK_MERGE_VIEW) {
       const ctx = parseSlackMergeContext(view.private_metadata);
-      if (!ctx) return NOTHING;
-      // {} closes the dialog; the merge and the DM edit follow.
-      return { ack: '', after: () => performMerge(slackUser, ctx.channel, ctx.ts, ctx.value, ctx.headSha) };
+      if (!ctx || ctx.value.ref.kind !== 'pr') return NOTHING;
+      // The dialog stays open as the progress view: "Merging…" now, the outcome once the forge answers.
+      const viewId = s(view.id);
+      return {
+        ack: { response_action: 'update', view: noteView(`⏳ Merging PR #${ctx.value.ref.number}…`) },
+        after: () => performMerge(slackUser, ctx.channel, ctx.ts, ctx.value, ctx.headSha, viewId),
+      };
     }
     if (view.callback_id !== SLACK_ANSWER_VIEW) return NOTHING;
     const ctx = parseSlackAnswerContext(view.private_metadata);
@@ -198,24 +202,35 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
  * The dialog's Merge (#711): as the linked person, pinned to the head the
  * dialog showed. The DM's ledger row is the lock (a second submit finds it
  * closed); a refusal (head moved, CI, conflicts, protected branch) opens it
- * again and tells the person why.
+ * again and tells the person why — in the dialog, which stays open as the
+ * progress view (an ephemeral only when it can't be updated).
  */
-async function performMerge(slackUser: string, channel: string, ts: string, value: SlackActionValue, headSha: string): Promise<void> {
+async function performMerge(slackUser: string, channel: string, ts: string, value: SlackActionValue, headSha: string, viewId: string | null): Promise<void> {
   if (value.ref.kind !== 'pr') return;
+  // The outcome goes into the dialog; an ephemeral only when that fails (closed already: not_found, expected).
+  // A merge needs no fallback: the DM edit says it.
+  const tell = async (text: string, fallback = true): Promise<void> => {
+    if (viewId) {
+      const res = await updateView(viewId, noteView(text));
+      if (res.ok) return;
+      if (res.error !== 'not_found') console.warn(`[slack] ${value.key}: merge dialog update failed: ${res.error}`);
+    }
+    if (fallback) await postEphemeral(channel, slackUser, text);
+  };
   let claimed = false;
   try {
     const userId = await slackDb.linkedPerson(slackUser);
     if (!userId) {
-      await postEphemeral(channel, slackUser, NOT_LINKED);
+      await tell(NOT_LINKED);
       return;
     }
     const summary = await slackDb.sentSummary(userId, value.key);
     if (summary === null) {
-      await postEphemeral(channel, slackUser, 'This message is out of date — nothing merged. Merge in MindBlown.');
+      await tell('This message is out of date — nothing merged. Merge in MindBlown.');
       return;
     }
     if (!(await slackDb.markResolved(userId, value.key))) {
-      await postEphemeral(channel, slackUser, 'Already handled — nothing merged.');
+      await tell('Already handled — nothing merged.');
       return;
     }
     claimed = true;
@@ -224,18 +239,20 @@ async function performMerge(slackUser: string, channel: string, ts: string, valu
     if (!('merged' in out) || !out.merged) {
       await slackDb.reopenItem(userId, value.key);
       claimed = false;
-      await postEphemeral(channel, slackUser, `Not merged: ${out.message}`);
+      await tell(`Not merged: ${out.message}`);
       return;
     }
     claimed = false;
     forgetSlackPrReads(userId);
     const by = await userAnswerer(userId);
-    const line = `${by} merged PR #${out.number}${out.landedOnDefault ? '' : ' (not into the default branch)'}`;
+    const where = out.landedOnDefault ? '' : ' (not into the default branch)';
+    const line = `${by} merged PR #${out.number}${where}`;
+    await tell(`✅ Merged PR #${out.number}${where}`, false);
     const res = await updateMessage(channel, ts, slackDoneMessage(summary, line));
     if (!res.ok) console.warn(`[slack] ${value.key}: merged, but the DM edit failed: ${res.error}`);
   } catch (err) {
     console.error(`[slack] merge of ${value.key} failed${claimed ? ' (row left closed)' : ''}:`, err);
-    await postEphemeral(channel, slackUser, 'Something went wrong — check the PR before trying again.').catch(() => {});
+    await tell('Something went wrong — check the PR before trying again.').catch(() => {});
   }
 }
 
