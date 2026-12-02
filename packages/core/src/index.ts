@@ -692,3 +692,40 @@ export type {
   MarkDeployedInput,
   EstimateDraftsInput,
 } from './setupSuggestions.js';
+
+// Showcase: a map's guided read-through (chapters, dives, reader suggestions)
+export {
+  SHOWCASE_STATUSES,
+  SHOWCASE_CHAPTER_STATUSES,
+  SHOWCASE_DIVE_STATES,
+  SHOWCASE_SUGGESTION_KINDS,
+  SHOWCASE_SUGGESTION_STATUSES,
+  canSeeDive,
+  showcaseParagraphs,
+  replaceShowcaseParagraph,
+  validateShowcaseSources,
+  validateShowcaseAudiences,
+  validateShowcaseChapterInput,
+  validateShowcaseDiveInput,
+  validateShowcaseSuggestionInput,
+  validateShowcaseSettingsInput,
+} from './showcase.js';
+export type {
+  ShowcaseStatus,
+  ShowcaseChapterStatus,
+  ShowcaseDiveState,
+  ShowcaseSuggestionKind,
+  ShowcaseSuggestionStatus,
+  ShowcaseAudience,
+  ShowcaseSource,
+  Showcase,
+  ShowcaseChapter,
+  ShowcaseDive,
+  ShowcaseSuggestion,
+  ShowcaseChapterView,
+  ShowcaseView,
+  ShowcaseChapterInput,
+  ShowcaseDiveInput,
+  ShowcaseSuggestionInput,
+  ShowcaseSettingsInput,
+} from './showcase.js';

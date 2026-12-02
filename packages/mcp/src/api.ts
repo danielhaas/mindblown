@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, DocDriftRun } from '@mindblown/core';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
@@ -710,6 +710,25 @@ export function publishToWiki(
   mapId: string,
 ): Promise<{ documentId: string; documentUrl: string; created: boolean; publishedAt: string }> {
   return request(`/api/maps/${encodeURIComponent(mapId)}/wiki/publish`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+// ── Showcase ───────────────────────────────────────────────────
+
+export function getShowcase(mapId: string): Promise<ShowcaseView> {
+  return request<ShowcaseView>(`/api/maps/${encodeURIComponent(mapId)}/showcase`);
+}
+
+export async function updateShowcaseChapter(mapId: string, chapterId: string, fields: ShowcaseChapterInput): Promise<ShowcaseChapter> {
+  const r = await request<{ chapter: ShowcaseChapter }>(
+    `/api/maps/${encodeURIComponent(mapId)}/showcase/chapters/${encodeURIComponent(chapterId)}`,
+    { method: 'PATCH', body: JSON.stringify(fields) },
+  );
+  return r.chapter;
+}
+
+export async function listShowcaseSuggestions(mapId: string, opts: { status?: ShowcaseSuggestionStatus } = {}): Promise<ShowcaseSuggestion[]> {
+  const q = opts.status ? `?status=${encodeURIComponent(opts.status)}` : '';
+  return (await request<{ suggestions: ShowcaseSuggestion[] }>(`/api/maps/${encodeURIComponent(mapId)}/showcase/suggestions${q}`)).suggestions;
 }
 
 export function getSchedule(mapId: string, versionId?: string): Promise<ScheduleResult> {

@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, DocDriftRun } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -609,6 +609,13 @@ export interface ToolBackend {
   dismissSuggestion(mapId: string, key: string, choice: SuggestionDismissal): Promise<{ ok: true; choice: SuggestionDismissal; until: string | null }>;
   /** Push the timeline to the workspace's wiki: create the page once, update it after (#637). */
   publishToWiki(mapId: string): Promise<WikiPublishResult>;
+  // ── Showcase: the map's guided read-through ──
+  /** The showcase with the dives the caller may see (REST GET /api/maps/:id/showcase). */
+  getShowcase(mapId: string): Promise<ShowcaseView>;
+  /** Change one chapter — map admins (REST PATCH /api/maps/:id/showcase/chapters/:chapterId). */
+  updateShowcaseChapter(mapId: string, chapterId: string, fields: ShowcaseChapterInput): Promise<ShowcaseChapter>;
+  /** Reader suggestions: all for an admin, the caller's own otherwise (REST GET /api/maps/:id/showcase/suggestions). Deciding is not here: a person decides in the UI. */
+  listShowcaseSuggestions(mapId: string, opts?: { status?: ShowcaseSuggestionStatus }): Promise<ShowcaseSuggestion[]>;
 
   createNode(
     mapId: string,

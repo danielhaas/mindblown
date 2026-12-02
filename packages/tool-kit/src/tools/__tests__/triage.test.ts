@@ -194,6 +194,9 @@ function makeRecorder(): Recorder {
     getPersonSetup: async () => { throw new Error('not used'); },
     listSuggestions: async () => { throw new Error('not used'); },
     dismissSuggestion: async () => { throw new Error('not used'); },
+    getShowcase: async () => { throw new Error('not used'); },
+    updateShowcaseChapter: async () => { throw new Error('not used'); },
+    listShowcaseSuggestions: async () => { throw new Error('not used'); },
   };
   return state;
 }

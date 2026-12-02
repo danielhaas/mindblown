@@ -1,0 +1,129 @@
+/**
+ * Showcase tools: get_showcase / update_showcase_chapter /
+ * list_showcase_suggestions round trip through the backend — the MCP
+ * surface of a map's showcase. No tool decides a suggestion.
+ */
+import { describe, it, expect } from 'vitest';
+import { z } from 'zod';
+import type { ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseView } from '@mindblown/core';
+import { getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
+import { allTools } from '../../index.js';
+import type { ToolBackend } from '../../backend.js';
+
+const T = '2026-12-02T10:00:00.000Z';
+
+function memoryBackend(view: ShowcaseView, suggestions: ShowcaseSuggestion[] = []) {
+  const calls: Array<{ mapId: string; chapterId: string; fields: ShowcaseChapterInput }> = [];
+  const backend = {
+    getShowcase: async () => view,
+    updateShowcaseChapter: async (mapId: string, chapterId: string, fields: ShowcaseChapterInput) => {
+      calls.push({ mapId, chapterId, fields });
+      const c = view.chapters.find((x) => x.id === chapterId);
+      if (!c) throw new Error(`Chapter ${chapterId} not found`);
+      Object.assign(c, fields);
+      return c;
+    },
+    listShowcaseSuggestions: async (_mapId: string, opts?: { status?: string }) =>
+      suggestions.filter((s) => !opts?.status || s.status === opts.status),
+  } as unknown as ToolBackend;
+  return { backend, calls };
+}
+
+function sampleView(): ShowcaseView {
+  return {
+    showcase: {
+      id: 's1',
+      mapId: 'm1',
+      status: 'published',
+      audiences: [{ id: 'pm', label: 'Product manager', suggestedPath: [0] }],
+      sourceCommit: 'abc1234',
+      publishedBy: 'u1',
+      publishedAt: T,
+      createdAt: T,
+      updatedAt: T,
+    },
+    chapters: [
+      {
+        id: 'c1',
+        showcaseId: 's1',
+        position: 0,
+        title: 'The planning loop',
+        readingMinutes: 4,
+        body: 'Estimates roll up.',
+        example: 'A shop',
+        sources: [{ path: 'packages/core/src/compute.ts', test: 'rolls up' }],
+        status: 'published',
+        createdAt: T,
+        updatedAt: T,
+        dives: [
+          { id: 'd1', chapterId: 'c1', title: 'Weighted rollup', body: 'By effort.', sources: [], state: 'published', createdBy: 'u1', createdAt: T, updatedAt: T },
+          { id: 'd2', chapterId: 'c1', title: 'My private dive', body: 'Only mine.', sources: [], state: 'private', createdBy: 'u2', createdAt: T, updatedAt: T },
+        ],
+      },
+    ],
+  };
+}
+
+describe('showcase tools', () => {
+  it('are registered on the shared tool list, and none decides a suggestion', () => {
+    const names = allTools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['get_showcase', 'update_showcase_chapter', 'list_showcase_suggestions']));
+    expect(names.filter((n) => /showcase/.test(n) && /(approve|reject|decide)/.test(n))).toEqual([]);
+  });
+
+  it('get_showcase shows chapters and only published dives', async () => {
+    const out = await getShowcaseTool.handler(memoryBackend(sampleView()).backend, { mapId: 'm1' } as never);
+    expect(out).toContain('# Showcase (published) — written from abc1234');
+    expect(out).toContain('Product manager [pm] → chapters 0');
+    expect(out).toContain('## 0. The planning loop (4 min, published) [id: c1]');
+    expect(out).toContain('packages/core/src/compute.ts test "rolls up"');
+    expect(out).toContain('Dive: Weighted rollup');
+    expect(out).not.toContain('My private dive');
+    const none = await getShowcaseTool.handler(memoryBackend({ showcase: null, chapters: [] }).backend, { mapId: 'm1' } as never);
+    expect(none).toContain('no showcase');
+  });
+
+  it('update_showcase_chapter forwards only the given fields and round-trips them', async () => {
+    const { backend, calls } = memoryBackend(sampleView());
+    const out = await updateShowcaseChapterTool.handler(backend, {
+      mapId: 'm1',
+      chapterId: 'c1',
+      title: 'The loop',
+      readingMinutes: 5,
+      sources: [{ path: 'docs/product-vision.md', section: 'Core' }],
+    } as never);
+    expect(calls).toEqual([
+      { mapId: 'm1', chapterId: 'c1', fields: { title: 'The loop', readingMinutes: 5, sources: [{ path: 'docs/product-vision.md', section: 'Core' }] } },
+    ]);
+    expect(out).toContain('## 0. The loop (5 min, published)');
+    const after = await getShowcaseTool.handler(backend, { mapId: 'm1' } as never);
+    expect(after).toContain('docs/product-vision.md § Core');
+    expect(await updateShowcaseChapterTool.handler(backend, { mapId: 'm1', chapterId: 'c1' } as never)).toContain('Nothing to change');
+  });
+
+  it('update_showcase_chapter schema rejects a bad status and a source without a path', () => {
+    const schema = z.object(updateShowcaseChapterTool.schema);
+    expect(() => schema.parse({ mapId: 'm', chapterId: 'c', status: 'live' })).toThrow();
+    expect(() => schema.parse({ mapId: 'm', chapterId: 'c', sources: [{ section: 'x' }] })).toThrow();
+    expect(schema.parse({ mapId: 'm', chapterId: 'c', example: null, status: 'draft' })).toMatchObject({ example: null, status: 'draft' });
+  });
+
+  it('list_showcase_suggestions renders both kinds and filters by status', async () => {
+    const base = { showcaseId: 's1', suggestedBy: 'u2', decidedBy: null, decidedAt: null, createdAt: T };
+    const suggestions: ShowcaseSuggestion[] = [
+      { ...base, id: 'x1', kind: 'keep-dive', chapterId: 'c1', paragraph: null, diveId: 'd2', text: null, status: 'pending' },
+      { ...base, id: 'x2', kind: 'text-fix', chapterId: 'c1', paragraph: 0, diveId: null, text: 'Estimates roll up by effort.', status: 'pending' },
+      { ...base, id: 'x3', kind: 'text-fix', chapterId: 'c1', paragraph: null, diveId: null, text: 'New.', status: 'rejected', decidedBy: 'u1', decidedAt: T },
+    ];
+    const { backend } = memoryBackend(sampleView(), suggestions);
+    const all = await listShowcaseSuggestionsTool.handler(backend, { mapId: 'm1' } as never);
+    expect(all).toContain('3 showcase suggestion(s)');
+    expect(all).toContain('keep dive d2 (chapter c1)');
+    expect(all).toContain('paragraph 0');
+    expect(all).toContain('Proposed: Estimates roll up by effort.');
+    expect(all).toContain('[rejected] text fix for chapter c1, whole body');
+    const pending = await listShowcaseSuggestionsTool.handler(backend, { mapId: 'm1', status: 'pending' } as never);
+    expect(pending).toContain('2 showcase suggestion(s)');
+    expect(await listShowcaseSuggestionsTool.handler(backend, { mapId: 'm1', status: 'approved' } as never)).toContain('No approved');
+  });
+});

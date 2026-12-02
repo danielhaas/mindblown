@@ -1153,3 +1153,72 @@ export const forecastReads = pgTable('forecast_reads', {
   mapId: uuid('map_id').primaryKey().references(() => maps.id, { onDelete: 'cascade' }),
   readAt: timestamp('read_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ── Showcase: a map's guided read-through (core showcase.ts) ────
+// At most one per map. Chapters in reading order, dives per chapter
+// (published / a reader's private / suggested / rejected), and reader
+// suggestions the map's admins decide (services/showcase.ts).
+export const showcases = pgTable('showcases', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  mapId: uuid('map_id').notNull().unique().references(() => maps.id, { onDelete: 'cascade' }),
+  status: text('status').notNull().default('draft'),
+  audiences: jsonb('audiences').notNull().default([]),
+  sourceCommit: text('source_commit'),
+  publishedBy: uuid('published_by').references(() => users.id, { onDelete: 'set null' }),
+  publishedAt: timestamp('published_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const showcaseChapters = pgTable(
+  'showcase_chapters',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    showcaseId: uuid('showcase_id').notNull().references(() => showcases.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull().default(0),
+    title: text('title').notNull(),
+    readingMinutes: real('reading_minutes').notNull().default(0),
+    body: text('body').notNull().default(''),
+    example: text('example'),
+    sources: jsonb('sources').notNull().default([]),
+    status: text('status').notNull().default('draft'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('showcase_chapters_showcase_idx').on(t.showcaseId, t.position)],
+);
+
+export const showcaseDives = pgTable(
+  'showcase_dives',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    chapterId: uuid('chapter_id').notNull().references(() => showcaseChapters.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    body: text('body').notNull().default(''),
+    sources: jsonb('sources').notNull().default([]),
+    state: text('state').notNull().default('private'),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('showcase_dives_chapter_idx').on(t.chapterId)],
+);
+
+export const showcaseSuggestions = pgTable(
+  'showcase_suggestions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    showcaseId: uuid('showcase_id').notNull().references(() => showcases.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    chapterId: uuid('chapter_id').references(() => showcaseChapters.id, { onDelete: 'cascade' }),
+    paragraph: integer('paragraph'),
+    diveId: uuid('dive_id').references(() => showcaseDives.id, { onDelete: 'cascade' }),
+    text: text('text'),
+    suggestedBy: uuid('suggested_by').references(() => users.id, { onDelete: 'set null' }),
+    status: text('status').notNull().default('pending'),
+    decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('showcase_suggestions_showcase_idx').on(t.showcaseId, t.status)],
+);
