@@ -36,6 +36,7 @@ import {
 } from '@mindblown/core';
 import * as showcaseDb from '../db/showcase.js';
 import * as permDb from '../db/permissions.js';
+import { settleChangeRequests } from './showcaseWrong.js';
 
 export class ShowcaseValidationError extends Error {}
 export class ShowcaseNotFoundError extends Error {}
@@ -70,12 +71,16 @@ export async function getShowcaseView(mapId: string, userId: string | null): Pro
   const admin = await isAdmin(mapId, userId);
   // A draft is the owner's work in progress: only map admins see it.
   if (showcase.status !== 'published' && !admin) return { showcase: null, chapters: [] };
+  // "This is wrong" tickets (Showcase 8/12): open ones badge their paragraph; a done one flags its section first.
+  const { open: changeRequests } = await settleChangeRequests(mapId, showcase.id);
   const chapters = await showcaseDb.listChapters(showcase.id);
   const dives = await showcaseDb.listDives(chapters.map((c) => c.id));
   const visible = dives.filter((d) => canSeeDive(d, userId, admin));
   return {
     showcase,
     chapters: chapters.map((c) => ({ ...c, dives: visible.filter((d) => d.chapterId === c.id) })),
+    // A badge on a dive the reader cannot see would name what they cannot read.
+    changeRequests: changeRequests.filter((r) => !r.diveId || visible.some((d) => d.id === r.diveId)),
   };
 }
 

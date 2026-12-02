@@ -67,6 +67,23 @@ vi.mock('../../services/showcaseQuestion.js', () => {
   }
   return { ShowcaseQuestionError, askOwner: (...a: unknown[]) => ask.askOwner(...a) };
 });
+const wrong = vi.hoisted(() => ({ check: vi.fn(), report: vi.fn() }));
+vi.mock('../../services/showcaseWrong.js', () => {
+  class ShowcaseWrongError extends Error {
+    constructor(
+      public readonly status: number,
+      public readonly code: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    ShowcaseWrongError,
+    checkWrong: (...a: unknown[]) => wrong.check(...a),
+    reportWrong: (...a: unknown[]) => wrong.report(...a),
+  };
+});
 vi.mock('../../services/showcaseDraft.js', async () => {
   class ShowcaseDraftError extends Error {
     constructor(
@@ -356,5 +373,47 @@ describe('POST /showcase/questions — a reader\'s question to the map owner', (
     const bad = await app.inject({ method: 'POST', url: `${base}/questions`, payload: {} });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('POST /showcase/wrong — "This is wrong" (Showcase 8/12)', () => {
+  beforeEach(() => {
+    wrong.check.mockReset();
+    wrong.report.mockReset();
+  });
+
+  it('a viewer may check and report: the service gets the map, the reader and the body', async () => {
+    const app = await buildApp();
+    const verdict = { verdict: 'product', reason: 'the code does that', title: 'Add PDF export', proposedText: null, files: ['src/a.ts'] };
+    wrong.check.mockResolvedValueOnce(verdict);
+    const body = { chapterId: 'c1', paragraph: 2, wanted: 'it should export PDF' };
+    const res = await app.inject({ method: 'POST', url: `${base}/wrong/check`, payload: body });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(verdict);
+    expect(wrong.check).toHaveBeenCalledWith(MAP, 'u1', body);
+
+    const out = { case: 'product', node: { id: 'n1', text: 'Add PDF export' }, request: { id: 'r1' }, waitsForApproval: true };
+    wrong.report.mockResolvedValueOnce(out);
+    const filed = await app.inject({ method: 'POST', url: `${base}/wrong`, payload: { ...body, case: 'product', title: 'Add PDF export' } });
+    expect(filed.statusCode).toBe(201);
+    expect(filed.json()).toEqual(out);
+    expect(wrong.report).toHaveBeenCalledWith(MAP, 'u1', { ...body, case: 'product', title: 'Add PDF export' });
+  });
+
+  it('no access is a 403, no user a 401, a service refusal keeps its status and code', async () => {
+    const app = await buildApp();
+    state.perm = {};
+    expect((await app.inject({ method: 'POST', url: `${base}/wrong/check`, payload: { wanted: 'x' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `${base}/wrong`, payload: { wanted: 'x' } })).statusCode).toBe(403);
+    state.perm = { [MAP]: 'view' };
+    userId = undefined;
+    expect((await app.inject({ method: 'POST', url: `${base}/wrong`, payload: { wanted: 'x' } })).statusCode).toBe(401);
+    userId = 'u1';
+    const { ShowcaseWrongError } = await import('../../services/showcaseWrong.js');
+    wrong.report.mockRejectedValueOnce(new ShowcaseWrongError(400, 'VALIDATION_ERROR', 'say how it should be (wanted)'));
+    const bad = await app.inject({ method: 'POST', url: `${base}/wrong`, payload: {} });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe('VALIDATION_ERROR');
+    expect(wrong.check).not.toHaveBeenCalled();
   });
 });
