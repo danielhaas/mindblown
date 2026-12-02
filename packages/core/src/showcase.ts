@@ -271,3 +271,83 @@ export function validateShowcaseSettingsInput(input: unknown): string | null {
   }
   return null;
 }
+
+// ── Live blocks (Showcase 3/12) ──────────────────────────────────
+//
+// "Where it stands" is never written text that goes stale: a chapter body
+// holds a marker line and the Showcase tab draws the block from the map
+// when the reader opens it.
+
+export type LiveBlockKind = 'status' | 'open-by-area' | 'recently-shipped' | 'in-progress';
+export const LIVE_BLOCK_KINDS: readonly LiveBlockKind[] = ['status', 'open-by-area', 'recently-shipped', 'in-progress'];
+
+/** How many deliveries `:::live recently-shipped` lists without a count. */
+export const LIVE_RECENTLY_SHIPPED_DEFAULT = 5;
+export const LIVE_RECENTLY_SHIPPED_MAX = 20;
+
+/**
+ * The markers, for whoever writes a chapter body (the draft brief points
+ * the AI here; update_showcase_chapter repeats the short form).
+ */
+export const LIVE_BLOCKS_GUIDE = `Live blocks — numbers computed from the map when the reader opens the chapter. Never write "where it stands" (progress, counts, what shipped, who works on what) as text: it goes stale. Put a marker on a line of its own instead:
+
+:::live status            progress of the active version (the root when there is none), open leaves, parked leaves, delivered in the last 7 days
+:::live open-by-area      open leaves per top-level branch of the map (the issue inbox listed last, parked branches left out)
+:::live recently-shipped  the last deliveries with their PR; add a count for more or fewer (":::live recently-shipped 10", at most 20)
+:::live in-progress       the tickets claimed right now, with the worker and fleet that hold them
+
+Every chapter already opens with a status strip; use :::live status only where the chapter's text talks about the numbers. A marker inside a code block is text. An unknown marker shows nothing.`;
+
+export type ShowcaseBodyPart =
+  | { type: 'markdown'; text: string }
+  | { type: 'live'; kind: LiveBlockKind; count: number | null };
+
+const LIVE_MARKER = /^ {0,3}:::live(?:\s(.*))?$/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * A chapter body cut at its `:::live <kind> [count]` marker lines (each on
+ * a line of its own, outside code fences). An unknown kind is dropped —
+ * rendered as nothing, never as raw text. A bare `:::` line right after a
+ * marker (container-directive habit) is dropped with it.
+ */
+export function splitLiveMarkers(body: string): ShowcaseBodyPart[] {
+  const parts: ShowcaseBodyPart[] = [];
+  let buf: string[] = [];
+  let fence: string | null = null;
+  let afterMarker = false;
+  const flush = () => {
+    const text = buf.join('\n');
+    if (text.trim()) parts.push({ type: 'markdown', text });
+    buf = [];
+  };
+  for (const line of body.split('\n')) {
+    const wasAfterMarker = afterMarker;
+    afterMarker = false;
+    if (fence) {
+      buf.push(line);
+      const close = FENCE.exec(line);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length && line.trim() === close[1]) fence = null;
+      continue;
+    }
+    const open = FENCE.exec(line);
+    if (open) {
+      fence = open[1];
+      buf.push(line);
+      continue;
+    }
+    const m = LIVE_MARKER.exec(line);
+    if (m) {
+      flush();
+      const [word, arg] = (m[1] ?? '').trim().split(/\s+/);
+      const kind = LIVE_BLOCK_KINDS.find((k) => k === word);
+      if (kind) parts.push({ type: 'live', kind, count: arg && /^\d+$/.test(arg) ? Number(arg) : null });
+      afterMarker = true;
+      continue;
+    }
+    if (wasAfterMarker && line.trim() === ':::') continue;
+    buf.push(line);
+  }
+  flush();
+  return parts;
+}

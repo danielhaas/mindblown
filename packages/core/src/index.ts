@@ -709,6 +709,11 @@ export {
   validateShowcaseDiveInput,
   validateShowcaseSuggestionInput,
   validateShowcaseSettingsInput,
+  LIVE_BLOCK_KINDS,
+  LIVE_BLOCKS_GUIDE,
+  LIVE_RECENTLY_SHIPPED_DEFAULT,
+  LIVE_RECENTLY_SHIPPED_MAX,
+  splitLiveMarkers,
 } from './showcase.js';
 export type {
   ShowcaseStatus,
@@ -728,4 +733,6 @@ export type {
   ShowcaseDiveInput,
   ShowcaseSuggestionInput,
   ShowcaseSettingsInput,
+  LiveBlockKind,
+  ShowcaseBodyPart,
 } from './showcase.js';
