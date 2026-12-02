@@ -13,6 +13,7 @@ import { useState } from 'react';
 import type { AiPolicy } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import { invalidateAiCapabilities } from './aiCapabilities.js';
+import { DocsFillButton } from './DocsFillButton.js';
 
 const OPTIONS: Array<{ value: AiPolicy; label: string; hint: string }> = [
   {
@@ -170,6 +171,33 @@ export function MapAiPolicyPanel() {
           </span>
         </span>
       </label>
+      <label
+        style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginTop: 14, cursor: saving ? 'wait' : 'pointer' }}
+      >
+        <input
+          type="checkbox"
+          data-testid="map-docs-fill"
+          checked={!!map.docsFill}
+          disabled={saving || !map.githubRepoName}
+          onChange={async (e) => {
+            setSaving(true);
+            const ok = await updateMapSettings({ docsFill: e.target.checked });
+            setSaving(false);
+            if (ok) setSavedAt(Date.now());
+          }}
+          style={{ marginTop: 3 }}
+        />
+        <span style={{ flex: 1 }}>
+          <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1e293b' }}>Fill the docs with the first showcase draft</span>
+          <span style={{ display: 'block', fontSize: 11, color: '#64748b', marginTop: 2 }}>
+            The first &ldquo;Draft a showcase&rdquo; also has the fleet write the reference pages the docs are missing (architecture,
+            API, data model, run and test, glossary) from the code, in their own PR. Each page is checked against the files it
+            cites and merges on its own when the check passes; otherwise it waits for you.
+            {!map.githubRepoName && ' Needs a repository connected to the map.'}
+          </span>
+        </span>
+      </label>
+      <DocsFillButton style={{ marginTop: 10, marginLeft: 26 }} />
     </div>
   );
 }

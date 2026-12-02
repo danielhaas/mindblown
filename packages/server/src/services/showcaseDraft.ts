@@ -31,6 +31,7 @@ import {
   type ParsedShowcaseDraft,
   type Showcase,
   type ShowcaseDraftReadiness,
+  type DocsFillStart,
 } from '@mindblown/core';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
@@ -38,6 +39,7 @@ import * as showcaseDb from '../db/showcase.js';
 import { recordEvent } from '../db/events.js';
 import { broadcast } from '../ws.js';
 import { forgetRepoTree, readRepoDoc } from './repoDocs.js';
+import { docsLinksForDraft, fillWithFirstDraft } from './docsFill.js';
 
 export class ShowcaseDraftError extends Error {
   constructor(
@@ -61,8 +63,22 @@ export function showcaseDraftTicketTitle(mapName: string): string {
  * wrote the first draft (Navy, danielhaas/navy-app PR #165); the parser
  * (core showcaseDraft.ts) reads what it asks for.
  */
-export function showcaseDraftBrief(ctx: { mapName: string; audience: string; path?: string }): string {
+export function showcaseDraftBrief(ctx: {
+  mapName: string;
+  audience: string;
+  path?: string;
+  /** The reference pages (Showcase 16 docs fill): each chapter links the ones it touches. */
+  docsPages?: Array<{ title: string; path: string; pending: boolean }>;
+}): string {
   const path = ctx.path ?? SHOWCASE_DRAFT_PATH;
+  const docsPages = ctx.docsPages ?? [];
+  const docsLinks =
+    docsPages.length > 0
+      ? [
+          '   The reference pages, for "Read more": in each chapter\'s `docs:` group, name the ones that chapter touches (the architecture page in the chapter on how it is built, and so on):',
+          ...docsPages.map((p) => `   - ${p.title}: \`${p.path}\`${p.pending ? ' (written in a separate docs PR at the same time — link it anyway)' : ''}`),
+        ]
+      : [];
   return [
     `Write a short guided introduction to ${ctx.mapName} for **${ctx.audience}**, from the code in this repository, as \`${path}\`. MindBlown imports the file as the map's draft showcase when this PR merges, and the owner reviews it before anyone else sees it.`,
     '',
@@ -73,6 +89,7 @@ export function showcaseDraftBrief(ctx: { mapName: string; audience: string; pat
     '3. Each chapter: a few short paragraphs in plain words for this audience — what it does and why, not how every function works. Name things the way the product names them.',
     '4. Each chapter has one `**Example.**` paragraph: a real example taken from the code or the tests (a value, a rule a test pins down, an API call) — never an invented one.',
     '5. Each chapter ends with a `Where this lives:` line: the files, back-ticked (`path/to/file.ts`), then `test` / `tests` with the test files that show it, then `docs:` with docs and their sections (`` `README.md` → "Section" ``). Separate the groups with `;`.',
+    ...docsLinks,
     '6. **One Mermaid diagram** (a ```mermaid block) in the chapter on how it is built: the parts and what talks to what, external services included.',
     `7. **Status goes live, not into text.** Wherever a chapter would say how far along something is — progress, health, dates, what is open, which version — put a live-block marker on its own line instead of writing the numbers (the list follows). MindBlown fills it from the map, so it never goes stale. Facts from the code (what is built, what is switched off) are text.`,
     '',
@@ -136,7 +153,7 @@ export async function startShowcaseDraft(
   mapId: string,
   userId: string | null,
   input: { audience?: unknown },
-): Promise<{ node: CoreNode; created: boolean }> {
+): Promise<{ node: CoreNode; created: boolean; docsFill: DocsFillStart | null }> {
   if (input.audience !== undefined && input.audience !== null && typeof input.audience !== 'string') {
     throw new ShowcaseDraftError(400, 'VALIDATION_ERROR', 'audience is one line of text');
   }
@@ -151,17 +168,21 @@ export async function startShowcaseDraft(
   const data = (await mapDb.getMap(mapId))!;
   if (ready.openTicket) {
     const node = data.nodes.find((n) => n.id === ready.openTicket!.id);
-    if (node) return { node, created: false };
+    if (node) return { node, created: false, docsFill: null };
   }
   const { map } = data;
   if (!map.rootNodeId) throw new ShowcaseDraftError(409, 'VALIDATION_ERROR', 'The map has no root node to put the ticket under');
   const audience = audienceIn || ready.defaultAudience;
+  // The map's docs fill (Showcase 16, setting docsFill): its own ticket, so
+  // the draft import and the docs merge never wait on each other; the draft
+  // links the pages it writes.
+  const docsFill = await fillWithFirstDraft(mapId, userId);
   const reporter = userId ?? map.createdBy;
   const node = await nodeDb.createNode({
     mapId,
     parentId: map.rootNodeId,
     text: showcaseDraftTicketTitle(map.name),
-    description: showcaseDraftBrief({ mapName: map.name, audience }),
+    description: showcaseDraftBrief({ mapName: map.name, audience, docsPages: docsFill ? docsLinksForDraft(docsFill.gap) : [] }),
     tags: [SHOWCASE_DRAFT_TAG],
     createdBy: reporter,
     reportedBy: userReporter(reporter),
@@ -174,7 +195,7 @@ export async function startShowcaseDraft(
     eventType: 'node.created',
     newValue: { parentId: node.parentId, text: node.text, effortEstimate: null, priority: null, versionId: node.versionId ?? null },
   }).catch(() => {});
-  return { node, created: true };
+  return { node, created: true, docsFill };
 }
 
 /** The audience a parsed draft names, as the showcase's one audience (every chapter on its path). */

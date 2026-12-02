@@ -1,5 +1,7 @@
 import type {
   ShowcaseDraftReadiness,
+  DocsFillReadiness,
+  DocsFillStart,
   CommentKind,
   LeaveRange,
   FlagBlockerKind,
@@ -889,9 +891,19 @@ export function getShowcaseDraftReadiness(mapId: string): Promise<ShowcaseDraftR
   return request<ShowcaseDraftReadiness>(`/api/maps/${mapId}/showcase/draft`);
 }
 
-/** "Draft a showcase": a ticket on the map for its fleet; an open one comes back as it is. */
-export function draftShowcase(mapId: string, audience: string): Promise<{ node: { id: string; text: string }; created: boolean }> {
+/** "Draft a showcase": a ticket on the map for its fleet; an open one comes back as it is. `docsFill`: the docs fill the first draft started. */
+export function draftShowcase(mapId: string, audience: string): Promise<{ node: { id: string; text: string }; created: boolean; docsFill?: DocsFillStart | null }> {
   return request(`/api/maps/${mapId}/showcase/draft`, { method: 'POST', body: JSON.stringify({ audience }) });
+}
+
+/** Fill the docs (Showcase 16, admin): can the map fill its docs, is a fill under way, is it offered. */
+export function getDocsFill(mapId: string): Promise<DocsFillReadiness> {
+  return request<DocsFillReadiness>(`/api/maps/${mapId}/showcase/docs-fill`);
+}
+
+/** "Fill the docs": the gap check and a ticket for the map's fleet (none when every page is covered). */
+export function startDocsFill(mapId: string): Promise<DocsFillStart> {
+  return request(`/api/maps/${mapId}/showcase/docs-fill`, { method: 'POST', body: JSON.stringify({}) });
 }
 
 /**

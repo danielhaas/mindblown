@@ -76,6 +76,7 @@ import { keepIngestHold, ownerOfExternalId, withIngestHold } from '../lib/forgeT
 import { isTrustedReporter } from '../services/trustPolicy.js';
 import { keepLocalTags } from '../lib/localTags.js';
 import { askingOnIssue } from '../db/reporterChecks.js';
+import { checkDocsFillPr } from '../services/docsFill.js';
 
 // ── Helper: a workspace's row for one repo (PAT) ──────────────────
 
@@ -2047,6 +2048,28 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
           '[pr-sync] handlePrSnapshot failed:',
           err instanceof Error ? err.message : err,
         );
+      }
+    }
+
+    // ── a docs fill's PR (Showcase 16) → checked, merged when it passes ─
+    // The fleet's "Fill the docs" PR names its ticket (`MindBlown: <id>`).
+    // The check runs the map's AI (minutes), so it is not awaited: the
+    // webhook answers now, the result lands in the showcase review.
+    if (
+      event === 'pull_request' &&
+      repoFullName &&
+      (payloadAction === 'opened' || payloadAction === 'reopened' || payloadAction === 'synchronize' || payloadAction === 'ready_for_review')
+    ) {
+      const pr = payload.pull_request as PrSync.GhPrPayload | undefined;
+      if (pr && pr.state === 'open' && !pr.draft && pr.head?.sha) {
+        void checkDocsFillPr(repoFullName, {
+          number: pr.number,
+          title: pr.title ?? '',
+          body: pr.body,
+          url: pr.html_url,
+          headSha: pr.head.sha,
+          headRef: pr.head.ref,
+        }).catch((err) => console.warn('[docs-fill] PR check failed:', err instanceof Error ? err.message : err));
       }
     }
 

@@ -71,7 +71,7 @@ describe('setup_status', () => {
     const out = await setupStatusTool.handler(b, { mapId: 'm1' });
     expect(getMapSetup).toHaveBeenCalledWith('m1');
     expect(getPersonSetup).toHaveBeenCalled();
-    expect(out).toContain('Map "Shop" (Settings act on this map): 2/11 on, 3 not available yet.');
+    expect(out).toContain('Map "Shop" (Settings act on this map): 2/12 on, 4 not available yet.');
     expect(out).toContain('- [x] Description — Description set.');
     expect(out).toContain('- [ ] Deploy probe — Not set');
     // A click path for a person, and the map-qualified link.

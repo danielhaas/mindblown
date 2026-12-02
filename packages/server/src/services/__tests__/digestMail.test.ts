@@ -396,6 +396,7 @@ describe('once a day', () => {
       ({
         id,
         mapId,
+        source: 'ask',
         askedBy: 'r1',
         askedByName: 'Rita',
         topic: 'Describe the API',
@@ -431,6 +432,11 @@ describe('once a day', () => {
         since: docChangesState.rows[0].mergedAt,
         url: expect.stringMatching(/\/\?map=m1&view=showcase$/),
       },
+    ]);
+    // A page of a docs fill (Showcase 16) says so.
+    docChangesState.rows = [{ ...change('f1', 'm1', new Date(MORNING.getTime() - 3_600_000).toISOString()), source: 'fill', askedBy: null, askedByName: null, topic: 'API' }];
+    expect((await openItemsForUser('u1', MORNING)).map((i) => i.question)).toEqual([
+      'A docs page, merged on its own: docs/api.md (new), filled from the code — PR #42 — keep it or revert it?',
     ]);
   });
 

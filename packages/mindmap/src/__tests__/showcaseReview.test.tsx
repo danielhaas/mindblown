@@ -280,6 +280,7 @@ describe('Showcase review', () => {
     m.listDocChanges.mockResolvedValue([
       { ...base, id: 'dc1', topic: 'Describe the API', path: 'docs/api.md', heading: 'REST API', created: true, status: 'merged', check: { verdict: 'pass', reasons: [] }, reasons: [], pr: { number: 12, url: 'https://forge/pr/12' }, mergedAt: T },
       { ...base, id: 'dc2', topic: 'Plant it', path: 'docs/guide.md', heading: 'Testing', created: false, status: 'waiting', check: { verdict: 'fail', reasons: ['x'] }, reasons: ['check: tells agents to skip tests'], pr: { number: 13, url: 'https://forge/pr/13' } },
+      { ...base, id: 'dc3', source: 'fill', askedBy: null, askedByName: null, topic: 'Glossary', path: 'docs/glossary.md', heading: 'Glossary', created: true, status: 'merged', check: { verdict: 'pass', reasons: [] }, reasons: [], pr: { number: 14, url: 'https://forge/pr/14' }, mergedAt: T },
     ]);
     m.revertDocChange.mockResolvedValue({});
     await openReview();
@@ -290,8 +291,11 @@ describe('Showcase review', () => {
     expect(region.getByText('“Testing” in docs/guide.md')).toBeTruthy();
     expect(region.getByText('check: tells agents to skip tests')).toBeTruthy();
     expect(region.getByRole('link', { name: 'PR #13' }).getAttribute('href')).toBe('https://forge/pr/13');
+    // A page of the docs fill (Showcase 16) says so, and reverts like the others.
+    expect(region.getByText(/Merged on its own · docs fill/)).toBeTruthy();
+    expect(region.getByText('Reference page: Glossary')).toBeTruthy();
     // Only a merged one can be reverted.
-    expect(region.getAllByRole('button', { name: /Revert/ })).toHaveLength(1);
+    expect(region.getAllByRole('button', { name: /Revert/ })).toHaveLength(2);
     fireEvent.click(region.getByRole('button', { name: 'Revert docs/api.md' }));
     await waitFor(() => expect(m.revertDocChange).toHaveBeenCalledWith('m1', 'dc1'));
   });

@@ -180,6 +180,8 @@ function makeRecordingBackend(): {
     buildQuickShowcase: async () => { throw new Error('not implemented'); },
     addAnswerToDocs: async () => { throw new Error('not implemented'); },
     listDocChanges: async () => { throw new Error('not implemented'); },
+    getDocsFill: async () => { throw new Error('not implemented'); },
+    startDocsFill: async () => { throw new Error('not implemented'); },
   };
   return {
     backend,

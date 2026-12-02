@@ -57,7 +57,8 @@ export type MapSetupEntryId =
   | 'deploy-probe'
   | 'slack-channel'
   | 'slack-approvals'
-  | 'doc-drift-sweep';
+  | 'doc-drift-sweep'
+  | 'docs-fill';
 
 export type PersonSetupEntryId = 'slack-link' | 'slack-digest' | 'daily-mail' | 'answerer-name' | 'muted-maps';
 
@@ -128,10 +129,12 @@ export interface MapSetupInput {
     MindMap,
     | 'id' | 'description' | 'rootNodeId' | 'fleetId' | 'maxActiveClaims' | 'forgeKind' | 'forgeProblem'
     | 'githubRepoOwner' | 'githubRepoName' | 'dispatchGate' | 'deployProbe' | 'statusWorkflow'
-    | 'aiPolicy' | 'docDriftSweep'
+    | 'aiPolicy' | 'docDriftSweep' | 'docsFill'
   > & { fleetName?: string | null; archivedAt?: string | null };
   /** The map's newest doc-drift run; null/absent = none yet. */
   lastDocDrift?: Pick<DocDriftRun, 'ranAt' | 'docs' | 'error'> | null;
+  /** A docs fill ticket (Showcase 16) was ever put on the map. */
+  docsFillStarted?: boolean;
   /** The map's fleet; null = none (or not found). `maxActiveClaims` = the fleet's own cap. */
   fleet: { name: string; autoCheckBlockers: boolean; maxActiveClaims?: number } | null;
   /** The map's trust policy (saved or default). */
@@ -361,6 +364,24 @@ export function mapSetupCatalogue(input: MapSetupInput): SetupEntry<MapSetupEntr
             ? `On; the last run (${lastDocDrift.ranAt.slice(0, 10)}) failed: ${lastDocDrift.error}`
             : `On; the last run (${lastDocDrift.ranAt.slice(0, 10)}) checked ${plural(lastDocDrift.docs.filter((d) => d.outcome === 'clean' || d.outcome === 'stale').length, 'doc')}, ${plural(lastDocDrift.docs.filter((d) => d.outcome === 'stale').length, 'stale one')}.`,
       how: 'Settings → AI policy for this map: tick Doc-drift sweep.',
+      settingsAnchor: 'ai-policy',
+    }),
+    entry({
+      id: 'docs-fill',
+      label: 'Fill the docs',
+      why: "The fleet writes the reference pages the repo's docs are missing (architecture, API, data model, run and test, glossary) from the code; they merge on their own when the second check passes.",
+      on: !!input.docsFillStarted || (!!map.docsFill && hasRepo && !!map.fleetId),
+      unavailable: !hasRepo
+        ? 'Needs a repository connected to the map first (Settings → GitHub or Gitea).'
+        : !map.fleetId
+          ? 'Needs a fleet working the map: the fleet writes the pages in its checkout.'
+          : null,
+      detail: input.docsFillStarted
+        ? 'A docs fill ran: its pages are in the Showcase review.'
+        : map.docsFill
+          ? 'On: the first showcase draft fills the docs too.'
+          : 'Off: nobody filled the docs yet — "Fill the docs" starts one.',
+      how: 'Settings → AI policy for this map: "Fill the docs" (once), or tick "Fill the docs with the first showcase draft".',
       settingsAnchor: 'ai-policy',
     }),
   ];

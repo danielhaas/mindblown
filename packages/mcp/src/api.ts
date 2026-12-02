@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange } from '@mindblown/core';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
@@ -566,6 +566,7 @@ export function updateMap(
     aiEstimateDrafts?: boolean;
     aiBriefDrafts?: boolean;
     docDriftSweep?: boolean;
+    docsFill?: boolean;
     lintAutoFix?: Partial<Record<string, boolean>>;
     holidayJurisdiction?: string | null;
     holidayOverrides?: { add: string[]; remove: string[] };
@@ -731,7 +732,10 @@ export async function listShowcaseSuggestions(mapId: string, opts: { status?: Sh
   return (await request<{ suggestions: ShowcaseSuggestion[] }>(`/api/maps/${encodeURIComponent(mapId)}/showcase/suggestions${q}`)).suggestions;
 }
 
-export function draftShowcase(mapId: string, input: { audience?: string }): Promise<{ node: { id: string; text: string; status: string | null }; created: boolean }> {
+export function draftShowcase(
+  mapId: string,
+  input: { audience?: string },
+): Promise<{ node: { id: string; text: string; status: string | null }; created: boolean; docsFill?: DocsFillStart | null }> {
   return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/draft`, { method: 'POST', body: JSON.stringify(input) });
 }
 
@@ -745,6 +749,14 @@ export function addAnswerToDocs(mapId: string, question: string): Promise<DocCha
 
 export async function listDocChanges(mapId: string): Promise<DocChange[]> {
   return (await request<{ changes: DocChange[] }>(`/api/maps/${encodeURIComponent(mapId)}/showcase/doc-changes`)).changes;
+}
+
+export function getDocsFill(mapId: string): Promise<DocsFillReadiness> {
+  return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/docs-fill`);
+}
+
+export function startDocsFill(mapId: string): Promise<DocsFillStart> {
+  return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/docs-fill`, { method: 'POST', body: JSON.stringify({}) });
 }
 
 export function getSchedule(mapId: string, versionId?: string): Promise<ScheduleResult> {

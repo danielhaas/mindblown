@@ -3,7 +3,7 @@
  * per "Add this to the docs" — the change, its PR, the second check, and
  * whether it merged on its own or waits for a person.
  */
-import { and, desc, eq, gte, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, ne } from 'drizzle-orm';
 import { docSectionAnchor, type DocChange, type DocChangeCheck, type DocChangeStatus } from '@mindblown/core';
 import { db } from './connection.js';
 import { docChanges, users } from './schema.js';
@@ -16,6 +16,7 @@ function toChange(r: Row, askedByName: string | null): DocChange {
   return {
     id: r.id,
     mapId: r.mapId,
+    source: r.source === 'fill' ? 'fill' : 'ask',
     askedBy: r.askedBy ?? null,
     askedByName,
     topic: r.topic,
@@ -42,7 +43,10 @@ const withName = () =>
 
 export interface NewDocChange {
   mapId: string;
-  askedBy: string;
+  /** Default 'ask'. */
+  source?: 'ask' | 'fill';
+  /** Null for a fill. */
+  askedBy: string | null;
   topic: string;
   path: string;
   heading: string;
@@ -81,6 +85,19 @@ export async function updateDocChange(
   patch: Partial<Pick<Row, 'status' | 'reasons' | 'mergeCommit' | 'mergedAt' | 'revertPrNumber' | 'revertPrUrl'>>,
 ): Promise<void> {
   await db.update(docChanges).set(patch).where(eq(docChanges.id, id));
+}
+
+/** The doc changes of one PR (a docs fill writes several pages in one). */
+export async function listForPr(mapId: string, prNumber: number): Promise<Array<DocChange & { headSha: string | null }>> {
+  const rows = await withName().where(and(eq(docChanges.mapId, mapId), eq(docChanges.prNumber, prNumber)));
+  return rows.map((r) => ({ ...toChange(r.row, r.name ?? null), headSha: r.row.headSha ?? null }));
+}
+
+/** Drop a PR's rows that did not merge — a new push is checked again. */
+export async function deleteUnmergedForPr(mapId: string, prNumber: number): Promise<void> {
+  await db
+    .delete(docChanges)
+    .where(and(eq(docChanges.mapId, mapId), eq(docChanges.prNumber, prNumber), ne(docChanges.status, 'merged')));
 }
 
 /** A map's doc changes, newest first. */

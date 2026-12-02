@@ -47,6 +47,7 @@ import { ShowcaseReview } from './ShowcaseReview.js';
 import { ShowcaseDiveIn } from './ShowcaseDiveIn.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseWrong.js';
 import { ShowcaseDraftButton } from './ShowcaseDraftButton.js';
+import { DocsFillButton } from './DocsFillButton.js';
 import { ChapterBody, StatusStrip } from './LiveBlocks.js';
 import { LIVE_JOURNAL_DAYS, type LiveInput } from './liveBlocks.js';
 import {
@@ -305,6 +306,10 @@ export function ShowcaseView() {
             {/* Drafting from the repo (Showcase 4/12): a ticket for the map's fleet, or "Start empty" without one. */}
             <div style={{ display: 'flex', justifyContent: 'center' }}>
               <ShowcaseDraftButton />
+            </div>
+            {/* Fill the docs (Showcase 16): offered once, the fleet writes the missing reference pages. */}
+            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 14 }}>
+              <DocsFillButton style={{ maxWidth: 380 }} />
             </div>
           </div>
         ) : (

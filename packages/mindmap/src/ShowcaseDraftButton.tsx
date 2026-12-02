@@ -113,8 +113,9 @@ export function ShowcaseDraftButton({
         e.preventDefault();
         void run(async () => {
           const r = await api.draftShowcase(mapId, audience.trim());
+          const fill = r.docsFill?.created ? ` The docs are filled too: ${r.docsFill.gap.toWrite.length} reference page(s) in their own ticket, merged on their own when the check passes.` : '';
           return r.created
-            ? `Ticket created: “${r.node.text}”. The fleet writes the draft from the code; it shows up as the draft showcase when the PR merges.`
+            ? `Ticket created: “${r.node.text}”. The fleet writes the draft from the code; it shows up as the draft showcase when the PR merges.${fill}`
             : `A showcase draft is already under way: “${r.node.text}”.`;
         });
       }}

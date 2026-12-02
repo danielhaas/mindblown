@@ -5,8 +5,9 @@
  */
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
+import { docsGapCheck } from '@mindblown/core';
 import type { DocChange, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseView } from '@mindblown/core';
-import { addAnswerToDocsTool, buildQuickShowcaseTool, draftShowcaseTool, listDocChangesTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
+import { addAnswerToDocsTool, buildQuickShowcaseTool, draftShowcaseTool, fillDocsTool, listDocChangesTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
 import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
 
@@ -205,6 +206,7 @@ describe('showcase tools', () => {
     const change = {
       id: 'c1',
       mapId: 'm1',
+      source: 'ask' as const,
       askedBy: 'u1',
       askedByName: 'Dan',
       topic: 'Describe the API',
@@ -250,5 +252,57 @@ describe('showcase tools', () => {
     expect(list).toContain('docs/api.md (new file): merged on its own 2026-12-02');
     expect(list).toContain('"Testing" in docs/api.md: waits for a person');
     expect(allTools.map((t) => t.name)).toEqual(expect.arrayContaining(['add_answer_to_docs', 'list_doc_changes']));
+  });
+
+  it('fill_docs round trip: reads the state; start runs the gap check and answers the gap list; list_doc_changes names fill pages', async () => {
+    const gap = docsGapCheck([{ path: 'README.md', text: '# Navy\n\nA ship tracker.\n' }]);
+    const calls: string[] = [];
+    const backend = {
+      getDocsFill: async (mapId: string) => {
+        calls.push(`get ${mapId}`);
+        return { enabled: false, canFill: true, reason: null, message: null, openTicket: null, started: false, offer: true };
+      },
+      startDocsFill: async (mapId: string) => {
+        calls.push(`start ${mapId}`);
+        return { node: { id: 'n9', text: 'Fill the docs: …' }, created: true, gap, message: 'Ticket created: “Fill the docs: …” — 6 pages to write.' };
+      },
+      listDocChanges: async () => [
+        {
+          id: 'f1', mapId: 'm1', source: 'fill', askedBy: null, askedByName: null, topic: 'API', path: 'docs/api.md', heading: 'API', anchor: 'api',
+          created: true, section: '# API', sources: ['src/server.ts'], status: 'merged', check: { verdict: 'pass', reasons: [] }, reasons: [],
+          pr: { number: 7, url: 'https://forge/pr/7' }, branch: 'b', mergeCommit: 'm', revertPr: null, createdAt: '2026-12-02T10:00:00Z', mergedAt: '2026-12-02T10:05:00Z',
+        } satisfies DocChange,
+      ],
+    } as unknown as ToolBackend;
+
+    const state = await fillDocsTool.handler(backend, { mapId: 'm1' } as never);
+    expect(state).toContain('docsFill setting: off');
+    expect(state).toContain('No fill has run yet.');
+    expect(state).toContain('start: true');
+
+    const started = await fillDocsTool.handler(backend, { mapId: 'm1', start: true } as never);
+    expect(started).toContain('Ticket created');
+    expect(started).toContain('[ticket id: n9]');
+    expect(started).toContain('- **API**: missing — write `docs/api.md`');
+    expect(calls).toEqual(['get m1', 'start m1']);
+
+    expect(await listDocChangesTool.handler(backend, { mapId: 'm1' } as never)).toContain('docs/api.md (new file): merged on its own 2026-12-02 · PR #7 https://forge/pr/7 · docs fill (API)');
+    expect(z.object(fillDocsTool.schema).safeParse({ mapId: 'm', start: 'yes' }).success).toBe(false);
+    expect(allTools.map((t) => t.name)).toContain('fill_docs');
+  });
+
+  it('draft_showcase says when the first draft started a docs fill', async () => {
+    const gap = docsGapCheck([]);
+    const backend = {
+      draftShowcase: async () => ({
+        node: { id: 'n1', text: 'Showcase draft', status: 'todo' },
+        created: true,
+        docsFill: { node: { id: 'n2', text: 'Fill the docs' }, created: true, gap, message: 'Ticket created: “Fill the docs”.' },
+      }),
+    } as unknown as ToolBackend;
+    const out = await draftShowcaseTool.handler(backend, { mapId: 'm1' } as never);
+    expect(out).toContain("Docs fill (the map's docsFill setting):");
+    expect(out).toContain('[ticket id: n2]');
+    expect(out).toContain('- **Glossary**: missing — write `docs/glossary.md`');
   });
 });

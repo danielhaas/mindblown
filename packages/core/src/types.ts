@@ -1010,6 +1010,14 @@ export interface MindMap {
    */
   docDriftSweep?: boolean;
   /**
+   * Fill the docs (Showcase 16): the first showcase draft also has the
+   * fleet write the missing reference pages (architecture, API, data
+   * model, run/test, glossary) — server services/docsFill.ts. Default true
+   * for maps created from Showcase 16 on, false for the maps before it.
+   * Server source: `maps.docs_fill`.
+   */
+  docsFill?: boolean;
+  /**
    * The daily self-check's auto-fixes (server lint/daily.ts), opt-in: rule
    * id → true switches that rule's safe fix on; missing or false = off, its
    * findings become asks. No rule on = the map is not in the daily run. Only rules whose handling is `auto`
