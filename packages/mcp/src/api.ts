@@ -731,6 +731,10 @@ export async function listShowcaseSuggestions(mapId: string, opts: { status?: Sh
   return (await request<{ suggestions: ShowcaseSuggestion[] }>(`/api/maps/${encodeURIComponent(mapId)}/showcase/suggestions${q}`)).suggestions;
 }
 
+export function draftShowcase(mapId: string, input: { audience?: string }): Promise<{ node: { id: string; text: string; status: string | null }; created: boolean }> {
+  return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/draft`, { method: 'POST', body: JSON.stringify(input) });
+}
+
 export function getSchedule(mapId: string, versionId?: string): Promise<ScheduleResult> {
   const qs = versionId ? `?versionId=${encodeURIComponent(versionId)}` : '';
   return request<ScheduleResult>(`/api/maps/${mapId}/schedule${qs}`);

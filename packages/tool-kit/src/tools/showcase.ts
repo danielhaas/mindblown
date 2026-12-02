@@ -47,6 +47,7 @@ export const getShowcaseTool = defineTool({
         : null,
     ].filter((l): l is string => l !== null);
     if (view.chapters.length === 0) out.push('', 'No chapters yet.');
+    const questions = s.openQuestions ?? [];
     for (const c of view.chapters) {
       out.push('', renderChapterHead(c), '', c.body);
       if (c.example) out.push('', `Example: ${c.example}`);
@@ -58,6 +59,7 @@ export const getShowcaseTool = defineTool({
         if (dsrc) out.push('', dsrc);
       }
     }
+    if (questions.length > 0) out.push('', '## Open questions', ...questions.map((q, i) => `${i + 1}. ${q}`));
     return out.join('\n');
   },
 });
@@ -110,4 +112,20 @@ export const listShowcaseSuggestionsTool = defineTool({
   },
 });
 
-export const showcaseTools = [getShowcaseTool, updateShowcaseChapterTool, listShowcaseSuggestionsTool];
+export const draftShowcaseTool = defineTool({
+  name: 'draft_showcase',
+  description:
+    "Draft the map's showcase (map admins): creates a ticket on this map for its fleet, which writes docs/showcase-draft.md from the code in its own checkout of the repo. When that ticket's PR merges, MindBlown imports the file as the map's draft showcase (replacing an older draft, never a published one) and puts its open questions to the map owner. Needs a connected repo and a fleet. An open draft ticket is returned instead of a second one.",
+  schema: {
+    mapId: z.string().describe('The map ID'),
+    audience: z.string().max(200).optional().describe('Who the showcase is for, one line, e.g. "a new teammate or product manager"; default from the map'),
+  },
+  handler: async (backend, { mapId, audience }) => {
+    const { node, created } = await backend.draftShowcase(mapId, audience ? { audience } : {});
+    return created
+      ? `Created the draft ticket "${node.text}" [id: ${node.id}]. The map's fleet writes the draft; it is imported as the draft showcase when the PR merges.`
+      : `A draft ticket is already open: "${node.text}" [id: ${node.id}, status ${node.status ?? 'none'}]. Its merge imports the draft.`;
+  },
+});
+
+export const showcaseTools = [getShowcaseTool, updateShowcaseChapterTool, listShowcaseSuggestionsTool, draftShowcaseTool];
