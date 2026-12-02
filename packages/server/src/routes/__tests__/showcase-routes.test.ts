@@ -1,7 +1,7 @@
 /**
  * Showcase routes — the real plugin, the service stubbed. What the route
- * owns: the level each action needs (view to read, edit for a dive or a
- * suggestion, admin to publish / edit chapters / decide), which service
+ * owns: the level each action needs (view to read, to dive in and to
+ * suggest, admin to publish / edit chapters / decide), which service
  * call it makes with which arguments, and error → status.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -164,13 +164,14 @@ describe('showcase routes', () => {
     expect(svc.deleteChapter).toHaveBeenCalledWith(MAP, 'c1');
   });
 
-  it('a dive and a suggestion need edit and carry the caller', async () => {
+  it('a dive and a suggestion need view (what a reader does) and carry the caller', async () => {
     const app = await buildApp();
     const dive = { title: 'Why', body: 'Because' };
+    state.perm = { [MAP]: null };
     expect((await app.inject({ method: 'POST', url: `${base}/chapters/c1/dives`, payload: dive })).statusCode).toBe(403);
     expect((await app.inject({ method: 'POST', url: `${base}/suggestions`, payload: { kind: 'keep-dive', diveId: 'd1' } })).statusCode).toBe(403);
 
-    state.perm = { [MAP]: 'edit' };
+    state.perm = { [MAP]: 'view' };
     svc.createDive.mockResolvedValueOnce({ id: 'd1' });
     const d = await app.inject({ method: 'POST', url: `${base}/chapters/c1/dives`, payload: dive });
     expect(d.statusCode).toBe(201);
@@ -183,13 +184,14 @@ describe('showcase routes', () => {
     expect(svc.createSuggestion).toHaveBeenCalledWith(MAP, 'u1', { kind: 'keep-dive', diveId: 'd1' });
   });
 
-  it('opening a dive topic needs edit, carries chapter, reader and title; a bad title is a 400 (Dive in, 7/12)', async () => {
+  it('opening a dive topic needs view, carries chapter, reader and title; a bad title is a 400 (Dive in, 7/12)', async () => {
     const app = await buildApp();
     const url = `${base}/chapters/c1/dives/open`;
+    state.perm = { [MAP]: null };
     expect((await app.inject({ method: 'POST', url, payload: { title: 'Retries' } })).statusCode).toBe(403);
     expect(svc.openTopic).not.toHaveBeenCalled();
 
-    state.perm = { [MAP]: 'edit' };
+    state.perm = { [MAP]: 'view' };
     svc.openTopic.mockResolvedValueOnce({ dive: null, via: null });
     const res = await app.inject({ method: 'POST', url, payload: { title: 'Retries' } });
     expect(res.statusCode).toBe(200);

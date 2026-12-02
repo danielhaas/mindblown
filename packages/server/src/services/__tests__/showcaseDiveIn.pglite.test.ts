@@ -94,8 +94,14 @@ describe('Dive in more (PGlite)', () => {
     expect(c.dives.map((d) => d.id)).toContain(dive.id);
   });
 
-  it('reuse: the same topic from a second reader is a private copy of the first, not built again; opens count on the original', async () => {
+  it('reuse: a topic another reader kept private is built again, never handed over', async () => {
+    await build(reader, 'The retry queue');
+    expect(await showcase.openDiveTopic(mapId, chapterId, other, 'the retry queue')).toEqual({ dive: null, via: null });
+  });
+
+  it('reuse: a topic another reader offered to the owner is a private copy of theirs, not built again; opens count on the original', async () => {
     const first = await build(reader, 'The retry queue');
+    await showcase.createSuggestion(mapId, reader, { kind: 'keep-dive', diveId: first.id });
     const res = await showcase.openDiveTopic(mapId, chapterId, other, 'the retry queue');
     expect(res.via).toBe('reused');
     expect(res.dive).toMatchObject({ state: 'private', createdBy: other, reusedFrom: first.id, body: first.body, sources: first.sources });
@@ -121,9 +127,9 @@ describe('Dive in more (PGlite)', () => {
 
   it('keep: the reader asks to keep a built dive → a keep-dive for the owner, with its open count in the review', async () => {
     const dive = await build(reader, 'The retry queue');
-    await showcase.openDiveTopic(mapId, chapterId, other, 'The retry queue');
     const suggestion = await showcase.createSuggestion(mapId, reader, { kind: 'keep-dive', diveId: dive.id });
     expect(suggestion).toMatchObject({ kind: 'keep-dive', diveId: dive.id, status: 'pending' });
+    await showcase.openDiveTopic(mapId, chapterId, other, 'The retry queue');
     const review = await showcase.getReview(mapId);
     expect(review.pending.map((p) => p.dive?.id)).toEqual([dive.id]);
     expect(review.dives).toEqual([expect.objectContaining({ id: dive.id, state: 'suggested', opens: 1 })]);

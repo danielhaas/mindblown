@@ -164,9 +164,11 @@ export async function createDive(
  * normalised title (normaliseDiveTitle), the first that fits wins:
  *   1. the topic is in the showcase (published) → that dive;
  *   2. the reader built it before (any state) → theirs again;
- *   3. another reader built it → a private copy for this reader, pointing
- *      at the original (reusedFrom) — not built again, and the original's
- *      open count grows with every reader who opens it;
+ *   3. another reader built it AND offered it to the owner (keep-dive →
+ *      state 'suggested') → a private copy for this reader, pointing at the
+ *      original (reusedFrom) — not built again, and the original's open
+ *      count grows with every reader who opens it. A dive its reader kept
+ *      private (or the owner rejected) is never handed to anyone else;
  *   4. nobody did → `dive: null`: the reader's AI builds it, then saves it
  *      as their private dive (POST …/dives).
  * Every hit counts as one open.
@@ -185,11 +187,9 @@ export async function openDiveTopic(mapId: string, chapterId: string, userId: st
     return { dive: { ...hit.dive, opens: hit.dive.opens + 1 }, via: hit.via };
   }
 
-  // Another reader's: copy the original (not a copy of a copy), so its count holds every reader.
-  const other = same.find((d) => d.reusedFrom === null) ?? same[0];
-  if (!other) return { dive: null, via: null };
-  const originId = other.reusedFrom ?? other.id;
-  const origin = same.find((d) => d.id === originId) ?? other;
+  // Another reader's, only one they offered (suggested); copy the original, so its count holds every reader.
+  const origin = same.find((d) => d.reusedFrom === null && d.state === 'suggested');
+  if (!origin) return { dive: null, via: null };
   const copy = await showcaseDb.insertDive(chapterId, {
     title: origin.title,
     body: origin.body,

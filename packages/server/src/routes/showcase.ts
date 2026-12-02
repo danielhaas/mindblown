@@ -6,15 +6,15 @@
  *   POST   /api/maps/:id/showcase/chapters                     admin  chapter → { chapter }
  *   PATCH  /api/maps/:id/showcase/chapters/:chapterId          admin  partial chapter → { chapter }
  *   DELETE /api/maps/:id/showcase/chapters/:chapterId          admin
- *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives    edit   { title, body, sources?, state? } → { dive }
- *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives/open  edit  { title } → ShowcaseDiveOpenResult (Dive in, 7/12:
+ *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives    view   { title, body, sources?, state? } → { dive }
+ *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives/open  view  { title } → ShowcaseDiveOpenResult (Dive in, 7/12:
  *          the published / own / another reader's reused dive on that topic, counted as an open; dive null = build it)
  *   POST   /api/maps/:id/showcase/dives/:diveId/opened         view   a reader opened a dive they see → 204
  *   POST   /api/maps/:id/showcase/dives/:diveId/publish        admin  promote a private dive → 204 (web session)
  *   POST   /api/maps/:id/showcase/sections/:kind/:sectionId/fresh  admin  a flagged chapter|dive still holds → 204 (Showcase 10/12)
  *   GET    /api/maps/:id/showcase/review                       admin  → ShowcaseReview (pending + what they change, dives by opens)
  *   GET    /api/maps/:id/showcase/suggestions?status=          view   → { suggestions } (an admin: all; else the caller's own)
- *   POST   /api/maps/:id/showcase/suggestions                  edit   keep-dive | text-fix → { suggestion }
+ *   POST   /api/maps/:id/showcase/suggestions                  view   keep-dive | text-fix → { suggestion }
  *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject, text?, title?, body? } → { suggestion }
  *   POST   /api/maps/:id/showcase/questions                    view   { question, context? } → ShowcaseQuestionOutcome
  *          (a question the reader's chat could not answer, sent to the map owner — services/showcaseQuestion)
@@ -99,8 +99,10 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  // Diving in is what a reader does: view is enough (publishing a dive stays admin-only in the service).
   app.post<ChapterParams & { Body: ShowcaseDiveInput & { state?: 'private' | 'published' } }>(
     '/api/maps/:id/showcase/chapters/:chapterId/dives',
+    { config: { mapAccess: 'view' as const } },
     async (req, reply) => {
       try {
         const dive = await showcase.createDive(req.params.id, req.params.chapterId, user(req), req.body ?? ({} as ShowcaseDiveInput));
@@ -111,7 +113,7 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.post<ChapterParams & { Body: { title?: unknown } }>('/api/maps/:id/showcase/chapters/:chapterId/dives/open', async (req, reply) => {
+  app.post<ChapterParams & { Body: { title?: unknown } }>('/api/maps/:id/showcase/chapters/:chapterId/dives/open', { config: { mapAccess: 'view' as const } }, async (req, reply) => {
     try {
       return reply.send(await showcase.openDiveTopic(req.params.id, req.params.chapterId, user(req), req.body?.title));
     } catch (err) {
@@ -163,7 +165,8 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post<MapParams & { Body: ShowcaseSuggestionInput }>('/api/maps/:id/showcase/suggestions', async (req, reply) => {
+  // Suggesting is what a reader does too; the owner decides in the review.
+  app.post<MapParams & { Body: ShowcaseSuggestionInput }>('/api/maps/:id/showcase/suggestions', { config: { mapAccess: 'view' as const } }, async (req, reply) => {
     try {
       const suggestion = await showcase.createSuggestion(req.params.id, user(req), req.body ?? ({} as ShowcaseSuggestionInput));
       return reply.status(201).send({ suggestion });
