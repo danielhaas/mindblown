@@ -20,6 +20,11 @@
  * the whole new text with the blob sha it was based on, and the server
  * opens a branch + pull request. A doc that moved on meanwhile is a
  * conflict, and the draft stays in the editor.
+ *
+ * "This is wrong" (Wiki 4/5) sits under every paragraph of the page read
+ * (not the editor's preview), as on a showcase chapter: the target is the
+ * paragraph's source text, cut from the page by its position. Open change
+ * tickets on a paragraph show as "Change requested · #N" until done.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -27,7 +32,7 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
-import { buildWiki, searchWiki, wikiReadsText, type WikiPageLink } from '@mindblown/core';
+import { buildWiki, searchWiki, wikiReadsText, type ShowcaseChangeRequest, type WikiPageLink } from '@mindblown/core';
 import {
   clearQueuedDoc,
   queuedDoc,
@@ -41,6 +46,7 @@ import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 import { ShowcaseDraftButton } from './ShowcaseDraftButton.js';
 import { DocsFillButton } from './DocsFillButton.js';
+import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseWrong.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -472,11 +478,31 @@ export function DocsView() {
 
   const docPaths = useMemo(() => new Set(list?.docs.map((d) => d.path) ?? []), [list]);
 
+  // "This is wrong" (Wiki 4/5): the open tickets on wiki paragraphs, for the badges.
+  const noAi = useMindmapStore((s) => s.currentMap?.aiPolicy === 'none');
+  const [changeRequests, setChangeRequests] = useState<ShowcaseChangeRequest[]>([]);
+  const loadChangeRequests = useCallback(async () => {
+    if (!mapId) return;
+    const next = await api.listWikiChangeRequests(mapId).catch(() => null);
+    if (next && mapRef.current === mapId) setChangeRequests(next);
+  }, [mapId]);
+  useEffect(() => {
+    setChangeRequests([]);
+    void loadChangeRequests();
+    const onPush = () => void loadChangeRequests();
+    window.addEventListener('ws:docs', onPush);
+    return () => window.removeEventListener('ws:docs', onPush);
+  }, [loadChangeRequests]);
+  const onFiled = useCallback(() => {
+    void loadChangeRequests();
+    void loadList();
+  }, [loadChangeRequests, loadList]);
+
   // The renderers below read the current doc through this ref, so their
   // identities never change: a new identity makes React remount every
   // heading, link and image of the open doc (images blank and refetch).
-  const live = useRef({ doc, docPaths, mapId, treeSha: list?.treeSha ?? '' });
-  live.current = { doc, docPaths, mapId, treeSha: list?.treeSha ?? '' };
+  const live = useRef({ doc, docPaths, mapId, treeSha: list?.treeSha ?? '', changeRequests, noAi, onFiled });
+  live.current = { doc, docPaths, mapId, treeSha: list?.treeSha ?? '', changeRequests, noAi, onFiled };
 
   // Heading ids come from `remarkHeadingIds` (GitHub's numbering of repeats).
   const components = useMemo<Components>(() => {
@@ -532,6 +558,39 @@ export function DocsView() {
       },
     };
   }, []);
+
+  // The page read (not the editor's preview): "This is wrong" under every paragraph.
+  const readComponents = useMemo<Components>(
+    () => ({
+      ...components,
+      p: ({ node, children, ...props }) => {
+        const { doc, mapId, changeRequests, noAi, onFiled } = live.current;
+        const start = node?.position?.start.offset;
+        const end = node?.position?.end.offset;
+        const quote = doc && start != null && end != null ? doc.text.slice(start, end) : '';
+        return (
+          <>
+            <p {...props}>{children}</p>
+            {doc && mapId && quote.trim() && (
+              <ThisIsWrong
+                mapId={mapId}
+                target={{ docPath: doc.path, quote }}
+                quote={quote}
+                noAi={noAi}
+                onFiled={onFiled}
+                badges={changeRequests
+                  .filter((r) => r.docPath === doc.path && r.quote === quote)
+                  .map((r) => (
+                    <ChangeRequestBadge key={r.id} request={r} />
+                  ))}
+              />
+            )}
+          </>
+        );
+      },
+    }),
+    [components],
+  );
 
   if (listError) {
     return (
@@ -796,7 +855,7 @@ export function DocsView() {
                 </div>
               ) : (
                 <article className="mb-md">
-                  <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
+                  <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={readComponents}>
                     {doc.text}
                   </Markdown>
                 </article>
@@ -988,6 +1047,7 @@ const docsCss = `
   .mb-docs-item:hover { background: ${PAPER}; }
   .mb-docs-body { overflow: auto; padding: 24px 32px 64px; min-height: 0; }
   ${MARKDOWN_CSS}
+  ${SHOWCASE_WRONG_CSS}
   .mb-docs-editor { max-width: 860px; }
   .mb-docs-editor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
   .mb-docs-textarea { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; padding: 12px 14px; font-family: Menlo, Monaco, monospace; font-size: 13px; line-height: 1.55; color: ${INK}; background: ${RAISED}; border: 1px solid ${HAIRLINE}; border-radius: 8px; resize: vertical; }

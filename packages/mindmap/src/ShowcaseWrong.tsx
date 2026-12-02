@@ -11,9 +11,14 @@
  * With No AI on the map (or a failed check) there is no verdict: the
  * reader picks. The badge on a paragraph with an open ticket is
  * ChangeRequestBadge.
+ *
+ * On a wiki paragraph (Wiki 4/5, target `{ docPath, quote }`) "Only the
+ * text" is a docs change (merged on its own when every guard holds, else a
+ * PR), and with No AI on the map (`noAi`) there is no check at all: the
+ * report is a ticket straight away.
  */
 import { useState } from 'react';
-import type { ShowcaseChangeRequest, ShowcaseWrongCase, ShowcaseWrongCheck, ShowcaseWrongOutcome, ShowcaseWrongTarget } from '@mindblown/core';
+import type { DocChange, ShowcaseChangeRequest, ShowcaseWrongCase, ShowcaseWrongCheck, ShowcaseWrongOutcome, ShowcaseWrongTarget } from '@mindblown/core';
 import { changeRequestBadge } from '@mindblown/core';
 import * as api from './api.js';
 
@@ -39,6 +44,7 @@ export function ThisIsWrong({
   target,
   quote,
   badges,
+  noAi = false,
   onFiled,
 }: {
   mapId: string;
@@ -46,6 +52,8 @@ export function ThisIsWrong({
   quote: string;
   /** Open change tickets on this text (ChangeRequestBadge), shown before the link. */
   badges?: React.ReactNode;
+  /** No AI on the map (a wiki paragraph): no check — "Create ticket" files it straight away. */
+  noAi?: boolean;
   /** A ticket or a suggestion was filed: reload the showcase (the badge, "Your suggestions"). */
   onFiled: () => void;
 }) {
@@ -93,24 +101,31 @@ export function ThisIsWrong({
     }
   };
 
-  const send = async (check: ShowcaseWrongCheck) => {
-    if (!choice) return;
+  const send = async (check: ShowcaseWrongCheck, picked: ShowcaseWrongCase | null = choice) => {
+    if (!picked) return;
     setError(null);
     setStep({ kind: 'sending', check });
     try {
       const outcome = await api.reportShowcaseWrong(mapId, {
         ...target,
         wanted,
-        case: choice,
-        ...(choice === 'product' ? { title, files: check.files, reason: check.reason || undefined } : { proposedText: text }),
+        case: picked,
+        ...(picked === 'product' ? { title: title || undefined, files: check.files, reason: check.reason || undefined } : { proposedText: text }),
       });
       setStep({ kind: 'done', outcome });
       onFiled();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-      setStep({ kind: 'decide', check });
+      setStep(noAi ? { kind: 'write' } : { kind: 'decide', check });
     }
   };
+
+  /** No AI: no check, no verdict — a ticket straight away (title drafted by the server from the reader's words). */
+  const fileTicket = () => {
+    if (!wanted.trim()) return;
+    void send({ verdict: null, reason: '', title: '', proposedText: null, files: [] }, 'product');
+  };
+  const docChange = step.kind === 'done' && 'docChange' in step.outcome ? step.outcome.docChange : null;
 
   return (
     <>
@@ -118,16 +133,22 @@ export function ThisIsWrong({
     <section className="mb-wrong-form" aria-label="This is wrong">
       {step.kind === 'done' ? (
         <>
-          <div style={{ color: GOOD, fontWeight: 600 }}>
-            {step.outcome.case === 'product' ? `Ticket created: ${step.outcome.node.text}` : 'Sent to the owner as a text fix.'}
-          </div>
-          <div style={{ color: MUTED, marginTop: 4 }}>
-            {step.outcome.case === 'product'
-              ? step.outcome.waitsForApproval
-                ? 'It waits for approval by someone the map trusts before work starts. Every reader sees “Change requested” here until it is done.'
-                : 'Every reader sees “Change requested” here until it is done.'
-              : 'The owner decides on it in the Review list; you see the outcome under this chapter.'}
-          </div>
+          {docChange ? (
+            <DocFixOutcome change={docChange} />
+          ) : (
+            <>
+              <div style={{ color: GOOD, fontWeight: 600 }}>
+                {step.outcome.case === 'product' ? `Ticket created: ${step.outcome.node.text}` : 'Sent to the owner as a text fix.'}
+              </div>
+              <div style={{ color: MUTED, marginTop: 4 }}>
+                {step.outcome.case === 'product'
+                  ? step.outcome.waitsForApproval
+                    ? 'It waits for approval by someone the map trusts before work starts. Every reader sees “Change requested” here until it is done.'
+                    : 'Every reader sees “Change requested” here until it is done.'
+                  : 'The owner decides on it in the Review list; you see the outcome under this chapter.'}
+              </div>
+            </>
+          )}
           <div style={{ marginTop: 10 }}>
             <button type="button" onClick={close} style={secondaryButton}>
               Close
@@ -147,7 +168,17 @@ export function ThisIsWrong({
               style={field}
             />
           </label>
-          {step.kind === 'write' || step.kind === 'checking' ? (
+          {noAi && (step.kind === 'write' || step.kind === 'sending') ? (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button type="button" onClick={fileTicket} disabled={!wanted.trim() || step.kind === 'sending'} style={primaryButton}>
+                {step.kind === 'sending' ? 'Sending…' : 'Create ticket'}
+              </button>
+              <button type="button" onClick={close} disabled={step.kind === 'sending'} style={secondaryButton}>
+                Cancel
+              </button>
+              <span style={{ color: FAINT }}>This map uses no AI: nothing checks the text against the code — it becomes a ticket.</span>
+            </div>
+          ) : step.kind === 'write' || step.kind === 'checking' ? (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <button type="button" onClick={runCheck} disabled={!wanted.trim() || step.kind === 'checking'} style={primaryButton}>
                 {step.kind === 'checking' ? 'Checking against the code…' : 'Check against the code'}
@@ -168,6 +199,7 @@ export function ThisIsWrong({
               sending={step.kind === 'sending'}
               onSend={() => void send(step.check)}
               onCancel={close}
+              wiki={!!target.docPath}
             />
           )}
         </>
@@ -189,6 +221,8 @@ function Decide(p: {
   sending: boolean;
   onSend: () => void;
   onCancel: () => void;
+  /** A wiki paragraph: the text case is a docs change, not a suggestion. */
+  wiki?: boolean;
 }) {
   const { check, choice } = p;
   const verdictLine =
@@ -246,13 +280,44 @@ function Decide(p: {
           disabled={!choice || p.sending || (choice === 'product' ? !p.title.trim() : !p.text.trim())}
           style={primaryButton}
         >
-          {p.sending ? 'Sending…' : choice === 'text' ? 'Suggest this wording' : 'Create ticket'}
+          {p.sending ? 'Sending…' : choice === 'text' ? (p.wiki ? 'Fix the docs' : 'Suggest this wording') : 'Create ticket'}
         </button>
         <button type="button" onClick={p.onCancel} disabled={p.sending} style={secondaryButton}>
           Cancel
         </button>
       </div>
     </div>
+  );
+}
+
+/** What became of a wiki text fix: merged, merging, a PR waiting (with why), or refused. */
+function DocFixOutcome({ change }: { change: DocChange }) {
+  const pr = change.pr ? (
+    <a href={change.pr.url} target="_blank" rel="noreferrer" style={{ color: ACCENT }}>
+      PR #{change.pr.number}
+    </a>
+  ) : null;
+  const [color, head] =
+    change.status === 'merged'
+      ? [GOOD, 'Fixed in the docs — merged on its own.']
+      : change.status === 'merging'
+        ? [GOOD, 'Every check held — it merges once the repo lets it.']
+        : change.status === 'refused'
+          ? [BAD, 'Not proposed: the new wording holds something that may not go into the repo.']
+          : [INK, 'Proposed as a pull request — it waits for a person.'];
+  return (
+    <>
+      <div style={{ color, fontWeight: 600 }}>
+        {head} {pr}
+      </div>
+      {change.reasons.length > 0 && (
+        <ul style={{ color: MUTED, margin: '4px 0 0', paddingLeft: 18 }}>
+          {change.reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
