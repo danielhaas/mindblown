@@ -3190,6 +3190,11 @@ export function decideShowcaseSuggestion(mapId: string, suggestionId: string, in
   return request(`/api/maps/${mapId}/showcase/suggestions/${suggestionId}/decision`, { method: 'POST', body: JSON.stringify(input) });
 }
 
+/** A flagged chapter or dive still holds: clear its "may be out of date" (map admins). */
+export function markShowcaseSectionFresh(mapId: string, kind: 'chapter' | 'dive', sectionId: string): Promise<void> {
+  return request(`/api/maps/${mapId}/showcase/sections/${kind}/${sectionId}/fresh`, { method: 'POST' });
+}
+
 /** Promote a reader's private dive into the showcase (map admins). */
 export function publishShowcaseDive(mapId: string, diveId: string): Promise<void> {
   return request(`/api/maps/${mapId}/showcase/dives/${diveId}/publish`, { method: 'POST' });

@@ -226,6 +226,8 @@ export interface ForgePullRequestFile {
   deletions: number;
   /** A renamed file's old path (both forges send `previous_filename`). */
   previousPath?: string;
+  /** The file's unified diff, when the forge sends it (GitHub does, cut on large files; Gitea does not). */
+  patch?: string;
 }
 
 /** Pages of PR files read at most (100 per page on GitHub, the server's cap on Gitea). */

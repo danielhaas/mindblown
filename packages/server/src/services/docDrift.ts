@@ -145,28 +145,29 @@ export function keepEvidenced(contradictions: DocDriftContradiction[], files: { 
 }
 
 /**
- * One doc through the model: tool turns until it answers, MAX_STEPS or the
- * token budget; then, if it has not answered, one last turn without tools.
+ * Turns of a model with the read-only repo tools: tool calls until it
+ * answers, MAX_STEPS or the token budget; then, if it has not answered,
+ * one last turn without tools. Returns its final text. Shared with the
+ * showcase re-check (services/showcaseFreshness.ts).
  */
-export async function checkDoc(
+export async function runRepoToolTurns(
   provider: ChatProvider,
-  doc: { path: string; text: string },
+  systemPrompt: string,
+  firstMessage: string,
   io: DocCheckIo,
-  budget: number = DOC_TOKEN_BUDGET,
-): Promise<DocCheckResult> {
-  const text = doc.text.length > DOC_TEXT_MAX ? `${doc.text.slice(0, DOC_TEXT_MAX)}\n\n[… the rest of the document is cut]` : doc.text;
-  const messages: NormalizedMessage[] = [{ role: 'user', content: `Document: ${doc.path}\n\n${text}` }];
+  budget: number,
+): Promise<{ answer: string; tokens: number }> {
+  const messages: NormalizedMessage[] = [{ role: 'user', content: firstMessage }];
   let tokens = 0;
-  let answer = '';
 
   for (let step = 0; ; step++) {
     const final = step >= MAX_STEPS || tokens >= budget;
     if (final) messages.push({ role: 'user', content: 'Stop checking now. Answer with the JSON object only, from what you found.' });
-    tokens += messagesTokens(DOC_DRIFT_SYSTEM_PROMPT, messages);
+    tokens += messagesTokens(systemPrompt, messages);
     let assistantText = '';
     const toolCalls: NormalizedToolCall[] = [];
     for await (const ev of provider.runTurn({
-      systemPrompt: DOC_DRIFT_SYSTEM_PROMPT,
+      systemPrompt,
       messages,
       tools: final ? [] : SWEEP_TOOLS,
       maxTokens: 4096,
@@ -177,16 +178,24 @@ export async function checkDoc(
     }
     tokens += approxTokens(assistantText) + approxTokens(JSON.stringify(toolCalls));
     if (assistantText || toolCalls.length > 0) messages.push({ role: 'assistant', content: assistantText, toolCalls });
-    if (toolCalls.length === 0 || final) {
-      answer = assistantText;
-      break;
-    }
+    if (toolCalls.length === 0 || final) return { answer: assistantText, tokens };
     for (const call of toolCalls) {
       const known = SWEEP_TOOLS.some((t) => t.name === call.name);
       const result = known ? await io.executeTool(call.name, call.args) : `Error: tool "${call.name}" is not available here.`;
       messages.push({ role: 'tool', toolCallId: call.id, toolName: call.name, content: result });
     }
   }
+}
+
+/** One doc through the model (runRepoToolTurns), its answer parsed. */
+export async function checkDoc(
+  provider: ChatProvider,
+  doc: { path: string; text: string },
+  io: DocCheckIo,
+  budget: number = DOC_TOKEN_BUDGET,
+): Promise<DocCheckResult> {
+  const text = doc.text.length > DOC_TEXT_MAX ? `${doc.text.slice(0, DOC_TEXT_MAX)}\n\n[… the rest of the document is cut]` : doc.text;
+  const { answer, tokens } = await runRepoToolTurns(provider, DOC_DRIFT_SYSTEM_PROMPT, `Document: ${doc.path}\n\n${text}`, io, budget);
   const parsed = parseDocCheckReply(answer);
   if (!parsed) throw new Error('the model did not answer with the JSON object asked for');
   return { ...parsed, tokens };
@@ -224,7 +233,7 @@ export interface DocDriftOptions {
 }
 
 /** Tool calls of the model, run against the map's repo for that model's consumer. */
-function repoToolIo(mapId: string, provider: ChatProvider): DocCheckIo {
+export function repoToolIo(mapId: string, provider: ChatProvider): DocCheckIo {
   const consumer = consumerOf(provider);
   const backend = {
     readRepoFile: (id: string, path: string, opts: { offset?: number; limit?: number }) => readRepoFile(id, path, opts, consumer),

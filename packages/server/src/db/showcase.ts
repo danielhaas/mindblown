@@ -13,6 +13,7 @@ import type {
   ShowcaseDive,
   ShowcaseDiveState,
   ShowcaseSource,
+  ShowcaseStaleFlag,
   ShowcaseStatus,
   ShowcaseSuggestion,
   ShowcaseSuggestionKind,
@@ -36,6 +37,8 @@ function toShowcase(r: ShowcaseRow): Showcase {
     audiences: (r.audiences ?? []) as ShowcaseAudience[],
     sourceCommit: r.sourceCommit ?? null,
     openQuestions: (r.openQuestions ?? []) as string[],
+    freshnessCheckedAt: iso(r.freshnessCheckedAt),
+    freshnessMerge: r.freshnessMerge ?? null,
     publishedBy: r.publishedBy ?? null,
     publishedAt: iso(r.publishedAt),
     createdAt: iso(r.createdAt)!,
@@ -54,6 +57,8 @@ function toChapter(r: ChapterRow): ShowcaseChapter {
     example: r.example ?? null,
     sources: (r.sources ?? []) as ShowcaseSource[],
     status: r.status as ShowcaseChapterStatus,
+    sourceCommit: r.sourceCommit ?? null,
+    stale: (r.stale ?? null) as ShowcaseStaleFlag | null,
     createdAt: iso(r.createdAt)!,
     updatedAt: iso(r.updatedAt)!,
   };
@@ -69,6 +74,8 @@ function toDive(r: DiveRow): ShowcaseDive {
     state: r.state as ShowcaseDiveState,
     createdBy: r.createdBy ?? null,
     opens: r.opens ?? 0,
+    sourceCommit: r.sourceCommit ?? null,
+    stale: (r.stale ?? null) as ShowcaseStaleFlag | null,
     createdAt: iso(r.createdAt)!,
     updatedAt: iso(r.updatedAt)!,
   };
@@ -103,6 +110,8 @@ export interface ShowcaseFields {
   audiences?: ShowcaseAudience[];
   sourceCommit?: string | null;
   openQuestions?: string[];
+  freshnessCheckedAt?: Date | null;
+  freshnessMerge?: string | null;
   publishedBy?: string | null;
   publishedAt?: Date | null;
 }
@@ -198,6 +207,11 @@ export async function setDiveState(
   await db.update(showcaseDives).set({ ...edits, state, updatedAt: new Date() }).where(eq(showcaseDives.id, diveId));
 }
 
+/** A dive's body replaced (the owner approved the re-check's rewrite). */
+export async function setDiveBody(diveId: string, body: string): Promise<void> {
+  await db.update(showcaseDives).set({ body, updatedAt: new Date() }).where(eq(showcaseDives.id, diveId));
+}
+
 /** One more open of the dive (a reader opened it). */
 export async function incrementDiveOpens(diveId: string): Promise<void> {
   await db.update(showcaseDives).set({ opens: sql`${showcaseDives.opens} + 1` }).where(eq(showcaseDives.id, diveId));
@@ -279,6 +293,35 @@ export async function listPendingSuggestionsForMaps(mapIds: string[]): Promise<P
     .where(and(inArray(showcases.mapId, mapIds), eq(showcaseSuggestions.status, 'pending')))
     .orderBy(asc(showcaseSuggestions.createdAt));
   return rows.map((r) => ({ mapId: r.mapId, suggestion: toSuggestion(r.suggestion), chapterTitle: r.chapterTitle ?? null, diveTitle: r.diveTitle ?? null }));
+}
+
+// ── Freshness (Showcase 10/12) ──────────────────────────────────
+
+export type ShowcaseSectionKind = 'chapter' | 'dive';
+
+/** A section's flag, and its confirmed commit when the flag is cleared. `commit` undefined = unchanged. */
+export async function setSectionStale(kind: ShowcaseSectionKind, id: string, stale: ShowcaseStaleFlag | null, commit?: string | null): Promise<void> {
+  const set = { stale, ...(commit !== undefined ? { sourceCommit: commit } : {}) };
+  if (kind === 'chapter') await db.update(showcaseChapters).set(set).where(eq(showcaseChapters.id, id));
+  else await db.update(showcaseDives).set(set).where(eq(showcaseDives.id, id));
+}
+
+/**
+ * Claim one merge for the freshness check: the showcase's `freshnessMerge`
+ * moves to it only when it is not there already — a webhook replay (or the
+ * merge_pr path racing the webhook) gets false.
+ */
+export async function claimFreshnessMerge(showcaseId: string, mergeCommit: string): Promise<boolean> {
+  const rows = await db
+    .update(showcases)
+    .set({ freshnessMerge: mergeCommit })
+    .where(and(eq(showcases.id, showcaseId), sql`${showcases.freshnessMerge} IS DISTINCT FROM ${mergeCommit}`))
+    .returning({ id: showcases.id });
+  return rows.length > 0;
+}
+
+export async function markFreshnessChecked(showcaseId: string, at: Date): Promise<void> {
+  await db.update(showcases).set({ freshnessCheckedAt: at }).where(eq(showcases.id, showcaseId));
 }
 
 // ── Draft import ────────────────────────────────────────────────

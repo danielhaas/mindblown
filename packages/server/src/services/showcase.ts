@@ -238,7 +238,13 @@ export async function decideSuggestion(
   if (suggestion.status !== 'pending') throw new ShowcaseConflictError(`Suggestion ${suggestionId} is already ${suggestion.status}`);
 
   let newBody: { chapterId: string; body: string } | null = null;
-  if (decision === 'approve' && suggestion.kind === 'text-fix' && suggestion.chapterId) {
+  let newDiveBody: { diveId: string; body: string } | null = null;
+  if (decision === 'approve' && suggestion.kind === 'text-fix' && suggestion.diveId) {
+    // The re-check's rewrite of a dive (Showcase 10/12): the dive's body takes the text.
+    const dive = await showcaseDb.getDiveOnMap(mapId, suggestion.diveId);
+    if (!dive) throw new ShowcaseConflictError(`Dive ${suggestion.diveId} is gone`);
+    newDiveBody = { diveId: dive.id, body: (input.text as string | undefined) ?? suggestion.text ?? '' };
+  } else if (decision === 'approve' && suggestion.kind === 'text-fix' && suggestion.chapterId) {
     const chapter = await requireChapter(mapId, suggestion.chapterId);
     const text = (input.text as string | undefined) ?? suggestion.text ?? '';
     const body = suggestion.paragraph === null ? text : replaceShowcaseParagraph(chapter.body, suggestion.paragraph, text);
@@ -255,7 +261,38 @@ export async function decideSuggestion(
     await showcaseDb.setDiveState(suggestion.diveId, decision === 'approve' ? 'published' : 'rejected', diveEdits);
   }
   if (newBody) await showcaseDb.updateChapter(newBody.chapterId, { body: newBody.body });
+  if (newDiveBody) await showcaseDb.setDiveBody(newDiveBody.diveId, newDiveBody.body);
+  await clearFlagOfSuggestion(mapId, decided);
   return decided;
+}
+
+/**
+ * The owner decided the re-check's rewrite: approved (the text is new) or
+ * rejected (the owner says it still holds) — either way the section is
+ * current again, confirmed at the merge that flagged it.
+ */
+async function clearFlagOfSuggestion(mapId: string, suggestion: ShowcaseSuggestion): Promise<void> {
+  if (suggestion.kind !== 'text-fix') return;
+  const section = suggestion.diveId
+    ? await showcaseDb.getDiveOnMap(mapId, suggestion.diveId)
+    : suggestion.chapterId
+      ? await showcaseDb.getChapterOnMap(mapId, suggestion.chapterId)
+      : null;
+  if (!section?.stale || section.stale.suggestionId !== suggestion.id) return;
+  await showcaseDb.setSectionStale(suggestion.diveId ? 'dive' : 'chapter', section.id, null, section.stale.mergeCommit ?? section.sourceCommit);
+}
+
+/**
+ * The owner checked a flagged section and it still holds (admin): the
+ * flag goes, the section is confirmed at the merge that flagged it. A
+ * rewrite waiting for it stays in the review list.
+ */
+export async function markSectionFresh(mapId: string, kind: unknown, sectionId: string): Promise<void> {
+  if (kind !== 'chapter' && kind !== 'dive') throw new ShowcaseValidationError('kind is chapter or dive');
+  const section = kind === 'dive' ? await showcaseDb.getDiveOnMap(mapId, sectionId) : await showcaseDb.getChapterOnMap(mapId, sectionId);
+  if (!section) throw new ShowcaseNotFoundError(`${kind === 'dive' ? 'Dive' : 'Chapter'} ${sectionId} not found`);
+  if (!section.stale) return;
+  await showcaseDb.setSectionStale(kind, section.id, null, section.stale.mergeCommit ?? section.sourceCommit);
 }
 
 /**
@@ -279,14 +316,19 @@ export async function getReview(mapId: string): Promise<ShowcaseReview> {
     pending: pending.map((suggestion) => {
       const chapter = suggestion.chapterId ? chapterById.get(suggestion.chapterId) ?? null : null;
       let current: string | null = null;
-      if (chapter && suggestion.kind === 'text-fix') {
+      if (suggestion.kind === 'text-fix' && suggestion.diveId) {
+        current = diveById.get(suggestion.diveId)?.body ?? null;
+      } else if (chapter && suggestion.kind === 'text-fix') {
         current = suggestion.paragraph === null ? chapter.body : showcaseParagraphs(chapter.body)[suggestion.paragraph] ?? null;
       }
+      const dive = suggestion.diveId ? diveById.get(suggestion.diveId) ?? null : null;
+      const flag = (suggestion.diveId ? dive : chapter)?.stale ?? null;
       return {
         suggestion,
         chapterTitle: chapter?.title ?? null,
         current,
-        dive: suggestion.diveId ? diveById.get(suggestion.diveId) ?? null : null,
+        dive,
+        stale: flag?.suggestionId === suggestion.id ? flag : null,
       };
     }),
     // A private dive is the reader's own: never listed, never promoted
