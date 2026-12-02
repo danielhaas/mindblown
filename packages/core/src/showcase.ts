@@ -50,6 +50,8 @@ export interface Showcase {
   audiences: ShowcaseAudience[];
   /** The commit the showcase was written from; null = not recorded. */
   sourceCommit: string | null;
+  /** The draft's open questions (core showcaseDraft.ts); each is an ask to the map owner. */
+  openQuestions: string[];
   publishedBy: string | null;
   publishedAt: string | null;
   createdAt: string;

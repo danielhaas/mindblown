@@ -2013,6 +2013,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_suggestions_showcase_idx ON showcase_suggestions (showcase_id, status)`);
+  // A draft's open questions (core showcaseDraft.ts) — asks to the map owner.
+  await db.execute(sql`ALTER TABLE showcases ADD COLUMN IF NOT EXISTS open_questions JSONB NOT NULL DEFAULT '[]'::jsonb`);
 
   console.log('[db] Migrations complete.');
 }

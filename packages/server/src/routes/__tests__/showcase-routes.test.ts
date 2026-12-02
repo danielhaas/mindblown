@@ -22,6 +22,8 @@ const svc = vi.hoisted(() => ({
   review: vi.fn(),
   opened: vi.fn(),
   publishDive: vi.fn(),
+  readiness: vi.fn(),
+  startDraft: vi.fn(),
 }));
 
 vi.mock('../../services/showcase.js', async () => {
@@ -48,6 +50,22 @@ vi.mock('../../services/showcase.js', async () => {
     publishDive: (...a: unknown[]) => svc.publishDive(...a),
   };
 });
+vi.mock('../../services/showcaseDraft.js', async () => {
+  class ShowcaseDraftError extends Error {
+    constructor(
+      readonly status: number,
+      readonly code: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    ShowcaseDraftError,
+    showcaseDraftReadiness: (...a: unknown[]) => svc.readiness(...a),
+    startShowcaseDraft: (...a: unknown[]) => svc.startDraft(...a),
+  };
+});
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
   hasPermission: (actual: string | null, required: string) => {
@@ -58,6 +76,7 @@ vi.mock('../../db/permissions.js', () => ({
 
 import { showcaseRoutes } from '../showcase.js';
 import * as service from '../../services/showcase.js';
+import * as draftService from '../../services/showcaseDraft.js';
 
 let userId: string | undefined = 'u1';
 
@@ -231,5 +250,36 @@ describe('showcase routes', () => {
     expect(conflict.json().error.code).toBe('CONFLICT');
     svc.createDive.mockRejectedValueOnce(new service.ShowcaseForbiddenError('admins only'));
     expect((await app.inject({ method: 'POST', url: `${base}/chapters/c1/dives`, payload: {} })).statusCode).toBe(403);
+  });
+
+  it('"Draft a showcase": readiness and the draft ticket need admin; the audience goes through; refusals keep their code', async () => {
+    state.perm = { [MAP]: 'edit' };
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: `${base}/draft` })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `${base}/draft`, payload: { audience: 'a PM' } })).statusCode).toBe(403);
+    expect(svc.readiness).not.toHaveBeenCalled();
+    expect(svc.startDraft).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'admin' };
+    const ready = { canDraft: false, reason: 'no-fleet', message: 'No fleet works this map', defaultAudience: 'x', openTicket: null };
+    svc.readiness.mockResolvedValueOnce(ready);
+    const r = await app.inject({ method: 'GET', url: `${base}/draft` });
+    expect(r.json()).toEqual(ready);
+    expect(svc.readiness).toHaveBeenCalledWith(MAP);
+    svc.readiness.mockResolvedValueOnce(null);
+    expect((await app.inject({ method: 'GET', url: `${base}/draft` })).statusCode).toBe(404);
+
+    svc.startDraft.mockResolvedValueOnce({ node: { id: 'n1' }, created: true });
+    const created = await app.inject({ method: 'POST', url: `${base}/draft`, payload: { audience: 'a PM' } });
+    expect(created.statusCode).toBe(201);
+    expect(created.json()).toEqual({ node: { id: 'n1' }, created: true });
+    expect(svc.startDraft).toHaveBeenCalledWith(MAP, 'u1', { audience: 'a PM' });
+    svc.startDraft.mockResolvedValueOnce({ node: { id: 'n1' }, created: false });
+    expect((await app.inject({ method: 'POST', url: `${base}/draft`, payload: {} })).statusCode).toBe(200);
+
+    svc.startDraft.mockRejectedValueOnce(new draftService.ShowcaseDraftError(409, 'NO_REPO', 'no repo'));
+    const refused = await app.inject({ method: 'POST', url: `${base}/draft`, payload: {} });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toEqual({ code: 'NO_REPO', message: 'no repo' });
   });
 });

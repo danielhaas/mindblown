@@ -13,6 +13,8 @@
  *   GET    /api/maps/:id/showcase/suggestions?status=          view   → { suggestions } (an admin: all; else the caller's own)
  *   POST   /api/maps/:id/showcase/suggestions                  edit   keep-dive | text-fix → { suggestion }
  *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject, text?, title?, body? } → { suggestion }
+ *   GET    /api/maps/:id/showcase/draft                        admin  → ShowcaseDraftReadiness (can it draft, why not)
+ *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created } (services/showcaseDraft.ts)
  *
  * A decision (and promoting a dive) needs a web session, like a fleet approval (#606): the
  * suggestion is a reader's untrusted text, and an agent deciding on it
@@ -24,6 +26,7 @@ import type { ShowcaseChapterInput, ShowcaseDecisionInput, ShowcaseDiveInput, Sh
 import { isAgentRequest } from '../auth.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as showcase from '../services/showcase.js';
+import * as showcaseDraft from '../services/showcaseDraft.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
 
@@ -156,4 +159,22 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
       }
     },
   );
+
+  app.get<MapParams>('/api/maps/:id/showcase/draft', ADMIN, async (req, reply) => {
+    const ready = await showcaseDraft.showcaseDraftReadiness(req.params.id);
+    if (!ready) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: `Map ${req.params.id} not found` } });
+    return reply.send(ready);
+  });
+
+  app.post<MapParams & { Body: { audience?: unknown } }>('/api/maps/:id/showcase/draft', ADMIN, async (req, reply) => {
+    try {
+      const { node, created } = await showcaseDraft.startShowcaseDraft(req.params.id, user(req), req.body ?? {});
+      return reply.status(created ? 201 : 200).send({ node, created });
+    } catch (err) {
+      if (err instanceof showcaseDraft.ShowcaseDraftError) {
+        return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+      }
+      throw err;
+    }
+  });
 }

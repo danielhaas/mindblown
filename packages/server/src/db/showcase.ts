@@ -35,6 +35,7 @@ function toShowcase(r: ShowcaseRow): Showcase {
     status: r.status as ShowcaseStatus,
     audiences: (r.audiences ?? []) as ShowcaseAudience[],
     sourceCommit: r.sourceCommit ?? null,
+    openQuestions: (r.openQuestions ?? []) as string[],
     publishedBy: r.publishedBy ?? null,
     publishedAt: iso(r.publishedAt),
     createdAt: iso(r.createdAt)!,
@@ -101,6 +102,7 @@ export interface ShowcaseFields {
   status?: ShowcaseStatus;
   audiences?: ShowcaseAudience[];
   sourceCommit?: string | null;
+  openQuestions?: string[];
   publishedBy?: string | null;
   publishedAt?: Date | null;
 }
@@ -277,4 +279,60 @@ export async function listPendingSuggestionsForMaps(mapIds: string[]): Promise<P
     .where(and(inArray(showcases.mapId, mapIds), eq(showcaseSuggestions.status, 'pending')))
     .orderBy(asc(showcaseSuggestions.createdAt));
   return rows.map((r) => ({ mapId: r.mapId, suggestion: toSuggestion(r.suggestion), chapterTitle: r.chapterTitle ?? null, diveTitle: r.diveTitle ?? null }));
+}
+
+// ── Draft import ────────────────────────────────────────────────
+
+export interface DraftChapterRow {
+  title: string;
+  body: string;
+  example: string | null;
+  sources: ShowcaseSource[];
+  readingMinutes: number;
+  dives: Array<{ title: string; body: string; sources: ShowcaseSource[] }>;
+}
+
+/**
+ * Replace the map's showcase with an imported draft, in one transaction:
+ * the showcase row becomes this draft, its old chapters go (their dives and
+ * suggestions with them), the new chapters and their dives (published —
+ * part of the draft) come in. Refuses (null) when the showcase is published.
+ */
+export async function replaceWithDraft(
+  mapId: string,
+  fields: { audiences: ShowcaseAudience[]; sourceCommit: string | null; openQuestions: string[] },
+  chapters: DraftChapterRow[],
+): Promise<Showcase | null> {
+  return db.transaction(async (tx) => {
+    const [current] = await tx.select().from(showcases).where(eq(showcases.mapId, mapId)).limit(1).for('update');
+    if (current?.status === 'published') return null;
+    const set = { ...fields, status: 'draft', publishedBy: null, publishedAt: null };
+    const [row] = await tx
+      .insert(showcases)
+      .values({ mapId, ...set })
+      .onConflictDoUpdate({ target: showcases.mapId, set: { ...set, updatedAt: new Date() } })
+      .returning();
+    await tx.delete(showcaseChapters).where(eq(showcaseChapters.showcaseId, row.id));
+    for (const [position, c] of chapters.entries()) {
+      const [chapter] = await tx
+        .insert(showcaseChapters)
+        .values({
+          showcaseId: row.id,
+          position,
+          title: c.title,
+          body: c.body,
+          example: c.example,
+          sources: c.sources,
+          readingMinutes: c.readingMinutes,
+          status: 'draft',
+        })
+        .returning({ id: showcaseChapters.id });
+      if (c.dives.length > 0) {
+        await tx.insert(showcaseDives).values(
+          c.dives.map((d) => ({ chapterId: chapter.id, title: d.title, body: d.body, sources: d.sources, state: 'published', createdBy: null })),
+        );
+      }
+    }
+    return toShowcase(row);
+  });
 }

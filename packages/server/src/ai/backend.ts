@@ -8,6 +8,7 @@
 import { buildTimelineMarkdown } from '../export/timeline.js';
 import { publishMapToWiki } from '../services/wikiPublish.js';
 import * as showcaseService from '../services/showcase.js';
+import * as showcaseDraft from '../services/showcaseDraft.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, parseTickWindow, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -358,6 +359,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     getShowcase: (mapId) => showcaseService.getShowcaseView(mapId, userId),
     updateShowcaseChapter: (mapId, chapterId, fields) => showcaseService.updateChapter(mapId, chapterId, fields),
     listShowcaseSuggestions: (mapId, opts) => showcaseService.listSuggestions(mapId, userId, opts ?? {}),
+    draftShowcase: (mapId, input) => showcaseDraft.startShowcaseDraft(mapId, userId, input),
 
     async createNode(mapId, parentId, text, fields) {
       // Wrong-map guard: same as the REST create — created, held, reported.
@@ -799,6 +801,8 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   'getMapSetup',
   // Showcase chapters: PATCH /api/maps/:id/showcase/chapters/:chapterId asks admin.
   'updateShowcaseChapter',
+  // "Draft a showcase": POST /api/maps/:id/showcase/draft asks admin.
+  'draftShowcase',
 ]);
 
 /** Backend methods that take no mapId — they scope themselves to the user. */
