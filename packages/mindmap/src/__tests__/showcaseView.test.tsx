@@ -50,6 +50,7 @@ const showcase = (over: Partial<Showcase> = {}): Showcase => ({
     { id: 'pm', label: 'Product manager', suggestedPath: [0, 2] },
   ],
   sourceCommit: 'abcdef1234567890',
+  openQuestions: [],
   publishedBy: 'u9',
   publishedAt: '2026-11-30T10:00:00Z',
   createdAt: '2026-11-29T10:00:00Z',
