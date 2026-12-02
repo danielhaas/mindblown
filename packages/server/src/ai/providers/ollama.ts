@@ -50,6 +50,34 @@ function tokenParams(maxTokens: number) {
   };
 }
 
+/**
+ * AI_PRIORITY — the local backend supports per-request `priority` (vLLM
+ * started with `--scheduling-policy priority`; lower runs earlier, default
+ * 0). `on` sends -10 on requests a person waits for, an integer sends that
+ * value instead; unset, `off` or 0 never sends the field. Opt-in because a
+ * `fcfs` vLLM rejects any non-zero priority. Background jobs (estimate and
+ * brief drafts, triage, embeddings, re-checks) never send it: they stay at 0.
+ */
+export const DEFAULT_INTERACTIVE_PRIORITY = -10;
+
+export function interactivePriority(setting: string | undefined): number | null {
+  const v = (setting ?? '').trim().toLowerCase();
+  if (!v || v === 'off' || v === 'false' || v === '0') return null;
+  if (v === 'on' || v === 'true') return DEFAULT_INTERACTIVE_PRIORITY;
+  const n = Number(v);
+  return Number.isInteger(n) && n !== 0 ? n : null;
+}
+
+/** The `priority` request field: only for an interactive call on a backend that supports it. */
+export function priorityParam(
+  interactive: boolean | undefined,
+  setting: string | undefined = process.env.AI_PRIORITY,
+): { priority?: number } {
+  if (!interactive) return {};
+  const p = interactivePriority(setting);
+  return p === null ? {} : { priority: p };
+}
+
 /** qwen2.5 occasionally outputs Thai/Chinese despite English instructions. Strip those lines. */
 function stripNonEnglish(content: string): string {
   return content
@@ -113,6 +141,7 @@ export const ollamaProvider: ChatProvider = {
           tools,
           temperature: 0.3,
           ...tokenParams(opts.maxTokens ?? 2048),
+          ...priorityParam(opts.interactive),
         },
         opts.signal ? { signal: opts.signal } : undefined,
       ),
@@ -166,6 +195,7 @@ export const ollamaProvider: ChatProvider = {
           // OpenAI-compatible JSON mode (see JSON_OBJECT_FORMAT). Callers
           // still validate — small models occasionally trail.
           ...(json ? { response_format: JSON_OBJECT_FORMAT } : {}),
+          ...priorityParam(opts.interactive),
         },
         opts.signal ? { signal: opts.signal } : undefined,
       ),

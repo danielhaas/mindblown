@@ -139,6 +139,70 @@ describe('ollamaProvider.complete', () => {
   });
 });
 
+describe('vLLM request priority (AI_PRIORITY)', () => {
+  const reply = { choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] };
+  const sentPriority = () => {
+    const req = openai.create.mock.calls[0][0];
+    return 'priority' in req ? req.priority : 'absent';
+  };
+  const turn = async (interactive?: boolean) => {
+    const { ollamaProvider } = await import('../ollama.js');
+    for await (const _ of ollamaProvider.runTurn({ systemPrompt: 's', messages: [{ role: 'user', content: 'hi' }], tools: [], interactive })) {
+      // drain
+    }
+  };
+  const complete = async (interactive?: boolean) => {
+    const { ollamaProvider } = await import('../ollama.js');
+    await ollamaProvider.complete({ systemPrompt: 's', parts: [{ text: 'x' }], interactive });
+  };
+
+  beforeEach(() => openai.create.mockResolvedValue(reply));
+
+  it('setting off (unset): an interactive call sends no priority field at all', async () => {
+    vi.stubEnv('AI_PRIORITY', '');
+    await turn(true);
+    expect(sentPriority()).toBe('absent');
+  });
+
+  it('setting on: the in-app chat turn carries priority -10', async () => {
+    vi.stubEnv('AI_PRIORITY', 'on');
+    await turn(true);
+    expect(sentPriority()).toBe(-10);
+  });
+
+  it('setting on: an interactive completion carries it too', async () => {
+    vi.stubEnv('AI_PRIORITY', 'on');
+    await complete(true);
+    expect(sentPriority()).toBe(-10);
+  });
+
+  it('setting on: a background call (no interactive flag) sends nothing', async () => {
+    vi.stubEnv('AI_PRIORITY', 'on');
+    await complete();
+    expect(sentPriority()).toBe('absent');
+    openai.create.mockClear();
+    await turn(false);
+    expect(sentPriority()).toBe('absent');
+  });
+
+  it('a configured value replaces -10', async () => {
+    vi.stubEnv('AI_PRIORITY', '-3');
+    await complete(true);
+    expect(sentPriority()).toBe(-3);
+  });
+
+  it('parses the setting: off, 0 and junk never send the field', async () => {
+    const { interactivePriority } = await import('../ollama.js');
+    expect(interactivePriority(undefined)).toBeNull();
+    expect(interactivePriority('off')).toBeNull();
+    expect(interactivePriority('0')).toBeNull();
+    expect(interactivePriority('soon')).toBeNull();
+    expect(interactivePriority('1.5')).toBeNull();
+    expect(interactivePriority('ON')).toBe(-10);
+    expect(interactivePriority(' -20 ')).toBe(-20);
+  });
+});
+
 describe('anthropicProvider.complete', () => {
   it('json: cache breakpoints on the system prompt and cacheable parts only, no temperature', async () => {
     vi.resetModules();
