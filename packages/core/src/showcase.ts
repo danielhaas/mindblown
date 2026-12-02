@@ -305,6 +305,19 @@ export type ShowcaseBodyPart =
   | { type: 'live'; kind: LiveBlockKind; count: number | null };
 
 const LIVE_MARKER = /^ {0,3}:::live(?:\s(.*))?$/;
+/**
+ * The first drafts (Showcase 4/12 brief before this) wrote
+ * `<!-- live: progress|health|schedule|open-work|versions -->`; they still
+ * render, mapped onto today's kinds.
+ */
+const LEGACY_LIVE_MARKER = /^ {0,3}<!--\s*live:\s*([a-z-]+)\s*-->\s*$/;
+const LEGACY_LIVE_KINDS: Record<string, LiveBlockKind> = {
+  progress: 'status',
+  health: 'status',
+  schedule: 'status',
+  versions: 'status',
+  'open-work': 'open-by-area',
+};
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /**
@@ -336,6 +349,15 @@ export function splitLiveMarkers(body: string): ShowcaseBodyPart[] {
     if (open) {
       fence = open[1];
       buf.push(line);
+      continue;
+    }
+    const legacy = LEGACY_LIVE_MARKER.exec(line);
+    if (legacy) {
+      flush();
+      const kind = LEGACY_LIVE_KINDS[legacy[1]];
+      // Two legacy markers often stood together (progress + health): one block is enough.
+      const last = parts[parts.length - 1];
+      if (kind && !(last?.type === 'live' && last.kind === kind)) parts.push({ type: 'live', kind, count: null });
       continue;
     }
     const m = LIVE_MARKER.exec(line);

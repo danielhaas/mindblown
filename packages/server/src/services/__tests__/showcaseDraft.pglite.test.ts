@@ -105,7 +105,9 @@ describe('Draft a showcase (PGlite)', () => {
     expect(brief).toMatch(/5–7 chapters/);
     expect(brief).toContain('Where this lives:');
     expect(brief).toContain('```mermaid');
-    expect(brief).toContain('<!-- live: progress -->');
+    expect(brief).toContain(':::live status');
+    expect(brief).toContain(':::live open-by-area');
+    expect(brief).not.toContain('<!-- live:');
     expect(brief).toContain('### Dive: <title>');
     expect(brief).toContain('## Open questions');
     expect(brief).not.toMatch(/paddler|dragon boat|TeamSnap/i); // the template is the same for every map

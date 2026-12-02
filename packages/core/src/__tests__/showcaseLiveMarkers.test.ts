@@ -17,6 +17,15 @@ describe('splitLiveMarkers', () => {
     ]);
   });
 
+  it('renders the first drafts\' `<!-- live: … -->` markers too, mapped onto today\'s kinds', () => {
+    expect(splitLiveMarkers('A shop.\n\n<!-- live: progress -->\n<!-- live: health -->\n\nOpen:\n<!-- live: open-work -->\n<!-- live: nonsense -->')).toEqual([
+      { type: 'markdown', text: 'A shop.\n' },
+      { type: 'live', kind: 'status', count: null },
+      { type: 'markdown', text: '\nOpen:' },
+      { type: 'live', kind: 'open-by-area', count: null },
+    ]);
+  });
+
   it('knows every kind', () => {
     for (const kind of LIVE_BLOCK_KINDS) expect(splitLiveMarkers(`:::live ${kind}`)).toEqual([{ type: 'live', kind, count: null }]);
   });
