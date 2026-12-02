@@ -7,6 +7,7 @@
 
 import { buildTimelineMarkdown } from '../export/timeline.js';
 import { publishMapToWiki } from '../services/wikiPublish.js';
+import * as showcaseService from '../services/showcase.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, parseTickWindow, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -345,6 +346,12 @@ export function createChatBackend(userId: string): ToolBackend {
       if (!result) throw new Error(`Map ${mapId} not found`);
       return result;
     },
+
+    // Showcase: the same service the REST routes call; the guard below asks
+    // view for the reads and admin for a chapter change, as REST does.
+    getShowcase: (mapId) => showcaseService.getShowcaseView(mapId, userId),
+    updateShowcaseChapter: (mapId, chapterId, fields) => showcaseService.updateChapter(mapId, chapterId, fields),
+    listShowcaseSuggestions: (mapId, opts) => showcaseService.listSuggestions(mapId, userId, opts ?? {}),
 
     async createNode(mapId, parentId, text, fields) {
       // Wrong-map guard: same as the REST create — created, held, reported.
@@ -757,6 +764,8 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'prSummary',
   'listComments',
   'webhookStats',
+  'getShowcase',
+  'listShowcaseSuggestions',
 ]);
 
 /** Backend methods that need admin on the map — what REST asks for the same action. */
@@ -770,6 +779,8 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   'pingWebhook',
   // Setup catalogue: GET /api/maps/:id/setup asks admin.
   'getMapSetup',
+  // Showcase chapters: PATCH /api/maps/:id/showcase/chapters/:chapterId asks admin.
+  'updateShowcaseChapter',
 ]);
 
 /** Backend methods that take no mapId — they scope themselves to the user. */

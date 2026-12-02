@@ -1927,5 +1927,68 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS merge_reviews_node_idx ON merge_reviews (node_id, created_at)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS merge_reviews_map_idx ON merge_reviews (map_id, created_at)`);
 
+  // ── Showcase: a map's guided read-through (core showcase.ts) ────
+  // At most one per map; chapters, dives per chapter, reader suggestions.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS showcases (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      map_id UUID NOT NULL UNIQUE REFERENCES maps(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'draft',
+      audiences JSONB NOT NULL DEFAULT '[]'::jsonb,
+      source_commit TEXT,
+      published_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      published_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS showcase_chapters (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      showcase_id UUID NOT NULL REFERENCES showcases(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL DEFAULT 0,
+      title TEXT NOT NULL,
+      reading_minutes REAL NOT NULL DEFAULT 0,
+      body TEXT NOT NULL DEFAULT '',
+      example TEXT,
+      sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+      status TEXT NOT NULL DEFAULT 'draft',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_chapters_showcase_idx ON showcase_chapters (showcase_id, position)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS showcase_dives (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      chapter_id UUID NOT NULL REFERENCES showcase_chapters(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL DEFAULT '',
+      sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+      state TEXT NOT NULL DEFAULT 'private',
+      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_dives_chapter_idx ON showcase_dives (chapter_id)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS showcase_suggestions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      showcase_id UUID NOT NULL REFERENCES showcases(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      chapter_id UUID REFERENCES showcase_chapters(id) ON DELETE CASCADE,
+      paragraph INTEGER,
+      dive_id UUID REFERENCES showcase_dives(id) ON DELETE CASCADE,
+      text TEXT,
+      suggested_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      decided_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      decided_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_suggestions_showcase_idx ON showcase_suggestions (showcase_id, status)`);
+
   console.log('[db] Migrations complete.');
 }

@@ -169,6 +169,9 @@ function makeRecordingBackend(): {
     getPersonSetup: async () => { throw new Error('not implemented'); },
     listSuggestions: async () => { throw new Error('not implemented'); },
     dismissSuggestion: async () => { throw new Error('not implemented'); },
+    getShowcase: async () => { throw new Error('not implemented'); },
+    updateShowcaseChapter: async () => { throw new Error('not implemented'); },
+    listShowcaseSuggestions: async () => { throw new Error('not implemented'); },
   };
   return {
     backend,

@@ -1,0 +1,116 @@
+/**
+ * A map's showcase (core showcase.ts; rules in services/showcase.ts).
+ *
+ *   GET    /api/maps/:id/showcase                              view   → ShowcaseView (dives this reader may see)
+ *   PUT    /api/maps/:id/showcase                              admin  { status?, audiences?, sourceCommit? } → { showcase }
+ *   POST   /api/maps/:id/showcase/chapters                     admin  chapter → { chapter }
+ *   PATCH  /api/maps/:id/showcase/chapters/:chapterId          admin  partial chapter → { chapter }
+ *   DELETE /api/maps/:id/showcase/chapters/:chapterId          admin
+ *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives    edit   { title, body, sources?, state? } → { dive }
+ *   GET    /api/maps/:id/showcase/suggestions?status=          view   → { suggestions } (an admin: all; else the caller's own)
+ *   POST   /api/maps/:id/showcase/suggestions                  edit   keep-dive | text-fix → { suggestion }
+ *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject } → { suggestion }
+ */
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { ShowcaseChapterInput, ShowcaseDiveInput, ShowcaseSettingsInput, ShowcaseSuggestionInput } from '@mindblown/core';
+import { guardMapRoutes } from '../lib/mapAccess.js';
+import * as showcase from '../services/showcase.js';
+
+const ADMIN = { config: { mapAccess: 'admin' as const } };
+
+function sendError(reply: FastifyReply, err: unknown) {
+  if (err instanceof showcase.ShowcaseValidationError) {
+    return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: err.message } });
+  }
+  if (err instanceof showcase.ShowcaseForbiddenError) return reply.status(403).send({ error: { code: 'FORBIDDEN', message: err.message } });
+  if (err instanceof showcase.ShowcaseNotFoundError) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: err.message } });
+  if (err instanceof showcase.ShowcaseConflictError) return reply.status(409).send({ error: { code: 'CONFLICT', message: err.message } });
+  throw err;
+}
+
+type MapParams = { Params: { id: string } };
+type ChapterParams = { Params: { id: string; chapterId: string } };
+
+export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
+  guardMapRoutes(app);
+  const user = (req: { userId?: string }) => req.userId ?? null;
+
+  app.get<MapParams>('/api/maps/:id/showcase', async (req, reply) => {
+    return reply.send(await showcase.getShowcaseView(req.params.id, user(req)));
+  });
+
+  app.put<MapParams & { Body: ShowcaseSettingsInput }>('/api/maps/:id/showcase', ADMIN, async (req, reply) => {
+    try {
+      return reply.send({ showcase: await showcase.saveShowcase(req.params.id, user(req), req.body ?? {}) });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post<MapParams & { Body: ShowcaseChapterInput }>('/api/maps/:id/showcase/chapters', ADMIN, async (req, reply) => {
+    try {
+      return reply.status(201).send({ chapter: await showcase.createChapter(req.params.id, req.body ?? {}) });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.patch<ChapterParams & { Body: ShowcaseChapterInput }>('/api/maps/:id/showcase/chapters/:chapterId', ADMIN, async (req, reply) => {
+    try {
+      return reply.send({ chapter: await showcase.updateChapter(req.params.id, req.params.chapterId, req.body ?? {}) });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.delete<ChapterParams>('/api/maps/:id/showcase/chapters/:chapterId', ADMIN, async (req, reply) => {
+    try {
+      await showcase.deleteChapter(req.params.id, req.params.chapterId);
+      return reply.status(204).send();
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post<ChapterParams & { Body: ShowcaseDiveInput & { state?: 'private' | 'published' } }>(
+    '/api/maps/:id/showcase/chapters/:chapterId/dives',
+    async (req, reply) => {
+      try {
+        const dive = await showcase.createDive(req.params.id, req.params.chapterId, user(req), req.body ?? ({} as ShowcaseDiveInput));
+        return reply.status(201).send({ dive });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    },
+  );
+
+  app.get<MapParams & { Querystring: { status?: string } }>('/api/maps/:id/showcase/suggestions', async (req, reply) => {
+    try {
+      return reply.send({ suggestions: await showcase.listSuggestions(req.params.id, user(req), { status: req.query.status }) });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post<MapParams & { Body: ShowcaseSuggestionInput }>('/api/maps/:id/showcase/suggestions', async (req, reply) => {
+    try {
+      const suggestion = await showcase.createSuggestion(req.params.id, user(req), req.body ?? ({} as ShowcaseSuggestionInput));
+      return reply.status(201).send({ suggestion });
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post<{ Params: { id: string; suggestionId: string }; Body: { decision?: string } }>(
+    '/api/maps/:id/showcase/suggestions/:suggestionId/decision',
+    ADMIN,
+    async (req, reply) => {
+      try {
+        const suggestion = await showcase.decideSuggestion(req.params.id, user(req), req.params.suggestionId, req.body?.decision);
+        return reply.send({ suggestion });
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    },
+  );
+}

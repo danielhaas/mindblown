@@ -1,0 +1,113 @@
+/**
+ * get_showcase / update_showcase_chapter / list_showcase_suggestions — the
+ * map's showcase, a guided read-through of what was built: chapters in
+ * order, each with published dive topics, and the reader suggestions.
+ *
+ * Approving or rejecting a suggestion is deliberately not a tool: a person
+ * decides in the UI (same rule as fleet approvals).
+ */
+import { z } from 'zod';
+import { SHOWCASE_CHAPTER_STATUSES, SHOWCASE_SUGGESTION_STATUSES } from '@mindblown/core';
+import type { ShowcaseChapter, ShowcaseChapterInput, ShowcaseSource, ShowcaseSuggestion } from '@mindblown/core';
+import { defineTool } from '../spec.js';
+
+function renderSources(sources: ShowcaseSource[]): string | null {
+  if (sources.length === 0) return null;
+  return `Sources: ${sources
+    .map((s) => [s.path, s.section ? `§ ${s.section}` : null, s.test ? `test "${s.test}"` : null].filter(Boolean).join(' '))
+    .join('; ')}`;
+}
+
+function renderChapterHead(c: ShowcaseChapter): string {
+  return `## ${c.position}. ${c.title} (${c.readingMinutes} min, ${c.status}) [id: ${c.id}]`;
+}
+
+const sourceSchema = z.object({
+  path: z.string().min(1).describe('Repo path, e.g. packages/core/src/compute.ts'),
+  section: z.string().optional().describe('Doc section, for a markdown source'),
+  test: z.string().optional().describe('Test name that shows the claim'),
+});
+
+export const getShowcaseTool = defineTool({
+  name: 'get_showcase',
+  description:
+    "The map's showcase: a guided read-through of what was built, written from one commit. Its status (draft/published), the audiences it offers with their suggested chapter path, and every chapter in reading order (title, reading minutes, markdown body, example, sources) with its published dive topics. Chapter ids are what update_showcase_chapter takes.",
+  schema: {
+    mapId: z.string().describe('The map ID'),
+  },
+  handler: async (backend, { mapId }) => {
+    const view = await backend.getShowcase(mapId);
+    if (!view.showcase) return 'This map has no showcase yet.';
+    const s = view.showcase;
+    const out = [
+      `# Showcase (${s.status})${s.sourceCommit ? ` — written from ${s.sourceCommit}` : ''}`,
+      s.publishedAt ? `Published ${s.publishedAt}` : null,
+      s.audiences.length > 0
+        ? `Audiences: ${s.audiences.map((a) => `${a.label} [${a.id}] → chapters ${a.suggestedPath.join(', ') || '—'}`).join('; ')}`
+        : null,
+    ].filter((l): l is string => l !== null);
+    if (view.chapters.length === 0) out.push('', 'No chapters yet.');
+    for (const c of view.chapters) {
+      out.push('', renderChapterHead(c), '', c.body);
+      if (c.example) out.push('', `Example: ${c.example}`);
+      const src = renderSources(c.sources);
+      if (src) out.push('', src);
+      for (const d of c.dives.filter((x) => x.state === 'published')) {
+        out.push('', `### Dive: ${d.title} [id: ${d.id}]`, '', d.body);
+        const dsrc = renderSources(d.sources);
+        if (dsrc) out.push('', dsrc);
+      }
+    }
+    return out.join('\n');
+  },
+});
+
+export const updateShowcaseChapterTool = defineTool({
+  name: 'update_showcase_chapter',
+  description:
+    "Change one chapter of the map's showcase (map admins). Only the fields given change. body is markdown and may hold one ```mermaid block. get_showcase lists the chapter ids.",
+  schema: {
+    mapId: z.string().describe('The map ID'),
+    chapterId: z.string().describe('The chapter id from get_showcase'),
+    title: z.string().min(1).max(200).optional().describe('Chapter title'),
+    position: z.number().int().min(0).optional().describe('0-based reading order'),
+    readingMinutes: z.number().min(0).optional().describe('Reading time in minutes'),
+    body: z.string().optional().describe('Markdown body'),
+    example: z.string().nullable().optional().describe('Example text; null clears it'),
+    sources: z.array(sourceSchema).optional().describe('Replaces the list of sources'),
+    status: z.enum(SHOWCASE_CHAPTER_STATUSES as unknown as [string, ...string[]]).optional().describe('draft | published'),
+  },
+  handler: async (backend, { mapId, chapterId, ...rest }) => {
+    const fields = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) as ShowcaseChapterInput;
+    if (Object.keys(fields).length === 0) return 'Nothing to change: give at least one field.';
+    const c = await backend.updateShowcaseChapter(mapId, chapterId, fields);
+    return `Updated chapter:\n${renderChapterHead(c)}`;
+  },
+});
+
+function renderSuggestion(s: ShowcaseSuggestion): string {
+  const about =
+    s.kind === 'keep-dive'
+      ? `keep dive ${s.diveId} (chapter ${s.chapterId})`
+      : `text fix for chapter ${s.chapterId}${s.paragraph !== null ? `, paragraph ${s.paragraph}` : ', whole body'}`;
+  const decided = s.decidedAt ? ` — ${s.status} ${s.decidedAt}` : '';
+  const text = s.text ? `\n  Proposed: ${s.text.replace(/\n/g, '\n  ')}` : '';
+  return `- [${s.status}] ${about}, by ${s.suggestedBy ?? 'unknown'} on ${s.createdAt}${decided} [id: ${s.id}]${text}`;
+}
+
+export const listShowcaseSuggestionsTool = defineTool({
+  name: 'list_showcase_suggestions',
+  description:
+    "Reader suggestions on the map's showcase: a dive a reader asked to keep, or a text fix for a chapter paragraph. Map admins see all; others their own. Read-only: a person approves or rejects them in the app, not through a tool.",
+  schema: {
+    mapId: z.string().describe('The map ID'),
+    status: z.enum(SHOWCASE_SUGGESTION_STATUSES as unknown as [string, ...string[]]).optional().describe('pending | approved | rejected; omit for all'),
+  },
+  handler: async (backend, { mapId, status }) => {
+    const list = await backend.listShowcaseSuggestions(mapId, status ? { status: status as ShowcaseSuggestion['status'] } : undefined);
+    if (list.length === 0) return status ? `No ${status} showcase suggestions.` : 'No showcase suggestions.';
+    return [`${list.length} showcase suggestion(s):`, ...list.map(renderSuggestion)].join('\n');
+  },
+});
+
+export const showcaseTools = [getShowcaseTool, updateShowcaseChapterTool, listShowcaseSuggestionsTool];

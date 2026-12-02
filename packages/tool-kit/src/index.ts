@@ -88,7 +88,8 @@ import { answererTools } from './tools/answerer.js';
 import { slackTools } from './tools/slack.js';
 import { setupTools } from './tools/setup.js';
 import { suggestionTools } from './tools/suggestions.js';
-export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, docsTools, approvalTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools };
+import { showcaseTools } from './tools/showcase.js';
+export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, docsTools, approvalTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools };
 export { renderAskList } from './tools/asks.js';
 export { renderPendingApprovals } from './tools/approvals.js';
 
@@ -115,4 +116,5 @@ export const allTools = [
   ...slackTools,
   ...setupTools,
   ...suggestionTools,
+  ...showcaseTools,
 ];

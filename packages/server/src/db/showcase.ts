@@ -1,0 +1,248 @@
+/**
+ * Showcase storage (core showcase.ts): one showcase per map, its chapters,
+ * their dives, and reader suggestions. Rows only — who may see or write
+ * what lives in services/showcase.ts.
+ */
+import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
+import type {
+  Showcase,
+  ShowcaseAudience,
+  ShowcaseChapter,
+  ShowcaseChapterInput,
+  ShowcaseChapterStatus,
+  ShowcaseDive,
+  ShowcaseDiveState,
+  ShowcaseSource,
+  ShowcaseStatus,
+  ShowcaseSuggestion,
+  ShowcaseSuggestionKind,
+  ShowcaseSuggestionStatus,
+} from '@mindblown/core';
+import { db } from './connection.js';
+import { showcaseChapters, showcaseDives, showcases, showcaseSuggestions } from './schema.js';
+
+const iso = (d: Date | string | null): string | null => (d == null ? null : new Date(d).toISOString());
+
+type ShowcaseRow = typeof showcases.$inferSelect;
+type ChapterRow = typeof showcaseChapters.$inferSelect;
+type DiveRow = typeof showcaseDives.$inferSelect;
+type SuggestionRow = typeof showcaseSuggestions.$inferSelect;
+
+function toShowcase(r: ShowcaseRow): Showcase {
+  return {
+    id: r.id,
+    mapId: r.mapId,
+    status: r.status as ShowcaseStatus,
+    audiences: (r.audiences ?? []) as ShowcaseAudience[],
+    sourceCommit: r.sourceCommit ?? null,
+    publishedBy: r.publishedBy ?? null,
+    publishedAt: iso(r.publishedAt),
+    createdAt: iso(r.createdAt)!,
+    updatedAt: iso(r.updatedAt)!,
+  };
+}
+
+function toChapter(r: ChapterRow): ShowcaseChapter {
+  return {
+    id: r.id,
+    showcaseId: r.showcaseId,
+    position: r.position,
+    title: r.title,
+    readingMinutes: r.readingMinutes,
+    body: r.body,
+    example: r.example ?? null,
+    sources: (r.sources ?? []) as ShowcaseSource[],
+    status: r.status as ShowcaseChapterStatus,
+    createdAt: iso(r.createdAt)!,
+    updatedAt: iso(r.updatedAt)!,
+  };
+}
+
+function toDive(r: DiveRow): ShowcaseDive {
+  return {
+    id: r.id,
+    chapterId: r.chapterId,
+    title: r.title,
+    body: r.body,
+    sources: (r.sources ?? []) as ShowcaseSource[],
+    state: r.state as ShowcaseDiveState,
+    createdBy: r.createdBy ?? null,
+    createdAt: iso(r.createdAt)!,
+    updatedAt: iso(r.updatedAt)!,
+  };
+}
+
+function toSuggestion(r: SuggestionRow): ShowcaseSuggestion {
+  return {
+    id: r.id,
+    showcaseId: r.showcaseId,
+    kind: r.kind as ShowcaseSuggestionKind,
+    chapterId: r.chapterId ?? null,
+    paragraph: r.paragraph ?? null,
+    diveId: r.diveId ?? null,
+    text: r.text ?? null,
+    suggestedBy: r.suggestedBy ?? null,
+    status: r.status as ShowcaseSuggestionStatus,
+    decidedBy: r.decidedBy ?? null,
+    decidedAt: iso(r.decidedAt),
+    createdAt: iso(r.createdAt)!,
+  };
+}
+
+// ── Showcase ────────────────────────────────────────────────────
+
+export async function getShowcase(mapId: string): Promise<Showcase | null> {
+  const [r] = await db.select().from(showcases).where(eq(showcases.mapId, mapId)).limit(1);
+  return r ? toShowcase(r) : null;
+}
+
+export interface ShowcaseFields {
+  status?: ShowcaseStatus;
+  audiences?: ShowcaseAudience[];
+  sourceCommit?: string | null;
+  publishedBy?: string | null;
+  publishedAt?: Date | null;
+}
+
+/** Create the map's showcase or update it — one row per map. */
+export async function upsertShowcase(mapId: string, fields: ShowcaseFields): Promise<Showcase> {
+  const [r] = await db
+    .insert(showcases)
+    .values({ mapId, ...fields })
+    .onConflictDoUpdate({ target: showcases.mapId, set: { ...fields, updatedAt: new Date() } })
+    .returning();
+  return toShowcase(r);
+}
+
+// ── Chapters ────────────────────────────────────────────────────
+
+export async function listChapters(showcaseId: string): Promise<ShowcaseChapter[]> {
+  const rows = await db
+    .select()
+    .from(showcaseChapters)
+    .where(eq(showcaseChapters.showcaseId, showcaseId))
+    .orderBy(asc(showcaseChapters.position), asc(showcaseChapters.createdAt));
+  return rows.map(toChapter);
+}
+
+/** The chapter, when it belongs to this map's showcase; null otherwise. */
+export async function getChapterOnMap(mapId: string, chapterId: string): Promise<ShowcaseChapter | null> {
+  const [r] = await db
+    .select({ chapter: showcaseChapters })
+    .from(showcaseChapters)
+    .innerJoin(showcases, eq(showcases.id, showcaseChapters.showcaseId))
+    .where(and(eq(showcaseChapters.id, chapterId), eq(showcases.mapId, mapId)))
+    .limit(1);
+  return r ? toChapter(r.chapter) : null;
+}
+
+export async function insertChapter(showcaseId: string, input: ShowcaseChapterInput & { title: string; body: string; position: number }): Promise<ShowcaseChapter> {
+  const [r] = await db.insert(showcaseChapters).values({ showcaseId, ...input }).returning();
+  return toChapter(r);
+}
+
+export async function updateChapter(chapterId: string, patch: ShowcaseChapterInput): Promise<ShowcaseChapter | null> {
+  const [r] = await db
+    .update(showcaseChapters)
+    .set({ ...patch, updatedAt: new Date() })
+    .where(eq(showcaseChapters.id, chapterId))
+    .returning();
+  return r ? toChapter(r) : null;
+}
+
+export async function deleteChapter(chapterId: string): Promise<boolean> {
+  const rows = await db.delete(showcaseChapters).where(eq(showcaseChapters.id, chapterId)).returning({ id: showcaseChapters.id });
+  return rows.length > 0;
+}
+
+// ── Dives ───────────────────────────────────────────────────────
+
+export async function listDives(chapterIds: string[]): Promise<ShowcaseDive[]> {
+  if (chapterIds.length === 0) return [];
+  const rows = await db
+    .select()
+    .from(showcaseDives)
+    .where(inArray(showcaseDives.chapterId, chapterIds))
+    .orderBy(asc(showcaseDives.createdAt));
+  return rows.map(toDive);
+}
+
+/** The dive, when its chapter belongs to this map's showcase; null otherwise. */
+export async function getDiveOnMap(mapId: string, diveId: string): Promise<ShowcaseDive | null> {
+  const [r] = await db
+    .select({ dive: showcaseDives })
+    .from(showcaseDives)
+    .innerJoin(showcaseChapters, eq(showcaseChapters.id, showcaseDives.chapterId))
+    .innerJoin(showcases, eq(showcases.id, showcaseChapters.showcaseId))
+    .where(and(eq(showcaseDives.id, diveId), eq(showcases.mapId, mapId)))
+    .limit(1);
+  return r ? toDive(r.dive) : null;
+}
+
+export async function insertDive(
+  chapterId: string,
+  input: { title: string; body: string; sources: ShowcaseSource[]; state: ShowcaseDiveState; createdBy: string | null },
+): Promise<ShowcaseDive> {
+  const [r] = await db.insert(showcaseDives).values({ chapterId, ...input }).returning();
+  return toDive(r);
+}
+
+export async function setDiveState(diveId: string, state: ShowcaseDiveState): Promise<void> {
+  await db.update(showcaseDives).set({ state, updatedAt: new Date() }).where(eq(showcaseDives.id, diveId));
+}
+
+// ── Suggestions ─────────────────────────────────────────────────
+
+export async function listSuggestions(
+  showcaseId: string,
+  filter: { status?: ShowcaseSuggestionStatus; suggestedBy?: string } = {},
+): Promise<ShowcaseSuggestion[]> {
+  const where: SQL[] = [eq(showcaseSuggestions.showcaseId, showcaseId)];
+  if (filter.status) where.push(eq(showcaseSuggestions.status, filter.status));
+  if (filter.suggestedBy) where.push(eq(showcaseSuggestions.suggestedBy, filter.suggestedBy));
+  const rows = await db
+    .select()
+    .from(showcaseSuggestions)
+    .where(and(...where))
+    .orderBy(asc(showcaseSuggestions.createdAt));
+  return rows.map(toSuggestion);
+}
+
+export async function getSuggestion(showcaseId: string, suggestionId: string): Promise<ShowcaseSuggestion | null> {
+  const [r] = await db
+    .select()
+    .from(showcaseSuggestions)
+    .where(and(eq(showcaseSuggestions.id, suggestionId), eq(showcaseSuggestions.showcaseId, showcaseId)))
+    .limit(1);
+  return r ? toSuggestion(r) : null;
+}
+
+export async function insertSuggestion(input: {
+  showcaseId: string;
+  kind: ShowcaseSuggestionKind;
+  chapterId: string | null;
+  paragraph: number | null;
+  diveId: string | null;
+  text: string | null;
+  suggestedBy: string | null;
+}): Promise<ShowcaseSuggestion> {
+  const [r] = await db.insert(showcaseSuggestions).values(input).returning();
+  return toSuggestion(r);
+}
+
+/**
+ * Decide a pending suggestion. Only a pending one moves, so two admins
+ * deciding at once cannot both win: the loser gets null.
+ */
+export async function decideSuggestion(
+  suggestionId: string,
+  status: 'approved' | 'rejected',
+  decidedBy: string | null,
+): Promise<ShowcaseSuggestion | null> {
+  const [r] = await db
+    .update(showcaseSuggestions)
+    .set({ status, decidedBy, decidedAt: new Date() })
+    .where(and(eq(showcaseSuggestions.id, suggestionId), eq(showcaseSuggestions.status, 'pending')))
+    .returning();
+  return r ? toSuggestion(r) : null;
+}

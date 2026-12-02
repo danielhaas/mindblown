@@ -1,0 +1,246 @@
+/**
+ * Showcase rules (core showcase.ts) over db/showcase.ts.
+ *
+ * The routes check the level each action needs on the map (view to read,
+ * edit for a private dive or a suggestion, admin to publish, edit chapters
+ * and decide). What they cannot see from the URL lives here: which dives a
+ * reader sees (canSeeDive), that only a dive's creator may ask to keep it,
+ * and what deciding a suggestion does to the dive or the chapter.
+ *
+ * Deciding is for a person in the UI: there is no MCP tool for it.
+ */
+import {
+  canSeeDive,
+  replaceShowcaseParagraph,
+  showcaseParagraphs,
+  validateShowcaseChapterInput,
+  validateShowcaseDiveInput,
+  validateShowcaseSettingsInput,
+  validateShowcaseSuggestionInput,
+  type Showcase,
+  type ShowcaseChapter,
+  type ShowcaseChapterInput,
+  type ShowcaseDive,
+  type ShowcaseDiveInput,
+  type ShowcaseSettingsInput,
+  type ShowcaseSuggestion,
+  type ShowcaseSuggestionInput,
+  type ShowcaseSuggestionStatus,
+  type ShowcaseView,
+  SHOWCASE_SUGGESTION_STATUSES,
+} from '@mindblown/core';
+import * as showcaseDb from '../db/showcase.js';
+import * as permDb from '../db/permissions.js';
+
+export class ShowcaseValidationError extends Error {}
+export class ShowcaseNotFoundError extends Error {}
+export class ShowcaseForbiddenError extends Error {}
+export class ShowcaseConflictError extends Error {}
+
+async function isAdmin(mapId: string, userId: string | null): Promise<boolean> {
+  if (!userId) return false;
+  return permDb.hasPermission(await permDb.getPermission(mapId, userId), 'admin');
+}
+
+function check(error: string | null): void {
+  if (error) throw new ShowcaseValidationError(error);
+}
+
+async function requireShowcase(mapId: string): Promise<Showcase> {
+  const showcase = await showcaseDb.getShowcase(mapId);
+  if (!showcase) throw new ShowcaseNotFoundError(`Map ${mapId} has no showcase`);
+  return showcase;
+}
+
+async function requireChapter(mapId: string, chapterId: string): Promise<ShowcaseChapter> {
+  const chapter = await showcaseDb.getChapterOnMap(mapId, chapterId);
+  if (!chapter) throw new ShowcaseNotFoundError(`Chapter ${chapterId} not found`);
+  return chapter;
+}
+
+/** The showcase as this reader sees it: every chapter, the dives canSeeDive lets through. */
+export async function getShowcaseView(mapId: string, userId: string | null): Promise<ShowcaseView> {
+  const showcase = await showcaseDb.getShowcase(mapId);
+  if (!showcase) return { showcase: null, chapters: [] };
+  const chapters = await showcaseDb.listChapters(showcase.id);
+  const [dives, admin] = await Promise.all([showcaseDb.listDives(chapters.map((c) => c.id)), isAdmin(mapId, userId)]);
+  const visible = dives.filter((d) => canSeeDive(d, userId, admin));
+  return {
+    showcase,
+    chapters: chapters.map((c) => ({ ...c, dives: visible.filter((d) => d.chapterId === c.id) })),
+  };
+}
+
+/** Create or update the map's showcase (admin). Publishing records who and when; back to draft clears it. */
+export async function saveShowcase(mapId: string, userId: string | null, input: ShowcaseSettingsInput): Promise<Showcase> {
+  check(validateShowcaseSettingsInput(input));
+  const fields: showcaseDb.ShowcaseFields = {};
+  if (input.audiences !== undefined) fields.audiences = input.audiences;
+  if (input.sourceCommit !== undefined) fields.sourceCommit = input.sourceCommit;
+  if (input.status !== undefined) {
+    const current = await showcaseDb.getShowcase(mapId);
+    fields.status = input.status;
+    if (input.status === 'published' && current?.status !== 'published') {
+      fields.publishedBy = userId;
+      fields.publishedAt = new Date();
+    } else if (input.status === 'draft') {
+      fields.publishedBy = null;
+      fields.publishedAt = null;
+    }
+  }
+  return showcaseDb.upsertShowcase(mapId, fields);
+}
+
+function chapterFields(input: ShowcaseChapterInput): ShowcaseChapterInput {
+  const out: ShowcaseChapterInput = {};
+  for (const key of ['title', 'position', 'readingMinutes', 'body', 'example', 'sources', 'status'] as const) {
+    if (input[key] !== undefined) (out as Record<string, unknown>)[key] = input[key];
+  }
+  return out;
+}
+
+/** Add a chapter (admin); the map gets a draft showcase if it has none. No position = after the last. */
+export async function createChapter(mapId: string, input: ShowcaseChapterInput): Promise<ShowcaseChapter> {
+  check(validateShowcaseChapterInput(input, true));
+  const showcase = (await showcaseDb.getShowcase(mapId)) ?? (await showcaseDb.upsertShowcase(mapId, {}));
+  const fields = chapterFields(input);
+  const position = fields.position ?? (await showcaseDb.listChapters(showcase.id)).length;
+  return showcaseDb.insertChapter(showcase.id, { ...fields, title: fields.title!.trim(), body: fields.body!, position });
+}
+
+export async function updateChapter(mapId: string, chapterId: string, input: ShowcaseChapterInput): Promise<ShowcaseChapter> {
+  check(validateShowcaseChapterInput(input, false));
+  await requireChapter(mapId, chapterId);
+  const fields = chapterFields(input);
+  if (fields.title !== undefined) fields.title = fields.title.trim();
+  const updated = await showcaseDb.updateChapter(chapterId, fields);
+  if (!updated) throw new ShowcaseNotFoundError(`Chapter ${chapterId} not found`);
+  return updated;
+}
+
+export async function deleteChapter(mapId: string, chapterId: string): Promise<void> {
+  await requireChapter(mapId, chapterId);
+  await showcaseDb.deleteChapter(chapterId);
+}
+
+/**
+ * A dive on a chapter (edit). A reader's dive is private — only they see
+ * it. A map admin may add one straight into the showcase (`published`).
+ */
+export async function createDive(
+  mapId: string,
+  chapterId: string,
+  userId: string | null,
+  input: ShowcaseDiveInput & { state?: 'private' | 'published' },
+): Promise<ShowcaseDive> {
+  check(validateShowcaseDiveInput(input));
+  if (input.state !== undefined && input.state !== 'private' && input.state !== 'published') {
+    throw new ShowcaseValidationError('a new dive is private or published');
+  }
+  await requireChapter(mapId, chapterId);
+  if (input.state === 'published' && !(await isAdmin(mapId, userId))) {
+    throw new ShowcaseForbiddenError('Only a map admin adds a dive to the showcase; ask to keep yours instead');
+  }
+  return showcaseDb.insertDive(chapterId, {
+    title: input.title.trim(),
+    body: input.body,
+    sources: input.sources ?? [],
+    state: input.state ?? 'private',
+    createdBy: userId,
+  });
+}
+
+/** The suggestions this reader may see: all of them for an admin, their own otherwise. */
+export async function listSuggestions(
+  mapId: string,
+  userId: string | null,
+  filter: { status?: string } = {},
+): Promise<ShowcaseSuggestion[]> {
+  if (filter.status !== undefined && !SHOWCASE_SUGGESTION_STATUSES.includes(filter.status as ShowcaseSuggestionStatus)) {
+    throw new ShowcaseValidationError(`status is one of ${SHOWCASE_SUGGESTION_STATUSES.join(', ')}`);
+  }
+  const showcase = await showcaseDb.getShowcase(mapId);
+  if (!showcase) return [];
+  if (!userId) return [];
+  const admin = await isAdmin(mapId, userId);
+  return showcaseDb.listSuggestions(showcase.id, {
+    status: filter.status as ShowcaseSuggestionStatus | undefined,
+    suggestedBy: admin ? undefined : userId,
+  });
+}
+
+/**
+ * A reader's suggestion (edit). keep-dive: their own private dive, which
+ * now waits for the owner (`suggested`). text-fix: new text for one
+ * paragraph of a chapter (or the whole body when no paragraph is named).
+ */
+export async function createSuggestion(mapId: string, userId: string | null, input: ShowcaseSuggestionInput): Promise<ShowcaseSuggestion> {
+  check(validateShowcaseSuggestionInput(input));
+  const showcase = await requireShowcase(mapId);
+  if (input.kind === 'keep-dive') {
+    const dive = await showcaseDb.getDiveOnMap(mapId, input.diveId);
+    if (!dive || !canSeeDive(dive, userId, false)) throw new ShowcaseNotFoundError(`Dive ${input.diveId} not found`);
+    if (dive.createdBy !== userId) throw new ShowcaseForbiddenError('Only the reader who built a dive asks to keep it');
+    if (dive.state !== 'private') throw new ShowcaseConflictError(`Dive ${dive.id} is ${dive.state}, not private`);
+    await showcaseDb.setDiveState(dive.id, 'suggested');
+    return showcaseDb.insertSuggestion({
+      showcaseId: showcase.id,
+      kind: 'keep-dive',
+      chapterId: dive.chapterId,
+      paragraph: null,
+      diveId: dive.id,
+      text: null,
+      suggestedBy: userId,
+    });
+  }
+  const chapter = await requireChapter(mapId, input.chapterId);
+  const paragraph = input.paragraph ?? null;
+  if (paragraph !== null && paragraph >= showcaseParagraphs(chapter.body).length) {
+    throw new ShowcaseValidationError(`Chapter ${chapter.id} has no paragraph ${paragraph}`);
+  }
+  return showcaseDb.insertSuggestion({
+    showcaseId: showcase.id,
+    kind: 'text-fix',
+    chapterId: chapter.id,
+    paragraph,
+    diveId: null,
+    text: input.text,
+    suggestedBy: userId,
+  });
+}
+
+/**
+ * Approve or reject a pending suggestion (admin, a person in the UI).
+ * keep-dive: the dive becomes published or rejected. text-fix approved:
+ * the paragraph (or body) takes the proposed text. A suggestion already
+ * decided, or a paragraph that no longer exists, is a conflict.
+ */
+export async function decideSuggestion(
+  mapId: string,
+  userId: string | null,
+  suggestionId: string,
+  decision: unknown,
+): Promise<ShowcaseSuggestion> {
+  if (decision !== 'approve' && decision !== 'reject') throw new ShowcaseValidationError('decision is approve or reject');
+  const showcase = await requireShowcase(mapId);
+  const suggestion = await showcaseDb.getSuggestion(showcase.id, suggestionId);
+  if (!suggestion) throw new ShowcaseNotFoundError(`Suggestion ${suggestionId} not found`);
+  if (suggestion.status !== 'pending') throw new ShowcaseConflictError(`Suggestion ${suggestionId} is already ${suggestion.status}`);
+
+  let newBody: { chapterId: string; body: string } | null = null;
+  if (decision === 'approve' && suggestion.kind === 'text-fix' && suggestion.chapterId) {
+    const chapter = await requireChapter(mapId, suggestion.chapterId);
+    const text = suggestion.text ?? '';
+    const body = suggestion.paragraph === null ? text : replaceShowcaseParagraph(chapter.body, suggestion.paragraph, text);
+    if (body === null) throw new ShowcaseConflictError(`Chapter ${chapter.id} no longer has paragraph ${suggestion.paragraph}`);
+    newBody = { chapterId: chapter.id, body };
+  }
+
+  const decided = await showcaseDb.decideSuggestion(suggestion.id, decision === 'approve' ? 'approved' : 'rejected', userId);
+  if (!decided) throw new ShowcaseConflictError(`Suggestion ${suggestionId} was decided meanwhile`);
+  if (suggestion.kind === 'keep-dive' && suggestion.diveId) {
+    await showcaseDb.setDiveState(suggestion.diveId, decision === 'approve' ? 'published' : 'rejected');
+  }
+  if (newBody) await showcaseDb.updateChapter(newBody.chapterId, { body: newBody.body });
+  return decided;
+}

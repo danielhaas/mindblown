@@ -1,0 +1,178 @@
+/**
+ * Showcase routes — the real plugin, the service stubbed. What the route
+ * owns: the level each action needs (view to read, edit for a dive or a
+ * suggestion, admin to publish / edit chapters / decide), which service
+ * call it makes with which arguments, and error → status.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import Fastify, { type FastifyInstance } from 'fastify';
+
+const MAP = 'mmmm-mmmm';
+const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
+const svc = vi.hoisted(() => ({
+  view: vi.fn(),
+  save: vi.fn(),
+  createChapter: vi.fn(),
+  updateChapter: vi.fn(),
+  deleteChapter: vi.fn(),
+  createDive: vi.fn(),
+  listSuggestions: vi.fn(),
+  createSuggestion: vi.fn(),
+  decide: vi.fn(),
+}));
+
+vi.mock('../../services/showcase.js', async () => {
+  class ShowcaseValidationError extends Error {}
+  class ShowcaseNotFoundError extends Error {}
+  class ShowcaseForbiddenError extends Error {}
+  class ShowcaseConflictError extends Error {}
+  return {
+    ShowcaseValidationError,
+    ShowcaseNotFoundError,
+    ShowcaseForbiddenError,
+    ShowcaseConflictError,
+    getShowcaseView: (...a: unknown[]) => svc.view(...a),
+    saveShowcase: (...a: unknown[]) => svc.save(...a),
+    createChapter: (...a: unknown[]) => svc.createChapter(...a),
+    updateChapter: (...a: unknown[]) => svc.updateChapter(...a),
+    deleteChapter: (...a: unknown[]) => svc.deleteChapter(...a),
+    createDive: (...a: unknown[]) => svc.createDive(...a),
+    listSuggestions: (...a: unknown[]) => svc.listSuggestions(...a),
+    createSuggestion: (...a: unknown[]) => svc.createSuggestion(...a),
+    decideSuggestion: (...a: unknown[]) => svc.decide(...a),
+  };
+});
+vi.mock('../../db/permissions.js', () => ({
+  getPermission: async (mapId: string) => state.perm[mapId] ?? null,
+  hasPermission: (actual: string | null, required: string) => {
+    const rank: Record<string, number> = { view: 1, edit: 2, admin: 3 };
+    return actual != null && rank[actual] >= rank[required];
+  },
+}));
+
+import { showcaseRoutes } from '../showcase.js';
+import * as service from '../../services/showcase.js';
+
+let userId: string | undefined = 'u1';
+
+async function buildApp(): Promise<FastifyInstance> {
+  const app = Fastify({ logger: false });
+  app.addHook('preHandler', async (req) => {
+    Object.assign(req, { userId });
+  });
+  await app.register(showcaseRoutes);
+  return app;
+}
+
+const base = `/api/maps/${MAP}/showcase`;
+
+beforeEach(() => {
+  userId = 'u1';
+  state.perm = { [MAP]: 'view' };
+  for (const m of Object.values(svc)) m.mockReset();
+});
+
+describe('showcase routes', () => {
+  it('a viewer reads the showcase as themselves; no user is a 401, no access a 403', async () => {
+    const app = await buildApp();
+    const view = { showcase: null, chapters: [] };
+    svc.view.mockResolvedValueOnce(view);
+    const ok = await app.inject({ method: 'GET', url: base });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual(view);
+    expect(svc.view).toHaveBeenCalledWith(MAP, 'u1');
+
+    state.perm = {};
+    expect((await app.inject({ method: 'GET', url: base })).statusCode).toBe(403);
+    userId = undefined;
+    expect((await app.inject({ method: 'GET', url: base })).statusCode).toBe(401);
+    expect(svc.view).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishing and chapter writes need admin', async () => {
+    state.perm = { [MAP]: 'edit' };
+    const app = await buildApp();
+    expect((await app.inject({ method: 'PUT', url: base, payload: { status: 'published' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `${base}/chapters`, payload: { title: 't', body: 'b' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'PATCH', url: `${base}/chapters/c1`, payload: { title: 't' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'DELETE', url: `${base}/chapters/c1` })).statusCode).toBe(403);
+    expect(svc.save).not.toHaveBeenCalled();
+    expect(svc.createChapter).not.toHaveBeenCalled();
+    expect(svc.updateChapter).not.toHaveBeenCalled();
+    expect(svc.deleteChapter).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'admin' };
+    svc.save.mockResolvedValueOnce({ id: 's1' });
+    const put = await app.inject({ method: 'PUT', url: base, payload: { status: 'published' } });
+    expect(put.json()).toEqual({ showcase: { id: 's1' } });
+    expect(svc.save).toHaveBeenCalledWith(MAP, 'u1', { status: 'published' });
+
+    svc.createChapter.mockResolvedValueOnce({ id: 'c1' });
+    const created = await app.inject({ method: 'POST', url: `${base}/chapters`, payload: { title: 't', body: 'b' } });
+    expect(created.statusCode).toBe(201);
+    expect(svc.createChapter).toHaveBeenCalledWith(MAP, { title: 't', body: 'b' });
+
+    svc.updateChapter.mockResolvedValueOnce({ id: 'c1', title: 'u' });
+    const patched = await app.inject({ method: 'PATCH', url: `${base}/chapters/c1`, payload: { title: 'u' } });
+    expect(patched.json()).toEqual({ chapter: { id: 'c1', title: 'u' } });
+    expect(svc.updateChapter).toHaveBeenCalledWith(MAP, 'c1', { title: 'u' });
+
+    svc.deleteChapter.mockResolvedValueOnce(undefined);
+    expect((await app.inject({ method: 'DELETE', url: `${base}/chapters/c1` })).statusCode).toBe(204);
+    expect(svc.deleteChapter).toHaveBeenCalledWith(MAP, 'c1');
+  });
+
+  it('a dive and a suggestion need edit and carry the caller', async () => {
+    const app = await buildApp();
+    const dive = { title: 'Why', body: 'Because' };
+    expect((await app.inject({ method: 'POST', url: `${base}/chapters/c1/dives`, payload: dive })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `${base}/suggestions`, payload: { kind: 'keep-dive', diveId: 'd1' } })).statusCode).toBe(403);
+
+    state.perm = { [MAP]: 'edit' };
+    svc.createDive.mockResolvedValueOnce({ id: 'd1' });
+    const d = await app.inject({ method: 'POST', url: `${base}/chapters/c1/dives`, payload: dive });
+    expect(d.statusCode).toBe(201);
+    expect(d.json()).toEqual({ dive: { id: 'd1' } });
+    expect(svc.createDive).toHaveBeenCalledWith(MAP, 'c1', 'u1', dive);
+
+    svc.createSuggestion.mockResolvedValueOnce({ id: 's1' });
+    const s = await app.inject({ method: 'POST', url: `${base}/suggestions`, payload: { kind: 'keep-dive', diveId: 'd1' } });
+    expect(s.statusCode).toBe(201);
+    expect(svc.createSuggestion).toHaveBeenCalledWith(MAP, 'u1', { kind: 'keep-dive', diveId: 'd1' });
+  });
+
+  it('a viewer lists suggestions with the status filter; deciding needs admin', async () => {
+    const app = await buildApp();
+    svc.listSuggestions.mockResolvedValueOnce([]);
+    const list = await app.inject({ method: 'GET', url: `${base}/suggestions?status=pending` });
+    expect(list.json()).toEqual({ suggestions: [] });
+    expect(svc.listSuggestions).toHaveBeenCalledWith(MAP, 'u1', { status: 'pending' });
+
+    state.perm = { [MAP]: 'edit' };
+    const url = `${base}/suggestions/s1/decision`;
+    expect((await app.inject({ method: 'POST', url, payload: { decision: 'approve' } })).statusCode).toBe(403);
+    expect(svc.decide).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'admin' };
+    svc.decide.mockResolvedValueOnce({ id: 's1', status: 'approved' });
+    const ok = await app.inject({ method: 'POST', url, payload: { decision: 'approve' } });
+    expect(ok.json()).toEqual({ suggestion: { id: 's1', status: 'approved' } });
+    expect(svc.decide).toHaveBeenCalledWith(MAP, 'u1', 's1', 'approve');
+  });
+
+  it('maps service errors to 400 / 403 / 404 / 409', async () => {
+    state.perm = { [MAP]: 'admin' };
+    const app = await buildApp();
+    const url = `${base}/suggestions/s1/decision`;
+    svc.decide.mockRejectedValueOnce(new service.ShowcaseValidationError('decision is approve or reject'));
+    expect((await app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(400);
+    svc.decide.mockRejectedValueOnce(new service.ShowcaseNotFoundError('no such suggestion'));
+    expect((await app.inject({ method: 'POST', url, payload: { decision: 'approve' } })).statusCode).toBe(404);
+    svc.decide.mockRejectedValueOnce(new service.ShowcaseConflictError('already approved'));
+    const conflict = await app.inject({ method: 'POST', url, payload: { decision: 'approve' } });
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.json().error.code).toBe('CONFLICT');
+    svc.createDive.mockRejectedValueOnce(new service.ShowcaseForbiddenError('admins only'));
+    expect((await app.inject({ method: 'POST', url: `${base}/chapters/c1/dives`, payload: {} })).statusCode).toBe(403);
+  });
+});

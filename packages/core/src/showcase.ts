@@ -1,0 +1,273 @@
+/**
+ * Showcase: a map's guided read-through of what was built. At most one per
+ * map, written from one commit of the map's repo: chapters in order, each
+ * with optional deeper "dive" topics, and the reader suggestions the owner
+ * decides on (a dive to keep, a text fix).
+ *
+ * Who sees and writes what (the REST routes and services/showcase.ts):
+ *   - view: read the showcase, its chapters and the published dives;
+ *   - edit: build a private dive (only its creator sees it), ask to keep it,
+ *     propose a text fix;
+ *   - admin: publish, edit chapters, decide suggestions.
+ */
+
+export type ShowcaseStatus = 'draft' | 'published';
+export type ShowcaseChapterStatus = 'draft' | 'published';
+/**
+ * published — part of the showcase, everyone sees it;
+ * private — built for one reader, only they see it;
+ * suggested — that reader asked to keep it, it waits for the owner;
+ * rejected — the owner said no; back to only its creator.
+ */
+export type ShowcaseDiveState = 'published' | 'private' | 'suggested' | 'rejected';
+export type ShowcaseSuggestionKind = 'keep-dive' | 'text-fix';
+export type ShowcaseSuggestionStatus = 'pending' | 'approved' | 'rejected';
+
+export const SHOWCASE_STATUSES: readonly ShowcaseStatus[] = ['draft', 'published'];
+export const SHOWCASE_CHAPTER_STATUSES: readonly ShowcaseChapterStatus[] = ['draft', 'published'];
+export const SHOWCASE_DIVE_STATES: readonly ShowcaseDiveState[] = ['published', 'private', 'suggested', 'rejected'];
+export const SHOWCASE_SUGGESTION_KINDS: readonly ShowcaseSuggestionKind[] = ['keep-dive', 'text-fix'];
+export const SHOWCASE_SUGGESTION_STATUSES: readonly ShowcaseSuggestionStatus[] = ['pending', 'approved', 'rejected'];
+
+/** A reading audience the showcase offers ("teammate", "product manager") and the chapters it suggests, by index. */
+export interface ShowcaseAudience {
+  id: string;
+  label: string;
+  suggestedPath: number[];
+}
+
+/** Where a chapter's or dive's claims come from: a repo path, optionally a doc section or a test name. */
+export interface ShowcaseSource {
+  path: string;
+  section?: string | null;
+  test?: string | null;
+}
+
+export interface Showcase {
+  id: string;
+  mapId: string;
+  status: ShowcaseStatus;
+  audiences: ShowcaseAudience[];
+  /** The commit the showcase was written from; null = not recorded. */
+  sourceCommit: string | null;
+  publishedBy: string | null;
+  publishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShowcaseChapter {
+  id: string;
+  showcaseId: string;
+  /** 0-based reading order. */
+  position: number;
+  title: string;
+  readingMinutes: number;
+  /** Markdown; may hold one ```mermaid block and live-block markers. */
+  body: string;
+  example: string | null;
+  sources: ShowcaseSource[];
+  status: ShowcaseChapterStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShowcaseDive {
+  id: string;
+  chapterId: string;
+  title: string;
+  body: string;
+  sources: ShowcaseSource[];
+  state: ShowcaseDiveState;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ShowcaseSuggestion {
+  id: string;
+  showcaseId: string;
+  kind: ShowcaseSuggestionKind;
+  /** The chapter a text fix is about (a keep-dive: the dive's chapter). */
+  chapterId: string | null;
+  /** 0-based paragraph of the chapter body (showcaseParagraphs); null = the whole chapter. */
+  paragraph: number | null;
+  /** The dive a keep-dive is about. */
+  diveId: string | null;
+  /** The proposed text (a text fix); null for a keep-dive. */
+  text: string | null;
+  suggestedBy: string | null;
+  status: ShowcaseSuggestionStatus;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+}
+
+export interface ShowcaseChapterView extends ShowcaseChapter {
+  /** The dives this reader may see (see canSeeDive). */
+  dives: ShowcaseDive[];
+}
+
+/** GET /api/maps/:id/showcase. `showcase` null = the map has none yet. */
+export interface ShowcaseView {
+  showcase: Showcase | null;
+  chapters: ShowcaseChapterView[];
+}
+
+/** Fields of a chapter a write may set; every one optional on an update. */
+export interface ShowcaseChapterInput {
+  title?: string;
+  position?: number;
+  readingMinutes?: number;
+  body?: string;
+  example?: string | null;
+  sources?: ShowcaseSource[];
+  status?: ShowcaseChapterStatus;
+}
+
+export interface ShowcaseDiveInput {
+  title: string;
+  body: string;
+  sources?: ShowcaseSource[];
+}
+
+export type ShowcaseSuggestionInput =
+  | { kind: 'keep-dive'; diveId: string }
+  | { kind: 'text-fix'; chapterId: string; paragraph?: number | null; text: string };
+
+export interface ShowcaseSettingsInput {
+  status?: ShowcaseStatus;
+  audiences?: ShowcaseAudience[];
+  sourceCommit?: string | null;
+}
+
+/** May this reader see this dive? Published: everyone. Suggested: its creator and the map's admins. Else: its creator. */
+export function canSeeDive(dive: Pick<ShowcaseDive, 'state' | 'createdBy'>, userId: string | null, isAdmin: boolean): boolean {
+  if (dive.state === 'published') return true;
+  if (userId != null && dive.createdBy === userId) return true;
+  return dive.state === 'suggested' && isAdmin;
+}
+
+/** A chapter body's paragraphs: the blocks between blank lines, trimmed, empty ones dropped. */
+export function showcaseParagraphs(body: string): string[] {
+  return body
+    .split(/\n[ \t]*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+}
+
+/** The body with paragraph `index` replaced by `text`; null when there is no such paragraph. */
+export function replaceShowcaseParagraph(body: string, index: number, text: string): string | null {
+  const paragraphs = showcaseParagraphs(body);
+  if (!Number.isInteger(index) || index < 0 || index >= paragraphs.length) return null;
+  paragraphs[index] = text.trim();
+  return paragraphs.join('\n\n');
+}
+
+const MAX_TITLE = 200;
+const MAX_BODY = 100_000;
+const MAX_SOURCES = 50;
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** Why these sources are not acceptable, or null. */
+export function validateShowcaseSources(sources: unknown): string | null {
+  if (!Array.isArray(sources)) return 'sources must be a list';
+  if (sources.length > MAX_SOURCES) return `at most ${MAX_SOURCES} sources`;
+  for (const s of sources) {
+    if (!isObject(s) || typeof s.path !== 'string' || !s.path.trim()) return 'each source needs a repo path';
+    if (s.section != null && typeof s.section !== 'string') return 'a source section must be text';
+    if (s.test != null && typeof s.test !== 'string') return 'a source test name must be text';
+  }
+  return null;
+}
+
+/** Why these audiences are not acceptable, or null. */
+export function validateShowcaseAudiences(audiences: unknown): string | null {
+  if (!Array.isArray(audiences)) return 'audiences must be a list';
+  const ids = new Set<string>();
+  for (const a of audiences) {
+    if (!isObject(a) || typeof a.id !== 'string' || !a.id.trim()) return 'each audience needs an id';
+    if (typeof a.label !== 'string' || !a.label.trim()) return 'each audience needs a label';
+    if (!Array.isArray(a.suggestedPath) || !a.suggestedPath.every((i) => Number.isInteger(i) && (i as number) >= 0)) {
+      return 'an audience suggestedPath is a list of chapter indexes';
+    }
+    if (ids.has(a.id)) return `audience id ${a.id} is used twice`;
+    ids.add(a.id);
+  }
+  return null;
+}
+
+/** Why this chapter input is not acceptable, or null. `creating` = title and body are required. */
+export function validateShowcaseChapterInput(input: unknown, creating: boolean): string | null {
+  if (!isObject(input)) return 'a chapter is an object';
+  const { title, position, readingMinutes, body, example, sources, status } = input;
+  if (creating || title !== undefined) {
+    if (typeof title !== 'string' || !title.trim()) return 'title is required';
+    if (title.length > MAX_TITLE) return `title is at most ${MAX_TITLE} characters`;
+  }
+  if (creating || body !== undefined) {
+    if (typeof body !== 'string') return 'body is required (markdown)';
+    if (body.length > MAX_BODY) return `body is at most ${MAX_BODY} characters`;
+  }
+  if (position !== undefined && (!Number.isInteger(position) || (position as number) < 0)) return 'position is a whole number from 0';
+  if (readingMinutes !== undefined && (typeof readingMinutes !== 'number' || !Number.isFinite(readingMinutes) || readingMinutes < 0)) {
+    return 'readingMinutes is a number from 0';
+  }
+  if (example !== undefined && example !== null && typeof example !== 'string') return 'example must be text';
+  if (sources !== undefined) {
+    const err = validateShowcaseSources(sources);
+    if (err) return err;
+  }
+  if (status !== undefined && !SHOWCASE_CHAPTER_STATUSES.includes(status as ShowcaseChapterStatus)) {
+    return `status is one of ${SHOWCASE_CHAPTER_STATUSES.join(', ')}`;
+  }
+  return null;
+}
+
+/** Why this dive input is not acceptable, or null. */
+export function validateShowcaseDiveInput(input: unknown): string | null {
+  if (!isObject(input)) return 'a dive is an object';
+  if (typeof input.title !== 'string' || !input.title.trim()) return 'title is required';
+  if (input.title.length > MAX_TITLE) return `title is at most ${MAX_TITLE} characters`;
+  if (typeof input.body !== 'string' || !input.body.trim()) return 'body is required (markdown)';
+  if (input.body.length > MAX_BODY) return `body is at most ${MAX_BODY} characters`;
+  if (input.sources !== undefined) return validateShowcaseSources(input.sources);
+  return null;
+}
+
+/** Why this suggestion input is not acceptable, or null. */
+export function validateShowcaseSuggestionInput(input: unknown): string | null {
+  if (!isObject(input)) return 'a suggestion is an object';
+  if (input.kind === 'keep-dive') {
+    return typeof input.diveId === 'string' && input.diveId ? null : 'diveId is required';
+  }
+  if (input.kind === 'text-fix') {
+    if (typeof input.chapterId !== 'string' || !input.chapterId) return 'chapterId is required';
+    if (input.paragraph != null && (!Number.isInteger(input.paragraph) || (input.paragraph as number) < 0)) {
+      return 'paragraph is a whole number from 0';
+    }
+    if (typeof input.text !== 'string' || !input.text.trim()) return 'text is required';
+    if (input.text.length > MAX_BODY) return `text is at most ${MAX_BODY} characters`;
+    return null;
+  }
+  return `kind is one of ${SHOWCASE_SUGGESTION_KINDS.join(', ')}`;
+}
+
+/** Why these showcase settings are not acceptable, or null. */
+export function validateShowcaseSettingsInput(input: unknown): string | null {
+  if (!isObject(input)) return 'settings are an object';
+  if (input.status !== undefined && !SHOWCASE_STATUSES.includes(input.status as ShowcaseStatus)) {
+    return `status is one of ${SHOWCASE_STATUSES.join(', ')}`;
+  }
+  if (input.audiences !== undefined) {
+    const err = validateShowcaseAudiences(input.audiences);
+    if (err) return err;
+  }
+  if (input.sourceCommit !== undefined && input.sourceCommit !== null) {
+    if (typeof input.sourceCommit !== 'string' || !/^[0-9a-f]{7,64}$/i.test(input.sourceCommit)) return 'sourceCommit is a commit sha';
+  }
+  return null;
+}
