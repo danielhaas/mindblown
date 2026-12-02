@@ -129,7 +129,7 @@ export function ShowcaseReview({
 
       <section style={sectionStyle} aria-label="Readers' dive topics">
         <h2 style={h2Style}>Readers&rsquo; dive topics</h2>
-        <div style={{ ...noteStyle, marginBottom: 8 }}>Private topics readers built, most opened first. A popular one may belong in the showcase.</div>
+        <div style={{ ...noteStyle, marginBottom: 8 }}>Topics readers asked to keep, and ones you rejected before, most opened first. Readers&rsquo; private topics stay private.</div>
         {review && review.dives.length === 0 && <div style={noteStyle}>None yet.</div>}
         {review && review.dives.length > 0 && (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>

@@ -262,8 +262,8 @@ export async function decideSuggestion(
  * What waits for the owner (admin): each pending suggestion with what it
  * changes — the paragraph (or body) a text fix replaces, the dive a
  * keep-dive publishes — and every reader's private or suggested dive with
- * how often it was opened, most opened first, so popular ones can be
- * promoted.
+ * how often it was opened, most opened first. Readers' private dives are
+ * not shown (they stay private until the reader asks to keep one).
  */
 export async function getReview(mapId: string): Promise<ShowcaseReview> {
   const showcase = await showcaseDb.getShowcase(mapId);
@@ -289,8 +289,12 @@ export async function getReview(mapId: string): Promise<ShowcaseReview> {
         dive: suggestion.diveId ? diveById.get(suggestion.diveId) ?? null : null,
       };
     }),
+    // A private dive is the reader's own: never listed, never promoted
+    // unless they ask to keep it (then it is a pending keep-dive above).
+    // Listed: the dives a reader asked to keep (suggested) or that were
+    // rejected once — the owner may reconsider those.
     dives: dives
-      .filter((d) => d.state === 'private' || d.state === 'suggested')
+      .filter((d) => d.state === 'suggested' || d.state === 'rejected')
       .map((d) => ({ ...d, chapterTitle: chapterById.get(d.chapterId)?.title ?? '' }))
       .sort((a, b) => b.opens - a.opens || a.createdAt.localeCompare(b.createdAt)),
   };
@@ -304,12 +308,14 @@ export async function markDiveOpened(mapId: string, diveId: string, userId: stri
 }
 
 /**
- * Promote a dive into the showcase (admin): a private or rejected one
- * becomes published. A suggested one is decided through its suggestion.
+ * Promote a dive into the showcase (admin): a rejected one — its reader
+ * once asked to keep it — becomes published. A suggested one is decided
+ * through its suggestion; a private one stays its reader's until they ask.
  */
 export async function publishDive(mapId: string, diveId: string): Promise<void> {
   const dive = await showcaseDb.getDiveOnMap(mapId, diveId);
   if (!dive) throw new ShowcaseNotFoundError(`Dive ${diveId} not found`);
+  if (dive.state === 'private') throw new ShowcaseForbiddenError(`Dive ${diveId} is a reader's private dive; it joins the showcase only when they ask to keep it`);
   if (dive.state === 'suggested') throw new ShowcaseConflictError(`Dive ${diveId} waits as a suggestion; approve that instead`);
   if (dive.state === 'published') return;
   await showcaseDb.setDiveState(dive.id, 'published');
