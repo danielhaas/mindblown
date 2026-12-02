@@ -176,6 +176,7 @@ function makeRecordingBackend(): {
     getShowcase: async () => { throw new Error('not implemented'); },
     updateShowcaseChapter: async () => { throw new Error('not implemented'); },
     listShowcaseSuggestions: async () => { throw new Error('not implemented'); },
+    draftShowcase: async () => { throw new Error('not implemented'); },
   };
   return {
     backend,

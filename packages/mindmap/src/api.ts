@@ -1,4 +1,5 @@
 import type {
+  ShowcaseDraftReadiness,
   CommentKind,
   LeaveRange,
   FlagBlockerKind,
@@ -865,6 +866,21 @@ export function updateMap(id: string, fields: Record<string, unknown>): Promise<
 /** Who may run the fleet on a map (#491). Admin only. */
 export function getTrustPolicy(mapId: string): Promise<{ policy: TrustPolicy; isDefault: boolean }> {
   return request(`/api/maps/${mapId}/trust-policy`);
+}
+
+/** Can this map draft a showcase, and why not (admin). */
+export function getShowcaseDraftReadiness(mapId: string): Promise<ShowcaseDraftReadiness> {
+  return request<ShowcaseDraftReadiness>(`/api/maps/${mapId}/showcase/draft`);
+}
+
+/** "Draft a showcase": a ticket on the map for its fleet; an open one comes back as it is. */
+export function draftShowcase(mapId: string, audience: string): Promise<{ node: { id: string; text: string }; created: boolean }> {
+  return request(`/api/maps/${mapId}/showcase/draft`, { method: 'POST', body: JSON.stringify({ audience }) });
+}
+
+/** Start an empty showcase (a draft with no chapters) — for a map that cannot draft one. */
+export function startEmptyShowcase(mapId: string): Promise<unknown> {
+  return request(`/api/maps/${mapId}/showcase`, { method: 'PUT', body: JSON.stringify({}) });
 }
 
 /** Save the map's trust policy; null goes back to the defaults. Returns the policy now in force. */

@@ -27,6 +27,7 @@ import * as api from './api.js';
 import { baseName, defaultDoc, filterDocs, groupDocs, remarkHeadingIds, resolveRepoLink, restoreLineEndings, siblingWebUrl } from './docs.js';
 import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
+import { ShowcaseDraftButton } from './ShowcaseDraftButton.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -445,6 +446,11 @@ export function DocsView() {
               : listError.message
           }
         />
+        {listError.code === 'NO_REPO' && (
+          <div style={{ maxWidth: 420, margin: '0 auto', padding: '0 16px' }}>
+            <ShowcaseDraftButton />
+          </div>
+        )}
       </div>
     );
   }
@@ -475,6 +481,7 @@ export function DocsView() {
               aria-label="Filter docs"
               style={searchStyle}
             />
+            <ShowcaseDraftButton style={{ marginTop: 8 }} />
           </div>
           <div style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
             {groups.length === 0 && (

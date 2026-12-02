@@ -176,6 +176,11 @@ export async function snapshot(mapId: string): Promise<Snapshot> {
   return snap;
 }
 
+/** Drop the map's cached tree: the next read sees the branch as it is now (a merge that just landed). */
+export function forgetRepoTree(mapId: string): void {
+  trees.delete(mapId);
+}
+
 /** One blob's bytes, cached by sha — shared with services/repoCode. */
 export async function blob(snap: Snapshot, file: RepoTreeFile): Promise<Uint8Array> {
   const key = `${snap.owner}/${snap.repo}@${file.sha}`.toLowerCase();

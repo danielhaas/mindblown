@@ -616,6 +616,12 @@ export interface ToolBackend {
   updateShowcaseChapter(mapId: string, chapterId: string, fields: ShowcaseChapterInput): Promise<ShowcaseChapter>;
   /** Reader suggestions: all for an admin, the caller's own otherwise (REST GET /api/maps/:id/showcase/suggestions). Deciding is not here: a person decides in the UI. */
   listShowcaseSuggestions(mapId: string, opts?: { status?: ShowcaseSuggestionStatus }): Promise<ShowcaseSuggestion[]>;
+  /**
+   * "Draft a showcase" — map admins (REST POST /api/maps/:id/showcase/draft): a ticket on the map for its
+   * fleet to write the draft from the code. An open draft ticket comes back as it is (`created: false`).
+   * A map without a repo or a fleet, or with a published showcase, is refused with the reason.
+   */
+  draftShowcase(mapId: string, input: { audience?: string }): Promise<{ node: { id: string; text: string; status: string | null }; created: boolean }>;
 
   createNode(
     mapId: string,
