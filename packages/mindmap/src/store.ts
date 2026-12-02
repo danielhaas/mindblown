@@ -70,6 +70,7 @@ export type ActiveView =
   | 'fleet'
   | 'files'
   | 'docs'
+  | 'showcase'
   | 'setup';
 
 export interface VisibleNode {

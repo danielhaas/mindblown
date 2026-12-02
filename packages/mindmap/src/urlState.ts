@@ -77,6 +77,7 @@ const VIEW_IDS: ReadonlySet<string> = new Set<ActiveView>([
   'fleet',
   'files',
   'docs',
+  'showcase',
   'setup',
 ]);
 

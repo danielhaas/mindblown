@@ -228,7 +228,7 @@ export async function listRepoDocs(mapId: string): Promise<RepoDocsList> {
     .sort((a, b) => a.path.localeCompare(b.path))
     .map(({ path, sha, size }) => ({ path, sha, size }));
   return {
-    repo: { owner: snap.owner, name: snap.repo, branch: snap.branch, webUrl: webUrl(snap) },
+    repo: { owner: snap.owner, name: snap.repo, branch: snap.branch, webUrl: webUrl(snap), fileWebUrlBase: webUrl(snap, '') },
     treeSha: snap.treeSha,
     docs,
     truncated: snap.truncated,
