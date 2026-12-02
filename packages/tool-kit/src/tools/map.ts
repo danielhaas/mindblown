@@ -212,6 +212,10 @@ export const updateMapTool = defineTool({
       .boolean()
       .optional()
       .describe("Draft briefs (default true): a ready, approved ticket the pull refuses for want of a brief (no description, no linked issue, a short title) and held for no person gets a description drafted by the map's AI, marked as an AI draft (descriptionSource 'ai'), so the fleet can take it. When the AI cannot write one it asks its question on the Questions card instead. false switches it off for this map — the brief stays a person's step. Never runs when aiPolicy is none."),
+    docDriftSweep: z
+      .boolean()
+      .optional()
+      .describe("Doc-drift sweep (opt-in, default false): once a week the map's AI checks each markdown doc of the repo against the code and files ONE ticket \"Docs: <path> …\" per doc with concrete contradictions, the evidence as its brief, so the fleet fixes the doc; a clean doc produces nothing, and a doc whose ticket is still open is not checked again. Needs a repo; never runs when aiPolicy is none (local = the local model only). doc_drift_runs shows what each run checked."),
     lintAutoFix: z
       .record(z.enum(LINT_AUTO_RULES as [LintRuleId, ...LintRuleId[]]), z.boolean())
       .optional()
@@ -294,7 +298,7 @@ export const updateMapTool = defineTool({
       .optional()
       .describe('Who may run the fleet on this map (#491), REPLACE mode — send the whole policy; null goes back to the defaults. A ticket\'s reporter decides its level: trusted (on the lists, or reporter unknown) runs fully automatic and is the only work ever deployed automatically; known and external follow their dispatch ("auto" | "approval") and merge ("auto" | "pr-only") knobs. Safe default for both: approval + pr-only. Needs admin on the map.'),
   },
-  handler: async (backend, { mapId, name, description, wipLimit, projectStartDate, hoursPerDay, workerCount, focusFactor, maxActiveClaims, dispatchGate, dispatchPolicy, profilePolicy, fleetId, fleetShare, fleetCanEditCi, autoImportNewIssues, aiPolicy, aiEstimateDrafts, aiBriefDrafts, lintAutoFix, holidayJurisdiction, holidayOverrides, workers, deployProbe, phases, archived, setupCompleted, trustPolicy, mergeRisk }) => {
+  handler: async (backend, { mapId, name, description, wipLimit, projectStartDate, hoursPerDay, workerCount, focusFactor, maxActiveClaims, dispatchGate, dispatchPolicy, profilePolicy, fleetId, fleetShare, fleetCanEditCi, autoImportNewIssues, aiPolicy, aiEstimateDrafts, aiBriefDrafts, docDriftSweep, lintAutoFix, holidayJurisdiction, holidayOverrides, workers, deployProbe, phases, archived, setupCompleted, trustPolicy, mergeRisk }) => {
     const fields: {
       name?: string;
       description?: string | null;
@@ -314,6 +318,7 @@ export const updateMapTool = defineTool({
       aiPolicy?: 'any' | 'local' | 'none';
       aiEstimateDrafts?: boolean;
       aiBriefDrafts?: boolean;
+      docDriftSweep?: boolean;
       lintAutoFix?: Partial<Record<LintRuleId, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };
@@ -343,6 +348,7 @@ export const updateMapTool = defineTool({
     if (aiPolicy !== undefined) fields.aiPolicy = aiPolicy;
     if (aiEstimateDrafts !== undefined) fields.aiEstimateDrafts = aiEstimateDrafts;
     if (aiBriefDrafts !== undefined) fields.aiBriefDrafts = aiBriefDrafts;
+    if (docDriftSweep !== undefined) fields.docDriftSweep = docDriftSweep;
     if (lintAutoFix !== undefined) fields.lintAutoFix = lintAutoFix;
     if (holidayJurisdiction !== undefined) fields.holidayJurisdiction = holidayJurisdiction;
     if (holidayOverrides !== undefined) fields.holidayOverrides = holidayOverrides;

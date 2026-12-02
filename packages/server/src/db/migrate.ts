@@ -1748,6 +1748,28 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
       PRIMARY KEY (map_id, day)
     )
   `);
+  // ── Doc-drift sweep (services/docDrift.ts) ─────────────────────
+  // maps.doc_drift_sweep: the per-map opt-in (default off);
+  // doc_drift_runs: one row per run — the docs checked and what came of each.
+  await db.execute(sql`
+    ALTER TABLE maps ADD COLUMN IF NOT EXISTS doc_drift_sweep BOOLEAN NOT NULL DEFAULT FALSE
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS doc_drift_runs (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      trigger TEXT NOT NULL,
+      provider TEXT,
+      docs_total INTEGER NOT NULL DEFAULT 0,
+      docs JSONB NOT NULL DEFAULT '[]'::jsonb,
+      tokens_used INTEGER NOT NULL DEFAULT 0,
+      error TEXT
+    )
+  `);
+  await db.execute(sql`
+    CREATE INDEX IF NOT EXISTS doc_drift_runs_map_idx ON doc_drift_runs (map_id, ran_at)
+  `);
   // ── Personal leave (#664) ──────────────────────────────────────
   // user_leave: a person's days off; maps.workers: who does the map's
   // work, one user id per worker track. Empty = nobody's leave applies,

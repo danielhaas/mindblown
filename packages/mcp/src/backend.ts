@@ -104,6 +104,9 @@ export const httpBackend: ToolBackend = {
   proposeRepoDocEdit: (mapId, input) => api.proposeRepoDocEdit(mapId, input),
   readRepoFile: (mapId, path, opts) => api.readRepoFile(mapId, path, opts),
   searchRepo: (mapId, query, pathGlob) => api.searchRepo(mapId, query, pathGlob),
+  // ── Doc-drift sweep ─────────────────────────────────────────────
+  listDocDriftRuns: (mapId, limit) => api.listDocDriftRuns(mapId, limit),
+  runDocDriftNow: (mapId) => api.runDocDriftNow(mapId),
   // ── Outgoing webhooks ───────────────────────────────────────────
   listWebhooks: (mapId) => api.listWebhooks(mapId),
   webhookStats: (mapId) => api.webhookStats(mapId),

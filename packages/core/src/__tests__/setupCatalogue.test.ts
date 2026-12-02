@@ -40,7 +40,7 @@ describe('mapSetupCatalogue', () => {
     const entries = mapSetupCatalogue(bare);
     expect(entries.map((e) => e.id)).toEqual([
       'description', 'repository', 'fleet', 'trusted-people', 'versions', 'estimates',
-      'fleet-auto-check', 'deploy-probe', 'slack-channel', 'slack-approvals',
+      'fleet-auto-check', 'deploy-probe', 'slack-channel', 'slack-approvals', 'doc-drift-sweep',
     ]);
     for (const e of entries) {
       expect(e.scope).toBe('map');
@@ -154,6 +154,24 @@ describe('mapSetupCatalogue', () => {
     expect(get({}, 'deploy-probe')).toMatchObject({ state: 'off', settingsAnchor: 'deploy-probe', detail: expect.stringContaining('Not set') });
     expect(get({ map: { deployProbe: 'none' } }, 'deploy-probe')).toMatchObject({ state: 'on', detail: 'Not deployed anywhere.' });
     expect(get({ map: { deployProbe: 'https://x.example/v' } }, 'deploy-probe')).toMatchObject({ state: 'on', detail: 'Reads https://x.example/v.' });
+  });
+
+  it('doc-drift sweep: opt-in, needs a repo and an AI the policy allows; says what the last run found', () => {
+    const repo = { githubRepoOwner: 'o', githubRepoName: 'navy' };
+    expect(get({}, 'doc-drift-sweep')).toMatchObject({ state: 'unavailable', unavailableReason: expect.stringContaining('repository') });
+    expect(get({ map: { ...repo, docDriftSweep: true, aiPolicy: 'none' } }, 'doc-drift-sweep')).toMatchObject({ state: 'unavailable', unavailableReason: expect.stringContaining('No AI') });
+    expect(get({ map: repo }, 'doc-drift-sweep')).toMatchObject({ state: 'off', href: '/?map=m1&settings=ai-policy' });
+    expect(get({ map: { ...repo, docDriftSweep: true } }, 'doc-drift-sweep')).toMatchObject({ state: 'on', detail: expect.stringContaining('no run yet') });
+    const lastDocDrift = {
+      ranAt: '2026-12-01T06:00:00Z',
+      error: null,
+      docs: [
+        { path: 'README.md', sha: 'a', outcome: 'stale' as const, contradictions: [], nodeId: 'n1', note: null },
+        { path: 'docs/a.md', sha: 'b', outcome: 'clean' as const, contradictions: [], nodeId: null, note: null },
+        { path: 'docs/b.md', sha: null, outcome: 'skipped' as const, contradictions: [], nodeId: null, note: null },
+      ],
+    };
+    expect(get({ map: { ...repo, docDriftSweep: true }, lastDocDrift }, 'doc-drift-sweep').detail).toBe('On; the last run (2026-12-01) checked 2 docs, 1 stale one.');
   });
 
   it('slack channel: on with an active channel; approvals need ticket.proposed named', () => {

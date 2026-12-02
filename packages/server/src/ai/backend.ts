@@ -61,6 +61,8 @@ import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap as moveNodeToMapService } from '../services/moveToMap.js';
 import { listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc } from '../services/repoDocs.js';
 import { readRepoFile, searchRepo } from '../services/repoCode.js';
+import * as docDriftRunsDb from '../db/docDriftRuns.js';
+import { docDriftRunning, startDocDriftRun } from '../services/docDrift.js';
 import type { AiConsumer } from './policy.js';
 import { slackChannelAnswered } from '../services/slackChannel.js';
 
@@ -721,6 +723,12 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     // Repo code: the map's AI policy is checked in the service, against the provider this chat runs on.
     readRepoFile: (mapId, path, readOpts) => readRepoFile(mapId, path, readOpts ?? {}, aiConsumer),
     searchRepo: (mapId, query, pathGlob) => searchRepo(mapId, query, pathGlob, aiConsumer),
+    // Doc-drift sweep: the runs (read); a run now is a write (edit), as over REST.
+    listDocDriftRuns: async (mapId, limit) => ({ runs: await docDriftRunsDb.listRuns(mapId, limit ?? 5), running: docDriftRunning(mapId) }),
+    runDocDriftNow: async (mapId) => {
+      const r = await startDocDriftRun(mapId);
+      if ('status' in r) throw new Error(r.message);
+    },
 
     // ── Outgoing webhooks ─────────────────────────────────────────
     //
@@ -770,6 +778,7 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'readRepoDoc',
   'readRepoFile',
   'searchRepo',
+  'listDocDriftRuns',
   'prSummary',
   'listComments',
   'webhookStats',

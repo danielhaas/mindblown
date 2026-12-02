@@ -83,6 +83,7 @@ import { attachmentTools } from './tools/attachments.js';
 import { fleetTools } from './tools/fleets.js';
 import { docsTools } from './tools/docs.js';
 import { repoCodeTools } from './tools/repoCode.js';
+import { docDriftTools } from './tools/docDrift.js';
 import { approvalTools } from './tools/approvals.js';
 import { reporterCheckTools } from './tools/reporterChecks.js';
 import { prMergeTools } from './tools/prMerge.js';
@@ -95,7 +96,7 @@ import { slackTools } from './tools/slack.js';
 import { setupTools } from './tools/setup.js';
 import { suggestionTools } from './tools/suggestions.js';
 import { showcaseTools } from './tools/showcase.js';
-export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, docsTools, repoCodeTools, approvalTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools };
+export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, docsTools, repoCodeTools, docDriftTools, approvalTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools };
 export { renderAskList } from './tools/asks.js';
 export { renderPendingApprovals } from './tools/approvals.js';
 
@@ -116,6 +117,7 @@ export const allTools = [
   ...attachmentTools,
   ...docsTools,
   ...repoCodeTools,
+  ...docDriftTools,
   ...webhookTools,
   ...commentTools,
   ...leaveTools,

@@ -19,6 +19,8 @@ import { runWebhookAuthCheck } from './sync/webhookAuthCheck.js';
 import { runTrashGc } from './sync/trashGc.js';
 import { runSprintAutomation } from './sync/sprintAutomation.js';
 import { runBriefDrafts } from './services/briefDrafts.js';
+import { runDocDriftSweep } from './services/docDrift.js';
+import { docDriftRoutes } from './routes/docDrift.js';
 import { runEstimateDrafts } from './sync/estimateDrafts.js';
 import { runTriageLifecycle } from './sync/triageLifecycle.js';
 import { sdNotifyReady, sdNotifyWatchdog } from './sync/sdNotify.js';
@@ -163,6 +165,7 @@ async function main(): Promise<void> {
   // ── Protected Routes ───────────────────────────────────────────
   await app.register(mapRoutes);
   await app.register(lintRoutes);
+  await app.register(docDriftRoutes);
   await app.register(boardRoutes);
   await app.register(nodeRoutes);
   await app.register(cycleRoutes);
@@ -609,6 +612,34 @@ async function main(): Promise<void> {
   };
   setTimeout(briefDraftsTick, 90_000); // after the AI health probe has answered once
   setInterval(briefDraftsTick, BRIEF_DRAFTS_INTERVAL_MS);
+
+  // ── Doc-drift sweep (services/docDrift.ts) ───────────────────
+  // Hourly: one map that opted in (docDriftSweep) and was last swept a week
+  // ago (or never) gets its repo docs checked against the code; a stale doc
+  // becomes a "Docs: …" ticket. DOC_DRIFT_SWEEP=off switches the schedule
+  // off (manual runs still work). One map per tick: the model is shared.
+  if ((process.env.DOC_DRIFT_SWEEP ?? '').trim().toLowerCase() !== 'off') {
+    const DOC_DRIFT_INTERVAL_MS = 60 * 60 * 1000;
+    let docDriftRunning = false;
+    const docDriftTick = async (): Promise<void> => {
+      if (docDriftRunning) return;
+      docDriftRunning = true;
+      try {
+        const r = await runDocDriftSweep();
+        for (const run of r.runs) {
+          const stale = run.docs.filter((d) => d.outcome === 'stale').length;
+          const clean = run.docs.filter((d) => d.outcome === 'clean').length;
+          console.log(`[doc-drift] ${run.mapName ?? run.mapId}: clean=${clean} stale=${stale} tokens≈${run.tokensUsed}${run.error ? ` error=${run.error}` : ''}`);
+        }
+      } catch (err) {
+        console.error('[doc-drift] tick caught unexpected error:', err);
+      } finally {
+        docDriftRunning = false;
+      }
+    };
+    setTimeout(docDriftTick, 5 * 60_000);
+    setInterval(docDriftTick, DOC_DRIFT_INTERVAL_MS);
+  }
 
   // ── The reporter's check ─────────────────────────────────────
   // Every 10 min: start checks for finished outside tickets, and read the
