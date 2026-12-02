@@ -7,6 +7,7 @@ import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type {
   Showcase,
   ShowcaseAudience,
+  ShowcaseChangeRequest,
   ShowcaseChapter,
   ShowcaseChapterInput,
   ShowcaseChapterStatus,
@@ -18,9 +19,11 @@ import type {
   ShowcaseSuggestion,
   ShowcaseSuggestionKind,
   ShowcaseSuggestionStatus,
+  ExternalLink,
 } from '@mindblown/core';
+import { ticketRef } from '@mindblown/core';
 import { db } from './connection.js';
-import { showcaseChapters, showcaseDives, showcases, showcaseSuggestions } from './schema.js';
+import { nodes, showcaseChangeRequests, showcaseChapters, showcaseDives, showcases, showcaseSuggestions } from './schema.js';
 
 const iso = (d: Date | string | null): string | null => (d == null ? null : new Date(d).toISOString());
 
@@ -325,6 +328,80 @@ export async function claimFreshnessMerge(showcaseId: string, mergeCommit: strin
 
 export async function markFreshnessChecked(showcaseId: string, at: Date): Promise<void> {
   await db.update(showcases).set({ freshnessCheckedAt: at }).where(eq(showcases.id, showcaseId));
+}
+
+// ── Change requests ("This is wrong", Showcase 8/12) ────────────
+
+/** A change request with what the badge and the done check need of its ticket. */
+export interface ChangeRequestRow {
+  request: ShowcaseChangeRequest;
+  /** The ticket is done (completed). */
+  done: boolean;
+  mergedPrNumber: number | null;
+}
+
+export async function insertChangeRequest(input: {
+  showcaseId: string;
+  chapterId: string;
+  paragraph: number | null;
+  diveId: string | null;
+  nodeId: string;
+  requestedBy: string | null;
+}): Promise<string> {
+  const [r] = await db.insert(showcaseChangeRequests).values(input).returning({ id: showcaseChangeRequests.id });
+  return r.id;
+}
+
+/** The showcase's change requests whose ticket still exists (not deleted), oldest first. */
+export async function listChangeRequests(showcaseId: string, opts: { open?: boolean } = {}): Promise<ChangeRequestRow[]> {
+  const rows = await db
+    .select({
+      r: showcaseChangeRequests,
+      text: nodes.text,
+      externalLinks: nodes.externalLinks,
+      completedAt: nodes.completedAt,
+    })
+    .from(showcaseChangeRequests)
+    .innerJoin(nodes, eq(nodes.id, showcaseChangeRequests.nodeId))
+    .where(
+      and(
+        eq(showcaseChangeRequests.showcaseId, showcaseId),
+        sql`${nodes.deletedAt} IS NULL`,
+        ...(opts.open ? [sql`${showcaseChangeRequests.doneAt} IS NULL`] : []),
+      ),
+    )
+    .orderBy(asc(showcaseChangeRequests.createdAt));
+  return rows.map(({ r, text, externalLinks, completedAt }) => {
+    const links = (externalLinks ?? []) as ExternalLink[];
+    const link = ticketRef(links);
+    const mergedPrNumber = links.find((l) => typeof l.mergedPrNumber === 'number')?.mergedPrNumber ?? null;
+    return {
+      request: {
+        id: r.id,
+        showcaseId: r.showcaseId,
+        chapterId: r.chapterId,
+        paragraph: r.paragraph ?? null,
+        diveId: r.diveId ?? null,
+        nodeId: r.nodeId,
+        requestedBy: r.requestedBy ?? null,
+        createdAt: iso(r.createdAt)!,
+        doneAt: iso(r.doneAt),
+        ticket: { text, ref: link?.ref ?? null, url: link?.url ?? null },
+      },
+      done: completedAt != null,
+      mergedPrNumber,
+    };
+  });
+}
+
+/** Mark a change request done — once: a second caller (two readers opening the showcase at once) gets false. */
+export async function markChangeRequestDone(id: string, at: Date): Promise<boolean> {
+  const rows = await db
+    .update(showcaseChangeRequests)
+    .set({ doneAt: at })
+    .where(and(eq(showcaseChangeRequests.id, id), sql`${showcaseChangeRequests.doneAt} IS NULL`))
+    .returning({ id: showcaseChangeRequests.id });
+  return rows.length > 0;
 }
 
 // ── Draft import ────────────────────────────────────────────────

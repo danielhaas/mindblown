@@ -5,11 +5,14 @@
  * decides on (a dive to keep, a text fix).
  *
  * Who sees and writes what (the REST routes and services/showcase.ts):
- *   - view: read the showcase, its chapters and the published dives;
+ *   - view: read the showcase, its chapters and the published dives; say
+ *     "This is wrong" (a change ticket or a text fix — showcaseWrong.ts);
  *   - edit: build a private dive (only its creator sees it), ask to keep it,
  *     propose a text fix;
  *   - admin: publish, edit chapters, decide suggestions.
  */
+
+import type { ShowcaseChangeRequest } from './showcaseWrong.js';
 
 export type ShowcaseStatus = 'draft' | 'published';
 export type ShowcaseChapterStatus = 'draft' | 'published';
@@ -140,6 +143,8 @@ export interface ShowcaseChapterView extends ShowcaseChapter {
 export interface ShowcaseView {
   showcase: Showcase | null;
   chapters: ShowcaseChapterView[];
+  /** Open "This is wrong" change tickets (Showcase 8/12), shown on their paragraph to every reader. */
+  changeRequests?: ShowcaseChangeRequest[];
 }
 
 /** Fields of a chapter a write may set; every one optional on an update. */
@@ -598,6 +603,12 @@ export interface ShowcaseStaleFlag {
   suggestionId: string | null;
   /** Why it is out of date, or why the AI could not check it. */
   note: string | null;
+  /**
+   * Set when a "This is wrong" change ticket on it is done (Showcase 8/12)
+   * rather than a merge touching its sources: the text describes the old
+   * behaviour. `prNumber` is then the ticket's merged PR, or 0.
+   */
+  changeRequest?: { nodeId: string; text: string; ref: string | null; paragraph: number | null } | null;
 }
 
 /** A file a merged PR changed (the forge's PR files). */

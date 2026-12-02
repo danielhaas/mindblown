@@ -86,11 +86,13 @@ export interface ShowcaseDiveInProps {
   onOpenDoc: (path: string, hash: string | null) => void;
   /** Something changed on the server (a dive built, reused, kept): reload the showcase. */
   onChanged: () => void;
+  /** "This is wrong" on the shown dive as a whole (Showcase 8/12). */
+  renderWrong?: (dive: ShowcaseDive) => React.ReactNode;
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export function ShowcaseDiveIn({ mapId, chapter, userId, canBuild, aiOn, repo, onOpenDoc, onChanged }: ShowcaseDiveInProps) {
+export function ShowcaseDiveIn({ mapId, chapter, userId, canBuild, aiOn, repo, onOpenDoc, onChanged, renderWrong }: ShowcaseDiveInProps) {
   const [open, setOpen] = useState<Open | null>(null);
   const [input, setInput] = useState('');
   const [keeping, setKeeping] = useState<'idle' | 'sending' | { error: string }>('idle');
@@ -287,6 +289,7 @@ export function ShowcaseDiveIn({ mapId, chapter, userId, canBuild, aiOn, repo, o
               <div className="mb-md" style={{ fontSize: 13.5 }}>
                 <Markdown>{/^#{1,4}\s/.test(shown.body.trim()) ? shown.body : `### ${shown.title}\n\n${shown.body}`}</Markdown>
               </div>
+              {renderWrong?.(shown)}
               {shown.sources.length > 0 && (
                 <div style={{ fontSize: 12, color: MUTED, marginTop: 6, lineHeight: 1.7 }}>
                   <span style={{ fontWeight: 600 }}>Sources: </span>
