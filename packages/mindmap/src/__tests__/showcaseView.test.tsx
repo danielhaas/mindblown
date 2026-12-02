@@ -10,8 +10,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { Node, Showcase, ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
 import { computeTree } from '@mindblown/core';
 
-const { getShowcase, setShowcaseStatus, listRepoDocs, fetchFleetJournal, markShowcaseSectionFresh } = vi.hoisted(() => ({
+const { getShowcase, setShowcaseStatus, listRepoDocs, fetchFleetJournal, markShowcaseSectionFresh, getShowcaseDraftReadiness } = vi.hoisted(() => ({
   getShowcase: vi.fn(),
+  getShowcaseDraftReadiness: vi.fn(),
   markShowcaseSectionFresh: vi.fn(),
   setShowcaseStatus: vi.fn(),
   listRepoDocs: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock('../api.js', async (importOriginal) => ({
   listRepoDocs,
   fetchFleetJournal,
   markShowcaseSectionFresh,
+  getShowcaseDraftReadiness,
 }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
@@ -130,12 +132,16 @@ describe('Showcase tab', () => {
     expect(reconcileView('stakeholder', 'showcase')).toBe('showcase');
   });
 
-  it('no showcase: an admin sees a disabled "Draft a showcase", a reader "No showcase yet"', async () => {
+  it('no showcase: an admin gets a working "Draft a showcase" (asks who it is for), a reader "No showcase yet"', async () => {
     getShowcase.mockResolvedValue({ showcase: null, chapters: [] });
+    getShowcaseDraftReadiness.mockResolvedValue({ defaultAudience: 'a new teammate', openTicket: null, canDraft: true, reason: null, message: null });
     setMap({ admin: true });
     const admin = render(<ShowcaseView />);
     const draft = await admin.findByRole('button', { name: 'Draft a showcase' });
-    expect((draft as HTMLButtonElement).disabled).toBe(true);
+    expect((draft as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(draft);
+    expect(((await admin.findByLabelText('Who is it for?')) as HTMLInputElement).value).toBe('a new teammate');
+    expect(admin.getByRole('button', { name: 'Create the ticket' })).toBeTruthy();
     admin.unmount();
 
     setMap({ admin: false });

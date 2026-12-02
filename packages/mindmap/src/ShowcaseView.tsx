@@ -12,8 +12,9 @@
  * Docs tab, any other file on the forge), Back / Next. At phone width the
  * rail stacks above the chapter.
  *
- * No showcase: admins get "Draft a showcase" (drafting arrives with its
- * own ticket; disabled until then), everyone else "No showcase yet". A
+ * No showcase: admins get "Draft a showcase" (ShowcaseDraftButton: a
+ * ticket for the map's fleet, or "Start empty" without a repo or fleet),
+ * everyone else "No showcase yet". A
  * draft reaches admins only (the server holds it back from the rest),
  * with a Publish button.
  *
@@ -36,6 +37,7 @@ import { MARKDOWN_CSS, Markdown } from './Markdown.js';
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { ShowcaseReview } from './ShowcaseReview.js';
 import { ShowcaseDiveIn } from './ShowcaseDiveIn.js';
+import { ShowcaseDraftButton } from './ShowcaseDraftButton.js';
 import { ChapterBody, StatusStrip } from './LiveBlocks.js';
 import { LIVE_JOURNAL_DAYS, type LiveInput } from './liveBlocks.js';
 import {
@@ -253,11 +255,10 @@ export function ShowcaseView() {
             <div style={{ fontSize: 13, maxWidth: 380, margin: '0 auto 14px', lineHeight: 1.6 }}>
               A showcase walks a reader through what this map built, chapter by chapter, from the code in its repo.
             </div>
-            {/* Drafting from the repo is its own ticket (Showcase 4/12); the button is wired there. */}
-            <button type="button" disabled style={{ ...primaryButtonStyle, opacity: 0.5, cursor: 'default' }}>
-              Draft a showcase
-            </button>
-            <div style={{ fontSize: 12, color: FAINT, marginTop: 8 }}>Drafting from the repo is not available yet.</div>
+            {/* Drafting from the repo (Showcase 4/12): a ticket for the map's fleet, or "Start empty" without one. */}
+            <div style={{ display: 'flex', justifyContent: 'center' }}>
+              <ShowcaseDraftButton />
+            </div>
           </div>
         ) : (
           <Placeholder title="No showcase yet" body="This map has no showcase. When its owner publishes one, it shows up here." />
