@@ -21,6 +21,7 @@ const svc = vi.hoisted(() => ({
   decide: vi.fn(),
   review: vi.fn(),
   opened: vi.fn(),
+  openTopic: vi.fn(),
   publishDive: vi.fn(),
   fresh: vi.fn(),
   readiness: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('../../services/showcase.js', async () => {
     decideSuggestion: (...a: unknown[]) => svc.decide(...a),
     getReview: (...a: unknown[]) => svc.review(...a),
     markDiveOpened: (...a: unknown[]) => svc.opened(...a),
+    openDiveTopic: (...a: unknown[]) => svc.openTopic(...a),
     publishDive: (...a: unknown[]) => svc.publishDive(...a),
     markSectionFresh: (...a: unknown[]) => svc.fresh(...a),
   };
@@ -179,6 +181,23 @@ describe('showcase routes', () => {
     const s = await app.inject({ method: 'POST', url: `${base}/suggestions`, payload: { kind: 'keep-dive', diveId: 'd1' } });
     expect(s.statusCode).toBe(201);
     expect(svc.createSuggestion).toHaveBeenCalledWith(MAP, 'u1', { kind: 'keep-dive', diveId: 'd1' });
+  });
+
+  it('opening a dive topic needs edit, carries chapter, reader and title; a bad title is a 400 (Dive in, 7/12)', async () => {
+    const app = await buildApp();
+    const url = `${base}/chapters/c1/dives/open`;
+    expect((await app.inject({ method: 'POST', url, payload: { title: 'Retries' } })).statusCode).toBe(403);
+    expect(svc.openTopic).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'edit' };
+    svc.openTopic.mockResolvedValueOnce({ dive: null, via: null });
+    const res = await app.inject({ method: 'POST', url, payload: { title: 'Retries' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ dive: null, via: null });
+    expect(svc.openTopic).toHaveBeenCalledWith(MAP, 'c1', 'u1', 'Retries');
+
+    svc.openTopic.mockRejectedValueOnce(new service.ShowcaseValidationError('title is required'));
+    expect((await app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(400);
   });
 
   it('a viewer lists suggestions with the status filter; deciding needs admin', async () => {

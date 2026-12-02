@@ -27,7 +27,11 @@
  *     ### Dive: <title>                             ← a suggested dive-in topic
  *     - a point                                       (`### Dive in: …` too);
  *     - another point                                 its body runs to the next
- *     Sources: `path/c.ts`, `d.ts`                    `###` / `##` heading
+ *     Sources: `path/c.ts`, `d.ts`                    `###` / `##` heading;
+ *     ### Dive: <title>                               a heading with nothing under it
+ *                                                     is a topic suggested, not written:
+ *                                                     a reader's "New" topic, built on
+ *                                                     demand (Showcase 7/12)
  *
  *     ## Open questions
  *     1. **Short label.** The question …            ← one question per list item
@@ -71,6 +75,8 @@ export interface ParsedShowcaseChapter {
   sources: ShowcaseSource[];
   readingMinutes: number;
   dives: ParsedShowcaseDive[];
+  /** Dive headings without points: topics suggested for a reader to have built (Showcase 7/12). */
+  diveTopics: string[];
 }
 
 export interface ParsedShowcaseDraft {
@@ -182,6 +188,8 @@ function parseChapter(title: string, lines: string[]): ParsedShowcaseChapter {
     else own.push(line);
   }
   if (dive) dives.push(parseDive(dive.title, dive.lines));
+  const written = dives.filter((d) => d.body.trim().length > 0);
+  const diveTopics = dives.filter((d) => d.body.trim().length === 0).map((d) => d.title);
 
   const body: string[] = [];
   const examples: string[] = [];
@@ -194,7 +202,7 @@ function parseChapter(title: string, lines: string[]): ParsedShowcaseChapter {
   }
   const example = examples.length > 0 ? examples.join('\n\n') : null;
   const text = body.join('\n\n');
-  return { title, body: text, example, sources, readingMinutes: readingMinutes(text, example), dives };
+  return { title, body: text, example, sources, readingMinutes: readingMinutes(text, example), dives: written, diveTopics };
 }
 
 /** The questions of the "Open questions" section: one per list item (or per paragraph when it has no list). */

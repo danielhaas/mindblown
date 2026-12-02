@@ -4,7 +4,7 @@
  * and providers as the map chat; read-only tools (ai/tools.ts
  * getShowcaseToolSpecs) and the answer contract of core showcaseAsk.ts.
  */
-import { SHOWCASE_UNANSWERED_MARKER, type ShowcaseView } from '@mindblown/core';
+import { SHOWCASE_UNANSWERED_MARKER, type ShowcaseChapterView, type ShowcaseView } from '@mindblown/core';
 
 /** How much showcase text goes into the prompt; the rest is one get_showcase away. */
 const SHOWCASE_PROMPT_CHARS = 12_000;
@@ -31,8 +31,37 @@ function chapterDigest(view: ShowcaseView): string {
   return out.join('\n\n');
 }
 
-export function showcaseSystemPrompt(opts: { mapId: string; mapName: string; view: ShowcaseView; chapterTitle: string | null }): string {
-  const { mapId, mapName, view, chapterTitle } = opts;
+/**
+ * "Dive in more" (Showcase 7/12): the same chat builds one dive section on
+ * a topic of the reader's chapter — a short heading, points, sources —
+ * looking in the chapter's own sources first.
+ */
+function diveInstructions(topic: string, chapter: ShowcaseChapterView | null): string {
+  const where = chapter?.sources.length
+    ? `Start with this chapter's own sources — ${chapter.sources.map((s) => s.path).join('; ')} — and go wider (the order above) only when they do not cover it.`
+    : 'Start with the chapter itself, then go wider in the order above.';
+  return `
+The reader asked to dive into: "${topic.replace(/"/g, "'")}"${chapter ? ` (under the chapter "${chapter.title}")` : ''}.
+Build ONE short section for it. ${where}
+
+Write it exactly in this shape:
+### <a short heading, at most 8 words>
+- <3 to 6 points, one or two sentences each, concrete: names of files, functions, values as they are in the repo>
+Sources: <every source you used, separated by ";">
+
+One \`\`\`mermaid block after the points is allowed when a picture helps. If the sources do not cover the topic, reply with exactly one line
+  ${SHOWCASE_UNANSWERED_MARKER} <one short sentence on what is missing>`;
+}
+
+export function showcaseSystemPrompt(opts: {
+  mapId: string;
+  mapName: string;
+  view: ShowcaseView;
+  chapterTitle: string | null;
+  /** Dive in more: build a section on this topic of the open chapter instead of a chat answer. */
+  dive?: { topic: string; chapter: ShowcaseChapterView | null } | null;
+}): string {
+  const { mapId, mapName, view, chapterTitle, dive } = opts;
   const showcase = view.showcase
     ? `The showcase (written from ${view.showcase.sourceCommit ? `commit ${view.showcase.sourceCommit.slice(0, 7)}` : 'the repo'}):\n\n${chapterDigest(view)}`
     : 'This map has no showcase yet.';
@@ -55,5 +84,6 @@ How to answer:
   Sources: chapter "${view.chapters[0]?.title ?? 'Overview'}"; docs/architecture.md; lib/push-core.ts
 - Only say what these sources show. If they do not answer the question, do not guess and do not answer from general knowledge: reply with exactly one line
   ${SHOWCASE_UNANSWERED_MARKER} <one short sentence on what is missing>
-  and nothing else. The reader can then send the question to the map's owner.`;
+  and nothing else. The reader can then send the question to the map's owner.${dive ? `
+${diveInstructions(dive.topic, dive.chapter)}` : ''}`;
 }

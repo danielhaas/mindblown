@@ -7,6 +7,8 @@
  *   PATCH  /api/maps/:id/showcase/chapters/:chapterId          admin  partial chapter → { chapter }
  *   DELETE /api/maps/:id/showcase/chapters/:chapterId          admin
  *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives    edit   { title, body, sources?, state? } → { dive }
+ *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives/open  edit  { title } → ShowcaseDiveOpenResult (Dive in, 7/12:
+ *          the published / own / another reader's reused dive on that topic, counted as an open; dive null = build it)
  *   POST   /api/maps/:id/showcase/dives/:diveId/opened         view   a reader opened a dive they see → 204
  *   POST   /api/maps/:id/showcase/dives/:diveId/publish        admin  promote a private dive → 204 (web session)
  *   POST   /api/maps/:id/showcase/sections/:kind/:sectionId/fresh  admin  a flagged chapter|dive still holds → 204 (Showcase 10/12)
@@ -108,6 +110,14 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
       }
     },
   );
+
+  app.post<ChapterParams & { Body: { title?: unknown } }>('/api/maps/:id/showcase/chapters/:chapterId/dives/open', async (req, reply) => {
+    try {
+      return reply.send(await showcase.openDiveTopic(req.params.id, req.params.chapterId, user(req), req.body?.title));
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
 
   app.post<DiveParams>('/api/maps/:id/showcase/dives/:diveId/opened', { config: { mapAccess: 'view' as const } }, async (req, reply) => {
     try {
