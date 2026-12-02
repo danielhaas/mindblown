@@ -7,19 +7,22 @@
  *   PATCH  /api/maps/:id/showcase/chapters/:chapterId          admin  partial chapter → { chapter }
  *   DELETE /api/maps/:id/showcase/chapters/:chapterId          admin
  *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives    edit   { title, body, sources?, state? } → { dive }
+ *   POST   /api/maps/:id/showcase/dives/:diveId/opened         view   a reader opened a dive they see → 204
+ *   POST   /api/maps/:id/showcase/dives/:diveId/publish        admin  promote a private dive → 204 (web session)
+ *   GET    /api/maps/:id/showcase/review                       admin  → ShowcaseReview (pending + what they change, dives by opens)
  *   GET    /api/maps/:id/showcase/suggestions?status=          view   → { suggestions } (an admin: all; else the caller's own)
  *   POST   /api/maps/:id/showcase/suggestions                  edit   keep-dive | text-fix → { suggestion }
- *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject } → { suggestion }
+ *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject, text?, title?, body? } → { suggestion }
  *   GET    /api/maps/:id/showcase/draft                        admin  → ShowcaseDraftReadiness (can it draft, why not)
  *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created } (services/showcaseDraft.ts)
  *
- * A decision needs a web session, like a fleet approval (#606): the
+ * A decision (and promoting a dive) needs a web session, like a fleet approval (#606): the
  * suggestion is a reader's untrusted text, and an agent deciding on it
  * could be talked into approving — so an API key or agent token gets 403
  * SHOWCASE_DECISION_NEEDS_SESSION before anything is read.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { ShowcaseChapterInput, ShowcaseDiveInput, ShowcaseSettingsInput, ShowcaseSuggestionInput } from '@mindblown/core';
+import type { ShowcaseChapterInput, ShowcaseDecisionInput, ShowcaseDiveInput, ShowcaseSettingsInput, ShowcaseSuggestionInput } from '@mindblown/core';
 import { isAgentRequest } from '../auth.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as showcase from '../services/showcase.js';
@@ -39,6 +42,15 @@ function sendError(reply: FastifyReply, err: unknown) {
 
 type MapParams = { Params: { id: string } };
 type ChapterParams = { Params: { id: string; chapterId: string } };
+type DiveParams = { Params: { id: string; diveId: string } };
+
+const needsSession = (reply: FastifyReply) =>
+  reply.status(403).send({
+    error: {
+      code: 'SHOWCASE_DECISION_NEEDS_SESSION',
+      message: 'Approving and rejecting showcase suggestions need a web session, not an API key — use the Showcase tab.',
+    },
+  });
 
 export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
   guardMapRoutes(app);
@@ -93,6 +105,29 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  app.post<DiveParams>('/api/maps/:id/showcase/dives/:diveId/opened', { config: { mapAccess: 'view' as const } }, async (req, reply) => {
+    try {
+      await showcase.markDiveOpened(req.params.id, req.params.diveId, user(req));
+      return reply.status(204).send();
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.post<DiveParams>('/api/maps/:id/showcase/dives/:diveId/publish', ADMIN, async (req, reply) => {
+    if (isAgentRequest(req)) return needsSession(reply);
+    try {
+      await showcase.publishDive(req.params.id, req.params.diveId);
+      return reply.status(204).send();
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get<MapParams>('/api/maps/:id/showcase/review', ADMIN, async (req, reply) => {
+    return reply.send(await showcase.getReview(req.params.id));
+  });
+
   app.get<MapParams & { Querystring: { status?: string } }>('/api/maps/:id/showcase/suggestions', async (req, reply) => {
     try {
       return reply.send({ suggestions: await showcase.listSuggestions(req.params.id, user(req), { status: req.query.status }) });
@@ -110,20 +145,14 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post<{ Params: { id: string; suggestionId: string }; Body: { decision?: string } }>(
+  app.post<{ Params: { id: string; suggestionId: string }; Body: Partial<ShowcaseDecisionInput> }>(
     '/api/maps/:id/showcase/suggestions/:suggestionId/decision',
     ADMIN,
     async (req, reply) => {
-      if (isAgentRequest(req)) {
-        return reply.status(403).send({
-          error: {
-            code: 'SHOWCASE_DECISION_NEEDS_SESSION',
-            message: 'Approving and rejecting showcase suggestions need a web session, not an API key — use the Showcase tab.',
-          },
-        });
-      }
+      if (isAgentRequest(req)) return needsSession(reply);
       try {
-        const suggestion = await showcase.decideSuggestion(req.params.id, user(req), req.params.suggestionId, req.body?.decision);
+        const { decision, text, title, body } = req.body ?? {};
+        const suggestion = await showcase.decideSuggestion(req.params.id, user(req), req.params.suggestionId, decision, { text, title, body });
         return reply.send({ suggestion });
       } catch (err) {
         return sendError(reply, err);

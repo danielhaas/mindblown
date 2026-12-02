@@ -182,6 +182,9 @@ export interface MindmapState {
 
   // UI state
   activeView: ActiveView;
+  /** Showcase suggestions waiting on this map's admins — the badge on the Showcase tab (App.tsx, ShowcaseView). */
+  showcasePending: number;
+  setShowcasePending: (n: number) => void;
   loading: boolean;
   error: string | null;
   wsConnected: boolean;
@@ -392,6 +395,8 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   membersMapId: null,
   membersError: null,
   activeView: defaultViewForRole(readStoredRole()),
+  showcasePending: 0,
+  setShowcasePending: (n) => set({ showcasePending: n }),
   loading: false,
   error: null,
   wsConnected: false,

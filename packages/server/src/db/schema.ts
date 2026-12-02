@@ -1199,6 +1199,7 @@ export const showcaseDives = pgTable(
     sources: jsonb('sources').notNull().default([]),
     state: text('state').notNull().default('private'),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    opens: integer('opens').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

@@ -13,26 +13,35 @@
  * own ticket; disabled until then), everyone else "No showcase yet". A
  * draft reaches admins only (the server holds it back from the rest),
  * with a Publish button.
+ *
+ * Admins switch between Read and Review (ShowcaseReview.tsx: suggestions
+ * to approve / edit / reject, readers' dive topics by opens, chapter and
+ * audience editing, publish / unpublish); the Review switch carries the
+ * count of waiting suggestions. A reader sees what became of their own
+ * suggestions under the chapter they are about.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { FleetJournal, ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
+import type { ShowcaseChapterView, ShowcaseSuggestion, ShowcaseView as ShowcaseData, FleetJournal } from '@mindblown/core';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { queueDocOpen } from './docs.js';
 import { MARKDOWN_CSS, Markdown } from './Markdown.js';
+import { ShowcaseReview } from './ShowcaseReview.js';
 import { ChapterBody, StatusStrip } from './LiveBlocks.js';
 import { LIVE_JOURNAL_DAYS, type LiveInput } from './liveBlocks.js';
 import {
   aboutLines,
   isSuggested,
   markChapterRead,
+  ownSuggestionLabel,
   pickAudience,
   readChapterIds,
   readerChapters,
   readStoredAudience,
   sourceLabel,
   sourceTarget,
+  suggestionOutcome,
   writeStoredAudience,
 } from './showcase.js';
 
@@ -60,6 +69,10 @@ export function ShowcaseView() {
   const [journal, setJournal] = useState<FleetJournal | null>(null);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
   const isAdmin = useIsMapAdmin();
+  const me = useMindmapStore((s) => s.user?.id ?? null);
+  const pending = useMindmapStore((s) => s.showcasePending);
+  const [mode, setMode] = useState<'read' | 'review'>('read');
+  const [mine, setMine] = useState<ShowcaseSuggestion[]>([]);
   const [data, setData] = useState<ShowcaseData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoInfo>(null);
@@ -79,6 +92,13 @@ export function ShowcaseView() {
       if (mapRef.current !== mapId) return;
       setData(next);
       setError(null);
+      // The reader's own suggestions and what became of them (an admin's list holds everyone's: keep theirs).
+      if (next.showcase) {
+        api.listShowcaseSuggestions(mapId).then(
+          (r) => mapRef.current === mapId && setMine(r.suggestions),
+          () => {},
+        );
+      }
     } catch (err) {
       if (mapRef.current === mapId) setError(err instanceof Error ? err.message : String(err));
     }
@@ -90,6 +110,8 @@ export function ShowcaseView() {
     setRepo(null);
     setChapterId(null);
     setPublishError(null);
+    setMine([]);
+    setMode('read');
     setJournal(null);
     if (!mapId) return;
     // Live blocks: what was delivered (with its PR) and which fleet holds a claim.
@@ -208,11 +230,35 @@ export function ShowcaseView() {
   }
 
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name ?? null;
+  const myOnChapter = current ? mine.filter((s) => s.suggestedBy === me && s.chapterId === current.id) : [];
+  const diveTitle = (diveId: string | null) => (current?.dives.find((d) => d.id === diveId)?.title ?? null);
 
   return (
-    <div style={containerStyle}>
+    <div style={{ ...containerStyle, display: 'flex', flexDirection: 'column' }}>
       <style>{showcaseCss}</style>
-      <div className="mb-showcase-grid">
+      {isAdmin && (
+        <div style={modeBarStyle} role="tablist" aria-label="Showcase mode">
+          {(['read', 'review'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              onClick={() => setMode(m)}
+              style={{ ...modeButtonStyle, ...(mode === m ? modeButtonActiveStyle : {}) }}
+            >
+              {m === 'read' ? 'Read' : 'Review'}
+              {m === 'review' && pending > 0 && <span style={badgeStyle}>{pending}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {isAdmin && mode === 'review' && mapId ? (
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 24px 48px' }}>
+          <ShowcaseReview mapId={mapId} showcase={showcase} chapters={chapters} nameOf={nameOf} onChanged={load} />
+        </div>
+      ) : (
+      <div className="mb-showcase-grid" style={{ flex: 1, minHeight: 0 }}>
         <aside className="mb-showcase-rail" aria-label="Showcase chapters">
           {showcase.audiences.length > 0 && (
             <div style={{ padding: '12px 14px 10px', borderBottom: `1px solid ${HAIRLINE}` }}>
@@ -343,6 +389,17 @@ export function ShowcaseView() {
                 </p>
               )}
               {/* Ask panel (Showcase 6/12), Dive in (7/12) and "This is wrong" (8/12) plug in here. */}
+              {myOnChapter.length > 0 && (
+                <section aria-label="Your suggestions" style={{ marginTop: 22, fontSize: 12.5, color: MUTED, lineHeight: 1.7 }}>
+                  <div style={{ fontWeight: 600, color: INK }}>Your suggestions</div>
+                  {myOnChapter.map((s) => (
+                    <div key={s.id}>
+                      {ownSuggestionLabel(s, diveTitle(s.diveId))}:{' '}
+                      <span style={{ color: s.status === 'approved' ? GOOD : s.status === 'rejected' ? '#b91c1c' : INK }}>{suggestionOutcome(s)}</span>
+                    </div>
+                  ))}
+                </section>
+              )}
               <div style={{ display: 'flex', gap: 8, marginTop: 28, paddingTop: 16, borderTop: `1px solid ${HAIRLINE}` }}>
                 <button type="button" disabled={index <= 0} onClick={() => open(chapters[index - 1])} style={secondaryButtonStyle}>
                   ← Back
@@ -371,6 +428,7 @@ export function ShowcaseView() {
           )}
         </main>
       </div>
+      )}
     </div>
   );
 }
@@ -387,6 +445,36 @@ function Placeholder({ title, body }: { title: string; body: string }) {
 // ── Styles ───────────────────────────────────────────────────────
 
 const containerStyle: React.CSSProperties = { height: '100%', background: PAPER, overflow: 'hidden' };
+
+const modeBarStyle: React.CSSProperties = {
+  display: 'flex',
+  gap: 2,
+  padding: '6px 14px',
+  borderBottom: `1px solid ${HAIRLINE}`,
+  background: RAISED,
+  flex: 'none',
+};
+const modeButtonStyle: React.CSSProperties = {
+  padding: '3px 12px',
+  fontSize: 12,
+  fontWeight: 500,
+  border: 'none',
+  borderRadius: 4,
+  background: 'transparent',
+  color: MUTED,
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+};
+const modeButtonActiveStyle: React.CSSProperties = { background: ACCENT_SOFT, color: ACCENT, fontWeight: 600 };
+const badgeStyle: React.CSSProperties = {
+  marginLeft: 5,
+  padding: '0 6px',
+  borderRadius: 8,
+  background: ACCENT,
+  color: '#fff',
+  fontSize: 10.5,
+  fontWeight: 600,
+};
 
 const selectStyle: React.CSSProperties = {
   flex: 1,

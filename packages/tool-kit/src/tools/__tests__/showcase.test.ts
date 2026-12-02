@@ -57,8 +57,8 @@ function sampleView(): ShowcaseView {
         createdAt: T,
         updatedAt: T,
         dives: [
-          { id: 'd1', chapterId: 'c1', title: 'Weighted rollup', body: 'By effort.', sources: [], state: 'published', createdBy: 'u1', createdAt: T, updatedAt: T },
-          { id: 'd2', chapterId: 'c1', title: 'My private dive', body: 'Only mine.', sources: [], state: 'private', createdBy: 'u2', createdAt: T, updatedAt: T },
+          { id: 'd1', chapterId: 'c1', title: 'Weighted rollup', body: 'By effort.', sources: [], state: 'published', createdBy: 'u1', opens: 0, createdAt: T, updatedAt: T },
+          { id: 'd2', chapterId: 'c1', title: 'My private dive', body: 'Only mine.', sources: [], state: 'private', createdBy: 'u2', opens: 3, createdAt: T, updatedAt: T },
         ],
       },
     ],

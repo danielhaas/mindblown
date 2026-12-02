@@ -3,7 +3,9 @@ import {
   canSeeDive,
   replaceShowcaseParagraph,
   showcaseParagraphs,
+  showcaseSuggestionLabel,
   validateShowcaseAudiences,
+  validateShowcaseDecisionInput,
   validateShowcaseChapterInput,
   validateShowcaseDiveInput,
   validateShowcaseSettingsInput,
@@ -64,5 +66,26 @@ describe('validation', () => {
   it('the view type is exported from the package root', () => {
     const view: ShowcaseView = { showcase: null, chapters: [] };
     expect(view.chapters).toEqual([]);
+  });
+});
+
+describe('owner decisions', () => {
+  it('approve or reject; edits only with approve and only those that fit the kind', () => {
+    expect(validateShowcaseDecisionInput({ decision: 'approve' }, 'text-fix')).toBeNull();
+    expect(validateShowcaseDecisionInput({ decision: 'reject' }, 'keep-dive')).toBeNull();
+    expect(validateShowcaseDecisionInput({ decision: 'maybe' }, 'text-fix')).toMatch(/approve or reject/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', text: 'Better.' }, 'text-fix')).toBeNull();
+    expect(validateShowcaseDecisionInput({ decision: 'reject', text: 'Better.' }, 'text-fix')).toMatch(/only with approve/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', text: ' ' }, 'text-fix')).toMatch(/empty/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', title: 'T' }, 'text-fix')).toMatch(/only text/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', title: 'T', body: 'B' }, 'keep-dive')).toBeNull();
+    expect(validateShowcaseDecisionInput({ decision: 'approve', text: 'x' }, 'keep-dive')).toMatch(/title and body/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', title: '' }, 'keep-dive')).toMatch(/empty/);
+  });
+
+  it('labels name the change', () => {
+    expect(showcaseSuggestionLabel({ kind: 'text-fix', paragraph: 0 }, 'Rollups', null)).toBe('Text fix in “Rollups”, paragraph 1');
+    expect(showcaseSuggestionLabel({ kind: 'text-fix', paragraph: null }, 'Rollups', null)).toBe('Rewrite of “Rollups”');
+    expect(showcaseSuggestionLabel({ kind: 'keep-dive', paragraph: null }, null, 'Why')).toBe('Keep the dive “Why” in a chapter');
   });
 });

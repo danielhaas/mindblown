@@ -156,4 +156,60 @@ describe('showcase (PGlite)', () => {
     await expect(showcase.decideSuggestion(mapId, owner, fix.id, 'maybe')).rejects.toBeInstanceOf(showcase.ShowcaseValidationError);
     await expect(showcase.decideSuggestion(otherMap, owner, fix.id, 'approve')).rejects.toBeInstanceOf(showcase.ShowcaseNotFoundError);
   });
+
+  it('approve with edits: the owner\'s text goes in, not the reader\'s; a kept dive takes the owner\'s title and body', async () => {
+    const ch = await showcase.createChapter(mapId, { title: 'Ch', body: 'First.\n\nSecnd.' });
+    await showcase.saveShowcase(mapId, owner, { status: 'published' });
+    const fix = await showcase.createSuggestion(mapId, reader, { kind: 'text-fix', chapterId: ch.id, paragraph: 1, text: 'Second!!' });
+    await expect(showcase.decideSuggestion(mapId, owner, fix.id, 'reject', { text: 'x' })).rejects.toBeInstanceOf(showcase.ShowcaseValidationError);
+    await expect(showcase.decideSuggestion(mapId, owner, fix.id, 'approve', { title: 'x' })).rejects.toBeInstanceOf(showcase.ShowcaseValidationError);
+    await expect(showcase.decideSuggestion(mapId, owner, fix.id, 'approve', { text: '  ' })).rejects.toBeInstanceOf(showcase.ShowcaseValidationError);
+    expect((await showcase.listSuggestions(mapId, reader))[0].status).toBe('pending');
+    await showcase.decideSuggestion(mapId, owner, fix.id, 'approve', { text: 'Second.' });
+    expect((await showcase.getShowcaseView(mapId, other)).chapters[0].body).toBe('First.\n\nSecond.');
+    // The reader sees the outcome on their own suggestion.
+    expect((await showcase.listSuggestions(mapId, reader)).map((s) => [s.id, s.status])).toEqual([[fix.id, 'approved']]);
+
+    const mine = await showcase.createDive(mapId, ch.id, reader, { title: 'Mine', body: 'rough' });
+    const keep = await showcase.createSuggestion(mapId, reader, { kind: 'keep-dive', diveId: mine.id });
+    await expect(showcase.decideSuggestion(mapId, owner, keep.id, 'approve', { text: 'x' })).rejects.toBeInstanceOf(showcase.ShowcaseValidationError);
+    await showcase.decideSuggestion(mapId, owner, keep.id, 'approve', { title: ' Why it rolls up ', body: 'Polished.' });
+    expect((await showcase.getShowcaseView(mapId, other)).chapters[0].dives.map((d) => [d.title, d.body, d.state])).toEqual([
+      ['Why it rolls up', 'Polished.', 'published'],
+    ]);
+  });
+
+  it('the review: pending suggestions with what they change; asked-for dives by opens; private ones never shown or promoted', async () => {
+    const ch = await showcase.createChapter(mapId, { title: 'Ch', body: 'First.\n\nSecond.' });
+    await showcase.saveShowcase(mapId, owner, { status: 'published' });
+    const quiet = await showcase.createDive(mapId, ch.id, reader, { title: 'Quiet', body: 'q' });
+    const once = await showcase.createDive(mapId, ch.id, other, { title: 'Once', body: 'o' });
+    const kept = await showcase.createDive(mapId, ch.id, reader, { title: 'Kept', body: 'k' });
+    await showcase.markDiveOpened(mapId, once.id, other);
+    await showcase.markDiveOpened(mapId, once.id, other);
+    // A reader cannot count a dive they do not see.
+    await expect(showcase.markDiveOpened(mapId, once.id, reader)).rejects.toBeInstanceOf(showcase.ShowcaseNotFoundError);
+    const rejected = await showcase.createSuggestion(mapId, other, { kind: 'keep-dive', diveId: once.id });
+    await showcase.decideSuggestion(mapId, owner, rejected.id, 'reject');
+    const fix = await showcase.createSuggestion(mapId, reader, { kind: 'text-fix', chapterId: ch.id, paragraph: 0, text: 'Erst.' });
+    const keep = await showcase.createSuggestion(mapId, reader, { kind: 'keep-dive', diveId: kept.id });
+
+    const review = await showcase.getReview(mapId);
+    expect(review.pending.map((p) => [p.suggestion.id, p.chapterTitle, p.current, p.dive?.title ?? null])).toEqual([
+      [fix.id, 'Ch', 'First.', null],
+      [keep.id, 'Ch', null, 'Kept'],
+    ]);
+    // The private "Quiet" is not listed.
+    expect(review.dives.map((d) => [d.title, d.opens, d.state, d.chapterTitle])).toEqual([
+      ['Once', 2, 'rejected', 'Ch'],
+      ['Kept', 0, 'suggested', 'Ch'],
+    ]);
+
+    await expect(showcase.publishDive(mapId, quiet.id)).rejects.toBeInstanceOf(showcase.ShowcaseForbiddenError);
+    await expect(showcase.publishDive(mapId, kept.id)).rejects.toBeInstanceOf(showcase.ShowcaseConflictError);
+    await showcase.publishDive(mapId, once.id);
+    expect((await showcase.getShowcaseView(mapId, reader)).chapters[0].dives.map((d) => d.title)).toEqual(['Quiet', 'Once', 'Kept']);
+    expect((await showcase.getReview(mapId)).dives.map((d) => d.title)).toEqual(['Kept']);
+    expect(await showcase.getReview(otherMap)).toEqual({ pending: [], dives: [] });
+  });
 });

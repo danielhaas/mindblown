@@ -42,6 +42,12 @@ import type {
   PersonSetupView,
   Showcase,
   ShowcaseView,
+  ShowcaseAudience,
+  ShowcaseChapter,
+  ShowcaseChapterInput,
+  ShowcaseDecisionInput,
+  ShowcaseReview,
+  ShowcaseSuggestion,
 } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 
@@ -3157,4 +3163,34 @@ export function getShowcase(mapId: string): Promise<ShowcaseView> {
 /** Publish or take back to draft (map admins). */
 export function setShowcaseStatus(mapId: string, status: Showcase['status']): Promise<{ showcase: Showcase }> {
   return request(`/api/maps/${mapId}/showcase`, { method: 'PUT', body: JSON.stringify({ status }) });
+}
+
+/** Replace the audiences and their suggested paths (map admins). */
+export function setShowcaseAudiences(mapId: string, audiences: ShowcaseAudience[]): Promise<{ showcase: Showcase }> {
+  return request(`/api/maps/${mapId}/showcase`, { method: 'PUT', body: JSON.stringify({ audiences }) });
+}
+
+/** Edit a chapter (map admins): title, body, example, sources, position, status. */
+export function updateShowcaseChapter(mapId: string, chapterId: string, patch: ShowcaseChapterInput): Promise<{ chapter: ShowcaseChapter }> {
+  return request(`/api/maps/${mapId}/showcase/chapters/${chapterId}`, { method: 'PATCH', body: JSON.stringify(patch) });
+}
+
+/** What waits for the owner: pending suggestions with what they change, private dives by opens (map admins). */
+export function getShowcaseReview(mapId: string): Promise<ShowcaseReview> {
+  return request(`/api/maps/${mapId}/showcase/review`);
+}
+
+/** Suggestions: all of them for an admin, the caller's own otherwise. */
+export function listShowcaseSuggestions(mapId: string, status?: ShowcaseSuggestion['status']): Promise<{ suggestions: ShowcaseSuggestion[] }> {
+  return request(`/api/maps/${mapId}/showcase/suggestions${status ? `?status=${status}` : ''}`);
+}
+
+/** Approve (optionally with the owner's edits) or reject a suggestion — a person in the UI, never an agent. */
+export function decideShowcaseSuggestion(mapId: string, suggestionId: string, input: ShowcaseDecisionInput): Promise<{ suggestion: ShowcaseSuggestion }> {
+  return request(`/api/maps/${mapId}/showcase/suggestions/${suggestionId}/decision`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** Promote a reader's private dive into the showcase (map admins). */
+export function publishShowcaseDive(mapId: string, diveId: string): Promise<void> {
+  return request(`/api/maps/${mapId}/showcase/dives/${diveId}/publish`, { method: 'POST' });
 }
