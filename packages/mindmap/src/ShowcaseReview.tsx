@@ -10,6 +10,9 @@
  *     docs" — merged on its own, waiting for a person (and why) or refused —
  *     with who asked, the PR, and Revert (opens a revert PR) on a merged one.
  *   - Readers' private dive topics, most opened first: Add to showcase.
+ *   - Kept dives (Wiki 3/5): a "Go deeper" the owner kept can become a
+ *     wiki page through "Add this to the docs" (Showcase 15) — offered,
+ *     never done on its own.
  *   - Chapters: inline edit of title, body, example, sources, reading time,
  *     status; ↑ / ↓ for the order.
  *   - Audiences and their suggested chapter paths.
@@ -30,7 +33,7 @@ import { SHOWCASE_QUICK_NOTE, quickShowcaseReplaceNote, showcaseSuggestionLabel 
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 import { Markdown } from './Markdown.js';
-import { audienceIdFor, moveChapter, sourcesToText, textToSources } from './showcase.js';
+import { audienceIdFor, diveDocsQuestion, moveChapter, sourcesToText, textToSources } from './showcase.js';
 
 const INK = '#1e293b';
 const MUTED = '#64748b';
@@ -63,6 +66,8 @@ export function ShowcaseReview({
   const [review, setReview] = useState<ReviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Bumped after a kept dive went to the docs: "Docs written from questions" reads its list again. */
+  const [docsVersion, setDocsVersion] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -136,7 +141,9 @@ export function ShowcaseReview({
         ))}
       </section>
 
-      <DocChangesSection mapId={mapId} />
+      <DocChangesSection key={docsVersion} mapId={mapId} />
+
+      <KeptDivesSection mapId={mapId} chapters={chapters} onDocsChanged={() => setDocsVersion((n) => n + 1)} />
 
       <section style={sectionStyle} aria-label="Readers' dive topics">
         <h2 style={h2Style}>Readers&rsquo; dive topics</h2>
@@ -574,6 +581,92 @@ const secondaryButtonStyle: React.CSSProperties = {
 };
 const primaryButtonStyle: React.CSSProperties = { ...secondaryButtonStyle, border: `1px solid ${ACCENT}`, background: ACCENT, color: '#fff' };
 const iconButtonStyle: React.CSSProperties = { ...secondaryButtonStyle, padding: '3px 8px' };
+
+/**
+ * Kept dives (Wiki 3/5): the "Go deeper" sections the owner approved, each
+ * with "Add this to the docs" — the Showcase 15 path writes a docs/ section
+ * on its topic from the code, checks it, and merges it on its own when every
+ * guard holds (else a PR waits). The owner's act, one dive at a time.
+ */
+function KeptDivesSection({
+  mapId,
+  chapters,
+  onDocsChanged,
+}: {
+  mapId: string;
+  chapters: ShowcaseChapterView[];
+  onDocsChanged: () => void;
+}) {
+  const kept = chapters.flatMap((c) => c.dives.filter((d) => d.state === 'published').map((d) => ({ dive: d, chapter: c })));
+  const [state, setState] = useState<Record<string, { sending: true } | { change: DocChange } | { error: string }>>({});
+  if (kept.length === 0) return null;
+
+  const add = async (diveId: string, question: string) => {
+    setState((s) => ({ ...s, [diveId]: { sending: true } }));
+    try {
+      const change = await api.addAnswerToDocs(mapId, question);
+      setState((s) => ({ ...s, [diveId]: { change } }));
+      onDocsChanged();
+    } catch (err) {
+      setState((s) => ({ ...s, [diveId]: { error: message(err) } }));
+    }
+  };
+
+  return (
+    <section style={sectionStyle} aria-label="Kept dives">
+      <h2 style={h2Style}>Kept dives ({kept.length})</h2>
+      <div style={{ ...noteStyle, marginBottom: 8 }}>
+        The &ldquo;Go deeper&rdquo; sections you kept. One worth a page of its own can go to the wiki: written from the code, checked, and merged on its own when every guard holds.
+      </div>
+      {kept.map(({ dive, chapter }) => {
+        const st = state[dive.id];
+        return (
+          <div key={dive.id} style={{ borderTop: `1px solid ${HAIRLINE}`, padding: '8px 0', fontSize: 12.5, color: INK }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+              <span style={{ flex: 1, minWidth: 200 }}>
+                <strong>{dive.title}</strong>
+                <span style={{ color: MUTED }}> · {chapter.title}</span>
+              </span>
+              {(!st || 'error' in st) && (
+                <button
+                  type="button"
+                  style={secondaryButtonStyle}
+                  onClick={() => void add(dive.id, diveDocsQuestion(dive.title, chapter.title))}
+                  aria-label={`Add “${dive.title}” to the docs`}
+                >
+                  Add this to the docs
+                </button>
+              )}
+            </div>
+            {st && 'sending' in st && (
+              <div role="status" style={{ color: MUTED, fontSize: 12, marginTop: 2 }}>
+                Writing it from the code and checking it against the code — this takes a minute…
+              </div>
+            )}
+            {st && 'change' in st && (
+              <div role="status" style={{ color: MUTED, fontSize: 12, marginTop: 2 }}>
+                {st.change.created ? st.change.path : `“${st.change.heading}” in ${st.change.path}`} · {DOC_STATUS[st.change.status]}
+                {st.change.pr && (
+                  <>
+                    {' · '}
+                    <a href={st.change.pr.url} target="_blank" rel="noreferrer" style={{ color: ACCENT }}>
+                      PR #{st.change.pr.number}
+                    </a>
+                  </>
+                )}
+              </div>
+            )}
+            {st && 'error' in st && (
+              <div role="alert" style={{ color: BAD, fontSize: 12, marginTop: 2 }}>
+                {st.error}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </section>
+  );
+}
 
 const DOC_STATUS: Record<DocChange['status'], string> = {
   merged: 'Merged on its own',

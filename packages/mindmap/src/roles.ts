@@ -62,7 +62,6 @@ export const ALL_VIEWS: ActiveView[] = [
   'workload',
   'files',
   'wiki',
-  'showcase',
   'setup',
 ];
 
@@ -148,8 +147,9 @@ export function isTabVisible(role: ViewRole, view: ActiveView): boolean {
 export function isTabShown(role: ViewRole, view: ActiveView, active: ActiveView, isMapAdmin: boolean): boolean {
   // In every lens for a map admin (#727), in none for anyone else.
   if (view === 'setup') return isMapAdmin;
-  // Every map has a Showcase, for every reader: in every lens.
-  if (view === 'showcase') return true;
+  // Every map has a tour (the showcase, Wiki 3/5), for every reader, and it
+  // lives in the Wiki: in every lens.
+  if (view === 'wiki') return true;
   return isTabVisible(role, view) || view === active;
 }
 
@@ -167,8 +167,8 @@ export function defaultViewForRole(role: ViewRole): ActiveView {
  */
 export function reconcileView(role: ViewRole, current: ActiveView): ActiveView {
   // Setup is in every lens (for the admins who can open it): a role change keeps it.
-  // So is the Showcase (for everyone).
-  if (current === 'setup' || current === 'showcase') return current;
+  // So is the Wiki, which carries the map's tour (for everyone).
+  if (current === 'setup' || current === 'wiki') return current;
   return isTabVisible(role, current) ? current : defaultViewForRole(role);
 }
 

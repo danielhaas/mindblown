@@ -264,7 +264,11 @@ A few short paragraphs in plain words.
 ## 2. <Chapter title>
 …
 
-3 to 5 chapters: what it is and who it is for first, then the main areas of the work, then where to read more (name docs by their path in back-ticks). Each chapter reads in about a minute.
+3 to 5 chapters: what it is and who it is for first, then the main areas of the work, then where to read more (name docs by their path in back-ticks). Each chapter reads in about a minute — keep it short.
+
+The docs are the project's wiki; the showcase is a tour through it. Where a doc already explains a chapter's topic, link it instead of repeating it: say in a sentence or two what the reader finds there, and end the chapter with a line naming the docs it links, like
+Where this lives: docs: \`docs/architecture.md\`
+— the reader gets "Read more in the wiki" links to them. Name only docs from the list.
 
 ${LIVE_BLOCKS_GUIDE}`;
 

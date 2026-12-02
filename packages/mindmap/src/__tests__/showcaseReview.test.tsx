@@ -23,6 +23,7 @@ const m = vi.hoisted(() => ({
   setShowcaseStatus: vi.fn(),
   listDocChanges: vi.fn(),
   revertDocChange: vi.fn(),
+  addAnswerToDocs: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...m }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg></svg>') }));
@@ -30,7 +31,7 @@ vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg></svg>'
 import { ShowcaseView } from '../ShowcaseView.js';
 import { ViewSwitcher } from '../ViewSwitcher.js';
 import { useMindmapStore } from '../store.js';
-import { audienceIdFor, moveChapter, ownSuggestionLabel, sourcesToText, suggestionOutcome, textToSources } from '../showcase.js';
+import { audienceIdFor, diveDocsQuestion, moveChapter, ownSuggestionLabel, sourcesToText, suggestionOutcome, textToSources } from '../showcase.js';
 
 const T = '2026-11-30T10:00:00Z';
 const showcase = (over: Partial<Showcase> = {}): Showcase => ({
@@ -128,7 +129,7 @@ function setMap({ admin, user = 'u1' }: { admin: boolean; user?: string }) {
     membersMapId: 'm1',
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
-    activeView: 'showcase',
+    activeView: 'wiki',
     showcasePending: 0,
   });
 }
@@ -300,6 +301,28 @@ describe('Showcase review', () => {
     await waitFor(() => expect(m.revertDocChange).toHaveBeenCalledWith('m1', 'dc1'));
   });
 
+  it('kept dives (Wiki 3/5): only the ones the owner kept, each offered — not sent — to the docs; the outcome shows', async () => {
+    m.getShowcase.mockResolvedValue({
+      showcase: showcase(),
+      chapters: [chapter(0, { dives: [dive('dk', { state: 'published', title: 'Why it rolls up' }), dive('dm', { title: 'Mine only' })] }), chapter(1)],
+    });
+    m.addAnswerToDocs.mockResolvedValue({
+      id: 'dc9', path: 'docs/rollups.md', heading: 'Why it rolls up', created: true, status: 'merged', pr: { number: 21, url: 'https://forge/pr/21' },
+    });
+    await openReview();
+    const region = within(screen.getByRole('region', { name: 'Kept dives' }));
+    expect(region.getByText('Why it rolls up')).toBeTruthy();
+    expect(region.queryByText('Mine only')).toBeNull();
+    // Never on its own.
+    expect(m.addAnswerToDocs).not.toHaveBeenCalled();
+    m.listDocChanges.mockClear();
+    fireEvent.click(region.getByRole('button', { name: 'Add “Why it rolls up” to the docs' }));
+    await waitFor(() => expect(m.addAnswerToDocs).toHaveBeenCalledWith('m1', diveDocsQuestion('Why it rolls up', 'Chapter 0')));
+    expect((await region.findByRole('status')).textContent).toContain('docs/rollups.md · Merged on its own · PR #21');
+    // "Docs written from questions" reads its list again.
+    await waitFor(() => expect(m.listDocChanges).toHaveBeenCalled());
+  });
+
   it('unpublish takes it back to draft', async () => {
     await openReview();
     fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
@@ -331,13 +354,13 @@ describe('Showcase review', () => {
   });
 });
 
-describe('Showcase tab badge', () => {
-  it('shows a count on the Showcase tab; none at 0', () => {
-    const r = render(<ViewSwitcher active="mindmap" role="all" isMapAdmin onChange={() => {}} badges={{ showcase: 3 }} />);
-    expect(r.getByRole('button', { name: /Showcase/ }).textContent).toBe('Showcase3');
+describe('Wiki tab badge (the tour lives there)', () => {
+  it('shows a count on the Wiki tab; none at 0', () => {
+    const r = render(<ViewSwitcher active="mindmap" role="all" isMapAdmin onChange={() => {}} badges={{ wiki: 3 }} />);
+    expect(r.getByRole('button', { name: /Wiki/ }).textContent).toBe('Wiki3');
     r.unmount();
-    const z = render(<ViewSwitcher active="mindmap" role="all" isMapAdmin onChange={() => {}} badges={{ showcase: 0 }} />);
-    expect(z.getByRole('button', { name: /Showcase/ }).textContent).toBe('Showcase');
+    const z = render(<ViewSwitcher active="mindmap" role="all" isMapAdmin onChange={() => {}} badges={{ wiki: 0 }} />);
+    expect(z.getByRole('button', { name: /Wiki/ }).textContent).toBe('Wiki');
   });
 });
 
@@ -371,6 +394,10 @@ describe('review helpers', () => {
     expect(audienceIdFor('Product Manager!', new Set())).toBe('product-manager');
     expect(audienceIdFor('Dev', new Set(['dev', 'dev-2']))).toBe('dev-3');
     expect(audienceIdFor('—', new Set())).toBe('audience');
+  });
+
+  it('a kept dive goes to the docs as its title and the chapter it deepens', () => {
+    expect(diveDocsQuestion(' Why it rolls up ', 'Planning')).toBe('Why it rolls up (from the tour chapter “Planning”)');
   });
 
   it('outcomes and own labels', () => {

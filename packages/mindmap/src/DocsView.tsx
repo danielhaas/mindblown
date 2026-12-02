@@ -29,6 +29,13 @@
  * opens a branch + pull request. A doc that moved on meanwhile is a
  * conflict, and the draft stays in the editor.
  *
+ * Tours (Wiki 3/5): the map's showcase, listed above the pages — one
+ * tour, or one per audience — and read here (ShowcaseView, `?tour=`); the
+ * Showcase tab is gone and `?view=showcase` lands on the tour. A draft is
+ * held back from all but the admins by the server, as before. No showcase:
+ * an admin gets "Draft a tour", which opens the tour and builds the quick
+ * version there (Showcase 13). A chapter's `docs/` sources open here.
+ *
  * Freshness (Wiki 5/5): the doc-drift sweep's stored runs say which pages
  * contradict the code (core wikiFreshness.ts) — a flagged page shows "May
  * be out of date" with the reason and its ticket, and a dot in the sidebar;
@@ -40,7 +47,7 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
-import { buildWiki, searchWiki, wikiFreshness, wikiReadsText, type DocDriftRun, type WikiFreshness, type WikiPageLink } from '@mindblown/core';
+import { buildWiki, searchWiki, wikiFreshness, wikiReadsText, type DocDriftRun, type ShowcaseView as ShowcaseData, type WikiFreshness, type WikiPageLink } from '@mindblown/core';
 import {
   clearQueuedDoc,
   queuedDoc,
@@ -52,7 +59,9 @@ import {
 import { MARKDOWN_CSS, Markdown } from './Markdown.js';
 import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
-import { ShowcaseDraftButton } from './ShowcaseDraftButton.js';
+import { ShowcaseView } from './ShowcaseView.js';
+import { isOpenTour, pickAudience, readStoredAudience, tourEntries } from './showcase.js';
+import { TOUR_DEFAULT } from './urlState.js';
 import { DocsFillButton } from './DocsFillButton.js';
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { DocChangesSection } from './ShowcaseReview.js';
@@ -72,7 +81,7 @@ const DANGER = '#b91c1c';
 const WARN = '#b45309';
 
 const POLL_MS = 60_000;
-/** The wiki's Ask panel names no showcase chapters (the Showcase tab does). */
+/** The wiki's Ask panel names no showcase chapters (an open tour's does). */
 const NO_CHAPTERS: [] = [];
 /** Pages read for titles and search: larger ones are listed by file name and found by path only. */
 const TEXT_MAX_BYTES = 512 * 1024;
@@ -202,6 +211,13 @@ export function DocsView() {
   textsRef.current = texts;
   const storePage = useMindmapStore((s) => s.wikiPage);
   const setWikiPage = useMindmapStore((s) => s.setWikiPage);
+  /** The open tour (`?tour=`); null = a page shows. */
+  const tour = useMindmapStore((s) => s.wikiTour);
+  const setWikiTour = useMindmapStore((s) => s.setWikiTour);
+  const mapName = useMindmapStore((s) => s.currentMap?.name ?? '');
+  const showcasePending = useMindmapStore((s) => s.showcasePending);
+  /** The map's showcase, for the Tours list; null until read (or unreadable). */
+  const [showcase, setShowcase] = useState<ShowcaseData | null>(null);
   /** The page this view last wrote to the store — a different one came from outside (Back, a link). */
   const wrotePage = useRef<string | null | undefined>(undefined);
   /** Bumped to read the open doc again after a failed read. */
@@ -256,6 +272,7 @@ export function DocsView() {
 
   const select = (path: string) => {
     if (edit && !leaveEdit()) return;
+    setWikiTour(null);
     setShowChanges(false);
     setDocError(null);
     if (path === selected) setRetry((n) => n + 1);
@@ -396,6 +413,24 @@ export function DocsView() {
       cancelled = true;
     };
   }, [mapId]);
+
+  // The Tours list: the server holds a draft back from all but the admins —
+  // read again once the admin status settles. The open tour reports its own
+  // reloads (publish, quick build) through onLoaded.
+  useEffect(() => {
+    setShowcase(null);
+    if (!mapId) return;
+    let cancelled = false;
+    api.getShowcase(mapId).then(
+      (r) => {
+        if (!cancelled) setShowcase(r);
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [mapId, isAdmin]);
 
   useEffect(() => {
     if (proposed && mapId) unseenProposals.delete(mapId);
@@ -544,9 +579,11 @@ export function DocsView() {
     // Just merged: not in the list on screen yet — re-list first.
     if (!listRef.current?.docs.some((d) => d.path === path)) await loadList();
     if (mapRef.current !== forMap) return;
+    setWikiTour(null);
     if (path === selected) {
       setShowChanges(false);
-      if (hash) scrollToAnchor(bodyRef.current, hash);
+      // After the render: coming from a tour, the page is not mounted yet.
+      if (hash) requestAnimationFrame(() => scrollToAnchor(bodyRef.current, hash));
       return;
     }
     if (edit && !leaveEdit()) return;
@@ -617,22 +654,82 @@ export function DocsView() {
     };
   }, []);
 
+  const tours = tourEntries(showcase?.showcase ?? null, mapName);
+  const readingAudience = mapId && showcase?.showcase ? pickAudience(showcase.showcase.audiences, readStoredAudience(mapId))?.id ?? null : null;
+  const openTour = (id: string) => {
+    if (edit && !leaveEdit()) return;
+    setShowChanges(false);
+    setWikiTour(id);
+  };
+  /** A doc a chapter names: the tour closes, the page opens. */
+  const openFromTour = (path: string, hash: string | null) => void openFromAsk(path, hash);
+  const titles = new Map<string, string>();
+  if (wiki) for (const p of [...wiki.reference, ...wiki.groups.flatMap((g) => g.pages), ...wiki.other]) titles.set(p.path, p.title);
+  /** No showcase yet: an admin's "Draft a tour" opens the tour, which builds the quick version first. */
+  const draftTour = showcase && !showcase.showcase && isAdmin && (
+    <div style={{ padding: '2px 14px 8px', fontSize: 12, color: MUTED, lineHeight: 1.5 }}>
+      <button type="button" onClick={() => openTour(TOUR_DEFAULT)} style={{ ...secondaryButtonStyle, display: 'block', marginBottom: 4 }}>
+        Draft a tour
+      </button>
+      A guided read-through of what this map built, chapter by chapter.
+    </div>
+  );
+  const toursSection = (tours.length > 0 || draftTour) && (
+    <nav aria-label="Tours" style={{ padding: '6px 0 4px', borderBottom: `1px solid ${HAIRLINE}` }}>
+      <div style={dirStyle}>Tours</div>
+      {tours.map((t) => {
+        const active = isOpenTour(t, tour, tours, readingAudience);
+        return (
+          <button
+            key={t.id}
+            type="button"
+            className="mb-docs-item"
+            onClick={() => openTour(t.id)}
+            aria-current={active ? 'page' : undefined}
+            style={{ background: active ? ACCENT_SOFT : 'transparent', color: active ? ACCENT : INK, fontWeight: active ? 600 : 400 }}
+          >
+            {t.title}
+            {showcase?.showcase?.status === 'draft' && <span style={{ color: FAINT, fontWeight: 400 }}> (draft)</span>}
+            {isAdmin && showcasePending > 0 && (
+              <span aria-label={`${showcasePending} waiting`} style={pendingBadgeStyle}>
+                {showcasePending}
+              </span>
+            )}
+          </button>
+        );
+      })}
+      {draftTour}
+    </nav>
+  );
+  const tourPane = tour !== null && (
+    <div className="mb-docs-tour">
+      <ShowcaseView
+        tour={tour}
+        onAudienceChange={(id) => tours.length > 1 && setWikiTour(id)}
+        onOpenDoc={openFromTour}
+        pageTitle={(path) => titles.get(path) ?? null}
+        onLoaded={setShowcase}
+      />
+    </div>
+  );
+
   if (listError) {
+    const noRepo = listError.code === 'NO_REPO';
+    const why = (
+      <Placeholder
+        title={noRepo ? 'No repository connected' : 'Could not read the repository'}
+        body={noRepo ? 'Connect a GitHub or Gitea repo to this map (account menu → GitHub integration…) and its docs show up here as a wiki.' : listError.message}
+      />
+    );
+    // No repo and no tour: only the connect line and "Draft a tour".
+    if (!toursSection && !tourPane) return <div style={containerStyle}>{why}</div>;
     return (
       <div style={containerStyle}>
-        <Placeholder
-          title={listError.code === 'NO_REPO' ? 'No repository connected' : 'Could not read the repository'}
-          body={
-            listError.code === 'NO_REPO'
-              ? 'Connect a GitHub or Gitea repo to this map (account menu → GitHub integration…) and its docs show up here as a wiki.'
-              : listError.message
-          }
-        />
-        {listError.code === 'NO_REPO' && (
-          <div style={{ maxWidth: 420, margin: '0 auto', padding: '0 16px' }}>
-            <ShowcaseDraftButton />
-          </div>
-        )}
+        <style>{docsCss}</style>
+        <div className="mb-docs-grid">
+          <aside className="mb-docs-rail">{toursSection}</aside>
+          {tourPane || <main className="mb-docs-body">{why}</main>}
+        </div>
       </div>
     );
   }
@@ -694,7 +791,6 @@ export function DocsView() {
               type="search"
               style={searchStyle}
             />
-            <ShowcaseDraftButton style={{ marginTop: 8 }} />
             {/* Fill the docs (Showcase 16): offered when the gap check finds reference pages missing. */}
             {textsLoaded && structure.missing.length > 0 && <DocsFillButton style={{ marginTop: 8 }} />}
             {isAdmin && (
@@ -708,6 +804,7 @@ export function DocsView() {
               </button>
             )}
           </div>
+          {toursSection}
           <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
             {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
             {hits ? (
@@ -748,6 +845,7 @@ export function DocsView() {
           </nav>
         </aside>
 
+        {tourPane || (
         <main className="mb-docs-body" ref={bodyRef}>
           {askOn && mapId && (
             <ShowcaseAskPanel
@@ -952,6 +1050,7 @@ export function DocsView() {
             <Placeholder title="No docs" body="This branch has no markdown files yet." />
           )}
         </main>
+        )}
       </div>
     </div>
   );
@@ -1118,6 +1217,16 @@ const primaryButtonStyle: React.CSSProperties = {
   color: '#fff',
 };
 
+const pendingBadgeStyle: React.CSSProperties = {
+  marginLeft: 6,
+  padding: '0 6px',
+  borderRadius: 8,
+  background: ACCENT,
+  color: '#fff',
+  fontSize: 10.5,
+  fontWeight: 600,
+};
+
 const docFooterStyle: React.CSSProperties = {
   maxWidth: 860,
   marginTop: 32,
@@ -1143,6 +1252,7 @@ const docsCss = `
   .mb-docs-item:hover { background: ${PAPER}; }
   .mb-docs-drift-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #f59e0b; vertical-align: middle; }
   .mb-docs-body { overflow: auto; padding: 24px 32px 64px; min-height: 0; }
+  .mb-docs-tour { min-height: 0; min-width: 0; overflow: hidden; }
   ${MARKDOWN_CSS}
   ${SHOWCASE_ASK_CSS}
   .mb-docs-editor { max-width: 860px; }
