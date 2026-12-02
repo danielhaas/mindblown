@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal } from '@mindblown/core';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, DocDriftRun } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
@@ -565,6 +565,7 @@ export function updateMap(
     aiPolicy?: 'any' | 'local' | 'none';
     aiEstimateDrafts?: boolean;
     aiBriefDrafts?: boolean;
+    docDriftSweep?: boolean;
     lintAutoFix?: Partial<Record<string, boolean>>;
     holidayJurisdiction?: string | null;
     holidayOverrides?: { add: string[]; remove: string[] };
@@ -2122,6 +2123,14 @@ export function searchRepo(mapId: string, query: string, pathGlob?: string): Pro
   const q = new URLSearchParams({ q: query });
   if (pathGlob) q.set('pathGlob', pathGlob);
   return request<RepoSearchResult>(`/api/maps/${mapId}/repo/search?${q}`);
+}
+
+export function listDocDriftRuns(mapId: string, limit?: number): Promise<{ runs: DocDriftRun[]; running: boolean }> {
+  return request<{ runs: DocDriftRun[]; running: boolean }>(`/api/maps/${mapId}/doc-drift/runs${limit !== undefined ? `?limit=${limit}` : ''}`);
+}
+
+export async function runDocDriftNow(mapId: string): Promise<void> {
+  await request<{ started: true }>(`/api/maps/${mapId}/doc-drift/runs`, { method: 'POST', body: '{}' });
 }
 
 export function proposeRepoDocEdit(mapId: string, input: ProposeDocEditInput): Promise<ProposeDocEditResult> {

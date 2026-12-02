@@ -145,6 +145,31 @@ export function MapAiPolicyPanel() {
           </span>
         </span>
       </label>
+      <label
+        style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginTop: 14, cursor: saving ? 'wait' : 'pointer' }}
+      >
+        <input
+          type="checkbox"
+          data-testid="map-doc-drift-sweep"
+          checked={current !== 'none' && !!map.docDriftSweep}
+          disabled={saving || current === 'none' || !map.githubRepoName}
+          onChange={async (e) => {
+            setSaving(true);
+            const ok = await updateMapSettings({ docDriftSweep: e.target.checked });
+            setSaving(false);
+            if (ok) setSavedAt(Date.now());
+          }}
+          style={{ marginTop: 3 }}
+        />
+        <span style={{ flex: 1 }}>
+          <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: '#1e293b' }}>Doc-drift sweep</span>
+          <span style={{ display: 'block', fontSize: 11, color: '#64748b', marginTop: 2 }}>
+            Once a week the AI checks the repo&apos;s markdown docs against the code. A doc that contradicts the code gets one
+            &ldquo;Docs: &hellip;&rdquo; ticket with the evidence, so the fleet fixes it; a doc that is fine produces nothing.
+            {!map.githubRepoName && ' Needs a repository connected to the map.'}
+          </span>
+        </span>
+      </label>
     </div>
   );
 }

@@ -212,6 +212,8 @@ export interface UpdateMapInput {
   aiEstimateDrafts?: boolean;
   /** Draft briefs for briefless ready tickets. */
   aiBriefDrafts?: boolean;
+  /** Weekly doc-drift sweep (opt-in). */
+  docDriftSweep?: boolean;
   /** Daily self-check auto-fixes per rule (core LintAutoFix) — full replacement. */
   lintAutoFix?: LintAutoFix;
   /**
@@ -313,6 +315,7 @@ export async function updateMap(
   if (input.aiPolicy !== undefined && isAiPolicy(input.aiPolicy)) updates.aiPolicy = input.aiPolicy;
   if (typeof input.aiEstimateDrafts === 'boolean') updates.aiEstimateDrafts = input.aiEstimateDrafts;
   if (typeof input.aiBriefDrafts === 'boolean') updates.aiBriefDrafts = input.aiBriefDrafts;
+  if (typeof input.docDriftSweep === 'boolean') updates.docDriftSweep = input.docDriftSweep;
   if (input.lintAutoFix !== undefined) updates.lintAutoFix = sanitizeLintAutoFix(input.lintAutoFix);
   // CI access was granted for one repo; another repo may hold secrets.
   if (typeof input.fleetCanEditCi === 'boolean') updates.fleetCanEditCi = input.fleetCanEditCi;

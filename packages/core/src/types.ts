@@ -1002,6 +1002,14 @@ export interface MindMap {
    */
   aiBriefDrafts?: boolean;
   /**
+   * Doc-drift sweep (opt-in, default false): once a week the map's AI
+   * checks the repo's markdown docs against the code and files one
+   * "Docs: …" ticket per stale doc (server services/docDrift.ts). Off when
+   * `aiPolicy` is none or the map has no repo. Server source:
+   * `maps.doc_drift_sweep`.
+   */
+  docDriftSweep?: boolean;
+  /**
    * The daily self-check's auto-fixes (server lint/daily.ts), opt-in: rule
    * id → true switches that rule's safe fix on; missing or false = off, its
    * findings become asks. No rule on = the map is not in the daily run. Only rules whose handling is `auto`

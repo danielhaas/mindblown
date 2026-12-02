@@ -144,6 +144,8 @@ export const maps = pgTable('maps', {
   aiEstimateDrafts: boolean('ai_estimate_drafts').notNull().default(true),
   // Draft briefs for briefless ready tickets (services/briefDrafts.ts).
   aiBriefDrafts: boolean('ai_brief_drafts').notNull().default(true),
+  // Weekly doc-drift sweep (services/docDrift.ts) — opt-in.
+  docDriftSweep: boolean('doc_drift_sweep').notNull().default(false),
   // Daily self-check (lint/daily.ts): rule id → false switches that rule's
   // auto-fix off. {} = every safe fix on.
   lintAutoFix: jsonb('lint_auto_fix').notNull().default({}),
@@ -1103,6 +1105,25 @@ export const lintRuns = pgTable(
     error: text('error'),
   },
   (t) => [primaryKey({ columns: [t.mapId, t.day] })],
+);
+
+// ── Doc-drift sweep (services/docDrift.ts) ────────────────────────
+// One row per run: the docs it looked at, each clean / stale (with the
+// ticket it filed) / open / skipped / error — what the owner sees.
+export const docDriftRuns = pgTable(
+  'doc_drift_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    ranAt: timestamp('ran_at', { withTimezone: true }).notNull().defaultNow(),
+    trigger: text('trigger').notNull(),
+    provider: text('provider'),
+    docsTotal: integer('docs_total').notNull().default(0),
+    docs: jsonb('docs').notNull().default([]),
+    tokensUsed: integer('tokens_used').notNull().default(0),
+    error: text('error'),
+  },
+  (t) => [index('doc_drift_runs_map_idx').on(t.mapId, t.ranAt)],
 );
 
 // ── Setup suggestions (#723) ──────────────────────────────────────

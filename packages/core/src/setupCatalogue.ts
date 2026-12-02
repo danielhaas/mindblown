@@ -21,6 +21,7 @@ import type { WebhookEvent } from './webhooks.js';
 import type { SlackSettings } from './slack.js';
 import type { AnswererSetting } from './blockerKinds.js';
 import type { TrustDispatch } from './trust.js';
+import type { DocDriftRun } from './docDrift.js';
 
 export type SetupScope = 'map' | 'person';
 
@@ -34,6 +35,7 @@ export const SETTINGS_ANCHORS = {
   'trust-policy': 'map',
   'deploy-probe': 'map',
   'slack-channels': 'map',
+  'ai-policy': 'map',
   slack: 'person',
   'daily-mail': 'person',
 } as const satisfies Record<string, SetupScope>;
@@ -54,7 +56,8 @@ export type MapSetupEntryId =
   | 'fleet-auto-check'
   | 'deploy-probe'
   | 'slack-channel'
-  | 'slack-approvals';
+  | 'slack-approvals'
+  | 'doc-drift-sweep';
 
 export type PersonSetupEntryId = 'slack-link' | 'slack-digest' | 'daily-mail' | 'answerer-name' | 'muted-maps';
 
@@ -125,7 +128,10 @@ export interface MapSetupInput {
     MindMap,
     | 'id' | 'description' | 'rootNodeId' | 'fleetId' | 'maxActiveClaims' | 'forgeKind' | 'forgeProblem'
     | 'githubRepoOwner' | 'githubRepoName' | 'dispatchGate' | 'deployProbe' | 'statusWorkflow'
+    | 'aiPolicy' | 'docDriftSweep'
   > & { fleetName?: string | null; archivedAt?: string | null };
+  /** The map's newest doc-drift run; null/absent = none yet. */
+  lastDocDrift?: Pick<DocDriftRun, 'ranAt' | 'docs' | 'error'> | null;
   /** The map's fleet; null = none (or not found). `maxActiveClaims` = the fleet's own cap. */
   fleet: { name: string; autoCheckBlockers: boolean; maxActiveClaims?: number } | null;
   /** The map's trust policy (saved or default). */
@@ -200,6 +206,9 @@ export function mapSetupCatalogue(input: MapSetupInput): SetupEntry<MapSetupEntr
   const probe = map.deployProbe ?? null;
   const channels = slackChannels.filter((c) => c.active);
   const approvalChannels = channels.filter((c) => c.events.includes('ticket.proposed'));
+
+  const hasRepo = !!map.githubRepoOwner && !!map.githubRepoName;
+  const lastDocDrift = input.lastDocDrift ?? null;
 
   const entry = (e: EntryFields<MapSetupEntryId>) => makeEntry<MapSetupEntryId>('map', map.id, e);
 
@@ -333,6 +342,26 @@ export function mapSetupCatalogue(input: MapSetupInput): SetupEntry<MapSetupEntr
           : 'Needs a Slack channel first.',
       how: 'Settings → Slack channels: on the channel, tick the ticket.proposed event.',
       settingsAnchor: 'slack-channels',
+    }),
+    entry({
+      id: 'doc-drift-sweep',
+      label: 'Doc-drift sweep',
+      why: "Once a week the map's AI checks the repo's markdown docs against the code and files a ticket per stale doc.",
+      on: !!map.docDriftSweep && hasRepo && map.aiPolicy !== 'none',
+      unavailable: !hasRepo
+        ? 'Needs a repository connected to the map first (Settings → GitHub or Gitea).'
+        : map.aiPolicy === 'none'
+          ? "The map's AI policy is No AI: the sweep needs a model to read the docs."
+          : null,
+      detail: !map.docDriftSweep
+        ? 'Off: nobody checks the docs against the code.'
+        : !lastDocDrift
+          ? 'On; no run yet.'
+          : lastDocDrift.error
+            ? `On; the last run (${lastDocDrift.ranAt.slice(0, 10)}) failed: ${lastDocDrift.error}`
+            : `On; the last run (${lastDocDrift.ranAt.slice(0, 10)}) checked ${plural(lastDocDrift.docs.filter((d) => d.outcome === 'clean' || d.outcome === 'stale').length, 'doc')}, ${plural(lastDocDrift.docs.filter((d) => d.outcome === 'stale').length, 'stale one')}.`,
+      how: 'Settings → AI policy for this map: tick Doc-drift sweep.',
+      settingsAnchor: 'ai-policy',
     }),
   ];
 }

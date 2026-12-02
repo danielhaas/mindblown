@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, DocDriftRun } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -555,6 +555,7 @@ export interface ToolBackend {
       aiPolicy?: 'any' | 'local' | 'none';
       aiEstimateDrafts?: boolean;
       aiBriefDrafts?: boolean;
+      docDriftSweep?: boolean;
       lintAutoFix?: Partial<Record<string, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };
@@ -795,6 +796,12 @@ export interface ToolBackend {
   readRepoFile(mapId: string, path: string, opts?: ReadRepoFileOptions): Promise<RepoFilePage>;
   /** Literal, case-insensitive search over the repo's text files — `GET /api/maps/:id/repo/search`. Refused by the map's AI policy. */
   searchRepo(mapId: string, query: string, pathGlob?: string): Promise<RepoSearchResult>;
+
+  // ── Doc-drift sweep (map setting docDriftSweep) ─────────────────
+  /** The map's sweep runs, newest first — `GET /api/maps/:id/doc-drift/runs`. */
+  listDocDriftRuns(mapId: string, limit?: number): Promise<{ runs: DocDriftRun[]; running: boolean }>;
+  /** Start a run now — `POST /api/maps/:id/doc-drift/runs` (edit; refused while the setting is off or a run is going). */
+  runDocDriftNow(mapId: string): Promise<void>;
 
   // ── Outgoing webhooks ───────────────────────────────────────────
   /** The map's subscriptions and its workspace's — `GET /api/maps/:id/webhooks`. Never the secret. */

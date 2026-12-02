@@ -43,6 +43,7 @@ const ANCHOR_LABELS: Record<SettingsAnchor, string> = {
   'trust-policy': 'Who may run the fleet',
   'deploy-probe': 'Deploy probe',
   'slack-channels': 'Slack channels',
+  'ai-policy': 'AI policy for this map',
   slack: 'Slack',
   'daily-mail': 'Daily mail',
 };
@@ -600,7 +601,7 @@ export function WorkspaceSettings({
           {mapReady && section('trust-policy', <MapTrustPolicyPanel />)}
 
           {/* Per-map AI policy (#375) — shown only for a map */}
-          {mapReady && <MapAiPolicyPanel />}
+          {mapReady && section('ai-policy', <MapAiPolicyPanel />)}
 
           {/* How the map's project is deployed — merged, not live */}
           {mapReady && section('deploy-probe', <MapDeployProbePanel />)}
