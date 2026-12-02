@@ -22,6 +22,10 @@
  * audience editing, publish / unpublish); the Review switch carries the
  * count of waiting suggestions. A reader sees what became of their own
  * suggestions under the chapter they are about.
+ *
+ * "This is wrong" (Showcase 8/12, ShowcaseWrong.tsx) under every paragraph
+ * of the chapter text (bodyBlocks); a paragraph with an open change ticket
+ * carries "Change requested · #N" for every reader.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ShowcaseChapterView, ShowcaseSuggestion, ShowcaseView as ShowcaseData, FleetJournal } from '@mindblown/core';
@@ -32,10 +36,12 @@ import { queueDocOpen } from './docs.js';
 import { MARKDOWN_CSS, Markdown } from './Markdown.js';
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { ShowcaseReview } from './ShowcaseReview.js';
+import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseWrong.js';
 import { ChapterBody, StatusStrip } from './LiveBlocks.js';
 import { LIVE_JOURNAL_DAYS, type LiveInput } from './liveBlocks.js';
 import {
   aboutLines,
+  bodyBlocks,
   freshnessLines,
   isSuggested,
   markChapterRead,
@@ -401,8 +407,26 @@ export function ShowcaseView() {
                 </div>
               )}
               {live && <StatusStrip input={live} />}
+              {/* Paragraph by paragraph, each with "This is wrong" and its open change tickets (Showcase 8/12). */}
               <div className="mb-md">
-                <ChapterBody body={current.body} input={live} />
+                {bodyBlocks(current.body).map((block, i) => (
+                  <div key={`${current.id}:${i}`}>
+                    <ChapterBody body={block.text} input={live} />
+                    {block.paragraph !== null && mapId && (
+                      <ThisIsWrong
+                        mapId={mapId}
+                        target={{ chapterId: current.id, paragraph: block.paragraph }}
+                        quote={block.text}
+                        onFiled={() => void load()}
+                        badges={(data.changeRequests ?? [])
+                          .filter((r) => r.chapterId === current.id && !r.diveId && r.paragraph === block.paragraph)
+                          .map((r) => (
+                            <ChangeRequestBadge key={r.id} request={r} />
+                          ))}
+                      />
+                    )}
+                  </div>
+                ))}
               </div>
               {current.example && (
                 <section style={exampleStyle} aria-label="Example from the code">
@@ -444,7 +468,7 @@ export function ShowcaseView() {
                   })}
                 </p>
               )}
-              {/* Dive in (Showcase 7/12) and "This is wrong" (8/12) plug in here. */}
+              {/* Dive in (Showcase 7/12) plugs in here; a dive takes <ThisIsWrong target={{ diveId }} /> as a whole. */}
               {myOnChapter.length > 0 && (
                 <section aria-label="Your suggestions" style={{ marginTop: 22, fontSize: 12.5, color: MUTED, lineHeight: 1.7 }}>
                   <div style={{ fontWeight: 600, color: INK }}>Your suggestions</div>
@@ -635,6 +659,7 @@ const showcaseCss = `
   .mb-showcase-grid-ask { grid-template-columns: 280px minmax(0, 1fr) 360px; }
   ${MARKDOWN_CSS}
   ${SHOWCASE_ASK_CSS}
+  ${SHOWCASE_WRONG_CSS}
   @media (max-width: 1100px) {
     .mb-showcase-grid-ask { grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 45%); }
     .mb-showcase-grid-ask .mb-showcase-ask { grid-column: 1 / -1; border-left: none; border-top: 1px solid ${HAIRLINE}; }
