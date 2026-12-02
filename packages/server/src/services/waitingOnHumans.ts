@@ -6,7 +6,8 @@
  *   decisions / steps  the open asks (collector rows + MindBlown's derived
  *                      rows, services/asksInbox) — hint decision / ops-task
  *   PRs                fresh rollup claims at phase `pr`, ci `manual`
- *   approvals          proposed tickets not done (services/approvals' list)
+ *   approvals          proposed tickets not done (services/approvals' list),
+ *                      and pending showcase suggestions (Showcase tab → Review)
  *   not live           a map's deploy probe: merges waiting past the
  *                      threshold (services/deployProbe) — a step
  *   idle               countActiveClaims + the fresh hosts' workers
@@ -23,6 +24,7 @@ import {
   isForgeLink,
   notLiveLabel,
   ownerPerson,
+  showcaseSuggestionLabel,
   summarizeWaiting,
   waitingItemsFromAsks,
 } from '@mindblown/core';
@@ -33,6 +35,7 @@ import * as fleetDb from '../db/fleet.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
+import * as showcaseDb from '../db/showcase.js';
 import { inbox } from './asksInbox.js';
 import { getFleetForUser, listFleetsForUser, type FleetAccessError } from './fleets.js';
 import { waitingMaps } from '../lib/waitingMaps.js';
@@ -125,6 +128,20 @@ export async function readFleetWaiting(scope: WaitingScope, now: Date = new Date
       mapId: n.mapId,
       nodeId: n.id,
       since: n.createdAt,
+      url: null,
+    });
+  }
+
+  // Reader suggestions on a map's showcase: the owner approves, edits or rejects them in the Showcase tab.
+  for (const p of await showcaseDb.listPendingSuggestionsForMaps(scope.mapIds)) {
+    items.push({
+      kind: 'approval',
+      person: info.get(p.mapId)?.person ?? ownerPerson(null),
+      ref: `showcase-${p.suggestion.id}`,
+      title: `Showcase: ${showcaseSuggestionLabel(p.suggestion, p.chapterTitle, p.diveTitle)}`,
+      mapId: p.mapId,
+      nodeId: null,
+      since: p.suggestion.createdAt,
       url: null,
     });
   }

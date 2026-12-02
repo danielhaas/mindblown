@@ -82,6 +82,8 @@ export interface ShowcaseDive {
   sources: ShowcaseSource[];
   state: ShowcaseDiveState;
   createdBy: string | null;
+  /** How often readers opened it (POST …/dives/:id/opened) — the owner promotes popular private ones. */
+  opens: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -136,6 +138,77 @@ export interface ShowcaseDiveInput {
 export type ShowcaseSuggestionInput =
   | { kind: 'keep-dive'; diveId: string }
   | { kind: 'text-fix'; chapterId: string; paragraph?: number | null; text: string };
+
+/**
+ * The owner's decision on a suggestion (POST …/suggestions/:id/decision).
+ * Approve with edits: a text fix's `text`, a kept dive's `title` / `body`
+ * replace what the reader proposed before it goes live.
+ */
+export interface ShowcaseDecisionInput {
+  decision: 'approve' | 'reject';
+  text?: string;
+  title?: string;
+  body?: string;
+}
+
+/** A pending suggestion with what it changes, for the owner's review. */
+export interface ShowcaseReviewItem {
+  suggestion: ShowcaseSuggestion;
+  chapterTitle: string | null;
+  /** The text a text fix replaces: the paragraph, or the whole body; null when it is gone. */
+  current: string | null;
+  /** The dive a keep-dive would publish. */
+  dive: ShowcaseDive | null;
+}
+
+/** A private dive (any reader's) and how often it was opened — the owner may promote it. */
+export interface ShowcaseReviewDive extends ShowcaseDive {
+  chapterTitle: string;
+}
+
+/** GET /api/maps/:id/showcase/review (admin). */
+export interface ShowcaseReview {
+  pending: ShowcaseReviewItem[];
+  /** Private and suggested dives, most opened first. */
+  dives: ShowcaseReviewDive[];
+}
+
+/** One line naming a suggestion, for the Review list, waiting_on_humans and the daily mail. */
+export function showcaseSuggestionLabel(
+  s: Pick<ShowcaseSuggestion, 'kind' | 'paragraph'>,
+  chapterTitle: string | null,
+  diveTitle: string | null,
+): string {
+  const chapter = chapterTitle ? `“${chapterTitle}”` : 'a chapter';
+  if (s.kind === 'keep-dive') return `Keep the dive “${diveTitle ?? 'untitled'}” in ${chapter}`;
+  if (s.kind === 'text-fix') return s.paragraph == null ? `Rewrite of ${chapter}` : `Text fix in ${chapter}, paragraph ${s.paragraph + 1}`;
+  return `Suggestion on ${chapter}`;
+}
+
+/** Why this decision is not acceptable, or null. Edits only with approve, and only the ones that fit the kind. */
+export function validateShowcaseDecisionInput(input: unknown, kind: ShowcaseSuggestionKind): string | null {
+  if (!isObject(input)) return 'a decision is an object';
+  if (input.decision !== 'approve' && input.decision !== 'reject') return 'decision is approve or reject';
+  const edits = (['text', 'title', 'body'] as const).filter((k) => input[k] !== undefined);
+  if (edits.length === 0) return null;
+  if (input.decision !== 'approve') return 'edits come only with approve';
+  if (kind === 'text-fix') {
+    if (edits.some((k) => k !== 'text')) return 'a text fix takes only text';
+    if (typeof input.text !== 'string' || !input.text.trim()) return 'text must not be empty';
+    if (input.text.length > MAX_BODY) return `text is at most ${MAX_BODY} characters`;
+    return null;
+  }
+  if (edits.includes('text')) return 'a kept dive takes title and body, not text';
+  if (input.title !== undefined) {
+    if (typeof input.title !== 'string' || !input.title.trim()) return 'title must not be empty';
+    if (input.title.length > MAX_TITLE) return `title is at most ${MAX_TITLE} characters`;
+  }
+  if (input.body !== undefined) {
+    if (typeof input.body !== 'string' || !input.body.trim()) return 'body must not be empty';
+    if (input.body.length > MAX_BODY) return `body is at most ${MAX_BODY} characters`;
+  }
+  return null;
+}
 
 export interface ShowcaseSettingsInput {
   status?: ShowcaseStatus;

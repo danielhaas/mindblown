@@ -45,12 +45,15 @@ export function ViewSwitcher({
   role,
   isMapAdmin,
   onChange,
+  badges = {},
 }: {
   active: ActiveView;
   role: ViewRole;
   /** Setup is the map admins' tab — a permission, not a lens. */
   isMapAdmin: boolean;
   onChange: (v: ActiveView) => void;
+  /** A count on a tab (e.g. showcase suggestions waiting on an admin); 0 or absent = none. */
+  badges?: Partial<Record<ActiveView, number>>;
 }) {
   const tabs = VIEW_TABS.filter((tab) => isTabShown(role, tab.id, active, isMapAdmin));
   return (
@@ -86,6 +89,22 @@ export function ViewSwitcher({
             }}
           >
             {tab.label}
+            {(badges[tab.id] ?? 0) > 0 && (
+              <span
+                aria-label={`${badges[tab.id]} waiting`}
+                style={{
+                  marginLeft: 4,
+                  padding: '0 5px',
+                  borderRadius: 8,
+                  background: '#4f46e5',
+                  color: '#fff',
+                  fontSize: 10,
+                  fontWeight: 600,
+                }}
+              >
+                {badges[tab.id]}
+              </span>
+            )}
           </button>
         );
       })}

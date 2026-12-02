@@ -12,7 +12,7 @@ import { SprintPanel } from './SprintPanel.js';
 import { BlockedPanel, useBlockedLeaves } from './BlockedPanel.js';
 import { TriagePanel } from './TriagePanel.js';
 import { PlanHealthPanel } from './PlanHealthPanel.js';
-import { listTriageDecisions } from './api.js';
+import { listShowcaseSuggestions, listTriageDecisions } from './api.js';
 import { CommandPalette } from './CommandPalette.js';
 import { QuickAdd } from './QuickAdd.js';
 import { HillChart } from './HillChart.js';
@@ -1552,6 +1552,21 @@ export function App() {
   const openSettingsAt = settings.openAt;
   const openWorkspaceSettings = settings.openPlain;
   const isMapAdmin = useIsMapAdmin();
+  const showcasePending = useMindmapStore((s) => s.showcasePending);
+  const setShowcasePending = useMindmapStore((s) => s.setShowcasePending);
+  // The badge on the Showcase tab: suggestions waiting on this map's admins. Refreshed on map and tab changes.
+  useEffect(() => {
+    setShowcasePending(0);
+    if (!currentMapId || !isMapAdmin) return;
+    let live = true;
+    listShowcaseSuggestions(currentMapId, 'pending').then(
+      (r) => live && setShowcasePending(r.suggestions.length),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [currentMapId, isMapAdmin, activeView, setShowcasePending]);
   const [helpOpen, setHelpOpen] = useState(false);
   const [healthListHealth, setHealthListHealth] = useState<HealthSignal | null>(null);
   const [ghBanner, setGhBanner] = useState<string | null>(null);
@@ -1890,7 +1905,13 @@ export function App() {
           <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
 
           <RoleSwitcher role={viewRole} onChange={setViewRole} />
-          <ViewSwitcher active={activeView} role={viewRole} isMapAdmin={isMapAdmin} onChange={setActiveView} />
+          <ViewSwitcher
+            active={activeView}
+            role={viewRole}
+            isMapAdmin={isMapAdmin}
+            onChange={setActiveView}
+            badges={isMapAdmin ? { showcase: showcasePending } : undefined}
+          />
         </div>
 
         {/* Right: sprint indicator + stats */}
