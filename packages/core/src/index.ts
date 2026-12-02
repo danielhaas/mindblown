@@ -768,6 +768,7 @@ export {
   parseShowcaseAnswer,
   showcaseToolLabel,
   showcaseReadPaths,
+  showcaseAnswerText,
 } from './showcaseAsk.js';
 export type { ShowcaseAnswerSource, ParsedShowcaseAnswer } from './showcaseAsk.js';
 

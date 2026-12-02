@@ -197,6 +197,24 @@ describe('Ask about this project', () => {
     expect(panel.queryByRole('button', { name: 'Ask the map owner' })).toBeNull();
   });
 
+  it("text before a tool call is progress, not the answer: it never runs into the answer's heading", async () => {
+    m.aiChat.mockImplementation(
+      streamOf([
+        { type: 'delta', content: "I'll check the docs first to see if the API is already covered there." },
+        { type: 'tool_call', id: 't1', name: 'list_docs', args: {} },
+        { type: 'tool_result', id: 't1', name: 'list_docs', result: 'docs/api.md' },
+        { type: 'delta', content: '## The HTTP API\n\nThree routes.\n\nSources: docs/api.md' },
+        { type: 'done' },
+      ]),
+    );
+    const panel = await askPanel();
+    fireEvent.change(panel.getByRole('textbox', { name: 'Your question' }), { target: { value: 'Describe the API' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
+    await panel.findByRole('heading', { name: 'The HTTP API' });
+    expect(panel.queryByText(/check the docs first/)).toBeNull();
+    expect(panel.getByText('Three routes.')).toBeTruthy();
+  });
+
   it('sends the conversation so far with the next question', async () => {
     m.aiChat
       .mockImplementationOnce(

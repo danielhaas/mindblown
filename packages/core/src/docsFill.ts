@@ -176,17 +176,49 @@ const RULES: Record<DocsPageKind, KindRule> = {
 
 const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 
-/** The doc's sections: each heading with its text up to the next heading of the same or a higher level. */
-function sections(text: string): Array<{ heading: string; text: string }> {
-  const lines = text.split('\n');
+/** Docs about tests, fixtures or examples, not the project: never the overview or the setup page. */
+const TEST_DIRS = /(^|\/)(tests?|e2e|__tests__|fixtures?|specs?|cypress|playwright|examples?|samples?|mocks?)\//i;
+/** A README in a folder under docs/ is about that folder (a tour, a section), not the project. */
+const NESTED_DOCS_README = /^docs\/.+\/readme\.(md|markdown)$/i;
+/** Where the project overview is: the root README / index, or a page directly under docs/. */
+const OVERVIEW_PLACE = /^(docs\/)?[^/]+$/i;
+/** Headings about tests and setup only — such a README is not the overview. */
+const TEST_SETUP_HEADING = /\b(tests?|testing|e2e|end[- ]to[- ]end|specs?|fixtures?|setup|set up|install(ation|ing)?|getting started|requirements|prerequisites|running|run(ning)? (it|the|locally)|build(ing)?|environment|debug(ging)?|ci|troubleshooting)\b/i;
+
+/** Is this doc about the project as a whole, for the overview or the setup page? */
+function aboutTheProject(kind: DocsPageKind, doc: RepoDocInput): boolean {
+  if (kind !== 'overview' && kind !== 'setup') return true;
+  if (TEST_DIRS.test(doc.path) || NESTED_DOCS_README.test(doc.path)) return false;
+  if (kind === 'setup') return true;
+  if (!OVERVIEW_PLACE.test(doc.path)) return false;
+  // A README / index about tests or setup only is not the overview: its title says so, or every
+  // heading below the title does and the text before them says little about the project.
+  const heads = headings(doc.text);
+  if (heads.length === 0) return true;
+  const titled = heads[0].level === 1;
+  if (titled && TEST_SETUP_HEADING.test(heads[0].text)) return false;
+  const rest = titled ? heads.slice(1) : heads;
+  if (rest.length === 0 || !rest.every((h) => TEST_SETUP_HEADING.test(h.text))) return true;
+  const intro = doc.text.split('\n').slice(titled ? heads[0].index + 1 : 0, rest[0].index).join('\n');
+  return words(intro) >= 50;
+}
+
+function headings(text: string): Array<{ index: number; level: number; text: string }> {
   const heads: Array<{ index: number; level: number; text: string }> = [];
   let fence = false;
-  lines.forEach((line, index) => {
+  text.split('\n').forEach((line, index) => {
     if (/^\s*(```|~~~)/.test(line)) fence = !fence;
     if (fence) return;
     const m = HEADING.exec(line);
     if (m) heads.push({ index, level: m[1].length, text: m[2].trim() });
   });
+  return heads;
+}
+
+/** The doc's sections: each heading with its text up to the next heading of the same or a higher level. */
+function sections(text: string): Array<{ heading: string; text: string }> {
+  const lines = text.split('\n');
+  const heads = headings(text);
   return heads.map((h, i) => {
     const next = heads.slice(i + 1).find((n) => n.level <= h.level);
     return { heading: h.text, text: lines.slice(h.index, next ? next.index : lines.length).join('\n') };
@@ -238,6 +270,7 @@ export function docsGapCheck(docs: readonly RepoDocInput[]): DocsGap {
     const rule = RULES[spec.kind];
     const candidates: Candidate[] = [];
     for (const doc of readable) {
+      if (!aboutTheProject(spec.kind, doc)) continue;
       const missingIn = (text: string) => rule.basics.filter((b) => !b.test(text)).map((b) => b.what);
       // README.md is the overview as a whole; for the other pages only its sections count.
       if (rule.path.test(doc.path) && (spec.kind === 'overview' || !/(^|\/)readme\.(md|markdown)$/i.test(doc.path))) {

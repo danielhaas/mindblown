@@ -67,6 +67,34 @@ describe('docsGapCheck', () => {
     expect(gap.pages.find((p) => p.kind === 'data-model')!.target).toBe('docs/DATA_MODEL.md');
   });
 
+  it('a test or e2e README is not the overview; a README under docs/ is not the setup page', () => {
+    // Navy 02.12: "Overview: covered by apps/mobile/e2e/README.md", setup thin in docs/feature-tour/README.md.
+    const gap = docsGapCheck([
+      { path: 'README.md', text: README_SHORT },
+      { path: 'apps/mobile/e2e/README.md', text: `# Mobile app\n\n${LONG} ${LONG}\n\n## Overview\n\n${LONG}\n\n## Running\n\n\`\`\`\npnpm e2e\n\`\`\`\n\nThe tests run on a simulator.\n` },
+      { path: 'apps/web/fixtures/readme.md', text: `# About\n\n${LONG} ${LONG}\n` },
+      { path: 'docs/feature-tour/README.md', text: '# Feature tour\n\n## Setup\n\nScreenshots of each screen.\n' },
+    ]);
+    const byKind = Object.fromEntries(gap.pages.map((p) => [p.kind, p]));
+    expect(byKind.overview).toMatchObject({ status: 'thin', doc: { path: 'README.md' }, target: 'docs/overview.md' });
+    expect(byKind.setup).toMatchObject({ status: 'missing', doc: null, target: 'docs/development.md' });
+  });
+
+  it('the overview is the root README or a page directly under docs/, never a nested app README', () => {
+    const intro = `# Navy\n\n${LONG} ${LONG}\n`;
+    expect(docsGapCheck([{ path: 'apps/web/README.md', text: intro }]).pages[0]).toMatchObject({ status: 'missing', doc: null });
+    expect(docsGapCheck([{ path: 'docs/index.md', text: intro }]).pages[0]).toMatchObject({ status: 'covered', doc: { path: 'docs/index.md' } });
+    expect(docsGapCheck([{ path: 'docs/overview.md', text: intro }]).pages[0]).toMatchObject({ status: 'covered', doc: { path: 'docs/overview.md' } });
+  });
+
+  it('a README about tests and setup only is not the overview', () => {
+    const testsOnly = `# Navy\n\nRun these first.\n\n## Installation\n\n${LONG} ${LONG}\n\n## Running the tests\n\n${LONG}\n`;
+    expect(docsGapCheck([{ path: 'README.md', text: testsOnly }]).pages[0]).toMatchObject({ status: 'missing', doc: null });
+    expect(docsGapCheck([{ path: 'README.md', text: `# E2E tests\n\n${LONG} ${LONG}\n` }]).pages[0]).toMatchObject({ status: 'missing' });
+    // A real intro before the setup sections: still the overview.
+    expect(docsGapCheck([{ path: 'README.md', text: `# Navy\n\n${LONG} ${LONG}\n\n## Installation\n\nnpm i\n` }]).pages[0]).toMatchObject({ status: 'covered', doc: { path: 'README.md' } });
+  });
+
   it('one gap line per page', () => {
     const gap = docsGapCheck([{ path: 'README.md', text: README_SHORT }, { path: 'docs/api.md', text: '# API\n\nSoon.' }]);
     const lines = gap.pages.map(docsGapLine);
