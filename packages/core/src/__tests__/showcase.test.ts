@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
   canSeeDive,
+  diveExampleQuestion,
+  diveTopicItems,
+  normaliseDiveTitle,
+  validateDiveTopic,
   replaceShowcaseParagraph,
   showcaseParagraphs,
   showcaseFreshness,
@@ -16,7 +20,7 @@ import {
   validateShowcaseSettingsInput,
   validateShowcaseSuggestionInput,
 } from '../showcase.js';
-import type { ShowcaseView } from '../index.js';
+import type { ShowcaseDive, ShowcaseView } from '../index.js';
 
 describe('canSeeDive', () => {
   it('published for all, private/rejected only for the creator, suggested also for admins', () => {
@@ -139,5 +143,66 @@ describe('showcaseStaleCause', () => {
   it('names the merge, or the weekly check when no PR flagged it', () => {
     expect(showcaseStaleCause({ prNumber: 42 })).toBe('PR #42 changed the code it describes');
     expect(showcaseStaleCause({ prNumber: null })).toBe('the weekly check found it no longer matches the code');
+  });
+});
+
+describe('Dive in more (Showcase 7/12)', () => {
+  const dive = (title: string, state: ShowcaseDive['state'], createdBy: string | null, id = title): ShowcaseDive => ({
+    id,
+    chapterId: 'c1',
+    title,
+    body: '- a point',
+    sources: [],
+    state,
+    createdBy,
+    opens: 0,
+    sourceCommit: null,
+    stale: null,
+    reusedFrom: null,
+    createdAt: '',
+    updatedAt: '',
+  });
+
+  it('normaliseDiveTitle: case, accents, punctuation, spacing and "dive into" do not count', () => {
+    expect(normaliseDiveTitle('  Dive into: The Retry-Queue?  ')).toBe('the retry queue');
+    expect(normaliseDiveTitle('the retry queue')).toBe('the retry queue');
+    expect(normaliseDiveTitle('Café  rules')).toBe(normaliseDiveTitle('cafe rules'));
+    expect(normaliseDiveTitle('Diving deeper')).toBe('diving deeper');
+  });
+
+  it('validateDiveTopic', () => {
+    expect(validateDiveTopic('Retries')).toBeNull();
+    expect(validateDiveTopic('')).toMatch(/required/);
+    expect(validateDiveTopic('?!')).toMatch(/word/);
+    expect(validateDiveTopic('x'.repeat(201))).toMatch(/at most/);
+    expect(validateShowcaseChapterInput({ diveTopics: ['a', 'b'] }, false)).toBeNull();
+    expect(validateShowcaseChapterInput({ diveTopics: 'a' }, false)).toMatch(/list/);
+    expect(validateShowcaseChapterInput({ diveTopics: [' '] }, false)).toMatch(/title/);
+  });
+
+  it('diveTopicItems: published first, suggested topics New until the reader built one, then their own; one per topic', () => {
+    const chapter = {
+      diveTopics: ['The retry queue', 'Who gets a push', 'In the showcase already'],
+      dives: [
+        dive('In the showcase already', 'published', null),
+        dive('the RETRY queue', 'suggested', 'me'),
+        dive('My own question', 'private', 'me'),
+        dive('Not kept', 'rejected', 'me'),
+        dive("Someone else's", 'suggested', 'them'),
+      ],
+    };
+    expect(diveTopicItems(chapter, 'me').map((t) => [t.title, t.mark])).toEqual([
+      ['In the showcase already', 'in-showcase'],
+      ['the RETRY queue', 'suggested'],
+      ['Who gets a push', 'new'],
+      ['My own question', 'yours'],
+      ['Not kept', 'not-kept'],
+    ]);
+    expect(diveTopicItems(chapter, null).map((t) => t.mark)).toEqual(['in-showcase', 'new', 'new']);
+  });
+
+  it('diveExampleQuestion: about the chapter\'s first file, else its title', () => {
+    expect(diveExampleQuestion({ title: 'Pushes', sources: [{ path: 'docs/' }, { path: 'lib/push-core.ts' }] })).toBe('What does push-core.ts do, step by step?');
+    expect(diveExampleQuestion({ title: 'Pushes', sources: [] })).toBe('How does “Pushes” work under the hood?');
   });
 });

@@ -18,6 +18,9 @@
  * draft reaches admins only (the server holds it back from the rest),
  * with a Publish button.
  *
+ * Under each chapter, "Dive in more" (ShowcaseDiveIn.tsx, Showcase 7/12):
+ * its dive topics and a free "dive into …" box, built live for the reader.
+ *
  * Admins switch between Read and Review (ShowcaseReview.tsx: suggestions
  * to approve / edit / reject, readers' dive topics by opens, chapter and
  * audience editing, publish / unpublish); the Review switch carries the
@@ -37,6 +40,7 @@ import { queueDocOpen } from './docs.js';
 import { MARKDOWN_CSS, Markdown } from './Markdown.js';
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { ShowcaseReview } from './ShowcaseReview.js';
+import { ShowcaseDiveIn } from './ShowcaseDiveIn.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseWrong.js';
 import { ShowcaseDraftButton } from './ShowcaseDraftButton.js';
 import { ChapterBody, StatusStrip } from './LiveBlocks.js';
@@ -469,7 +473,20 @@ export function ShowcaseView() {
                   })}
                 </p>
               )}
-              {/* Dive in (Showcase 7/12) plugs in here; a dive takes <ThisIsWrong target={{ diveId }} /> as a whole. */}
+              {mapId && (
+                <ShowcaseDiveIn
+                  key={`${mapId}:${current.id}`}
+                  mapId={mapId}
+                  chapter={current}
+                  userId={me}
+                  canBuild={canSuggest}
+                  aiOn={askOn}
+                  repo={repo}
+                  onOpenDoc={openDoc}
+                  onChanged={() => void load()}
+                  changeRequests={data.changeRequests ?? []}
+                />
+              )}
               {myOnChapter.length > 0 && (
                 <section aria-label="Your suggestions" style={{ marginTop: 22, fontSize: 12.5, color: MUTED, lineHeight: 1.7 }}>
                   <div style={{ fontWeight: 600, color: INK }}>Your suggestions</div>

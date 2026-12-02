@@ -11,6 +11,7 @@ import {
   primaryKey,
   unique,
   index,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 
 // ── Users ──────────────────────────────────────────────────────────
@@ -1189,6 +1190,7 @@ export const showcaseChapters = pgTable(
     status: text('status').notNull().default('draft'),
     sourceCommit: text('source_commit'),
     stale: jsonb('stale'),
+    diveTopics: jsonb('dive_topics').notNull().default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -1208,6 +1210,8 @@ export const showcaseDives = pgTable(
     opens: integer('opens').notNull().default(0),
     sourceCommit: text('source_commit'),
     stale: jsonb('stale'),
+    // A reader's copy of another reader's dive on the same topic (Showcase 7/12).
+    reusedFrom: uuid('reused_from').references((): AnyPgColumn => showcaseDives.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

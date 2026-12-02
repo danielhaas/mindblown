@@ -107,8 +107,22 @@ describe('POST /api/ai/chat — surface showcase', () => {
     expect(opts.systemPrompt).toContain('UNANSWERED:');
     expect(opts.systemPrompt).toContain('mermaid');
     expect(opts.systemPrompt).not.toContain('TREE');
+    expect(opts.systemPrompt).not.toContain('dive into');
     expect(getShowcaseView).toHaveBeenCalledWith('m1', 'reader-1');
     expect(executeTool).toHaveBeenCalledWith('read_repo_file', { path: 'lib/push-core.ts' }, expect.objectContaining({ userId: 'reader-1', surface: 'showcase' }));
+  });
+
+  it('Dive in more: a topic builds one section — heading, points, sources — from the chapter\'s sources first', async () => {
+    fake.turn.mockImplementationOnce(() => turn(say('### Retries\n- Three tries.\nSources: README.md')));
+    const res = await ask({ chapterId: 'c0', dive: 'The retry queue', messages: [{ role: 'user', content: 'Dive into: The retry queue' }] });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('### Retries');
+    const opts = fake.turn.mock.calls[0][0] as RunTurnOptions;
+    expect(opts.tools).toEqual([{ name: 'read_repo_file' }]);
+    expect(opts.systemPrompt).toContain('The reader asked to dive into: "The retry queue" (under the chapter "What it is")');
+    expect(opts.systemPrompt).toContain("Start with this chapter's own sources — README.md");
+    expect(opts.systemPrompt).toContain('### <a short heading');
+    expect(opts.systemPrompt).toContain('UNANSWERED:');
   });
 
   it('aiPolicy local: runs on the local model, with the same read-only tools', async () => {

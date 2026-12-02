@@ -39,7 +39,7 @@ const sourceSchema = z.object({
 export const getShowcaseTool = defineTool({
   name: 'get_showcase',
   description:
-    "The map's showcase: a guided read-through of what was built, written from one commit. Its status (draft/published), the audiences it offers with their suggested chapter path, and every chapter in reading order (title, reading minutes, markdown body, example, sources) with its published dive topics. A chapter or dive a merge touched shows \"May be out of date\" with where its re-check stands; a Freshness line sums them up. Chapter ids are what update_showcase_chapter takes.",
+    "The map's showcase: a guided read-through of what was built, written from one commit. Its status (draft/published), the audiences it offers with their suggested chapter path, and every chapter in reading order (title, reading minutes, markdown body, example, sources) with its published dive topics and the suggested topics not written yet (readers have those built on demand). A chapter or dive a merge touched shows \"May be out of date\" with where its re-check stands; a Freshness line sums them up. Chapter ids are what update_showcase_chapter takes.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },
@@ -74,6 +74,8 @@ export const getShowcaseTool = defineTool({
         const dsrc = renderSources(d.sources);
         if (dsrc) out.push('', dsrc);
       }
+      const topics = c.diveTopics ?? [];
+      if (topics.length > 0) out.push('', `Suggested dive topics, not written yet: ${topics.join('; ')}`);
     }
     if (questions.length > 0) out.push('', '## Open questions', ...questions.map((q, i) => `${i + 1}. ${q}`));
     return out.join('\n');
@@ -94,6 +96,11 @@ export const updateShowcaseChapterTool = defineTool({
     example: z.string().nullable().optional().describe('Example text; null clears it'),
     sources: z.array(sourceSchema).optional().describe('Replaces the list of sources'),
     status: z.enum(SHOWCASE_CHAPTER_STATUSES as unknown as [string, ...string[]]).optional().describe('draft | published'),
+    diveTopics: z
+      .array(z.string().min(1).max(200))
+      .max(20)
+      .optional()
+      .describe('Replaces the suggested dive topics: titles a reader may have built for them ("New" under the chapter)'),
   },
   handler: async (backend, { mapId, chapterId, ...rest }) => {
     const fields = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined)) as ShowcaseChapterInput;

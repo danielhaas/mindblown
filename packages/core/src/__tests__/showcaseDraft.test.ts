@@ -119,6 +119,13 @@ describe('parseShowcaseDraft — the template additions', () => {
     expect(d.openQuestions).toEqual(['Is the coupon code still used? It is read in one place.', 'Who owns refunds?']);
   });
 
+  it('a dive heading with nothing under it is a suggested topic, not a dive (Showcase 7/12)', () => {
+    const d = parseShowcaseDraft('## One\n\nText.\n\n### Dive: Written\n- a point\n\n### Dive: Not yet\n\n### Dive into: Also not yet\n');
+    const [c] = d.chapters;
+    expect(c.dives.map((x) => x.title)).toEqual(['Written']);
+    expect(c.diveTopics).toEqual(['Not yet', 'Also not yet']);
+  });
+
   it('a file without a chapter is refused', () => {
     expect(() => parseShowcaseDraft('# Title\n\nJust text.\n\n## Open questions\n\n1. Why?')).toThrow(ShowcaseDraftParseError);
   });

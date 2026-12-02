@@ -58,11 +58,12 @@ function sampleView(): ShowcaseView {
         status: 'published',
         sourceCommit: null,
         stale: { state: 'checking', flaggedAt: T, prNumber: 42, mergeCommit: 'def5678', files: ['packages/core/src/compute.ts'], suggestionId: null, note: null },
+        diveTopics: ['How the weights are picked'],
         createdAt: T,
         updatedAt: T,
         dives: [
-          { id: 'd1', chapterId: 'c1', title: 'Weighted rollup', body: 'By effort.', sources: [], state: 'published', createdBy: 'u1', opens: 0, sourceCommit: null, stale: null, createdAt: T, updatedAt: T },
-          { id: 'd2', chapterId: 'c1', title: 'My private dive', body: 'Only mine.', sources: [], state: 'private', createdBy: 'u2', opens: 3, sourceCommit: null, stale: null, createdAt: T, updatedAt: T },
+          { id: 'd1', chapterId: 'c1', title: 'Weighted rollup', body: 'By effort.', sources: [], state: 'published', createdBy: 'u1', opens: 0, sourceCommit: null, stale: null, reusedFrom: null, createdAt: T, updatedAt: T },
+          { id: 'd2', chapterId: 'c1', title: 'My private dive', body: 'Only mine.', sources: [], state: 'private', createdBy: 'u2', opens: 3, sourceCommit: null, stale: null, reusedFrom: null, createdAt: T, updatedAt: T },
         ],
       },
     ],
@@ -84,6 +85,7 @@ describe('showcase tools', () => {
     expect(out).toContain('packages/core/src/compute.ts test "rolls up"');
     expect(out).toContain('Dive: Weighted rollup');
     expect(out).not.toContain('My private dive');
+    expect(out).toContain('Suggested dive topics, not written yet: How the weights are picked');
     // Showcase 10/12: a flagged chapter says so, and the Freshness line sums it up.
     expect(out).toContain('⚠ May be out of date — PR #42 changed packages/core/src/compute.ts; being re-checked');
     expect(out).toContain('Freshness: 1 section being re-checked · Last checked');
@@ -107,6 +109,15 @@ describe('showcase tools', () => {
     const after = await getShowcaseTool.handler(backend, { mapId: 'm1' } as never);
     expect(after).toContain('docs/product-vision.md § Core');
     expect(await updateShowcaseChapterTool.handler(backend, { mapId: 'm1', chapterId: 'c1' } as never)).toContain('Nothing to change');
+  });
+
+  it('update_showcase_chapter round-trips the suggested dive topics (Showcase 7/12)', async () => {
+    const { backend, calls } = memoryBackend(sampleView());
+    await updateShowcaseChapterTool.handler(backend, { mapId: 'm1', chapterId: 'c1', diveTopics: ['Why weights', 'Leaf rules'] } as never);
+    expect(calls).toEqual([{ mapId: 'm1', chapterId: 'c1', fields: { diveTopics: ['Why weights', 'Leaf rules'] } }]);
+    expect(await getShowcaseTool.handler(backend, { mapId: 'm1' } as never)).toContain('Suggested dive topics, not written yet: Why weights; Leaf rules');
+    const schema = z.object(updateShowcaseChapterTool.schema);
+    expect(() => schema.parse({ mapId: 'm', chapterId: 'c', diveTopics: [''] })).toThrow();
   });
 
   it('update_showcase_chapter schema rejects a bad status and a source without a path', () => {
