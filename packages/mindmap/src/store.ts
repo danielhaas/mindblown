@@ -69,7 +69,7 @@ export type ActiveView =
   | 'cockpit'
   | 'fleet'
   | 'files'
-  | 'docs'
+  | 'wiki'
   | 'showcase'
   | 'setup';
 
@@ -228,6 +228,9 @@ export interface MindmapState {
 
   // Actions — view
   setActiveView: (view: ActiveView) => void;
+  /** The Wiki tab's open page (mirrored to `?page=`); null = its home page. */
+  wikiPage: string | null;
+  setWikiPage: (path: string | null) => void;
   /** Role lens (roles.ts): filters tabs/panels; never a permission. */
   viewRole: ViewRole;
   setViewRole: (role: ViewRole) => void;
@@ -509,6 +512,8 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
         selectedNodeIds: [],
         selectedNodeId: null,
         editingNodeId: null,
+        // Another map, another repo: its wiki opens on its own home page.
+        wikiPage: null,
         computed: recomputeValues(nodesMap),
         focusNodeId: null,
         maxDepth: DEFAULT_MAX_DEPTH,
@@ -882,6 +887,8 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   // ── View actions ─────────────────────────────────────────────
 
   setActiveView: (view) => set({ activeView: view }),
+  wikiPage: null,
+  setWikiPage: (path) => set({ wikiPage: path }),
   viewRole: readStoredRole(),
   setViewRole: (role) => {
     writeStoredRole(role);

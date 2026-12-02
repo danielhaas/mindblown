@@ -866,5 +866,9 @@ export {
   sectionHeading,
   pageForPath,
   docsFillPrIssues,
+  isDocsPagePath,
 } from './docsFill.js';
+// The Wiki tab (epic 99c56387): home page, sidebar sections, search
+export { isWikiPagePath, wikiReadsText, wikiTitle, buildWiki, searchWiki } from './wiki.js';
+export type { WikiDocInput, WikiPageLink, WikiReferencePage, WikiGroup, WikiStructure, WikiSearchHit } from './wiki.js';
 export type { DocsPageKind, DocsGapStatus, DocsPageSpec, DocsGapEntry, DocsGap, RepoDocInput, DocsFillPrFile, DocsFillReadiness, DocsFillStart } from './docsFill.js';

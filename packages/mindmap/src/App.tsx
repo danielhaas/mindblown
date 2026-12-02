@@ -2395,7 +2395,7 @@ export function App() {
           {activeView === 'requirements' && <RequirementsView />}
           {activeView === 'guide' && <GuideView />}
           {activeView === 'files' && <FilesView />}
-          {activeView === 'docs' && <DocsView />}
+          {activeView === 'wiki' && <DocsView />}
           {activeView === 'showcase' && <ShowcaseView />}
           {activeView === 'setup' && <SetupView onOpenSettings={openSettingsAt} />}
           {activeView === 'list' && (<div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}><PaceStrip /><div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}><ListView /></div></div>)}

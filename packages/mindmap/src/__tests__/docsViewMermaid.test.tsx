@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 /**
- * The Docs tab on the shared renderer: a ```mermaid block in a repo doc is
+ * The Wiki tab on the shared renderer: a ```mermaid block in a repo doc is
  * drawn, and a doc another tab queued (Showcase "Where this lives") opens
  * instead of the README.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 
 const { listRepoDocs, readRepoDoc } = vi.hoisted(() => ({ listRepoDocs: vi.fn(), readRepoDoc: vi.fn() }));
 vi.mock('../api.js', async (importOriginal) => ({
@@ -41,13 +41,15 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe('Docs tab', () => {
+describe('Wiki tab', () => {
   it('opens the doc queued by another tab, and draws its Mermaid diagram', async () => {
     queueDocOpen('m1', 'docs/sync.md', null);
     render(<DocsView />);
     await screen.findByRole('heading', { name: 'Sync' });
     await screen.findByTestId('diagram');
-    expect(readRepoDoc).not.toHaveBeenCalledWith('m1', 'README.md');
+    // The wiki reads README.md for its sidebar, but opens the queued page, not home.
+    await waitFor(() => expect(useMindmapStore.getState().wikiPage).toBe('docs/sync.md'));
+    expect(screen.queryByRole('heading', { name: 'Readme' })).toBeNull();
     // Used once: the next visit opens the default again.
     expect(queuedDoc('m1')).toBeNull();
   });

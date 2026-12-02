@@ -237,7 +237,7 @@ export function assembleQuickShowcase(input: QuickShowcaseInput): ParsedShowcase
     const body = [
       `The repository's documentation, for a reader who wants more than this overview:`,
       lines.join('\n'),
-      more > 0 ? `… and ${more} more in the Docs tab.` : null,
+      more > 0 ? `… and ${more} more in the Wiki tab.` : null,
     ]
       .filter((p): p is string => !!p)
       .join('\n\n');

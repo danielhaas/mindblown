@@ -30,8 +30,8 @@ export const VIEW_TABS: { id: ActiveView; label: string; enabled: boolean }[] = 
   // The shared shelf: every file and link hung anywhere in the map, plus
   // a place to drop what belongs to the map rather than to one node.
   { id: 'files', label: 'Files', enabled: true },
-  // The repo's markdown — specs, ADRs, READMEs — read in place (#550).
-  { id: 'docs', label: 'Docs', enabled: true },
+  // The repo's docs/ as a wiki, plus its other markdown — read in place (#550, epic 99c56387).
+  { id: 'wiki', label: 'Wiki', enabled: true },
   { id: 'list', label: 'List', enabled: true },
   { id: 'calendar', label: 'Calendar', enabled: true },
   { id: 'hill', label: 'Hill Chart', enabled: true },

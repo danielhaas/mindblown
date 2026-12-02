@@ -6,8 +6,8 @@
  * code; the PR merges on its own when the check passes. Shows the gap list
  * afterwards. A fill under way says so; otherwise nothing is rendered.
  *
- * Mounted on the empty Showcase tab and in Settings → AI policy (where the
- * Setup entry "Fill the docs" links to).
+ * Mounted in the Wiki tab when the gap check finds pages missing, and in
+ * Settings → AI policy (where the Setup entry "Fill the docs" links to).
  */
 import { useEffect, useState } from 'react';
 import type { DocsFillReadiness, DocsFillStart } from '@mindblown/core';

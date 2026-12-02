@@ -327,7 +327,7 @@ export async function proposeRepoDocEdit(
       title,
       head: branch,
       base: snap.branch,
-      body: `Edited in the MindBlown Docs tab by ${proposedBy}.\n\nOne file: \`${path}\`.`,
+      body: `Edited in the MindBlown Wiki tab by ${proposedBy}.\n\nOne file: \`${path}\`.`,
     });
     return { path, branch, commitSha: commit.commitSha, pullRequest: pr };
   } catch (err) {

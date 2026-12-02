@@ -15,7 +15,7 @@ const DOC_MAX_CHARS = 200_000;
 export const listDocsTool = defineTool({
   name: 'list_docs',
   description:
-    "List the markdown documents (*.md, *.markdown) on the default branch of the map's connected GitHub/Gitea repo — the same list the Docs tab shows. Read one with read_doc. Fails when the map has no repo connected.",
+    "List the markdown documents (*.md, *.markdown) on the default branch of the map's connected GitHub/Gitea repo — the same files the Wiki tab shows. Read one with read_doc. Fails when the map has no repo connected.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },

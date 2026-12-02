@@ -61,7 +61,7 @@ export const ALL_VIEWS: ActiveView[] = [
   'hill',
   'workload',
   'files',
-  'docs',
+  'wiki',
   'showcase',
   'setup',
 ];
@@ -95,11 +95,11 @@ export const ROLE_CONFIG: Record<ViewRole, RoleConfig> = {
     // today?" — literally).
     // Files: the shared shelf — specs, exports, screenshots — for whoever
     // works the plan. Not for the stakeholder lens, which stays small.
-    // Docs (#550): the repo's specs and READMEs — read by whoever works the plan.
+    // Wiki (#550, epic 99c56387): the repo's docs/ and READMEs — read by whoever works the plan.
     // Gantt (Dan, 2026-11-19): without it the PM took List — a table with
     // dates — for the Gantt. On screen it sits next to Releases (VIEW_TABS).
     // Setup (#722): what the map could still switch on — shown to map admins only (App.tsx).
-    tabs: ['cockpit', 'fleet', 'gantt', 'releases', 'list', 'kanban', 'mindmap', 'files', 'docs', 'setup'],
+    tabs: ['cockpit', 'fleet', 'gantt', 'releases', 'list', 'kanban', 'mindmap', 'files', 'wiki', 'setup'],
     panels: ['blocked', 'triage', 'sprint', 'planHealth', 'property', 'mapChat', 'aiChat'],
   },
   developer: {
@@ -115,7 +115,7 @@ export const ROLE_CONFIG: Record<ViewRole, RoleConfig> = {
     // Plan health (Dan, 2026-09-28): since the sync pack, "is my done
     // ticket really done — issue closed, PR behind it?" is a developer
     // question, so the panel is theirs too.
-    tabs: ['list', 'kanban', 'mindmap', 'fleet', 'files', 'docs'],
+    tabs: ['list', 'kanban', 'mindmap', 'fleet', 'files', 'wiki'],
     panels: ['blocked', 'planHealth', 'property', 'mapChat'],
   },
   all: {

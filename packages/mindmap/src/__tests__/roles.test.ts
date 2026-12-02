@@ -81,9 +81,9 @@ describe('ROLE_CONFIG invariants', () => {
   });
 
   it('Docs tab (#550): PM and developer see it, stakeholder does not', () => {
-    expect(isTabVisible('pm', 'docs')).toBe(true);
-    expect(isTabVisible('developer', 'docs')).toBe(true);
-    expect(isTabVisible('stakeholder', 'docs')).toBe(false);
+    expect(isTabVisible('pm', 'wiki')).toBe(true);
+    expect(isTabVisible('developer', 'wiki')).toBe(true);
+    expect(isTabVisible('stakeholder', 'wiki')).toBe(false);
   });
 
   it('Plan health panel (carries the sync pack): PM and developer see it, stakeholder does not', () => {

@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Node, Showcase, ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
-import { computeTree, docsGapCheck } from '@mindblown/core';
+import { computeTree } from '@mindblown/core';
 
 const { getShowcase, setShowcaseStatus, listRepoDocs, fetchFleetJournal, markShowcaseSectionFresh, getShowcaseDraftReadiness, buildQuickShowcase, getDocsFill, startDocsFill } = vi.hoisted(() => ({
   buildQuickShowcase: vi.fn(),
@@ -194,28 +194,6 @@ describe('Showcase tab', () => {
     expect(screen.queryByRole('button', { name: 'Draft a showcase' })).toBeNull();
   });
 
-  it('no showcase: an admin is offered "Fill the docs" once; it starts the fill and shows the gap list; a fill under way says so', async () => {
-    getShowcase.mockResolvedValue({ showcase: null, chapters: [] });
-    getShowcaseDraftReadiness.mockResolvedValue({ defaultAudience: 'a new teammate', openTicket: null, canDraft: true, reason: null, message: null });
-    getDocsFill.mockResolvedValue({ enabled: false, canFill: true, reason: null, message: null, openTicket: null, started: false, offer: true });
-    const gap = docsGapCheck([{ path: 'README.md', text: '# Shop\n\nA shop.\n' }, { path: 'docs/api.md', text: '# API\n\n- `GET /a`\n- `GET /b`\n- `GET /c`\n' }]);
-    startDocsFill.mockResolvedValue({ node: { id: 'n1', text: 'Fill the docs' }, created: true, gap, message: 'Ticket created: “Fill the docs” — 5 pages to write.' });
-    setMap({ admin: true });
-    const admin = render(<ShowcaseView />);
-    fireEvent.click(await admin.findByRole('button', { name: 'Fill the docs' }));
-    const result = await admin.findByTestId('docs-fill-result');
-    expect(startDocsFill).toHaveBeenCalledWith('m1');
-    expect(result.textContent).toContain('5 pages to write');
-    expect(result.textContent).toContain('API: covered by docs/api.md');
-    expect(result.textContent).toContain('Glossary: missing — docs/glossary.md');
-    admin.unmount();
-
-    getDocsFill.mockResolvedValue({ enabled: true, canFill: true, reason: null, message: null, openTicket: { id: 'n1', text: 'Fill the docs', status: 'todo' }, started: true, offer: false });
-    const again = render(<ShowcaseView />);
-    expect(await again.findByText(/A docs fill is under way/)).toBeTruthy();
-    expect(again.queryByRole('button', { name: 'Fill the docs' })).toBeNull();
-  });
-
   it('a draft shows admins a Publish button that publishes and reloads', async () => {
     getShowcase.mockResolvedValue({ showcase: showcase({ status: 'draft', publishedAt: null, publishedBy: null }), chapters: [chapter(0)] });
     setShowcaseStatus.mockResolvedValue({ showcase: showcase() });
@@ -278,7 +256,7 @@ describe('Showcase tab', () => {
     expect(file.getAttribute('href')).toBe('https://forge/o/r/blob/main/src/sync.ts');
     fireEvent.click(screen.getByRole('link', { name: 'docs/sync.md § How it works' }));
     expect(queuedDoc('m1')).toEqual({ path: 'docs/sync.md', hash: 'how-it-works' });
-    expect(useMindmapStore.getState().activeView).toBe('docs');
+    expect(useMindmapStore.getState().activeView).toBe('wiki');
   });
 
   it('freshness: the rail box says what waits and when it was checked; a flagged chapter carries a marker and a note', async () => {

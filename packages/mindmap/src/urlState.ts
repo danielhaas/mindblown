@@ -45,6 +45,8 @@ const PARAM = {
   reqVersion: 'rv',
   // 'exact' = "only this release"; absent = cumulative ("through").
   reqVersionMode: 'rvm',
+  // The Wiki tab's open page (a repo path); only with view=wiki.
+  page: 'page',
 } as const;
 
 /** The literal `rv` value meaning "only requirements with no release". */
@@ -76,7 +78,7 @@ const VIEW_IDS: ReadonlySet<string> = new Set<ActiveView>([
   'cockpit',
   'fleet',
   'files',
-  'docs',
+  'wiki',
   'showcase',
   'setup',
 ]);
@@ -85,6 +87,8 @@ const VIEW_IDS: ReadonlySet<string> = new Set<ActiveView>([
 const LEGACY_VIEW: Record<string, ActiveView> = {
   // Questions moved from its own tab onto the Fleet page (2026-09-26).
   asks: 'fleet',
+  // The Docs tab became the Wiki tab (epic 99c56387).
+  docs: 'wiki',
 };
 
 // ── Shape ──────────────────────────────────────────────────────
@@ -107,6 +111,8 @@ export interface UrlState {
   reqVersion: string | null;
   /** 'exact' when the register shows only the selected release; null = cumulative. */
   reqVersionMode: 'exact' | null;
+  /** The Wiki tab's open page, a repo path (`docs/api.md`); null = its home page. */
+  page: string | null;
 }
 
 export const EMPTY_URL_STATE: UrlState = {
@@ -120,10 +126,11 @@ export const EMPTY_URL_STATE: UrlState = {
   phase: null,
   reqVersion: null,
   reqVersionMode: null,
+  page: null,
 };
 
 /** Keys that count as navigation — these push a history entry. */
-export const NAV_KEYS: readonly (keyof UrlState)[] = ['map', 'view', 'focus', 'node'];
+export const NAV_KEYS: readonly (keyof UrlState)[] = ['map', 'view', 'focus', 'node', 'page'];
 
 // ── Parse ──────────────────────────────────────────────────────
 
@@ -169,6 +176,8 @@ export function parseUrlState(search: string): UrlState {
     phase: readId(params, PARAM.phase),
     reqVersion: readId(params, PARAM.reqVersion),
     reqVersionMode: readId(params, PARAM.reqVersionMode) === 'exact' ? 'exact' : null,
+    // A page means something only on the wiki — a stray one on another view is dropped.
+    page: view === 'wiki' ? readId(params, PARAM.page) : null,
   };
 }
 
@@ -206,6 +215,8 @@ export function serializeUrlState(search: string, state: UrlState): string {
       params.set(PARAM.reqVersionMode, state.reqVersionMode);
     }
   }
+
+  if (state.page && state.view === 'wiki') params.set(PARAM.page, state.page);
 
   const str = params.toString();
   return str === '' ? '' : `?${str}`;
@@ -252,6 +263,8 @@ export function validateUrlState(state: UrlState, ctx: UrlStateContext): UrlStat
         ? state.reqVersion
         : null,
     reqVersionMode: state.reqVersionMode,
+    // Checked by the Wiki tab against the repo's files (a deleted page opens home).
+    page: state.page,
   };
 }
 

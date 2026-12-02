@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+/**
+ * The Wiki tab (epic 99c56387): opens on the overview, lists the reference
+ * pages first, then the other docs/ pages by folder, then the markdown
+ * outside docs/ collapsed; search runs over the pages' text; `?page=`
+ * opens a page; links between pages stay inside; no repo is one line.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+const { listRepoDocs, readRepoDoc, getDocsFill } = vi.hoisted(() => ({ listRepoDocs: vi.fn(), readRepoDoc: vi.fn(), getDocsFill: vi.fn() }));
+vi.mock('../api.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api.js')>()),
+  listRepoDocs,
+  readRepoDoc,
+  getDocsFill,
+}));
+vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
+
+import { DocsView } from '../DocsView.js';
+import { ApiError } from '../api.js';
+import { useMindmapStore } from '../store.js';
+
+const words = Array.from({ length: 60 }, (_, i) => `w${i}`).join(' ');
+const TEXT: Record<string, string> = {
+  'README.md': `# Navy\n\n${words}\n\nSee [the API](docs/api.md).`,
+  'NEXT_STEPS.md': '# Next',
+  'docs/architecture.md': '# Architecture\n\n```mermaid\ngraph TD\n  A --> B\n```',
+  'docs/api.md': '# API\n\nThe ingest endpoint. Back to [architecture](architecture.md).',
+  'docs/multi-team-isolation.md': '# Multi-team isolation',
+  'docs/showcase-draft.md': '# Draft',
+  'docs/feature-tour/README.md': '# Feature tour',
+};
+
+function setRepo(paths: string[]) {
+  listRepoDocs.mockResolvedValue({
+    repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/o/r', fileWebUrlBase: 'https://f/o/r/blob/main/' },
+    treeSha: 't',
+    docs: [...paths].sort().map((path) => ({ path, sha: `sha-${path}`, size: 10 })),
+    truncated: false,
+  });
+}
+
+beforeEach(() => {
+  Element.prototype.scrollTo ??= () => {};
+  setRepo(Object.keys(TEXT));
+  readRepoDoc.mockReset().mockImplementation(async (_m: string, path: string) => ({ path, sha: `sha-${path}`, size: 10, text: TEXT[path], utf8: true, webUrl: `https://f/o/r/blob/main/${path}` }));
+  getDocsFill.mockReset().mockResolvedValue({ enabled: false, canFill: true, reason: null, message: null, openTicket: null, started: false, offer: true });
+  useMindmapStore.setState({
+    currentMapId: 'm1',
+    currentMap: { id: 'm1', createdBy: 'u1' } as never,
+    user: { id: 'u1' } as never,
+    members: [{ userId: 'u1', name: 'Ann', email: 'a@x', permission: 'admin' }],
+    membersMapId: 'm1',
+    membersError: null,
+    loadMembers: vi.fn(async () => {}) as never,
+    wikiPage: null,
+  });
+});
+afterEach(() => cleanup());
+
+const nav = () => screen.getByRole('navigation', { name: 'Wiki pages' });
+
+describe('Wiki tab', () => {
+  it('opens on the overview; reference pages first, then the other docs/ pages by folder, then the rest collapsed', async () => {
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Navy' });
+    const items = within(nav())
+      .getAllByRole('button')
+      .map((b) => b.textContent);
+    expect(items).toEqual(['Overview', 'Architecture', 'API', 'Multi-team isolation', 'Feature tour', 'NEXT_STEPS.md']);
+    const other = nav().querySelector('details')!;
+    expect(other.open).toBe(false);
+    expect(other.textContent).toContain('Other files in the repo (1)');
+    expect(nav().textContent).not.toContain('Draft');
+    // The home page stays a bare ?view=wiki.
+    expect(useMindmapStore.getState().wikiPage).toBeNull();
+  });
+
+  it('draws the architecture diagram, and keeps links between pages inside the wiki', async () => {
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Navy' });
+    fireEvent.click(screen.getByRole('link', { name: 'the API' }));
+    await screen.findByRole('heading', { name: 'API' });
+    expect(useMindmapStore.getState().wikiPage).toBe('docs/api.md');
+    expect(screen.getByRole('link', { name: 'Open in repo ↗' }).getAttribute('href')).toBe('https://f/o/r/blob/main/docs/api.md');
+    fireEvent.click(screen.getByRole('link', { name: 'architecture' }));
+    await screen.findByTestId('diagram');
+  });
+
+  it('opens the page a deep link names, and follows Back to the home page', async () => {
+    useMindmapStore.setState({ wikiPage: 'docs/api.md' });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    useMindmapStore.setState({ wikiPage: null });
+    await screen.findByRole('heading', { name: 'Navy' });
+  });
+
+  it('searches the titles and text of the pages', async () => {
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Navy' });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the wiki' }), { target: { value: 'ingest' } });
+    const hits = within(nav()).getAllByRole('button');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].textContent).toContain('API');
+    expect(hits[0].textContent).toContain('ingest endpoint');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the wiki' }), { target: { value: 'zzz' } });
+    expect(within(nav()).getByText('Nothing matches.')).toBeTruthy();
+  });
+
+  it('offers "Fill the docs" when reference pages are missing, not when all are there', async () => {
+    render(<DocsView />);
+    expect(await screen.findByRole('button', { name: 'Fill the docs' })).toBeTruthy();
+    cleanup();
+    getDocsFill.mockClear();
+
+    const full: Record<string, string> = {
+      'docs/overview.md': `# Overview\n\n${words}`,
+      'docs/architecture.md': `# Architecture\n\n\`\`\`mermaid\ngraph TD\n  A-->B\n\`\`\`\n\n${words} ${words}`,
+      'docs/api.md': '# API\n\n- `GET /a`\n- `GET /b`\n- `GET /c`',
+      'docs/data-model.md': '# Data model\n\n| a | b |\n|---|---|\n| 1 | 2 |',
+      'docs/development.md': '# Development\n\n```\npnpm test\n```\n\nRun the tests.',
+      'docs/glossary.md': '# Glossary\n\n- **A** — a\n- **B** — b\n- **C** — c',
+    };
+    setRepo(Object.keys(full));
+    readRepoDoc.mockImplementation(async (_m: string, path: string) => ({ path, sha: `sha-${path}`, size: 10, text: full[path], utf8: true, webUrl: `https://f/o/r/blob/main/${path}` }));
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Overview' });
+    expect(within(nav()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Overview', 'Architecture', 'API', 'Data model', 'Setup, run and test', 'Glossary']);
+    await waitFor(() => expect(getDocsFill).not.toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Fill the docs' })).toBeNull();
+  });
+
+  it('a map with no repo says to connect one', async () => {
+    listRepoDocs.mockRejectedValue(new ApiError(404, 'This map has no repository connected', 'NO_REPO'));
+    render(<DocsView />);
+    expect(await screen.findByText('No repository connected')).toBeTruthy();
+    expect(screen.getByText(/Connect a GitHub or Gitea repo/)).toBeTruthy();
+  });
+});
