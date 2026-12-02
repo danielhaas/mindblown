@@ -5,11 +5,14 @@
  * decides on (a dive to keep, a text fix).
  *
  * Who sees and writes what (the REST routes and services/showcase.ts):
- *   - view: read the showcase, its chapters and the published dives;
+ *   - view: read the showcase, its chapters and the published dives; say
+ *     "This is wrong" (a change ticket or a text fix — showcaseWrong.ts);
  *   - edit: build a private dive (only its creator sees it), ask to keep it,
  *     propose a text fix;
  *   - admin: publish, edit chapters, decide suggestions.
  */
+
+import type { ShowcaseChangeRequest } from './showcaseWrong.js';
 
 export type ShowcaseStatus = 'draft' | 'published';
 export type ShowcaseChapterStatus = 'draft' | 'published';
@@ -83,6 +86,12 @@ export interface ShowcaseChapter {
   sourceCommit: string | null;
   /** Set when a merge touched its sources: "may be out of date" (Showcase 10/12). */
   stale: ShowcaseStaleFlag | null;
+  /**
+   * Dive topics suggested for this chapter that nobody wrote yet (a draft's
+   * `### Dive:` heading without points). A reader opening one has it built
+   * for them (Showcase 7/12); the reader sees it as "New" until then.
+   */
+  diveTopics: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -101,6 +110,12 @@ export interface ShowcaseDive {
   sourceCommit: string | null;
   /** Set when a merge touched its sources (published dives only). */
   stale: ShowcaseStaleFlag | null;
+  /**
+   * The dive this one is a reader's copy of: another reader built the same
+   * topic first, so it was reused, not built again (Showcase 7/12). Opening
+   * the copy counts on the original too. null = built for its reader.
+   */
+  reusedFrom: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -133,6 +148,8 @@ export interface ShowcaseChapterView extends ShowcaseChapter {
 export interface ShowcaseView {
   showcase: Showcase | null;
   chapters: ShowcaseChapterView[];
+  /** Open "This is wrong" change tickets (Showcase 8/12), shown on their paragraph to every reader. */
+  changeRequests?: ShowcaseChangeRequest[];
 }
 
 /** Fields of a chapter a write may set; every one optional on an update. */
@@ -144,6 +161,7 @@ export interface ShowcaseChapterInput {
   example?: string | null;
   sources?: ShowcaseSource[];
   status?: ShowcaseChapterStatus;
+  diveTopics?: string[];
 }
 
 export interface ShowcaseDiveInput {
@@ -262,6 +280,7 @@ export function replaceShowcaseParagraph(body: string, index: number, text: stri
 const MAX_TITLE = 200;
 const MAX_BODY = 100_000;
 const MAX_SOURCES = 50;
+const MAX_DIVE_TOPICS = 20;
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -298,7 +317,7 @@ export function validateShowcaseAudiences(audiences: unknown): string | null {
 /** Why this chapter input is not acceptable, or null. `creating` = title and body are required. */
 export function validateShowcaseChapterInput(input: unknown, creating: boolean): string | null {
   if (!isObject(input)) return 'a chapter is an object';
-  const { title, position, readingMinutes, body, example, sources, status } = input;
+  const { title, position, readingMinutes, body, example, sources, status, diveTopics } = input;
   if (creating || title !== undefined) {
     if (typeof title !== 'string' || !title.trim()) return 'title is required';
     if (title.length > MAX_TITLE) return `title is at most ${MAX_TITLE} characters`;
@@ -319,7 +338,97 @@ export function validateShowcaseChapterInput(input: unknown, creating: boolean):
   if (status !== undefined && !SHOWCASE_CHAPTER_STATUSES.includes(status as ShowcaseChapterStatus)) {
     return `status is one of ${SHOWCASE_CHAPTER_STATUSES.join(', ')}`;
   }
+  if (diveTopics !== undefined) {
+    if (!Array.isArray(diveTopics)) return 'diveTopics must be a list';
+    if (diveTopics.length > MAX_DIVE_TOPICS) return `at most ${MAX_DIVE_TOPICS} dive topics`;
+    for (const t of diveTopics) {
+      if (typeof t !== 'string' || !t.trim()) return 'each dive topic is a title';
+      if (t.length > MAX_TITLE) return `a dive topic is at most ${MAX_TITLE} characters`;
+    }
+  }
   return null;
+}
+
+// ── Dive in (Showcase 7/12) ─────────────────────────────────────
+
+/**
+ * A dive topic's title as it is matched: two readers asking the same
+ * topic on the same chapter get the one dive (built once, reused).
+ * Case, accents, punctuation, spacing and a leading "dive into" do not count.
+ */
+export function normaliseDiveTitle(title: string): string {
+  return title
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .replace(/^dive (?:in(?:to)? )?(?:on |about )?/, '')
+    .trim();
+}
+
+/** Why this "dive into …" topic is not acceptable, or null. */
+export function validateDiveTopic(title: unknown): string | null {
+  if (typeof title !== 'string' || !title.trim()) return 'title is required';
+  if (title.length > MAX_TITLE) return `title is at most ${MAX_TITLE} characters`;
+  if (!normaliseDiveTitle(title)) return 'title needs a word';
+  return null;
+}
+
+/** POST …/chapters/:chapterId/dives/open: the dive this reader gets for a topic, or null = build it. */
+export interface ShowcaseDiveOpenResult {
+  dive: ShowcaseDive | null;
+  /** How the dive came: already in the showcase, the reader's own, or another reader's reused. */
+  via: 'published' | 'own' | 'reused' | null;
+}
+
+/** How a topic under "Dive in more" shows to its reader. */
+export type DiveTopicMark = 'in-showcase' | 'new' | 'yours' | 'suggested' | 'not-kept';
+
+export interface DiveTopicItem {
+  title: string;
+  mark: DiveTopicMark;
+  /** The dive behind it; null = a "New" topic nobody built for this reader yet. */
+  dive: ShowcaseDive | null;
+}
+
+const OWN_MARK: Record<ShowcaseDiveState, DiveTopicMark> = {
+  published: 'in-showcase',
+  private: 'yours',
+  suggested: 'suggested',
+  rejected: 'not-kept',
+};
+
+/**
+ * The "Dive in more" list under a chapter, for this reader: the published
+ * dives ("In the showcase"), the chapter's suggested topics — "New" until
+ * this reader built one, then their dive — and the reader's own other
+ * dives. One entry per topic (normaliseDiveTitle); another reader's dive
+ * never shows (an admin's view holds suggested ones — not here).
+ */
+export function diveTopicItems(chapter: Pick<ShowcaseChapterView, 'dives' | 'diveTopics'>, userId: string | null): DiveTopicItem[] {
+  const out: DiveTopicItem[] = [];
+  const seen = new Set<string>();
+  const add = (title: string, mark: DiveTopicMark, dive: ShowcaseDive | null) => {
+    const key = normaliseDiveTitle(title);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push({ title, mark, dive });
+  };
+  const own = chapter.dives.filter((d) => d.state !== 'published' && userId != null && d.createdBy === userId);
+  for (const d of chapter.dives) if (d.state === 'published') add(d.title, 'in-showcase', d);
+  for (const t of chapter.diveTopics ?? []) {
+    const mine = own.find((d) => normaliseDiveTitle(d.title) === normaliseDiveTitle(t));
+    add(mine?.title ?? t, mine ? OWN_MARK[mine.state] : 'new', mine ?? null);
+  }
+  for (const d of own) add(d.title, OWN_MARK[d.state], d);
+  return out;
+}
+
+/** The example under the "Or dive into …" box: one question about this chapter. */
+export function diveExampleQuestion(chapter: Pick<ShowcaseChapter, 'title' | 'sources'>): string {
+  const file = chapter.sources.find((s) => /\.[A-Za-z0-9]+$/.test(s.path))?.path;
+  return file ? `What does ${file.split('/').pop()} do, step by step?` : `How does “${chapter.title}” work under the hood?`;
 }
 
 /** Why this dive input is not acceptable, or null. */
@@ -499,6 +608,12 @@ export interface ShowcaseStaleFlag {
   suggestionId: string | null;
   /** Why it is out of date, or why the AI could not check it. */
   note: string | null;
+  /**
+   * Set when a "This is wrong" change ticket on it is done (Showcase 8/12)
+   * rather than a merge touching its sources: the text describes the old
+   * behaviour. `prNumber` is then the ticket's merged PR, or 0.
+   */
+  changeRequest?: { nodeId: string; text: string; ref: string | null; paragraph: number | null } | null;
 }
 
 /** A file a merged PR changed (the forge's PR files). */

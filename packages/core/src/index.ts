@@ -707,6 +707,10 @@ export {
   validateShowcaseAudiences,
   validateShowcaseChapterInput,
   validateShowcaseDiveInput,
+  normaliseDiveTitle,
+  validateDiveTopic,
+  diveTopicItems,
+  diveExampleQuestion,
   validateShowcaseSuggestionInput,
   validateShowcaseSettingsInput,
   validateShowcaseDecisionInput,
@@ -737,6 +741,9 @@ export type {
   ShowcaseView,
   ShowcaseChapterInput,
   ShowcaseDiveInput,
+  ShowcaseDiveOpenResult,
+  DiveTopicMark,
+  DiveTopicItem,
   ShowcaseSuggestionInput,
   ShowcaseSettingsInput,
   ShowcaseDecisionInput,
@@ -796,3 +803,24 @@ export {
   showcaseEditedChapters,
 } from './showcaseQuick.js';
 export type { QuickShowcaseBranch, QuickShowcaseDoc, QuickShowcaseInput } from './showcaseQuick.js';
+// "This is wrong" (Showcase 8/12): a reader's report → a change ticket or a text fix
+export {
+  SHOWCASE_WRONG_CASES,
+  SHOWCASE_CHANGE_TAG,
+  SHOWCASE_CHANGES_PARENT,
+  validateShowcaseWrongInput,
+  showcaseWrongTitle,
+  parseShowcaseWrongReply,
+  showcaseChangeTicketBody,
+  ticketRef,
+  changeRequestBadge,
+} from './showcaseWrong.js';
+export type {
+  ShowcaseWrongCase,
+  ShowcaseWrongTarget,
+  ShowcaseWrongCheckInput,
+  ShowcaseWrongCheck,
+  ShowcaseWrongInput,
+  ShowcaseChangeRequest,
+  ShowcaseWrongOutcome,
+} from './showcaseWrong.js';

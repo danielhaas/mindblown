@@ -190,7 +190,7 @@ function minutes(text: string): number {
 }
 
 function chapter(title: string, body: string, sources: ShowcaseSource[] = []): ParsedShowcaseChapter {
-  return { title, body, example: null, sources, readingMinutes: minutes(body), dives: [] };
+  return { title, body, example: null, sources, readingMinutes: minutes(body), dives: [], diveTopics: [] };
 }
 
 /** Markdown link text without brackets that would break it. */

@@ -2024,6 +2024,24 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS stale JSONB`);
   // Showcase 13: the quick version, written from the README, docs and map — the fleet's draft replaces it.
   await db.execute(sql`ALTER TABLE showcases ADD COLUMN IF NOT EXISTS quick BOOLEAN NOT NULL DEFAULT false`);
+  // Dive in (Showcase 7/12): a chapter's suggested topics nobody wrote yet, and a reader's reused copy.
+  await db.execute(sql`ALTER TABLE showcase_chapters ADD COLUMN IF NOT EXISTS dive_topics JSONB NOT NULL DEFAULT '[]'::jsonb`);
+  await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS reused_from UUID REFERENCES showcase_dives(id) ON DELETE SET NULL`);
+  // "This is wrong" → a change ticket on a paragraph or a dive (Showcase 8/12).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS showcase_change_requests (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      showcase_id UUID NOT NULL REFERENCES showcases(id) ON DELETE CASCADE,
+      chapter_id UUID NOT NULL REFERENCES showcase_chapters(id) ON DELETE CASCADE,
+      paragraph INTEGER,
+      dive_id UUID REFERENCES showcase_dives(id) ON DELETE CASCADE,
+      node_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+      requested_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      done_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_change_requests_showcase_idx ON showcase_change_requests (showcase_id)`);
 
   console.log('[db] Migrations complete.');
 }

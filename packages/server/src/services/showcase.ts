@@ -11,7 +11,9 @@
  */
 import {
   canSeeDive,
+  normaliseDiveTitle,
   replaceShowcaseParagraph,
+  validateDiveTopic,
   showcaseParagraphs,
   validateShowcaseChapterInput,
   validateShowcaseDecisionInput,
@@ -23,6 +25,7 @@ import {
   type ShowcaseChapterInput,
   type ShowcaseDive,
   type ShowcaseDiveInput,
+  type ShowcaseDiveOpenResult,
   type ShowcaseReview,
   type ShowcaseSettingsInput,
   type ShowcaseSuggestion,
@@ -33,6 +36,7 @@ import {
 } from '@mindblown/core';
 import * as showcaseDb from '../db/showcase.js';
 import * as permDb from '../db/permissions.js';
+import { settleChangeRequests } from './showcaseWrong.js';
 
 export class ShowcaseValidationError extends Error {}
 export class ShowcaseNotFoundError extends Error {}
@@ -67,12 +71,16 @@ export async function getShowcaseView(mapId: string, userId: string | null): Pro
   const admin = await isAdmin(mapId, userId);
   // A draft is the owner's work in progress: only map admins see it.
   if (showcase.status !== 'published' && !admin) return { showcase: null, chapters: [] };
+  // "This is wrong" tickets (Showcase 8/12): open ones badge their paragraph; a done one flags its section first.
+  const { open: changeRequests } = await settleChangeRequests(mapId, showcase.id);
   const chapters = await showcaseDb.listChapters(showcase.id);
   const dives = await showcaseDb.listDives(chapters.map((c) => c.id));
   const visible = dives.filter((d) => canSeeDive(d, userId, admin));
   return {
     showcase,
     chapters: chapters.map((c) => ({ ...c, dives: visible.filter((d) => d.chapterId === c.id) })),
+    // A badge on a dive the reader cannot see would name what they cannot read.
+    changeRequests: changeRequests.filter((r) => !r.diveId || visible.some((d) => d.id === r.diveId)),
   };
 }
 
@@ -98,7 +106,7 @@ export async function saveShowcase(mapId: string, userId: string | null, input: 
 
 function chapterFields(input: ShowcaseChapterInput): ShowcaseChapterInput {
   const out: ShowcaseChapterInput = {};
-  for (const key of ['title', 'position', 'readingMinutes', 'body', 'example', 'sources', 'status'] as const) {
+  for (const key of ['title', 'position', 'readingMinutes', 'body', 'example', 'sources', 'status', 'diveTopics'] as const) {
     if (input[key] !== undefined) (out as Record<string, unknown>)[key] = input[key];
   }
   return out;
@@ -153,6 +161,50 @@ export async function createDive(
     state: input.state ?? 'private',
     createdBy: userId,
   });
+}
+
+/**
+ * "Dive in more" (Showcase 7/12): a reader opens a topic on a chapter — a
+ * suggested one or one they typed. Matched on the chapter and the
+ * normalised title (normaliseDiveTitle), the first that fits wins:
+ *   1. the topic is in the showcase (published) → that dive;
+ *   2. the reader built it before (any state) → theirs again;
+ *   3. another reader built it AND offered it to the owner (keep-dive →
+ *      state 'suggested') → a private copy for this reader, pointing at the
+ *      original (reusedFrom) — not built again, and the original's open
+ *      count grows with every reader who opens it. A dive its reader kept
+ *      private (or the owner rejected) is never handed to anyone else;
+ *   4. nobody did → `dive: null`: the reader's AI builds it, then saves it
+ *      as their private dive (POST …/dives).
+ * Every hit counts as one open.
+ */
+export async function openDiveTopic(mapId: string, chapterId: string, userId: string | null, title: unknown): Promise<ShowcaseDiveOpenResult> {
+  check(validateDiveTopic(title));
+  await requireChapter(mapId, chapterId);
+  const key = normaliseDiveTitle(title as string);
+  const same = (await showcaseDb.listDives([chapterId])).filter((d) => normaliseDiveTitle(d.title) === key && d.body.trim());
+
+  const published = same.find((d) => d.state === 'published');
+  const own = userId ? same.find((d) => d.createdBy === userId) : undefined;
+  const hit = published ? { dive: published, via: 'published' as const } : own ? { dive: own, via: 'own' as const } : null;
+  if (hit) {
+    await showcaseDb.incrementDiveOpens(hit.dive.id, hit.dive.reusedFrom);
+    return { dive: { ...hit.dive, opens: hit.dive.opens + 1 }, via: hit.via };
+  }
+
+  // Another reader's, only one they offered (suggested); copy the original, so its count holds every reader.
+  const origin = same.find((d) => d.reusedFrom === null && d.state === 'suggested');
+  if (!origin) return { dive: null, via: null };
+  const copy = await showcaseDb.insertDive(chapterId, {
+    title: origin.title,
+    body: origin.body,
+    sources: origin.sources,
+    state: 'private',
+    createdBy: userId,
+    reusedFrom: origin.id,
+  });
+  await showcaseDb.incrementDiveOpens(copy.id, origin.id);
+  return { dive: { ...copy, opens: 1 }, via: 'reused' };
 }
 
 /** The suggestions this reader may see: all of them for an admin, their own otherwise. */
@@ -346,7 +398,7 @@ export async function getReview(mapId: string): Promise<ShowcaseReview> {
 export async function markDiveOpened(mapId: string, diveId: string, userId: string | null): Promise<void> {
   const dive = await showcaseDb.getDiveOnMap(mapId, diveId);
   if (!dive || !canSeeDive(dive, userId, await isAdmin(mapId, userId))) throw new ShowcaseNotFoundError(`Dive ${diveId} not found`);
-  await showcaseDb.incrementDiveOpens(dive.id);
+  await showcaseDb.incrementDiveOpens(dive.id, dive.reusedFrom);
 }
 
 /**

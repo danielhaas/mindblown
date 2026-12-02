@@ -6,16 +6,21 @@
  *   POST   /api/maps/:id/showcase/chapters                     admin  chapter → { chapter }
  *   PATCH  /api/maps/:id/showcase/chapters/:chapterId          admin  partial chapter → { chapter }
  *   DELETE /api/maps/:id/showcase/chapters/:chapterId          admin
- *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives    edit   { title, body, sources?, state? } → { dive }
+ *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives    view   { title, body, sources?, state? } → { dive }
+ *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives/open  view  { title } → ShowcaseDiveOpenResult (Dive in, 7/12:
+ *          the published / own / another reader's reused dive on that topic, counted as an open; dive null = build it)
  *   POST   /api/maps/:id/showcase/dives/:diveId/opened         view   a reader opened a dive they see → 204
  *   POST   /api/maps/:id/showcase/dives/:diveId/publish        admin  promote a private dive → 204 (web session)
  *   POST   /api/maps/:id/showcase/sections/:kind/:sectionId/fresh  admin  a flagged chapter|dive still holds → 204 (Showcase 10/12)
  *   GET    /api/maps/:id/showcase/review                       admin  → ShowcaseReview (pending + what they change, dives by opens)
  *   GET    /api/maps/:id/showcase/suggestions?status=          view   → { suggestions } (an admin: all; else the caller's own)
- *   POST   /api/maps/:id/showcase/suggestions                  edit   keep-dive | text-fix → { suggestion }
+ *   POST   /api/maps/:id/showcase/suggestions                  view   keep-dive | text-fix → { suggestion }
  *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject, text?, title?, body? } → { suggestion }
  *   POST   /api/maps/:id/showcase/questions                    view   { question, context? } → ShowcaseQuestionOutcome
  *          (a question the reader's chat could not answer, sent to the map owner — services/showcaseQuestion)
+ *   POST   /api/maps/:id/showcase/wrong/check                  view   { chapterId, paragraph? | diveId, wanted } → ShowcaseWrongCheck
+ *   POST   /api/maps/:id/showcase/wrong                        view   … + { case: product|text, title?, proposedText?, files?, reason? }
+ *          → ShowcaseWrongOutcome ("This is wrong", Showcase 8/12 — services/showcaseWrong)
  *   GET    /api/maps/:id/showcase/draft                        admin  → ShowcaseDraftReadiness (can it draft, why not)
  *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created } (services/showcaseDraft.ts)
  *   POST   /api/maps/:id/showcase/quick                        admin  → 201 { showcase, chapters, via, fallback } — the quick version
@@ -27,13 +32,22 @@
  * SHOWCASE_DECISION_NEEDS_SESSION before anything is read.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { ShowcaseChapterInput, ShowcaseDecisionInput, ShowcaseDiveInput, ShowcaseSettingsInput, ShowcaseSuggestionInput } from '@mindblown/core';
+import type {
+  ShowcaseChapterInput,
+  ShowcaseDecisionInput,
+  ShowcaseDiveInput,
+  ShowcaseSettingsInput,
+  ShowcaseSuggestionInput,
+  ShowcaseWrongCheckInput,
+  ShowcaseWrongInput,
+} from '@mindblown/core';
 import { isAgentRequest } from '../auth.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as showcase from '../services/showcase.js';
 import { askOwner, ShowcaseQuestionError } from '../services/showcaseQuestion.js';
 import * as showcaseDraft from '../services/showcaseDraft.js';
 import { buildQuickShowcase, ShowcaseQuickError } from '../services/showcaseQuick.js';
+import { checkWrong, reportWrong, ShowcaseWrongError } from '../services/showcaseWrong.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
 
@@ -100,8 +114,10 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
+  // Diving in is what a reader does: view is enough (publishing a dive stays admin-only in the service).
   app.post<ChapterParams & { Body: ShowcaseDiveInput & { state?: 'private' | 'published' } }>(
     '/api/maps/:id/showcase/chapters/:chapterId/dives',
+    { config: { mapAccess: 'view' as const } },
     async (req, reply) => {
       try {
         const dive = await showcase.createDive(req.params.id, req.params.chapterId, user(req), req.body ?? ({} as ShowcaseDiveInput));
@@ -111,6 +127,14 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
       }
     },
   );
+
+  app.post<ChapterParams & { Body: { title?: unknown } }>('/api/maps/:id/showcase/chapters/:chapterId/dives/open', { config: { mapAccess: 'view' as const } }, async (req, reply) => {
+    try {
+      return reply.send(await showcase.openDiveTopic(req.params.id, req.params.chapterId, user(req), req.body?.title));
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
 
   app.post<DiveParams>('/api/maps/:id/showcase/dives/:diveId/opened', { config: { mapAccess: 'view' as const } }, async (req, reply) => {
     try {
@@ -156,7 +180,8 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post<MapParams & { Body: ShowcaseSuggestionInput }>('/api/maps/:id/showcase/suggestions', async (req, reply) => {
+  // Suggesting is what a reader does too; the owner decides in the review.
+  app.post<MapParams & { Body: ShowcaseSuggestionInput }>('/api/maps/:id/showcase/suggestions', { config: { mapAccess: 'view' as const } }, async (req, reply) => {
     try {
       const suggestion = await showcase.createSuggestion(req.params.id, user(req), req.body ?? ({} as ShowcaseSuggestionInput));
       return reply.status(201).send({ suggestion });
@@ -194,6 +219,29 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
       }
     },
   );
+  // "This is wrong" is what a reader does: view is enough. The trust policy (ticket) or the owner (text fix) decides.
+  const READER = { config: { mapAccess: 'view' as const } };
+  const wrongError = (reply: FastifyReply, err: unknown) => {
+    if (err instanceof ShowcaseWrongError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+    throw err;
+  };
+  app.post<MapParams & { Body: ShowcaseWrongCheckInput }>('/api/maps/:id/showcase/wrong/check', READER, async (req, reply) => {
+    if (!req.userId) return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+    try {
+      return reply.send(await checkWrong(req.params.id, req.userId, req.body ?? ({} as ShowcaseWrongCheckInput)));
+    } catch (err) {
+      return wrongError(reply, err);
+    }
+  });
+  app.post<MapParams & { Body: ShowcaseWrongInput }>('/api/maps/:id/showcase/wrong', READER, async (req, reply) => {
+    if (!req.userId) return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+    try {
+      return reply.status(201).send(await reportWrong(req.params.id, req.userId, req.body ?? ({} as ShowcaseWrongInput)));
+    } catch (err) {
+      return wrongError(reply, err);
+    }
+  });
+
   app.get<MapParams>('/api/maps/:id/showcase/draft', ADMIN, async (req, reply) => {
     const ready = await showcaseDraft.showcaseDraftReadiness(req.params.id);
     if (!ready) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: `Map ${req.params.id} not found` } });

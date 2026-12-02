@@ -1,7 +1,7 @@
 /**
  * Showcase routes — the real plugin, the service stubbed. What the route
- * owns: the level each action needs (view to read, edit for a dive or a
- * suggestion, admin to publish / edit chapters / decide), which service
+ * owns: the level each action needs (view to read, to dive in and to
+ * suggest, admin to publish / edit chapters / decide), which service
  * call it makes with which arguments, and error → status.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -21,6 +21,7 @@ const svc = vi.hoisted(() => ({
   decide: vi.fn(),
   review: vi.fn(),
   opened: vi.fn(),
+  openTopic: vi.fn(),
   publishDive: vi.fn(),
   fresh: vi.fn(),
   readiness: vi.fn(),
@@ -49,6 +50,7 @@ vi.mock('../../services/showcase.js', async () => {
     decideSuggestion: (...a: unknown[]) => svc.decide(...a),
     getReview: (...a: unknown[]) => svc.review(...a),
     markDiveOpened: (...a: unknown[]) => svc.opened(...a),
+    openDiveTopic: (...a: unknown[]) => svc.openTopic(...a),
     publishDive: (...a: unknown[]) => svc.publishDive(...a),
     markSectionFresh: (...a: unknown[]) => svc.fresh(...a),
   };
@@ -65,6 +67,23 @@ vi.mock('../../services/showcaseQuestion.js', () => {
     }
   }
   return { ShowcaseQuestionError, askOwner: (...a: unknown[]) => ask.askOwner(...a) };
+});
+const wrong = vi.hoisted(() => ({ check: vi.fn(), report: vi.fn() }));
+vi.mock('../../services/showcaseWrong.js', () => {
+  class ShowcaseWrongError extends Error {
+    constructor(
+      public readonly status: number,
+      public readonly code: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    ShowcaseWrongError,
+    checkWrong: (...a: unknown[]) => wrong.check(...a),
+    reportWrong: (...a: unknown[]) => wrong.report(...a),
+  };
 });
 vi.mock('../../services/showcaseDraft.js', async () => {
   class ShowcaseDraftError extends Error {
@@ -176,13 +195,14 @@ describe('showcase routes', () => {
     expect(svc.deleteChapter).toHaveBeenCalledWith(MAP, 'c1');
   });
 
-  it('a dive and a suggestion need edit and carry the caller', async () => {
+  it('a dive and a suggestion need view (what a reader does) and carry the caller', async () => {
     const app = await buildApp();
     const dive = { title: 'Why', body: 'Because' };
+    state.perm = { [MAP]: null };
     expect((await app.inject({ method: 'POST', url: `${base}/chapters/c1/dives`, payload: dive })).statusCode).toBe(403);
     expect((await app.inject({ method: 'POST', url: `${base}/suggestions`, payload: { kind: 'keep-dive', diveId: 'd1' } })).statusCode).toBe(403);
 
-    state.perm = { [MAP]: 'edit' };
+    state.perm = { [MAP]: 'view' };
     svc.createDive.mockResolvedValueOnce({ id: 'd1' });
     const d = await app.inject({ method: 'POST', url: `${base}/chapters/c1/dives`, payload: dive });
     expect(d.statusCode).toBe(201);
@@ -193,6 +213,24 @@ describe('showcase routes', () => {
     const s = await app.inject({ method: 'POST', url: `${base}/suggestions`, payload: { kind: 'keep-dive', diveId: 'd1' } });
     expect(s.statusCode).toBe(201);
     expect(svc.createSuggestion).toHaveBeenCalledWith(MAP, 'u1', { kind: 'keep-dive', diveId: 'd1' });
+  });
+
+  it('opening a dive topic needs view, carries chapter, reader and title; a bad title is a 400 (Dive in, 7/12)', async () => {
+    const app = await buildApp();
+    const url = `${base}/chapters/c1/dives/open`;
+    state.perm = { [MAP]: null };
+    expect((await app.inject({ method: 'POST', url, payload: { title: 'Retries' } })).statusCode).toBe(403);
+    expect(svc.openTopic).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'view' };
+    svc.openTopic.mockResolvedValueOnce({ dive: null, via: null });
+    const res = await app.inject({ method: 'POST', url, payload: { title: 'Retries' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ dive: null, via: null });
+    expect(svc.openTopic).toHaveBeenCalledWith(MAP, 'c1', 'u1', 'Retries');
+
+    svc.openTopic.mockRejectedValueOnce(new service.ShowcaseValidationError('title is required'));
+    expect((await app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(400);
   });
 
   it('a viewer lists suggestions with the status filter; deciding needs admin', async () => {
@@ -371,5 +409,47 @@ describe('POST /showcase/questions — a reader\'s question to the map owner', (
     const bad = await app.inject({ method: 'POST', url: `${base}/questions`, payload: {} });
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('POST /showcase/wrong — "This is wrong" (Showcase 8/12)', () => {
+  beforeEach(() => {
+    wrong.check.mockReset();
+    wrong.report.mockReset();
+  });
+
+  it('a viewer may check and report: the service gets the map, the reader and the body', async () => {
+    const app = await buildApp();
+    const verdict = { verdict: 'product', reason: 'the code does that', title: 'Add PDF export', proposedText: null, files: ['src/a.ts'] };
+    wrong.check.mockResolvedValueOnce(verdict);
+    const body = { chapterId: 'c1', paragraph: 2, wanted: 'it should export PDF' };
+    const res = await app.inject({ method: 'POST', url: `${base}/wrong/check`, payload: body });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(verdict);
+    expect(wrong.check).toHaveBeenCalledWith(MAP, 'u1', body);
+
+    const out = { case: 'product', node: { id: 'n1', text: 'Add PDF export' }, request: { id: 'r1' }, waitsForApproval: true };
+    wrong.report.mockResolvedValueOnce(out);
+    const filed = await app.inject({ method: 'POST', url: `${base}/wrong`, payload: { ...body, case: 'product', title: 'Add PDF export' } });
+    expect(filed.statusCode).toBe(201);
+    expect(filed.json()).toEqual(out);
+    expect(wrong.report).toHaveBeenCalledWith(MAP, 'u1', { ...body, case: 'product', title: 'Add PDF export' });
+  });
+
+  it('no access is a 403, no user a 401, a service refusal keeps its status and code', async () => {
+    const app = await buildApp();
+    state.perm = {};
+    expect((await app.inject({ method: 'POST', url: `${base}/wrong/check`, payload: { wanted: 'x' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `${base}/wrong`, payload: { wanted: 'x' } })).statusCode).toBe(403);
+    state.perm = { [MAP]: 'view' };
+    userId = undefined;
+    expect((await app.inject({ method: 'POST', url: `${base}/wrong`, payload: { wanted: 'x' } })).statusCode).toBe(401);
+    userId = 'u1';
+    const { ShowcaseWrongError } = await import('../../services/showcaseWrong.js');
+    wrong.report.mockRejectedValueOnce(new ShowcaseWrongError(400, 'VALIDATION_ERROR', 'say how it should be (wanted)'));
+    const bad = await app.inject({ method: 'POST', url: `${base}/wrong`, payload: {} });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe('VALIDATION_ERROR');
+    expect(wrong.check).not.toHaveBeenCalled();
   });
 });
