@@ -48,13 +48,14 @@ export function pullRequestDetail(raw: RawPullRequest): ForgePullRequestDetail {
 }
 
 export function pullRequestFiles(
-  rows: Array<{ filename: string; additions?: number | null; deletions?: number | null; previous_filename?: string | null }>,
+  rows: Array<{ filename: string; additions?: number | null; deletions?: number | null; previous_filename?: string | null; patch?: string | null }>,
 ): ForgePullRequestFile[] {
   return rows.map((f) => ({
     path: f.filename,
     additions: f.additions ?? 0,
     deletions: f.deletions ?? 0,
     ...(f.previous_filename && f.previous_filename !== f.filename ? { previousPath: f.previous_filename } : {}),
+    ...(typeof f.patch === 'string' && f.patch ? { patch: f.patch } : {}),
   }));
 }
 

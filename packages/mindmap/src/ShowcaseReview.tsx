@@ -226,10 +226,15 @@ function SuggestionCard({
     <article style={cardStyle} aria-label={showcaseSuggestionLabel(s, item.chapterTitle, dive?.title ?? null)}>
       <div style={{ fontSize: 13, fontWeight: 600, color: INK }}>{showcaseSuggestionLabel(s, item.chapterTitle, dive?.title ?? null)}</div>
       <div style={{ fontSize: 11.5, color: FAINT, marginTop: 2 }}>
-        {who ? `from ${who} · ` : ''}
+        {who ? `from ${who} · ` : item.stale ? `from the re-check after PR #${item.stale.prNumber} · ` : ''}
         {new Date(s.createdAt).toLocaleDateString()}
-        {dive ? ` · opened ${dive.opens}×` : ''}
+        {dive && s.kind === 'keep-dive' ? ` · opened ${dive.opens}×` : ''}
       </div>
+      {item.stale?.note && (
+        <div style={{ fontSize: 12, color: MUTED, marginTop: 4 }}>
+          {item.stale.note} Changed: {item.stale.files.join(', ')}.
+        </div>
+      )}
 
       {s.kind === 'text-fix' && !editing && (
         <div className="mb-showcase-diff" style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr)', gap: 8, marginTop: 8 }}>

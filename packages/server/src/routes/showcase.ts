@@ -9,6 +9,7 @@
  *   POST   /api/maps/:id/showcase/chapters/:chapterId/dives    edit   { title, body, sources?, state? } → { dive }
  *   POST   /api/maps/:id/showcase/dives/:diveId/opened         view   a reader opened a dive they see → 204
  *   POST   /api/maps/:id/showcase/dives/:diveId/publish        admin  promote a private dive → 204 (web session)
+ *   POST   /api/maps/:id/showcase/sections/:kind/:sectionId/fresh  admin  a flagged chapter|dive still holds → 204 (Showcase 10/12)
  *   GET    /api/maps/:id/showcase/review                       admin  → ShowcaseReview (pending + what they change, dives by opens)
  *   GET    /api/maps/:id/showcase/suggestions?status=          view   → { suggestions } (an admin: all; else the caller's own)
  *   POST   /api/maps/:id/showcase/suggestions                  edit   keep-dive | text-fix → { suggestion }
@@ -126,6 +127,19 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
       return sendError(reply, err);
     }
   });
+
+  app.post<{ Params: { id: string; kind: string; sectionId: string } }>(
+    '/api/maps/:id/showcase/sections/:kind/:sectionId/fresh',
+    ADMIN,
+    async (req, reply) => {
+      try {
+        await showcase.markSectionFresh(req.params.id, req.params.kind, req.params.sectionId);
+        return reply.status(204).send();
+      } catch (err) {
+        return sendError(reply, err);
+      }
+    },
+  );
 
   app.get<MapParams>('/api/maps/:id/showcase/review', ADMIN, async (req, reply) => {
     return reply.send(await showcase.getReview(req.params.id));

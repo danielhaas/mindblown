@@ -559,7 +559,7 @@ export class GiteaForge implements ForgeClient {
    * (#740) must see every file.
    */
   async listPullRequestFileStats(owner: string, repo: string, prNumber: number): Promise<ForgePullRequestFile[]> {
-    type Row = { filename: string; additions: number; deletions: number; previous_filename?: string | null };
+    type Row = { filename: string; additions: number; deletions: number; previous_filename?: string | null; patch?: string | null };
     const rows: Row[] = [];
     for (let page = 1; page <= PR_FILE_MAX_PAGES; page++) {
       const batch = await this.requestList<Row>(`/repos/${owner}/${repo}/pulls/${prNumber}/files?limit=100${page > 1 ? `&page=${page}` : ''}`);

@@ -39,6 +39,8 @@ const chapter = (position: number, title: string): ShowcaseChapterView => ({
   title,
   readingMinutes: 3,
   body: `Body of ${title}.`,
+  sourceCommit: null,
+  stale: null,
   example: null,
   sources: [],
   status: 'published',
