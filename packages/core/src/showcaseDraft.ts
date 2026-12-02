@@ -17,7 +17,8 @@
  *                                                     except "Open questions";
  *                                                     a leading "1." is dropped
  *     Paragraphs of markdown. A ```mermaid block and
- *     live-block markers (`<!-- live: progress -->`) stay in the body as written.
+ *     live-block markers (`:::live status`, see LIVE_BLOCKS_GUIDE in
+ *     showcase.ts) stay in the body as written.
  *
  *     **Example.** A real example from the code or tests.   ← the chapter's example
  *
@@ -49,9 +50,9 @@ export const SHOWCASE_DRAFT_TAG = 'showcase-draft';
 /** The audience when the map gives none. */
 export const SHOWCASE_DEFAULT_AUDIENCE = 'a new teammate or product manager';
 /**
- * A live block: a place in a chapter where the showcase shows the map's
- * current state instead of text that goes stale. `<what>` is one of
- * SHOWCASE_LIVE_BLOCKS.
+ * The first drafts' live-block marker. Superseded by `:::live <kind>`
+ * (showcase.ts LIVE_BLOCKS_GUIDE, which the draft brief now quotes);
+ * splitLiveMarkers still renders this older form.
  */
 export const SHOWCASE_LIVE_MARKER = '<!-- live: <what> -->';
 export const SHOWCASE_LIVE_BLOCKS = ['progress', 'health', 'schedule', 'open-work', 'versions'] as const;

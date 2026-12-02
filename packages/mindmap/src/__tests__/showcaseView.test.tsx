@@ -7,18 +7,21 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Showcase, ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
+import type { Node, Showcase, ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
+import { computeTree } from '@mindblown/core';
 
-const { getShowcase, setShowcaseStatus, listRepoDocs } = vi.hoisted(() => ({
+const { getShowcase, setShowcaseStatus, listRepoDocs, fetchFleetJournal } = vi.hoisted(() => ({
   getShowcase: vi.fn(),
   setShowcaseStatus: vi.fn(),
   listRepoDocs: vi.fn(),
+  fetchFleetJournal: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api.js')>()),
   getShowcase,
   setShowcaseStatus,
   listRepoDocs,
+  fetchFleetJournal,
 }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
@@ -47,6 +50,7 @@ const showcase = (over: Partial<Showcase> = {}): Showcase => ({
     { id: 'pm', label: 'Product manager', suggestedPath: [0, 2] },
   ],
   sourceCommit: 'abcdef1234567890',
+  openQuestions: [],
   publishedBy: 'u9',
   publishedAt: '2026-11-30T10:00:00Z',
   createdAt: '2026-11-29T10:00:00Z',
@@ -80,7 +84,10 @@ const REPO = {
 function setMap({ admin }: { admin: boolean }) {
   useMindmapStore.setState({
     currentMapId: 'm1',
-    currentMap: { id: 'm1', name: 'Shop', createdBy: 'owner', archivedAt: null } as never,
+    currentMap: { id: 'm1', name: 'Shop', createdBy: 'owner', archivedAt: null, rootNodeId: 'root', statusWorkflow: [] } as never,
+    nodes: {},
+    computed: new Map(),
+    versions: [],
     user: { id: 'u1', name: 'Ann' } as never,
     members: [
       { userId: 'u1', name: 'Ann', email: 'a@x', permission: admin ? 'admin' : 'view' },
@@ -99,6 +106,7 @@ beforeEach(() => {
   getShowcase.mockReset();
   setShowcaseStatus.mockReset();
   listRepoDocs.mockReset().mockResolvedValue(REPO);
+  fetchFleetJournal.mockReset().mockRejectedValue(new Error('no journal'));
 });
 afterEach(() => cleanup());
 
@@ -201,6 +209,40 @@ describe('Showcase tab', () => {
     render(<ShowcaseView />);
     await screen.findByText('src/a.ts');
     expect(screen.queryByRole('link', { name: 'src/a.ts' })).toBeNull();
+  });
+});
+
+describe('Showcase live blocks', () => {
+  const leaf = (id: string, text: string, extra: Partial<Node> = {}) =>
+    ({ id, mapId: 'm1', parentId: 'area', childrenIds: [], text, status: null, percentComplete: 0, effortEstimate: 1, dependencies: [], claimedBySession: null, claimedAt: null, ...extra }) as unknown as Node;
+  const nodes = [
+    leaf('root', 'Shop', { parentId: null, childrenIds: ['area'] }),
+    leaf('area', 'Checkout', { parentId: 'root', childrenIds: ['a', 'b'] }),
+    leaf('a', 'Card payments', { percentComplete: 100 }),
+    leaf('b', 'Invoices', { claimedBySession: 'njoerd:worker-3:default', claimedAt: '2026-12-01T10:00:00Z' }),
+  ];
+
+  it('a status strip above the chapter; markers become blocks; an unknown marker shows nothing', async () => {
+    getShowcase.mockResolvedValue({
+      showcase: showcase({ audiences: [] }),
+      chapters: [chapter(0, { body: 'Where we are.\n\n:::live open-by-area\n\n:::live weather\n\n:::live in-progress\n\n:::live recently-shipped\n\nThe end.' })],
+    });
+    setMap({ admin: false });
+    useMindmapStore.setState({ nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), computed: computeTree(nodes) });
+    render(<ShowcaseView />);
+    await screen.findByText('Where we are.');
+    const strip = screen.getByRole('region', { name: 'Live from the map' });
+    expect(strip.textContent).toContain('50% done');
+    expect(strip.textContent).toContain('1 open');
+    expect(strip.textContent).toContain('— delivered in 7 days'); // journal not readable
+    const areas = screen.getByRole('region', { name: 'Open work by area' });
+    expect(areas.textContent).toContain('Checkout');
+    expect(areas.textContent).toContain('1 open');
+    expect(screen.getByRole('region', { name: 'In progress right now' }).textContent).toContain('Invoicesnjoerd · worker-3');
+    expect(screen.getByRole('region', { name: 'Recently shipped' }).textContent).toContain('Not available right now.');
+    expect(screen.getByText('The end.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain(':::');
+    expect(document.body.textContent).not.toContain('weather');
   });
 });
 
