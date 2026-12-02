@@ -1195,7 +1195,7 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
     _resetHeldCloseChecksForTests();
     vi.mocked(nodeDb.findHeldCloseCandidates).mockReset();
     vi.mocked(nodeDb.findHeldCloseCandidates).mockResolvedValue([
-      { nodeId: 'n1', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-10-01T00:00:00Z', done: true },
+      { nodeId: 'n1', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-10-01T00:00:00Z', done: true, mirrorOnly: false },
     ]);
     vi.mocked(nodeDb.getNode).mockReset();
     vi.mocked(nodeDb.updateNode).mockReset();
@@ -1310,7 +1310,18 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
 
   it('a NOT-done node whose PR died: only the mirror learns it — no rollback, no close (#308)', async () => {
     vi.mocked(nodeDb.findHeldCloseCandidates).mockResolvedValue([
-      { nodeId: 'n1', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-10-01T00:00:00Z', done: false },
+      { nodeId: 'n1', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-10-01T00:00:00Z', done: false, mirrorOnly: false },
+    ]);
+    forgePr = pr({});
+    expect(await resolveHeldCloses(makeTarget('o', 'r'), forge)).toEqual({ checked: 1, closed: 0, rolledBack: 0, mirrorsCleared: 1 });
+    expect(handlePrClosed).toHaveBeenCalledWith('o/r', expect.objectContaining({ number: 9, merged: false }), 'main', T_DEATH, 'n1');
+    expect(nodeDb.updateNode).not.toHaveBeenCalled();
+    expect(updateGitHubIssue).not.toHaveBeenCalled();
+  });
+
+  it('a done node whose issue is already closed, PR closed unmerged: only the mirror learns it (#752)', async () => {
+    vi.mocked(nodeDb.findHeldCloseCandidates).mockResolvedValue([
+      { nodeId: 'n1', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-10-01T00:00:00Z', done: true, mirrorOnly: true },
     ]);
     forgePr = pr({});
     expect(await resolveHeldCloses(makeTarget('o', 'r'), forge)).toEqual({ checked: 1, closed: 0, rolledBack: 0, mirrorsCleared: 1 });
@@ -1321,7 +1332,7 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
 
   it('a NOT-done node whose PR merged: mirror replayed as merged, the issue path does the rest (#308)', async () => {
     vi.mocked(nodeDb.findHeldCloseCandidates).mockResolvedValue([
-      { nodeId: 'n1', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-10-01T00:00:00Z', done: false },
+      { nodeId: 'n1', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-10-01T00:00:00Z', done: false, mirrorOnly: false },
     ]);
     forgePr = pr({ merged: true, merged_at: T_DEATH, merge_commit_sha: 'abc123' });
     expect(await resolveHeldCloses(makeTarget('o', 'r'), forge)).toEqual({ checked: 1, closed: 0, rolledBack: 0, mirrorsCleared: 1 });
@@ -1332,9 +1343,9 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
   it('done nodes are asked first, and recently-asked nodes do not eat the budget (#308)', async () => {
     forgePr = pr({ state: 'open', closed_at: null });
     vi.mocked(nodeDb.findHeldCloseCandidates).mockResolvedValue([
-      { nodeId: 'idle1', externalId: 'o/r#1', prNumber: 1, mirrorSyncedAt: '2026-01-01T00:00:00Z', done: false },
-      { nodeId: 'idle2', externalId: 'o/r#2', prNumber: 2, mirrorSyncedAt: '2026-01-02T00:00:00Z', done: false },
-      { nodeId: 'stuck', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-09-01T00:00:00Z', done: true },
+      { nodeId: 'idle1', externalId: 'o/r#1', prNumber: 1, mirrorSyncedAt: '2026-01-01T00:00:00Z', done: false, mirrorOnly: false },
+      { nodeId: 'idle2', externalId: 'o/r#2', prNumber: 2, mirrorSyncedAt: '2026-01-02T00:00:00Z', done: false, mirrorOnly: false },
+      { nodeId: 'stuck', externalId: 'o/r#5', prNumber: 9, mirrorSyncedAt: '2026-09-01T00:00:00Z', done: true, mirrorOnly: false },
     ]);
     const t0 = Date.parse('2026-10-10T00:00:00Z');
     await resolveHeldCloses(makeTarget('o', 'r'), forge, 1, t0);

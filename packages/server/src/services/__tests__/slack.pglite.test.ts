@@ -5,7 +5,8 @@
  *   - the link-start throttle counts, which outlive an unlink;
  *   - one Slack account verified for one person (partial unique index);
  *   - openSlackItemsForUser: the owner gets the live map's ask and
- *     approval, not the archived map's; an outsider gets nothing.
+ *     approval, not the archived map's, not steps or check findings
+ *     (#752); an outsider gets nothing.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -49,7 +50,8 @@ async function seed() {
     await replaceAsks(fleet.id, map.id, askIds.map((a) => ({ ask: a, mapId: map.id })), {} as never);
     return { map, proposed };
   };
-  const live = await mapWith('Navy App', null, [ask('#1'), ask('#2', 'Rita')]);
+  // A step (ops task) and a daily-check finding wait in the digest, not as DMs (#752).
+  const live = await mapWith('Navy App', null, [ask('#1'), ask('#2', 'Rita'), { ...ask('step-x'), hint: 'ops-task' }, ask('lint-done-parent-open-child-x')]);
   const archived = await mapWith('Old Roadmap', new Date('2026-09-26T00:00:00Z'), [ask('#3')]);
   return { owner, outsider, live, archived };
 }

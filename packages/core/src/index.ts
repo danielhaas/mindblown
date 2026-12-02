@@ -628,6 +628,8 @@ export {
   validateSlackUserId,
   validateSlackCode,
   askSlackItems,
+  slackDmWorthyAsk,
+  foldBlockerAsksIntoPrs,
   approvalSlackItems,
   prSlackItems,
   deploySlackItems,

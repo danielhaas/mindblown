@@ -451,8 +451,10 @@ export function _resetHeldCloseChecksForTests(): void {
  *     and the outbound close runs instead.
  *
  * A NOT-done node with such a mirror (#308) holds nothing, but its phantom
- * PR stays listed as open (`/api/prs/open`, the fleet's merge queue): for
- * those a closed PR is only replayed into the mirror.
+ * PR stays listed as open (`/api/prs/open`, the fleet's merge queue, the
+ * Slack Merge DM): for those a closed PR is only replayed into the mirror.
+ * The same for a done node whose issue is already closed (#752: the work
+ * landed through a replacement PR while this one's close was lost).
  */
 export async function resolveHeldCloses(
   target: RepoTarget,
@@ -501,8 +503,9 @@ export async function resolveHeldCloses(
       const probe = await probeIssueLanded(target.owner, target.repo, issueNumber, forge);
       const defaultBranch = probe.defaultBranch ?? null;
 
-      if (!c.done) {
-        // #308: nothing is held on a not-done node — only the mirror has to
+      if (!c.done || c.mirrorOnly) {
+        // #308: nothing is held on a not-done node, nor on a done one whose
+        // issue is already closed (#752) — only the mirror has to
         // learn the PR is gone, so it stops counting as an open PR. Merged
         // work reaches the node through the issue its merge closes.
         await replay(defaultBranch);
