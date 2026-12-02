@@ -485,8 +485,10 @@ export function DocsView() {
   useEffect(() => {
     if (storePage === wrotePage.current) return;
     wrotePage.current = storePage;
+    // Home before the texts are in: `home` is not known yet — clear the
+    // selection and the first-list effect picks the home page once it is.
     const target = storePage ?? home;
-    if (target && target !== selected && leaveRef.current()) {
+    if (target !== selected && leaveRef.current()) {
       setDocError(null);
       setSelected(target);
     }

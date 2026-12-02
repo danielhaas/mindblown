@@ -101,6 +101,23 @@ describe('Wiki tab', () => {
     await screen.findByRole('heading', { name: 'Navy' });
   });
 
+  it('Back to the home page before the page texts are in still lands on the home page', async () => {
+    let releaseReadme!: () => void;
+    const readmeHeld = new Promise<void>((r) => (releaseReadme = r));
+    const read = readRepoDoc.getMockImplementation()!;
+    readRepoDoc.mockImplementation(async (m: string, path: string) => {
+      if (path === 'README.md') await readmeHeld;
+      return read(m, path);
+    });
+    useMindmapStore.setState({ wikiPage: 'docs/api.md' });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    useMindmapStore.setState({ wikiPage: null });
+    releaseReadme();
+    await screen.findByRole('heading', { name: 'Navy' });
+    expect(useMindmapStore.getState().wikiPage).toBeNull();
+  });
+
   it('searches the titles and text of the pages', async () => {
     render(<DocsView />);
     await screen.findByRole('heading', { name: 'Navy' });
