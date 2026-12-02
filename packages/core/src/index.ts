@@ -729,3 +729,15 @@ export type {
   ShowcaseSuggestionInput,
   ShowcaseSettingsInput,
 } from './showcase.js';
+
+// ── Showcase: "Ask about this project" (the reader's chat) ──────────
+export {
+  SHOWCASE_UNANSWERED_MARKER,
+  READER_QUESTION_TAG,
+  READER_QUESTIONS_PARENT,
+  SHOWCASE_CHAT_TOOLS,
+  parseShowcaseAnswer,
+  showcaseToolLabel,
+  showcaseReadPaths,
+} from './showcaseAsk.js';
+export type { ShowcaseAnswerSource, ParsedShowcaseAnswer } from './showcaseAsk.js';

@@ -1,0 +1,451 @@
+/**
+ * "Ask about this project" — the reader's chat on the Showcase tab (right
+ * panel). The in-app chat engine (api.aiChat → POST /api/ai/chat) with
+ * surface 'showcase': read-only tools, the answer contract of core
+ * showcaseAsk.ts. Three outcomes per question:
+ *
+ *   - an answer, with its sources (chapters open here, docs in the Docs
+ *     tab, other files on the forge) and Mermaid drawn by Markdown.tsx;
+ *   - "can't answer from the sources" → one click sends the question to
+ *     the map owner (a question on the Questions card); the reader is told
+ *     which ticket the answer will be written on;
+ *   - while it runs, what it is reading right now, from the tool calls.
+ *
+ * The conversation is the reader's own: it lives in this panel only. A
+ * reader who may edit can suggest an answer for the showcase: a private
+ * dive on the chapter the answer names first (else the open one) and a
+ * keep-dive suggestion the owner decides on.
+ *
+ * Shown only when the map's AI policy lets the chat run (the parent asks
+ * /api/ai/config?mapId=); `local` runs on the local model server-side.
+ */
+import { useEffect, useRef, useState } from 'react';
+import {
+  parseShowcaseAnswer,
+  showcaseReadPaths,
+  showcaseToolLabel,
+  type ShowcaseAnswerSource,
+  type ShowcaseChapterView,
+} from '@mindblown/core';
+import * as api from './api.js';
+import { Markdown } from './Markdown.js';
+import { sourceLabel, sourceTarget, starterQuestions } from './showcase.js';
+
+const INK = '#1e293b';
+const MUTED = '#64748b';
+const FAINT = '#94a3b8';
+const HAIRLINE = '#e2e8f0';
+const ACCENT = '#4f46e5';
+const ACCENT_SOFT = '#eef2ff';
+const WARN_SOFT = '#fffbeb';
+const WARN_LINE = '#fde68a';
+const GOOD = '#15803d';
+const BAD = '#b91c1c';
+
+type RepoInfo = { docPaths: ReadonlySet<string>; fileWebUrlBase: string } | null;
+
+interface ToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  result?: unknown;
+}
+
+type Pending<T> = { state: 'sending' } | { state: 'done'; value: T } | { state: 'error'; message: string };
+
+interface Turn {
+  question: string;
+  answer: string;
+  toolCalls: ToolCall[];
+  running: boolean;
+  error: string | null;
+  asked?: Pending<api.ShowcaseQuestionOutcome>;
+  suggested?: Pending<{ chapterTitle: string }>;
+}
+
+export interface ShowcaseAskPanelProps {
+  mapId: string;
+  chapters: ShowcaseChapterView[];
+  currentChapter: ShowcaseChapterView | null;
+  repo: RepoInfo;
+  /** May write a private dive and suggest it (edit on the map). */
+  canSuggest: boolean;
+  onOpenChapter: (chapterId: string) => void;
+  onOpenDoc: (path: string, hash: string | null) => void;
+}
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSuggest, onOpenChapter, onOpenDoc }: ShowcaseAskPanelProps) {
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [input, setInput] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const running = turns.some((t) => t.running);
+
+  // Another map: another conversation. Leaving: stop the running answer.
+  useEffect(() => {
+    setTurns([]);
+    return () => abortRef.current?.abort();
+  }, [mapId]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView?.({ block: 'end' });
+  }, [turns]);
+
+  const patch = (index: number, change: Partial<Turn>) =>
+    setTurns((prev) => prev.map((t, i) => (i === index ? { ...t, ...change } : t)));
+
+  const send = async (text: string) => {
+    const question = text.trim();
+    if (!question || running) return;
+    setInput('');
+    const index = turns.length;
+    const history = turns.flatMap((t) => [
+      { role: 'user', content: t.question },
+      { role: 'assistant', content: t.answer, toolCalls: t.toolCalls.filter((tc) => tc.result !== undefined) },
+    ]);
+    const turn: Turn = { question, answer: '', toolCalls: [], running: true, error: null };
+    setTurns((prev) => [...prev, turn]);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    let answer = '';
+    const toolCalls: ToolCall[] = [];
+    try {
+      for await (const ev of api.aiChat(mapId, [...history, { role: 'user', content: question }], {
+        surface: 'showcase',
+        chapterId: currentChapter?.id ?? null,
+        signal: controller.signal,
+      })) {
+        if (ev.type === 'delta') answer += ev.content ?? '';
+        else if (ev.type === 'tool_call') toolCalls.push({ id: ev.id ?? '', name: ev.name ?? '', args: ev.args ?? {} });
+        else if (ev.type === 'tool_result') {
+          const tc = toolCalls.find((t) => t.id === ev.id) ?? toolCalls.find((t) => t.name === ev.name && t.result === undefined);
+          if (tc) tc.result = ev.result;
+        } else if (ev.type === 'error') throw new Error(ev.message ?? 'The AI stopped with an error.');
+        patch(index, { answer, toolCalls: [...toolCalls] });
+      }
+      patch(index, { answer, toolCalls: [...toolCalls], running: false });
+    } catch (err) {
+      if (controller.signal.aborted) patch(index, { running: false, error: answer ? null : 'Stopped.' });
+      else patch(index, { running: false, error: errorText(err) });
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+    }
+  };
+
+  const askOwner = async (index: number, reason: string) => {
+    patch(index, { asked: { state: 'sending' } });
+    try {
+      patch(index, { asked: { state: 'done', value: await api.askShowcaseOwner(mapId, turns[index].question, reason) } });
+    } catch (err) {
+      patch(index, { asked: { state: 'error', message: errorText(err) } });
+    }
+  };
+
+  const suggest = async (index: number, body: string, sources: ShowcaseAnswerSource[]) => {
+    const named = sources.find((s): s is Extract<ShowcaseAnswerSource, { kind: 'chapter' }> => s.kind === 'chapter');
+    const chapter = chapters.find((c) => c.id === named?.chapterId) ?? currentChapter;
+    if (!chapter) return;
+    patch(index, { suggested: { state: 'sending' } });
+    try {
+      const files = sources.flatMap((s) => (s.kind === 'file' ? [{ path: s.path, ...(s.section ? { section: s.section } : {}) }] : []));
+      const { dive } = await api.createShowcaseDive(mapId, chapter.id, { title: turns[index].question.slice(0, 200), body, sources: files });
+      await api.suggestKeepShowcaseDive(mapId, dive.id);
+      patch(index, { suggested: { state: 'done', value: { chapterTitle: chapter.title } } });
+    } catch (err) {
+      patch(index, { suggested: { state: 'error', message: errorText(err) } });
+    }
+  };
+
+  return (
+    <aside className="mb-showcase-ask" aria-label="Ask about this project">
+      <div style={{ padding: '12px 14px 10px', borderBottom: `1px solid ${HAIRLINE}` }}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: INK }}>Ask about this project</div>
+        <div style={{ fontSize: 11.5, color: MUTED, marginTop: 2, lineHeight: 1.5 }}>
+          Answers from the showcase, the repo's docs and code — with sources. Only you see them.
+        </div>
+      </div>
+
+      <div className="mb-showcase-ask-log">
+        {turns.length === 0 && (
+          <div>
+            <div style={{ fontSize: 12, color: MUTED, marginBottom: 8 }}>Try asking:</div>
+            {starterQuestions().map((q) => (
+              <button key={q} type="button" className="mb-showcase-ask-starter" onClick={() => void send(q)}>
+                {q}
+              </button>
+            ))}
+          </div>
+        )}
+        {turns.map((t, i) => (
+          <TurnView
+            key={i}
+            turn={t}
+            chapters={chapters}
+            repo={repo}
+            canSuggest={canSuggest && chapters.length > 0}
+            onOpenChapter={onOpenChapter}
+            onOpenDoc={onOpenDoc}
+            onAskOwner={(reason) => void askOwner(i, reason)}
+            onSuggest={(body, sources) => void suggest(i, body, sources)}
+          />
+        ))}
+        <div ref={endRef} />
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(input);
+        }}
+        style={{ display: 'flex', gap: 6, padding: 10, borderTop: `1px solid ${HAIRLINE}` }}
+      >
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="Ask a question…"
+          aria-label="Your question"
+          disabled={running}
+          style={inputStyle}
+        />
+        {running ? (
+          <button type="button" onClick={() => abortRef.current?.abort()} style={buttonStyle}>
+            Stop
+          </button>
+        ) : (
+          <button type="submit" disabled={!input.trim()} style={{ ...buttonStyle, background: ACCENT, color: '#fff', border: `1px solid ${ACCENT}` }}>
+            Ask
+          </button>
+        )}
+      </form>
+    </aside>
+  );
+}
+
+function TurnView({
+  turn,
+  chapters,
+  repo,
+  canSuggest,
+  onOpenChapter,
+  onOpenDoc,
+  onAskOwner,
+  onSuggest,
+}: {
+  turn: Turn;
+  chapters: ShowcaseChapterView[];
+  repo: RepoInfo;
+  canSuggest: boolean;
+  onOpenChapter: (chapterId: string) => void;
+  onOpenDoc: (path: string, hash: string | null) => void;
+  onAskOwner: (reason: string) => void;
+  onSuggest: (body: string, sources: ShowcaseAnswerSource[]) => void;
+}) {
+  const parsed = parseShowcaseAnswer(turn.answer, chapters, showcaseReadPaths(turn.toolCalls));
+  const done = !turn.running && !turn.error;
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={questionStyle}>{turn.question}</div>
+
+      {turn.running && (
+        <div role="status" aria-live="polite" style={{ fontSize: 12, color: MUTED, margin: '4px 0 6px', lineHeight: 1.7 }}>
+          {turn.toolCalls.map((tc, i) => (
+            <div key={`${tc.id}:${i}`} style={{ color: tc.result === undefined ? INK : FAINT }}>
+              {tc.result === undefined ? '⋯ ' : '✓ '}
+              {showcaseToolLabel(tc.name, tc.args)}
+            </div>
+          ))}
+          {turn.toolCalls.length === 0 && !turn.answer && <div>⋯ Thinking…</div>}
+        </div>
+      )}
+
+      {parsed.body && !parsed.unanswered && (
+        <div className="mb-md mb-showcase-ask-answer">
+          <Markdown>{parsed.body}</Markdown>
+        </div>
+      )}
+
+      {done && parsed.unanswered && (
+        <div style={unknownStyle}>
+          <div style={{ fontWeight: 600, color: INK, marginBottom: 4 }}>I can't answer this from the showcase, the docs or the code.</div>
+          <div style={{ marginBottom: 8 }}>{parsed.unanswered}</div>
+          {!turn.asked || turn.asked.state === 'error' ? (
+            <>
+              <button type="button" onClick={() => onAskOwner(parsed.unanswered!)} style={buttonStyle}>
+                Ask the map owner
+              </button>
+              {turn.asked?.state === 'error' && <div style={{ color: BAD, marginTop: 6 }}>{turn.asked.message}</div>}
+            </>
+          ) : turn.asked.state === 'sending' ? (
+            <div>Sending…</div>
+          ) : (
+            <div style={{ color: GOOD }}>
+              Sent to {turn.asked.value.answerer}
+              {turn.asked.value.onQuestionsCard ? ' on the Questions card' : ''}. The answer will be written on the ticket “
+              {turn.asked.value.node.text}” on this map.
+            </div>
+          )}
+        </div>
+      )}
+
+      {done && !parsed.unanswered && parsed.sources.length > 0 && (
+        <div style={{ fontSize: 12, color: MUTED, marginTop: 6, lineHeight: 1.7 }}>
+          <span style={{ fontWeight: 600 }}>Sources: </span>
+          {parsed.sources.map((s, i) => (
+            <span key={s.kind === 'chapter' ? s.chapterId : s.path}>
+              {i > 0 && ', '}
+              <SourceLink source={s} repo={repo} onOpenChapter={onOpenChapter} onOpenDoc={onOpenDoc} />
+            </span>
+          ))}
+        </div>
+      )}
+      {done && !parsed.unanswered && parsed.body && parsed.sources.length === 0 && (
+        <div style={{ fontSize: 12, color: FAINT, marginTop: 6 }}>This answer names no source.</div>
+      )}
+
+      {done && !parsed.unanswered && parsed.body && canSuggest && (
+        <div style={{ marginTop: 8, fontSize: 12 }}>
+          {!turn.suggested || turn.suggested.state === 'error' ? (
+            <>
+              <button type="button" onClick={() => onSuggest(parsed.body, parsed.sources)} style={linkButtonStyle}>
+                Suggest adding this to the showcase
+              </button>
+              {turn.suggested?.state === 'error' && <div style={{ color: BAD, marginTop: 4 }}>{turn.suggested.message}</div>}
+            </>
+          ) : turn.suggested.state === 'sending' ? (
+            <span style={{ color: MUTED }}>Suggesting…</span>
+          ) : (
+            <span style={{ color: GOOD }}>
+              Suggested for the chapter “{turn.suggested.value.chapterTitle}”. The map's owner decides.
+            </span>
+          )}
+        </div>
+      )}
+
+      {turn.error && <div style={{ fontSize: 12, color: BAD, marginTop: 6 }}>{turn.error}</div>}
+    </div>
+  );
+}
+
+function SourceLink({
+  source,
+  repo,
+  onOpenChapter,
+  onOpenDoc,
+}: {
+  source: ShowcaseAnswerSource;
+  repo: RepoInfo;
+  onOpenChapter: (chapterId: string) => void;
+  onOpenDoc: (path: string, hash: string | null) => void;
+}) {
+  if (source.kind === 'chapter') {
+    return (
+      <a
+        href="#"
+        onClick={(e) => {
+          e.preventDefault();
+          onOpenChapter(source.chapterId);
+        }}
+        style={linkStyle}
+      >
+        Chapter “{source.title}”
+      </a>
+    );
+  }
+  const s = { path: source.path, section: source.section };
+  const target = sourceTarget(s, repo);
+  const label = sourceLabel(s);
+  if (target.kind === 'doc') {
+    return (
+      <a
+        href="#"
+        onClick={(e) => {
+          e.preventDefault();
+          onOpenDoc(target.path, target.hash);
+        }}
+        style={linkStyle}
+      >
+        {label}
+      </a>
+    );
+  }
+  if (target.kind === 'forge') {
+    return (
+      <a href={target.url} target="_blank" rel="noreferrer" style={linkStyle}>
+        {label}
+      </a>
+    );
+  }
+  return <code>{label}</code>;
+}
+
+// ── Styles ───────────────────────────────────────────────────────
+
+const questionStyle: React.CSSProperties = {
+  marginLeft: 'auto',
+  width: 'fit-content',
+  maxWidth: '90%',
+  padding: '6px 10px',
+  fontSize: 13,
+  color: INK,
+  background: ACCENT_SOFT,
+  borderRadius: 10,
+  marginBottom: 6,
+  whiteSpace: 'pre-wrap',
+};
+
+const unknownStyle: React.CSSProperties = {
+  fontSize: 12.5,
+  color: MUTED,
+  lineHeight: 1.5,
+  padding: '10px 12px',
+  background: WARN_SOFT,
+  border: `1px solid ${WARN_LINE}`,
+  borderRadius: 8,
+};
+
+const inputStyle: React.CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  padding: '6px 8px',
+  fontSize: 13,
+  border: `1px solid ${HAIRLINE}`,
+  borderRadius: 6,
+  fontFamily: 'inherit',
+  color: INK,
+};
+
+const buttonStyle: React.CSSProperties = {
+  padding: '6px 12px',
+  fontSize: 12,
+  fontWeight: 600,
+  border: `1px solid ${HAIRLINE}`,
+  borderRadius: 6,
+  background: '#fff',
+  color: INK,
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+};
+
+const linkButtonStyle: React.CSSProperties = {
+  padding: 0,
+  border: 'none',
+  background: 'none',
+  color: ACCENT,
+  cursor: 'pointer',
+  fontSize: 12,
+  fontFamily: 'inherit',
+};
+
+const linkStyle: React.CSSProperties = { color: ACCENT, textDecoration: 'none' };
+
+export const SHOWCASE_ASK_CSS = `
+  .mb-showcase-ask { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid ${HAIRLINE}; background: #fff; }
+  .mb-showcase-ask-log { flex: 1; overflow: auto; padding: 12px 14px; min-height: 0; }
+  .mb-showcase-ask-starter { display: block; width: 100%; text-align: left; margin-bottom: 6px; padding: 7px 10px; font-size: 12.5px; color: ${INK}; background: #f8fafc; border: 1px solid ${HAIRLINE}; border-radius: 8px; cursor: pointer; font-family: inherit; }
+  .mb-showcase-ask-starter:hover { border-color: ${ACCENT}; }
+  .mb-showcase-ask-answer { font-size: 13px; }
+  .mb-showcase-ask button:disabled { opacity: 0.5; cursor: default; }
+`;

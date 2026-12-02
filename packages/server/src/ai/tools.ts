@@ -18,6 +18,7 @@ import type { ToolSpec } from '@mindblown/tool-kit';
 import { allTools as sharedTools, specToOpenAiTool } from '@mindblown/tool-kit';
 import { defineTool } from '@mindblown/tool-kit';
 import type { Node as CoreNode } from '@mindblown/core';
+import { SHOWCASE_CHAT_TOOLS } from '@mindblown/core';
 import { createChatBackend } from './backend.js';
 import { consumerOf } from './policy.js';
 import { semanticSearch } from './embeddings.js';
@@ -183,6 +184,23 @@ const extraByName = new Map<string, ChatExtraSpec>(
   chatExtras.map((x) => [x.name, x]),
 );
 
+// ── Showcase reader chat ("Ask about this project") ───────────
+
+/**
+ * The reader's chat on the Showcase tab gets the read-only set only
+ * (core SHOWCASE_CHAT_TOOLS): it can never change anything. Every
+ * audience gets the repo tools here — with no writing tools beside them
+ * the list stays short enough for a small local model; semantic search
+ * keeps its own gate.
+ */
+const showcaseSharedSpecs = sharedTools.filter((s) => SHOWCASE_CHAT_TOOLS.includes(s.name)) as ToolSpec[];
+const showcaseSpecByName = new Map<string, ToolSpec>(showcaseSharedSpecs.map((s) => [s.name, s]));
+
+export function getShowcaseToolSpecs(audience: ToolAudience): ToolSpec[] {
+  const extras = getChatToolSpecs(audience).filter((s) => extraByName.has(s.name) && SHOWCASE_CHAT_TOOLS.includes(s.name));
+  return [...showcaseSharedSpecs, ...extras];
+}
+
 // ── Public surface ────────────────────────────────────────────
 
 /** Specs available to a given backend + model, after applying the allowlist + extras. */
@@ -228,6 +246,8 @@ interface ToolContext {
   injector?: Injector;
   /** The provider the result goes to — the map's AI policy is judged against it (repo code). Absent = remote. */
   provider?: ToolAudience;
+  /** 'showcase': the reader's chat — only the read-only SHOWCASE_CHAT_TOOLS run, whatever the model asks for. */
+  surface?: 'showcase';
 }
 
 /**
@@ -241,6 +261,9 @@ export async function executeTool(
   args: Record<string, unknown>,
   ctx: ToolContext,
 ): Promise<string> {
+  if (ctx.surface === 'showcase' && !SHOWCASE_CHAT_TOOLS.includes(name)) {
+    return `Error: "${name}" is not available here — this chat only reads (${SHOWCASE_CHAT_TOOLS.join(', ')}).`;
+  }
   // Chat extras first — they don't use the shared backend.
   const extra = extraByName.get(name);
   if (extra) {
@@ -251,7 +274,7 @@ export async function executeTool(
     }
   }
 
-  const spec = sharedSpecByName.get(name);
+  const spec = (ctx.surface === 'showcase' ? showcaseSpecByName : sharedSpecByName).get(name);
   if (!spec) return `Error: Unknown tool "${name}"`;
 
   // The model sometimes omits mapId; inject it from the chat context.

@@ -21,6 +21,7 @@ import { useMindmapStore } from './store.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { queueDocOpen } from './docs.js';
 import { MARKDOWN_CSS, Markdown } from './Markdown.js';
+import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import {
   aboutLines,
   isSuggested,
@@ -51,6 +52,7 @@ type RepoInfo = { docPaths: ReadonlySet<string>; fileWebUrlBase: string } | null
 export function ShowcaseView() {
   const mapId = useMindmapStore((s) => s.currentMapId);
   const members = useMindmapStore((s) => s.members);
+  const user = useMindmapStore((s) => s.user);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
   const isAdmin = useIsMapAdmin();
   const [data, setData] = useState<ShowcaseData | null>(null);
@@ -61,6 +63,8 @@ export function ShowcaseView() {
   const [read, setRead] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+  // "Ask about this project": only where the map's AI policy lets the chat run.
+  const [askOn, setAskOn] = useState(false);
   const mapRef = useRef(mapId);
   mapRef.current = mapId;
   const bodyRef = useRef<HTMLElement>(null);
@@ -83,7 +87,14 @@ export function ShowcaseView() {
     setRepo(null);
     setChapterId(null);
     setPublishError(null);
+    setAskOn(false);
     if (!mapId) return;
+    api.aiConfig(mapId).then(
+      (cfg) => {
+        if (mapRef.current === mapId) setAskOn(cfg.capabilities.chat);
+      },
+      () => {},
+    );
     setRead(readChapterIds(mapId));
     setAudienceId(readStoredAudience(mapId));
     // The repo's docs tell a doc (opens in the Docs tab) from any other file
@@ -175,11 +186,13 @@ export function ShowcaseView() {
   }
 
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name ?? null;
+  // A suggestion is a private dive first: edit on the map (the server checks again).
+  const canSuggest = isAdmin || members.some((m) => m.userId === user?.id && (m.permission === 'edit' || m.permission === 'admin'));
 
   return (
     <div style={containerStyle}>
       <style>{showcaseCss}</style>
-      <div className="mb-showcase-grid">
+      <div className={askOn ? 'mb-showcase-grid mb-showcase-grid-ask' : 'mb-showcase-grid'}>
         <aside className="mb-showcase-rail" aria-label="Showcase chapters">
           {showcase.audiences.length > 0 && (
             <div style={{ padding: '12px 14px 10px', borderBottom: `1px solid ${HAIRLINE}` }}>
@@ -309,7 +322,7 @@ export function ShowcaseView() {
                   })}
                 </p>
               )}
-              {/* Ask panel (Showcase 6/12), Dive in (7/12) and "This is wrong" (8/12) plug in here. */}
+              {/* Dive in (Showcase 7/12) and "This is wrong" (8/12) plug in here. */}
               <div style={{ display: 'flex', gap: 8, marginTop: 28, paddingTop: 16, borderTop: `1px solid ${HAIRLINE}` }}>
                 <button type="button" disabled={index <= 0} onClick={() => open(chapters[index - 1])} style={secondaryButtonStyle}>
                   ← Back
@@ -337,6 +350,20 @@ export function ShowcaseView() {
             <Placeholder title="No chapters yet" body={isAdmin ? 'Add chapters through the API or an agent (update_showcase_chapter).' : ''} />
           )}
         </main>
+        {askOn && mapId && (
+          <ShowcaseAskPanel
+            mapId={mapId}
+            chapters={chapters}
+            currentChapter={current}
+            repo={repo}
+            canSuggest={canSuggest}
+            onOpenChapter={(id) => {
+              const c = chapters.find((x) => x.id === id);
+              if (c) open(c);
+            }}
+            onOpenDoc={openDoc}
+          />
+        )}
       </div>
     </div>
   );
@@ -438,9 +465,17 @@ const showcaseCss = `
   .mb-showcase-body { overflow: auto; padding: 24px 32px 64px; min-height: 0; }
   .mb-showcase-chapter { max-width: 860px; }
   .mb-showcase-body button:disabled { opacity: 0.5; cursor: default; }
+  .mb-showcase-grid-ask { grid-template-columns: 280px minmax(0, 1fr) 360px; }
   ${MARKDOWN_CSS}
+  ${SHOWCASE_ASK_CSS}
+  @media (max-width: 1100px) {
+    .mb-showcase-grid-ask { grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 45%); }
+    .mb-showcase-grid-ask .mb-showcase-ask { grid-column: 1 / -1; border-left: none; border-top: 1px solid ${HAIRLINE}; }
+  }
   @media (max-width: 760px) {
-    .mb-showcase-grid { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+    .mb-showcase-grid, .mb-showcase-grid-ask { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+    .mb-showcase-grid-ask { grid-template-rows: auto minmax(0, 1fr) minmax(0, 45%); }
+    .mb-showcase-grid-ask .mb-showcase-ask { grid-column: auto; }
     .mb-showcase-rail { border-right: none; border-bottom: 1px solid ${HAIRLINE}; max-height: 40vh; }
     .mb-showcase-body { padding: 16px; }
   }

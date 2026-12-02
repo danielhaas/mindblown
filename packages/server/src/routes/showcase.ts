@@ -10,6 +10,8 @@
  *   GET    /api/maps/:id/showcase/suggestions?status=          view   → { suggestions } (an admin: all; else the caller's own)
  *   POST   /api/maps/:id/showcase/suggestions                  edit   keep-dive | text-fix → { suggestion }
  *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject } → { suggestion }
+ *   POST   /api/maps/:id/showcase/questions                    view   { question, context? } → ShowcaseQuestionOutcome
+ *          (a question the reader's chat could not answer, sent to the map owner — services/showcaseQuestion)
  *
  * A decision needs a web session, like a fleet approval (#606): the
  * suggestion is a reader's untrusted text, and an agent deciding on it
@@ -21,6 +23,7 @@ import type { ShowcaseChapterInput, ShowcaseDiveInput, ShowcaseSettingsInput, Sh
 import { isAgentRequest } from '../auth.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as showcase from '../services/showcase.js';
+import { askOwner, ShowcaseQuestionError } from '../services/showcaseQuestion.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
 
@@ -124,6 +127,21 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
         return reply.send({ suggestion });
       } catch (err) {
         return sendError(reply, err);
+      }
+    },
+  );
+
+  // Asking is what a reader does: view is enough (the default for a POST is edit).
+  app.post<MapParams & { Body: { question?: unknown; context?: unknown } }>(
+    '/api/maps/:id/showcase/questions',
+    { config: { mapAccess: 'view' as const } },
+    async (req, reply) => {
+      if (!req.userId) return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+      try {
+        return reply.status(201).send(await askOwner(req.params.id, req.userId, req.body ?? {}));
+      } catch (err) {
+        if (err instanceof ShowcaseQuestionError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+        throw err;
       }
     },
   );

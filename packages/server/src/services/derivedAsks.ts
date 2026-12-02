@@ -61,6 +61,7 @@
  * entries also let in the gated-out tickets' versions, Leave it = nothing.
  */
 import {
+  READER_QUESTION_TAG,
   buildLintAsk,
   LINT_FIX_ACTIONS,
   lintAnswerAction,
@@ -664,14 +665,23 @@ async function answerBlockerQuestion(
       patch = { blockerInfo: { ...(before.blockerInfo ?? { kind: 'external' }), kind: 'external', recheckAt: externalRecheckAt(a.now) } };
       changedFields = ['blockerInfo'];
     } else {
-      const unblock = planUnblock(before, (await mapDb.getStatusWorkflow(mapId)) ?? []);
+      const workflow = (await mapDb.getStatusWorkflow(mapId)) ?? [];
+      const unblock = planUnblock(before, workflow);
       patch = { blockedReason: null, description: prependDecision(before.description, line) as nodeDb.UpdateNodeInput['description'] };
       changedFields = ['blockedReason', 'description'];
       if (unblock.tagsRemove.length > 0) {
         patch.tagsRemove = unblock.tagsRemove;
         changedFields.push('tags');
       }
-      if (unblock.status !== undefined) {
+      // A reader's question (services/showcaseQuestion) is answered, not worked on: done, never back to the queue.
+      const done = before.tags.includes(READER_QUESTION_TAG) ? workflow.find((s) => s.category === 'done')?.id : undefined;
+      if (done !== undefined) {
+        patch.status = done;
+        changedFields.push('status');
+      } else if (before.tags.includes(READER_QUESTION_TAG)) {
+        patch.percentComplete = 100;
+        changedFields.push('percentComplete');
+      } else if (unblock.status !== undefined) {
         patch.status = unblock.status;
         changedFields.push('status');
       }

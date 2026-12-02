@@ -42,6 +42,19 @@ vi.mock('../../services/showcase.js', async () => {
     decideSuggestion: (...a: unknown[]) => svc.decide(...a),
   };
 });
+const ask = vi.hoisted(() => ({ askOwner: vi.fn() }));
+vi.mock('../../services/showcaseQuestion.js', () => {
+  class ShowcaseQuestionError extends Error {
+    constructor(
+      public readonly status: number,
+      public readonly code: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+  return { ShowcaseQuestionError, askOwner: (...a: unknown[]) => ask.askOwner(...a) };
+});
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
   hasPermission: (actual: string | null, required: string) => {
@@ -195,5 +208,29 @@ describe('showcase routes', () => {
     expect(conflict.json().error.code).toBe('CONFLICT');
     svc.createDive.mockRejectedValueOnce(new service.ShowcaseForbiddenError('admins only'));
     expect((await app.inject({ method: 'POST', url: `${base}/chapters/c1/dives`, payload: {} })).statusCode).toBe(403);
+  });
+});
+
+describe('POST /showcase/questions — a reader\'s question to the map owner', () => {
+  it('a viewer may ask: the service gets the map, the reader and the body; 201 with where the answer arrives', async () => {
+    const app = await buildApp();
+    const out = { node: { id: 'n9', text: 'Reader question: who uses it?' }, answerer: 'Dan', onQuestionsCard: true };
+    ask.askOwner.mockResolvedValueOnce(out);
+    const res = await app.inject({ method: 'POST', url: `${base}/questions`, payload: { question: 'who uses it?', context: 'not in the docs' } });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toEqual(out);
+    expect(ask.askOwner).toHaveBeenCalledWith(MAP, 'u1', { question: 'who uses it?', context: 'not in the docs' });
+  });
+
+  it('no access is a 403, a service refusal keeps its status and code', async () => {
+    const app = await buildApp();
+    state.perm = {};
+    expect((await app.inject({ method: 'POST', url: `${base}/questions`, payload: { question: 'x' } })).statusCode).toBe(403);
+    state.perm = { [MAP]: 'view' };
+    const { ShowcaseQuestionError } = await import('../../services/showcaseQuestion.js');
+    ask.askOwner.mockRejectedValueOnce(new ShowcaseQuestionError(400, 'VALIDATION_ERROR', 'question is required'));
+    const bad = await app.inject({ method: 'POST', url: `${base}/questions`, payload: {} });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.code).toBe('VALIDATION_ERROR');
   });
 });
