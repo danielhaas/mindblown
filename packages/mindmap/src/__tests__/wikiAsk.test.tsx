@@ -20,6 +20,7 @@ const m = vi.hoisted(() => ({
   aiChat: vi.fn(),
   addAnswerToDocs: vi.fn(),
   listDocChanges: vi.fn(),
+  listDocDriftRuns: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...m }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
@@ -96,6 +97,7 @@ beforeEach(() => {
   m.getDocsFill.mockResolvedValue({ enabled: false, canFill: false, reason: null, message: null, openTicket: null, started: false, offer: false });
   m.aiConfig.mockResolvedValue({ capabilities: { chat: true } });
   m.listDocChanges.mockResolvedValue([merged]);
+  m.listDocDriftRuns.mockResolvedValue({ runs: [], running: false });
   setMember('view');
 });
 afterEach(() => cleanup());
