@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun } from '@mindblown/core';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
@@ -737,6 +737,14 @@ export function draftShowcase(mapId: string, input: { audience?: string }): Prom
 
 export function buildQuickShowcase(mapId: string): Promise<{ showcase: Showcase; chapters: number; via: 'ai' | 'assembled'; fallback: string | null }> {
   return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/quick`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+export function addAnswerToDocs(mapId: string, question: string): Promise<DocChange> {
+  return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/ask/docs`, { method: 'POST', body: JSON.stringify({ question }) });
+}
+
+export async function listDocChanges(mapId: string): Promise<DocChange[]> {
+  return (await request<{ changes: DocChange[] }>(`/api/maps/${encodeURIComponent(mapId)}/showcase/doc-changes`)).changes;
 }
 
 export function getSchedule(mapId: string, versionId?: string): Promise<ScheduleResult> {

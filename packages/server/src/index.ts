@@ -20,6 +20,8 @@ import { runTrashGc } from './sync/trashGc.js';
 import { runSprintAutomation } from './sync/sprintAutomation.js';
 import { runBriefDrafts } from './services/briefDrafts.js';
 import { runDocDriftSweep } from './services/docDrift.js';
+import { retryDocChangeMerges } from './services/askDocs.js';
+import { askDocsRoutes } from './routes/askDocs.js';
 import { docDriftRoutes } from './routes/docDrift.js';
 import { runEstimateDrafts } from './sync/estimateDrafts.js';
 import { runTriageLifecycle } from './sync/triageLifecycle.js';
@@ -208,6 +210,7 @@ async function main(): Promise<void> {
   await app.register(webhookRoutes);
   await app.register(wikiRoutes);
   await app.register(showcaseRoutes);
+  await app.register(askDocsRoutes);
   await app.register(deployDriftRoutes);
   await app.register(systemRoutes);
   await registerWebSocket(app);
@@ -640,6 +643,25 @@ async function main(): Promise<void> {
     setTimeout(docDriftTick, 5 * 60_000);
     setInterval(docDriftTick, DOC_DRIFT_INTERVAL_MS);
   }
+
+  // ── Docs written from questions (services/askDocs.ts) ────────
+  // Every 2 min: a doc change every guard cleared, whose merge the forge
+  // refused only because required checks were still running, is tried
+  // again; after an hour it waits for a person.
+  const DOC_CHANGE_MERGE_INTERVAL_MS = 2 * 60 * 1000;
+  let docChangeMergeRunning = false;
+  setInterval(async () => {
+    if (docChangeMergeRunning) return;
+    docChangeMergeRunning = true;
+    try {
+      const r = await retryDocChangeMerges();
+      if (r.merged || r.waiting) console.log(`[ask-docs] retried merges: merged=${r.merged} waiting=${r.waiting}`);
+    } catch (err) {
+      console.error('[ask-docs] merge retry caught unexpected error:', err);
+    } finally {
+      docChangeMergeRunning = false;
+    }
+  }, DOC_CHANGE_MERGE_INTERVAL_MS);
 
   // ── The reporter's check ─────────────────────────────────────
   // Every 10 min: start checks for finished outside tickets, and read the

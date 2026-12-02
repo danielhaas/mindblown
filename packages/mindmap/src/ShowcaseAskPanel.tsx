@@ -11,6 +11,13 @@
  *     which ticket the answer will be written on;
  *   - while it runs, what it is reading right now, from the tool calls.
  *
+ * Docs first (Showcase 15): an answer a doc of the repo already covers
+ * says so and links the doc's section in the Docs tab. An answer the docs
+ * do not cover offers "Add this to the docs" to every reader (view): the
+ * map's AI writes a docs/ section from the code, a second check reads it
+ * against the code, and it merges on its own when every guard holds — else
+ * its PR waits for a person; the panel says which, and why.
+ *
  * The conversation is the reader's own: it lives in this panel only. A
  * reader who may edit can suggest an answer for the showcase: a private
  * dive on the chapter the answer names first (else the open one) and a
@@ -61,6 +68,7 @@ interface Turn {
   error: string | null;
   asked?: Pending<api.ShowcaseQuestionOutcome>;
   suggested?: Pending<{ chapterTitle: string }>;
+  documented?: Pending<api.DocChangeResult>;
 }
 
 export interface ShowcaseAskPanelProps {
@@ -144,6 +152,15 @@ export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSug
     }
   };
 
+  const addToDocs = async (index: number) => {
+    patch(index, { documented: { state: 'sending' } });
+    try {
+      patch(index, { documented: { state: 'done', value: await api.addAnswerToDocs(mapId, turns[index].question) } });
+    } catch (err) {
+      patch(index, { documented: { state: 'error', message: errorText(err) } });
+    }
+  };
+
   const suggest = async (index: number, body: string, sources: ShowcaseAnswerSource[]) => {
     const named = sources.find((s): s is Extract<ShowcaseAnswerSource, { kind: 'chapter' }> => s.kind === 'chapter');
     const chapter = chapters.find((c) => c.id === named?.chapterId) ?? currentChapter;
@@ -190,6 +207,7 @@ export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSug
             onOpenDoc={onOpenDoc}
             onAskOwner={(reason) => void askOwner(i, reason)}
             onSuggest={(body, sources) => void suggest(i, body, sources)}
+            onAddToDocs={() => void addToDocs(i)}
           />
         ))}
         <div ref={endRef} />
@@ -233,6 +251,7 @@ function TurnView({
   onOpenDoc,
   onAskOwner,
   onSuggest,
+  onAddToDocs,
 }: {
   turn: Turn;
   chapters: ShowcaseChapterView[];
@@ -242,6 +261,7 @@ function TurnView({
   onOpenDoc: (path: string, hash: string | null) => void;
   onAskOwner: (reason: string) => void;
   onSuggest: (body: string, sources: ShowcaseAnswerSource[]) => void;
+  onAddToDocs: () => void;
 }) {
   const parsed = parseShowcaseAnswer(turn.answer, chapters, showcaseReadPaths(turn.toolCalls));
   const done = !turn.running && !turn.error;
@@ -290,6 +310,13 @@ function TurnView({
         </div>
       )}
 
+      {done && parsed.coveredBy && (
+        <div style={{ fontSize: 12, color: GOOD, marginTop: 6 }}>
+          From the docs:{' '}
+          <SourceLink source={{ kind: 'file', ...parsed.coveredBy }} repo={repo} onOpenChapter={() => {}} onOpenDoc={onOpenDoc} />
+        </div>
+      )}
+
       {done && !parsed.unanswered && parsed.sources.length > 0 && (
         <div style={{ fontSize: 12, color: MUTED, marginTop: 6, lineHeight: 1.7 }}>
           <span style={{ fontWeight: 600 }}>Sources: </span>
@@ -324,7 +351,83 @@ function TurnView({
         </div>
       )}
 
+      {done && !parsed.unanswered && parsed.body && !parsed.coveredBy && repo && (
+        <AddToDocs state={turn.documented} onAdd={onAddToDocs} onOpenDoc={onOpenDoc} />
+      )}
+
       {turn.error && <div style={{ fontSize: 12, color: BAD, marginTop: 6 }}>{turn.error}</div>}
+    </div>
+  );
+}
+
+/** "Add this to the docs" and what came of it: merged (a link to the section), merging, waiting with the reasons, refused. */
+function AddToDocs({
+  state,
+  onAdd,
+  onOpenDoc,
+}: {
+  state: Pending<api.DocChangeResult> | undefined;
+  onAdd: () => void;
+  onOpenDoc: (path: string, hash: string | null) => void;
+}) {
+  if (!state || state.state === 'error') {
+    return (
+      <div style={{ marginTop: 8, fontSize: 12 }}>
+        <button type="button" onClick={onAdd} style={linkButtonStyle} title="The docs do not cover this yet: write it into the repo's docs/ from the code">
+          Add this to the docs
+        </button>
+        {state?.state === 'error' && <div style={{ color: BAD, marginTop: 4 }}>{state.message}</div>}
+      </div>
+    );
+  }
+  if (state.state === 'sending') {
+    return (
+      <div role="status" style={{ marginTop: 8, fontSize: 12, color: MUTED }}>
+        Writing it from the code and checking it against the code — this takes a minute…
+      </div>
+    );
+  }
+  const c = state.value;
+  const pr = c.pr ? (
+    <a href={c.pr.url} target="_blank" rel="noreferrer" style={linkStyle}>
+      PR #{c.pr.number}
+    </a>
+  ) : null;
+  const where = c.created ? c.path : `“${c.heading}” in ${c.path}`;
+  return (
+    <div style={{ marginTop: 8, fontSize: 12, lineHeight: 1.5 }}>
+      {c.status === 'merged' && (
+        <div style={{ color: GOOD }}>
+          Added to the docs:{' '}
+          <a
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenDoc(c.path, c.anchor);
+            }}
+            style={linkStyle}
+          >
+            {where}
+          </a>{' '}
+          — checked against the code and merged ({pr}). The next question on this finds it.
+        </div>
+      )}
+      {c.status === 'merging' && <div style={{ color: GOOD }}>Written and checked: {where} merges as soon as the repo's checks finish ({pr}).</div>}
+      {c.status === 'waiting' && (
+        <div style={{ color: MUTED }}>
+          Written as {pr} for {where} — it waits for a person:
+          <ul style={{ margin: '4px 0 0 16px', padding: 0 }}>
+            {c.reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {c.status === 'refused' && (
+        <div style={{ color: BAD }}>
+          Not added to the docs: {c.reasons.join('; ')}.
+        </div>
+      )}
     </div>
   );
 }

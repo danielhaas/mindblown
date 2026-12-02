@@ -182,7 +182,16 @@ export interface PutFileInput {
    * The blob sha the edit was made against. The forge refuses the write
    * when the file on `branch` has moved on — surfaced as `ForgeApiError`
    * with status 409 on every forge (Gitea answers 422, normalised).
+   * null = create a new file (refused when one is there already).
    */
+  blobSha: string | null;
+  message: string;
+}
+
+export interface DeleteFileInput {
+  path: string;
+  branch: string;
+  /** The blob sha of the file being deleted. */
   blobSha: string;
   message: string;
 }
@@ -415,6 +424,8 @@ export interface ForgeClient {
   createBranch(owner: string, repo: string, name: string, from: string): Promise<void>;
   deleteBranch(owner: string, repo: string, name: string): Promise<void>;
   putFile(owner: string, repo: string, input: PutFileInput): Promise<PutFileResult>;
+  /** Delete one file on `branch` (a commit); returns the commit sha. */
+  deleteFile(owner: string, repo: string, input: DeleteFileInput): Promise<{ commitSha: string }>;
   createPullRequest(owner: string, repo: string, input: CreatePullRequestInput): Promise<{ number: number; url: string }>;
 
   // URLs

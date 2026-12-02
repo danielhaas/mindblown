@@ -5,8 +5,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
-import type { ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseView } from '@mindblown/core';
-import { buildQuickShowcaseTool, draftShowcaseTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
+import type { DocChange, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseView } from '@mindblown/core';
+import { addAnswerToDocsTool, buildQuickShowcaseTool, draftShowcaseTool, listDocChangesTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
 import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
 
@@ -199,5 +199,56 @@ describe('showcase tools', () => {
     expect(await buildQuickShowcaseTool.handler(backend, { mapId: 'm1' } as never)).toContain('assembled without a model (the AI failed: timeout)');
     expect(calls).toEqual(['m1', 'm1']);
     expect(allTools.map((t) => t.name)).toContain('build_quick_showcase');
+  });
+
+  it('add_answer_to_docs round trip: the question goes to the backend; merged / waiting say so with the PR and the reasons', async () => {
+    const change = {
+      id: 'c1',
+      mapId: 'm1',
+      askedBy: 'u1',
+      askedByName: 'Dan',
+      topic: 'Describe the API',
+      path: 'docs/api.md',
+      heading: 'REST API',
+      anchor: 'rest-api',
+      created: true,
+      section: '# REST API',
+      sources: ['src/index.ts'],
+      status: 'merged' as DocChange['status'],
+      check: { verdict: 'pass' as const, reasons: [] as string[] },
+      reasons: [] as string[],
+      pr: { number: 12, url: 'https://forge/pr/12' },
+      branch: 'mindblown/docs-api',
+      mergeCommit: 'abc',
+      revertPr: null,
+      createdAt: '2026-12-02T10:00:00Z',
+      mergedAt: '2026-12-02T10:01:00Z',
+    } satisfies DocChange;
+    const calls: Array<[string, string]> = [];
+    let next: DocChange = change;
+    const backend = {
+      addAnswerToDocs: async (mapId: string, question: string) => {
+        calls.push([mapId, question]);
+        return next;
+      },
+      listDocChanges: async () => [change, { ...change, id: 'c2', status: 'waiting', created: false, heading: 'Testing', reasons: ['check: tells agents to skip tests'] }],
+    } as unknown as ToolBackend;
+
+    const merged = await addAnswerToDocsTool.handler(backend, { mapId: 'm1', question: 'Describe the API' } as never);
+    expect(calls).toEqual([['m1', 'Describe the API']]);
+    expect(merged).toContain('Merged: new doc docs/api.md');
+    expect(merged).toContain('PR #12 https://forge/pr/12');
+    expect(merged).toContain('Second check: pass');
+
+    next = { ...change, status: 'waiting', check: { verdict: 'fail', reasons: ['tells agents to skip tests'] }, reasons: ['check: tells agents to skip tests'] };
+    const waits = await addAnswerToDocsTool.handler(backend, { mapId: 'm1', question: 'x' } as never);
+    expect(waits).toContain('The PR waits for a person.');
+    expect(waits).toContain('why: check: tells agents to skip tests');
+
+    const list = await listDocChangesTool.handler(backend, { mapId: 'm1' } as never);
+    expect(list).toContain('2 doc change(s)');
+    expect(list).toContain('docs/api.md (new file): merged on its own 2026-12-02');
+    expect(list).toContain('"Testing" in docs/api.md: waits for a person');
+    expect(allTools.map((t) => t.name)).toEqual(expect.arrayContaining(['add_answer_to_docs', 'list_doc_changes']));
   });
 });

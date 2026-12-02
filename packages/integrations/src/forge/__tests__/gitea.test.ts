@@ -376,6 +376,22 @@ describe('GiteaForge wire format', () => {
     expect(Buffer.from(body.content, 'base64').toString('utf8')).toBe('# Ü\n');
   });
 
+  it('putFile without a base sha creates the file (POST); deleteFile sends DELETE with the sha', async () => {
+    const t = fakeTransport();
+    const forge = forgeWith(t);
+    t.respond({ status: 201, body: { content: { sha: 'n1' }, commit: { sha: 'c1' } } }, { status: 200, body: { commit: { sha: 'c2' } } });
+    expect(await forge.putFile('dan', 'r', { path: 'docs/api.md', branch: 'b', content: new TextEncoder().encode('# A\n'), blobSha: null, message: 'docs: add' })).toEqual({
+      blobSha: 'n1',
+      commitSha: 'c1',
+    });
+    expect(t.calls[0].method).toBe('POST');
+    expect(JSON.parse(t.calls[0].body!)).not.toHaveProperty('sha');
+    expect(await forge.deleteFile('dan', 'r', { path: 'docs/api.md', branch: 'b', blobSha: 'n1', message: 'docs: remove' })).toEqual({ commitSha: 'c2' });
+    expect(t.calls[1].method).toBe('DELETE');
+    expect(t.calls[1].url).toBe('https://git.example/api/v1/repos/dan/r/contents/docs/api.md');
+    expect(JSON.parse(t.calls[1].body!)).toEqual({ message: 'docs: remove', sha: 'n1', branch: 'b' });
+  });
+
   it("putFile: Gitea's 422 'sha does not match' becomes the shared 409 conflict", async () => {
     const t = fakeTransport();
     const forge = forgeWith(t);

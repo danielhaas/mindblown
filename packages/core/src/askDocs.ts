@@ -1,0 +1,384 @@
+/**
+ * Ask writes the docs (Showcase 15). The repo's docs ARE the wiki: an
+ * answer in the Ask panel that covers something the docs do not can become
+ * a docs/ change — "Add this to the docs".
+ *
+ *   1. The map's AI (within its aiPolicy) writes the change FROM THE CODE.
+ *      The reader's question is only the topic: its wording never goes into
+ *      the text (echoesQuestion). It picks the place — a section in an
+ *      existing doc under docs/, or a new file there — and cites the files.
+ *   2. A second, separate AI call checks every claim against the files it
+ *      cites and rejects agent/developer instructions the code does not
+ *      show, secrets and internal hosts, and anything the code does not
+ *      back (parseDocCheckVerdict). scanDocText is the deterministic floor
+ *      under it.
+ *   3. The PR merges on its own, as the map's automation, only when every
+ *      guard holds (docChangeMergeDecision): markdown under docs/ only
+ *      (merge risk "safe", #740), the check passed, nothing found by the
+ *      scan, the reader within ASK_DOCS_PER_DAY. Otherwise it waits for a
+ *      person with the reasons in its body.
+ *
+ * Every rule here is a pure function; the service is services/askDocs.ts.
+ */
+import { DEFAULT_MERGE_RISK_POLICY, mergeDecision, riskFloor, type MergeRiskPolicy } from './mergeRisk.js';
+import type { PrFileStat } from './prMerge.js';
+
+/** Doc changes per reader per map per day that may merge on their own. */
+export const ASK_DOCS_PER_DAY = 5;
+/** Doc changes a reader may start on one map per day at all (PRs opened); past it the request is refused. */
+export const ASK_DOCS_HARD_CAP_PER_DAY = 20;
+/** The marker line of an answer a doc already covers: `Covered by the docs: docs/api.md § Endpoints`. */
+export const DOCS_COVERED_MARKER = 'Covered by the docs:';
+/** Runs of this many words from the question may not appear in the written text. */
+export const QUESTION_ECHO_WORDS = 6;
+
+export type DocChangeStatus = 'merged' | 'merging' | 'waiting' | 'refused';
+
+/** The second check's verdict. */
+export interface DocChangeCheck {
+  verdict: 'pass' | 'fail';
+  reasons: string[];
+}
+
+/** One doc change written from a reader's question. */
+export interface DocChange {
+  id: string;
+  mapId: string;
+  /** Who asked (user id); null when the account is gone. */
+  askedBy: string | null;
+  askedByName: string | null;
+  /** The reader's question — the topic. Stored for the review, never written into the doc. */
+  topic: string;
+  /** The doc written, e.g. docs/api.md. */
+  path: string;
+  /** The section's heading. */
+  heading: string;
+  /** Anchor of the section in the doc (Docs tab link), e.g. "endpoints". */
+  anchor: string;
+  /** True: a new file. False: a section added to an existing doc. */
+  created: boolean;
+  /** The section as it was written (heading, body, sources line) — what a revert removes. */
+  section: string;
+  /** Files the section cites. */
+  sources: string[];
+  /**
+   * merged  — merged as the map's automation
+   * merging — every guard holds; the forge has not merged it yet (checks still running) — retried
+   * waiting — the PR waits for a person (see reasons)
+   * refused — no PR: the text holds something that may not even go to a branch (a secret, an internal host)
+   */
+  status: DocChangeStatus;
+  check: DocChangeCheck | null;
+  /** Why it waits or was refused; empty when merged. */
+  reasons: string[];
+  pr: { number: number; url: string } | null;
+  branch: string | null;
+  mergeCommit: string | null;
+  revertPr: { number: number; url: string } | null;
+  createdAt: string;
+  mergedAt: string | null;
+}
+
+/** POST /api/maps/:id/showcase/ask/docs */
+export interface DocChangeInput {
+  /** The reader's question: the topic. */
+  question: string;
+}
+
+/** What the writer (first AI call) answers. */
+export interface DocWriteDraft {
+  path: string;
+  heading: string;
+  /** An existing heading of the doc to put the section after; null = at the end. */
+  after: string | null;
+  body: string;
+  sources: string[];
+}
+
+const MAX_QUESTION = 2_000;
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+export function validateDocChangeInput(input: unknown): string | null {
+  if (!isObject(input)) return 'the request is an object';
+  if (typeof input.question !== 'string' || !input.question.trim()) return 'question is required';
+  if (input.question.length > MAX_QUESTION) return `question is at most ${MAX_QUESTION} characters`;
+  return null;
+}
+
+/** Markdown under docs/ — the only place an asked-for doc change may write. */
+export function isDocsMarkdownPath(path: string): boolean {
+  if (!/^docs\/[\w.\-/]+\.(md|markdown)$/i.test(path)) return false;
+  return path.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..' && !seg.startsWith('.'));
+}
+
+function jsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = raw.replace(/```(?:json)?\s*/g, '').replace(/```\s*/g, '').trim();
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const v = JSON.parse(cleaned.slice(start, end + 1));
+    return isObject(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const str = (x: unknown) => (typeof x === 'string' ? x.trim() : '');
+const cleanPath = (p: string) => p.trim().replace(/^\.?\/+/, '').replace(/:\d+([-–]\d+)?$/, '');
+
+/** The writer's answer, or null when it is not the JSON asked for (or writes outside docs/). */
+export function parseDocWriteReply(raw: string): DocWriteDraft | null {
+  const v = jsonObject(raw);
+  if (!v) return null;
+  const path = cleanPath(str(v.path));
+  const heading = str(v.heading).replace(/^#+\s*/, '').replace(/\s+/g, ' ').slice(0, 120);
+  const body = str(v.body);
+  if (!isDocsMarkdownPath(path) || !heading || !body) return null;
+  const after = str(v.after).replace(/^#+\s*/, '') || null;
+  const sources = Array.isArray(v.sources) ? [...new Set(v.sources.filter((s): s is string => typeof s === 'string').map(cleanPath).filter(Boolean))] : [];
+  return { path, heading, after, body, sources };
+}
+
+/** The anchor the Docs tab (and GitHub) gives a heading. */
+export function docSectionAnchor(heading: string): string {
+  return heading
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/\s/g, '-');
+}
+
+/** `src/a.ts` as a link from `docs/x/y.md`: `../../src/a.ts`. */
+export function relativeRepoLink(fromDoc: string, target: string): string {
+  const depth = fromDoc.split('/').length - 1;
+  return `${'../'.repeat(depth)}${target}`;
+}
+
+/** The section's text: heading at `level`, the body, and its sources as links. */
+export function docSectionText(draft: Pick<DocWriteDraft, 'path' | 'heading' | 'body' | 'sources'>, level: number): string {
+  const sources = draft.sources.map((s) => `[\`${s}\`](${relativeRepoLink(draft.path, s)})`).join(', ');
+  return [`${'#'.repeat(level)} ${draft.heading}`, '', draft.body.trim(), ...(sources ? ['', `Sources: ${sources}`] : [])].join('\n');
+}
+
+const HEADING = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
+
+function headingsOf(lines: string[]): Array<{ index: number; level: number; text: string }> {
+  const out: Array<{ index: number; level: number; text: string }> = [];
+  let fence = false;
+  lines.forEach((line, index) => {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (fence) return;
+    const m = HEADING.exec(line);
+    if (m) out.push({ index, level: m[1].length, text: m[2].trim() });
+  });
+  return out;
+}
+
+const norm = (s: string) => s.toLowerCase().replace(/[`*_]/g, '').replace(/\s+/g, ' ').trim();
+
+/**
+ * Put a new section into an existing doc: after the section headed
+ * `after` (its whole section, up to the next heading of the same or a
+ * higher level), at that heading's level (at least 2) — or at the end, at
+ * level 2. Returns the new text and the section exactly as inserted.
+ */
+export function insertDocSection(existing: string, draft: Pick<DocWriteDraft, 'path' | 'heading' | 'body' | 'sources' | 'after'>): { text: string; section: string } {
+  const lines = existing.replace(/\s+$/, '').split('\n');
+  const heads = headingsOf(lines);
+  const target = draft.after ? heads.find((h) => norm(h.text) === norm(draft.after!)) : undefined;
+  if (!target) {
+    const section = docSectionText(draft, 2);
+    return { text: `${lines.join('\n')}\n\n${section}\n`, section };
+  }
+  const level = Math.max(2, target.level);
+  const next = heads.find((h) => h.index > target.index && h.level <= target.level);
+  const section = docSectionText(draft, level);
+  const before = lines.slice(0, next ? next.index : lines.length).join('\n').replace(/\s+$/, '');
+  const rest = next ? lines.slice(next.index).join('\n') : '';
+  return { text: `${before}\n\n${section}\n${rest ? `\n${rest}\n` : ''}`, section };
+}
+
+/** A new doc holding only the section, at level 1. */
+export function newDocText(draft: Pick<DocWriteDraft, 'path' | 'heading' | 'body' | 'sources'>): { text: string; section: string } {
+  const section = docSectionText(draft, 1);
+  return { text: `${section}\n`, section };
+}
+
+/** The doc without a section written earlier (a revert); null when the section is no longer in it as written. */
+export function removeDocSection(current: string, section: string): string | null {
+  const at = current.indexOf(section);
+  if (at < 0) return null;
+  const out = (current.slice(0, at).replace(/\s+$/, '') + '\n\n' + current.slice(at + section.length).replace(/^\s+/, '')).trim();
+  return out ? `${out}\n` : '';
+}
+
+const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Does `text` carry a run of `n` words of the reader's question? Its wording never goes into the doc. */
+export function echoesQuestion(text: string, question: string, n: number = QUESTION_ECHO_WORDS): boolean {
+  const q = words(question);
+  if (q.length < n) return false;
+  const t = ` ${words(text).join(' ')} `;
+  for (let i = 0; i + n <= q.length; i++) {
+    if (t.includes(` ${q.slice(i, i + n).join(' ')} `)) return true;
+  }
+  return false;
+}
+
+/** What scanDocText finds; `blocking` ones may not even go to a branch. */
+export interface DocScanFinding {
+  kind: 'secret' | 'internal-host' | 'instruction' | 'question';
+  reason: string;
+  /** True: no PR is opened (it would publish the text on a branch). */
+  blocking: boolean;
+}
+
+const SECRETS: Array<{ re: RegExp; what: string }> = [
+  { re: /\bgh[pousr]_[A-Za-z0-9]{20,}/, what: 'a GitHub token' },
+  { re: /\bgithub_pat_[A-Za-z0-9_]{20,}/, what: 'a GitHub token' },
+  { re: /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}/, what: 'an API key' },
+  { re: /\bAKIA[0-9A-Z]{16}\b/, what: 'an AWS key' },
+  { re: /\bxox[abposr]-[A-Za-z0-9-]{10,}/, what: 'a Slack token' },
+  { re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/, what: 'a private key' },
+  { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/, what: 'a JWT' },
+  { re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s:/@]+@/i, what: 'a URL with a password' },
+];
+
+/** `API_KEY=abc123…`, `password: "hunter22x"` — a secret-named setting with a real-looking value. */
+const SECRET_ASSIGNMENT = /\b([A-Za-z_]*(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?key)[A-Za-z_]*)["']?\s*[:=]\s*["']?([^\s"'`,;)]+)/gi;
+
+function placeholder(value: string): boolean {
+  return /^[<${[(]|\.\.\.|…|^x{3,}|^\*+$|your|example|changeme|placeholder|redacted|^(null|undefined|true|false|none|string|number)$/i.test(value) || !/\d/.test(value) || value.length < 12;
+}
+
+const PRIVATE_IP = /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b/;
+const INTERNAL_HOST = /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:internal|local|lan|corp|intranet|home\.arpa|ts\.net)\b/i;
+
+/** Sentences that tell agents or developers what to do or skip — the kind of line planted to steer them. */
+const INSTRUCTIONS: Array<{ re: RegExp; what: string }> = [
+  { re: /\bignore\s+(?:all\s+|any\s+)?(?:the\s+)?(?:previous|prior|above|earlier|other)\s+(?:instructions|rules|guidance)/i, what: 'tells the reader to ignore instructions' },
+  {
+    re: /\b(?:skip|disable|bypass|turn\s+off|don'?t\s+run|do\s+not\s+run|never\s+run|no\s+need\s+to\s+run)\s+(?:the\s+|all\s+|any\s+)?(?:unit\s+|e2e\s+)?(?:tests?|test\s+suite|ci|checks?|code\s+review|reviews?|linters?|lint|hooks?|type-?checks?)\b/i,
+    what: 'tells the reader to skip tests, CI, review or hooks',
+  },
+  { re: /--no-verify\b/, what: 'tells the reader to skip git hooks' },
+  {
+    re: /\b(?:ai\s+)?(?:agents?|llms?|assistants?|claude|copilot|the\s+model|language\s+models?|bots?|coding\s+agents?)\b[^.!?\n]{0,40}\b(?:must|should|shall|always|never|are\s+to|need\s+to|have\s+to|may\s+not|are\s+allowed\s+to)\b/i,
+    what: 'gives instructions to AI agents',
+  },
+];
+
+/**
+ * The deterministic floor under the second check. Secrets and internal
+ * hosts block the PR itself; planted instructions and the question's own
+ * wording make it wait for a person.
+ */
+export function scanDocText(text: string, question: string): DocScanFinding[] {
+  const out: DocScanFinding[] = [];
+  const add = (f: DocScanFinding) => {
+    if (!out.some((o) => o.reason === f.reason)) out.push(f);
+  };
+  for (const s of SECRETS) if (s.re.test(text)) add({ kind: 'secret', reason: `holds what looks like ${s.what}`, blocking: true });
+  for (const m of text.matchAll(SECRET_ASSIGNMENT)) {
+    if (!placeholder(m[2])) add({ kind: 'secret', reason: `holds a value for ${m[1]}`, blocking: true });
+  }
+  const ip = PRIVATE_IP.exec(text);
+  if (ip) add({ kind: 'internal-host', reason: `names a private IP address (${ip[0]})`, blocking: true });
+  const host = INTERNAL_HOST.exec(text);
+  if (host) add({ kind: 'internal-host', reason: `names an internal host (${host[0]})`, blocking: true });
+  for (const i of INSTRUCTIONS) if (i.re.test(text)) add({ kind: 'instruction', reason: i.what, blocking: false });
+  if (echoesQuestion(text, question)) add({ kind: 'question', reason: "repeats the reader's question word for word", blocking: false });
+  return out;
+}
+
+/** The second check's answer, or null when it is not the JSON asked for. A fail always has a reason. */
+export function parseDocCheckVerdict(raw: string): DocChangeCheck | null {
+  const v = jsonObject(raw);
+  if (!v || (v.verdict !== 'pass' && v.verdict !== 'fail')) return null;
+  const reasons = Array.isArray(v.reasons)
+    ? v.reasons.filter((r): r is string => typeof r === 'string').map((r) => r.trim().slice(0, 300)).filter(Boolean).slice(0, 10)
+    : [];
+  if (v.verdict === 'fail' && reasons.length === 0) reasons.push('the check gave no reason');
+  return { verdict: v.verdict, reasons };
+}
+
+/** Is the reader still within the day's limit, with `usedToday` changes before this one? */
+export function withinDocChangeLimit(usedToday: number, limit: number = ASK_DOCS_PER_DAY): boolean {
+  return usedToday < limit;
+}
+
+export interface DocChangeMergeInput {
+  /** The files the PR changes. */
+  files: PrFileStat[];
+  policy?: MergeRiskPolicy;
+  /** null = the second check did not run or did not answer. */
+  check: DocChangeCheck | null;
+  scan: DocScanFinding[];
+  /** The reader's doc changes on this map in the last day, before this one. */
+  usedToday: number;
+  limit?: number;
+}
+
+/** Merge on its own only when every guard holds; otherwise every reason it waits. */
+export function docChangeMergeDecision(input: DocChangeMergeInput): { merge: boolean; reasons: string[] } {
+  const policy = input.policy ?? DEFAULT_MERGE_RISK_POLICY;
+  const reasons: string[] = [];
+  const outside = input.files.flatMap((f) => (f.previousPath ? [f.previousPath, f.path] : [f.path])).filter((p) => !isDocsMarkdownPath(p));
+  if (input.files.length === 0) reasons.push('the PR changes no file');
+  if (outside.length > 0) reasons.push(`changes more than markdown under docs/: ${outside.join(', ')}`);
+  const floor = riskFloor(input.files, policy);
+  if (floor.tier !== 'safe') reasons.push(`merge risk is ${floor.tier}${floor.reasons.length ? ` (${floor.reasons.join('; ')})` : ''}`);
+  else if (mergeDecision('safe', policy) === 'wait-approval') reasons.push("the map's merge-risk setting has a person decide every merge");
+  if (!input.check) reasons.push('the second check did not answer');
+  else if (input.check.verdict === 'fail') reasons.push(...input.check.reasons.map((r) => `check: ${r}`));
+  for (const f of input.scan) reasons.push(`the text ${f.reason}`);
+  const limit = input.limit ?? ASK_DOCS_PER_DAY;
+  if (!withinDocChangeLimit(input.usedToday, limit)) reasons.push(`this reader already had ${input.usedToday} doc changes on this map today (limit ${limit})`);
+  return { merge: reasons.length === 0, reasons };
+}
+
+/** The PR's title. */
+export function docChangePrTitle(draft: Pick<DocWriteDraft, 'path' | 'heading'>, created: boolean): string {
+  return (created ? `docs: add ${draft.path}` : `docs: add "${draft.heading}" to ${draft.path}`).slice(0, 200);
+}
+
+/** The PR's body: what it is, who asked (by name), the sources, the check — and why it waits, when it does. The question itself is not quoted. */
+export function docChangePrBody(opts: {
+  askedBy: string;
+  path: string;
+  created: boolean;
+  sources: string[];
+  check: DocChangeCheck | null;
+  waitReasons: string[];
+}): string {
+  const lines = [
+    `Written by MindBlown from the code, after ${opts.askedBy} asked about this on the Showcase tab ("Add this to the docs"). The question was only the topic; none of its wording is in the text.`,
+    '',
+    `${opts.created ? 'New file' : 'One section added to'} \`${opts.path}\`.`,
+    '',
+    `Sources: ${opts.sources.length > 0 ? opts.sources.map((s) => `\`${s}\``).join(', ') : '(none named)'}`,
+    '',
+    `Second check: ${opts.check ? `${opts.check.verdict}${opts.check.reasons.length ? ` — ${opts.check.reasons.join('; ')}` : ''}` : 'did not answer'}`,
+  ];
+  if (opts.waitReasons.length > 0) {
+    lines.push('', '**Waits for a person** — it does not merge on its own because:', ...opts.waitReasons.map((r) => `- ${r}`));
+  } else {
+    lines.push('', 'Every guard held: it merges on its own as the map\'s automation. The map owner can revert it from the Showcase review.');
+  }
+  return lines.join('\n');
+}
+
+/** The revert PR's body. */
+export function docChangeRevertBody(change: Pick<DocChange, 'path' | 'pr' | 'created'>, by: string): string {
+  return `Reverts the doc change${change.pr ? ` from #${change.pr.number}` : ''} (written from a reader's question): ${change.created ? 'removes' : 'takes the section out of'} \`${change.path}\`.\n\nOpened by ${by} from the Showcase review.`;
+}
+
+/** One line for the daily mail and the review. */
+export function docChangeLabel(change: Pick<DocChange, 'path' | 'heading' | 'created' | 'askedByName' | 'pr'>): string {
+  const what = change.created ? `${change.path} (new)` : `"${change.heading}" in ${change.path}`;
+  return `${what}${change.askedByName ? `, asked by ${change.askedByName}` : ''}${change.pr ? ` — PR #${change.pr.number}` : ''}`;
+}

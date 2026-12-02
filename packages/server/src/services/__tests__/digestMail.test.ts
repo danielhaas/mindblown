@@ -147,6 +147,11 @@ const showcaseState = vi.hoisted(() => ({ pending: [] as Array<{ mapId: string; 
 vi.mock('../../db/showcase.js', () => ({
   listPendingSuggestionsForMaps: async (mapIds: string[]) => showcaseState.pending.filter((p) => mapIds.includes(p.mapId)),
 }));
+const docChangesState = vi.hoisted(() => ({ rows: [] as Array<import('@mindblown/core').DocChange> }));
+vi.mock('../../db/docChanges.js', () => ({
+  mergedSince: async (mapIds: string[], since: Date) =>
+    docChangesState.rows.filter((c) => mapIds.includes(c.mapId) && c.status === 'merged' && Date.parse(c.mergedAt!) >= since.getTime()),
+}));
 vi.mock('../approvals.js', () => ({ listPendingApprovals: async (u: string) => ({ items: state.approvals[u] ?? [] }) }));
 
 import {
@@ -231,6 +236,7 @@ beforeEach(() => {
   state.lintRuns = {};
   state.suggestions = {};
   showcaseState.pending = [];
+  docChangesState.rows = [];
   sendEmail.mockReset();
   sendEmail.mockImplementation(async () => ({ ok: true }));
   state.smtp = true;
@@ -380,6 +386,49 @@ describe('once a day', () => {
         question: 'Showcase suggestion: Text fix in “Rollups”, paragraph 1 — approve, edit or reject?',
         title: 'Better words.',
         since: '2026-10-30T19:10:00Z',
+        url: expect.stringMatching(/\/\?map=m1&view=showcase$/),
+      },
+    ]);
+  });
+
+  it("doc changes written from questions that merged on their own: one line each to the map's admins (Showcase 15)", async () => {
+    const change = (id: string, mapId: string, mergedAt: string) =>
+      ({
+        id,
+        mapId,
+        askedBy: 'r1',
+        askedByName: 'Rita',
+        topic: 'Describe the API',
+        path: 'docs/api.md',
+        heading: 'REST API',
+        anchor: 'rest-api',
+        created: true,
+        section: '# REST API',
+        sources: ['src/index.ts'],
+        status: 'merged',
+        check: { verdict: 'pass', reasons: [] },
+        reasons: [],
+        pr: { number: 42, url: 'https://forge/pr/42' },
+        branch: 'b',
+        mergeCommit: 'abc',
+        revertPr: null,
+        createdAt: mergedAt,
+        mergedAt,
+      }) as import('@mindblown/core').DocChange;
+    docChangesState.rows = [
+      change('c1', 'm1', new Date(MORNING.getTime() - 3_600_000).toISOString()),
+      change('old', 'm1', new Date(MORNING.getTime() - 3 * 86_400_000).toISOString()),
+      change('c2', 'm2', new Date(MORNING.getTime() - 3_600_000).toISOString()),
+    ];
+    state.role['u1|m2'] = 'edit';
+    const items = await openItemsForUser('u1', MORNING);
+    expect(items).toEqual([
+      {
+        groupId: 'm1',
+        groupName: 'Alpha',
+        question: 'Docs written from a question, merged on its own: docs/api.md (new), asked by Rita — PR #42 — keep it or revert it?',
+        title: null,
+        since: docChangesState.rows[0].mergedAt,
         url: expect.stringMatching(/\/\?map=m1&view=showcase$/),
       },
     ]);

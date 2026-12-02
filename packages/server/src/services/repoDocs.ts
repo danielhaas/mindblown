@@ -344,6 +344,53 @@ export async function proposeRepoDocEdit(
   }
 }
 
+/** What `openDocPr` commits: the doc's new text (baseSha null = a new file), or its deletion. */
+export type DocPrChange = { kind: 'put'; text: string; baseSha: string | null } | { kind: 'delete'; baseSha: string };
+
+/**
+ * One commit on a fresh branch off the default branch, and a PR back — the
+ * write behind "Add this to the docs" and its revert (Showcase 15). The
+ * caller has checked the path; the forge refuses a stale `baseSha` (409)
+ * and an existing file on create. No orphan branch is left on failure.
+ */
+export async function openDocPr(
+  mapId: string,
+  input: { path: string; change: DocPrChange; title: string; body: string; message: string },
+): Promise<{ branch: string; commitSha: string; pullRequest: { number: number; url: string }; baseBranch: string }> {
+  trees.delete(mapId);
+  const snap = await snapshot(mapId);
+  const { forge, owner, repo } = snap;
+  const branch = editBranchName(input.path, new Date(), Math.random().toString(16).slice(2, 6));
+  try {
+    await forge.createBranch(owner, repo, branch, snap.branch);
+  } catch (err) {
+    throw forgeWriteError(err, `${owner}/${repo}`);
+  }
+  try {
+    const { change } = input;
+    const commitSha =
+      change.kind === 'delete'
+        ? (await forge.deleteFile(owner, repo, { path: input.path, branch, blobSha: change.baseSha, message: input.message })).commitSha
+        : (
+            await forge.putFile(owner, repo, {
+              path: input.path,
+              branch,
+              content: new TextEncoder().encode(change.text),
+              blobSha: change.baseSha,
+              message: input.message,
+            })
+          ).commitSha;
+    const pullRequest = await forge.createPullRequest(owner, repo, { title: input.title, head: branch, base: snap.branch, body: input.body });
+    return { branch, commitSha, pullRequest, baseBranch: snap.branch };
+  } catch (err) {
+    await forge.deleteBranch(owner, repo, branch).catch(() => {});
+    if (err instanceof ForgeApiError && (err.status === 409 || err.status === 422)) {
+      throw new RepoDocsError(409, 'CONFLICT', `'${input.path}' changed on ${snap.branch} while the change was being written — try again`);
+    }
+    throw forgeWriteError(err, `${owner}/${repo}`);
+  }
+}
+
 function forgeWriteError(err: unknown, repo: string): RepoDocsError {
   if (err instanceof ForgeApiError && (err.status === 401 || err.status === 403 || err.status === 404)) {
     return new RepoDocsError(502, 'FORGE_ERROR', `The repo connection has no write access to ${repo} (branches, contents and pull requests) — ${err.message}`);

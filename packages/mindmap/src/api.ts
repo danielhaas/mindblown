@@ -55,6 +55,7 @@ import type {
   ShowcaseWrongCheckInput,
   ShowcaseWrongInput,
   ShowcaseWrongOutcome,
+  DocChange,
 } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 
@@ -3206,6 +3207,26 @@ export function askShowcaseOwner(mapId: string, question: string, context?: stri
 /** "This is wrong" (Showcase 8/12): the map's AI says whether the reader wants a product change or a text fix (view is enough). */
 export function checkShowcaseWrong(mapId: string, input: ShowcaseWrongCheckInput): Promise<ShowcaseWrongCheck> {
   return request(`/api/maps/${mapId}/showcase/wrong/check`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/**
+ * "Add this to the docs" (Showcase 15, view is enough): the map's AI writes a docs/ section on the
+ * question's topic from the code; a second check; merged on its own when every guard holds, else a PR that waits.
+ */
+export function addAnswerToDocs(mapId: string, question: string): Promise<DocChange> {
+  return request(`/api/maps/${mapId}/showcase/ask/docs`, { method: 'POST', body: JSON.stringify({ question }) });
+}
+
+export type DocChangeResult = DocChange;
+
+/** Docs written from readers' questions (admins: the Showcase review). */
+export async function listDocChanges(mapId: string): Promise<DocChange[]> {
+  return (await request<{ changes: DocChange[] }>(`/api/maps/${mapId}/showcase/doc-changes`)).changes;
+}
+
+/** Open a revert PR for a doc change that merged on its own (admins). */
+export function revertDocChange(mapId: string, changeId: string): Promise<DocChange> {
+  return request(`/api/maps/${mapId}/showcase/doc-changes/${changeId}/revert`, { method: 'POST', body: JSON.stringify({}) });
 }
 
 /** File the reader's confirmed case: a ticket on the map (reported by them) or a text-fix suggestion. */

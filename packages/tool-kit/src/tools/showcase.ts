@@ -8,7 +8,7 @@
  */
 import { z } from 'zod';
 import { SHOWCASE_CHAPTER_STATUSES, SHOWCASE_QUICK_NOTE, SHOWCASE_SUGGESTION_STATUSES, showcaseFreshness, showcaseFreshnessLines } from '@mindblown/core';
-import type { ShowcaseChapter, ShowcaseChapterInput, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
+import type { DocChange, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
 function renderSources(sources: ShowcaseSource[]): string | null {
@@ -166,4 +166,65 @@ export const buildQuickShowcaseTool = defineTool({
   },
 });
 
-export const showcaseTools = [getShowcaseTool, updateShowcaseChapterTool, listShowcaseSuggestionsTool, draftShowcaseTool, buildQuickShowcaseTool];
+/** One doc change as a line: where, the outcome, the PR, why it waits. */
+export function docChangeLine(c: DocChange): string {
+  const where = c.created ? `${c.path} (new file)` : `"${c.heading}" in ${c.path}`;
+  const outcome =
+    c.status === 'merged'
+      ? `merged on its own${c.mergedAt ? ` ${c.mergedAt.slice(0, 10)}` : ''}${c.revertPr ? ` · revert PR #${c.revertPr.number} open` : ''}`
+      : c.status === 'merging'
+        ? 'every guard held — merging once the forge lets it (checks still running)'
+        : c.status === 'refused'
+          ? 'refused — no PR opened'
+          : 'waits for a person';
+  const pr = c.pr ? ` · PR #${c.pr.number} ${c.pr.url}` : '';
+  const who = c.askedByName ? ` · asked by ${c.askedByName}` : '';
+  const why = c.reasons.length > 0 ? `\n  why: ${c.reasons.join('; ')}` : '';
+  return `- ${where}: ${outcome}${pr}${who}${why}`;
+}
+
+export const addAnswerToDocsTool = defineTool({
+  name: 'add_answer_to_docs',
+  description:
+    "\"Add this to the docs\" (view on the map is enough): when the repo's docs do not cover a question, the map's AI (within its AI policy) writes ONE section about its topic FROM THE CODE — in an existing doc under docs/ or a new file there, in the docs' style, citing the files — and opens it as a PR. The question is only the topic: its wording never goes into the doc. A second, separate AI call checks every claim against the cited files and rejects instructions to agents/developers the code does not show, secrets and internal hosts, and anything the code does not back. The PR merges on its own (as the map's automation) only when it touches only markdown under docs/, the check passed and the asker is within 5 doc changes per map per day; otherwise it waits for a person with the reasons in the PR. Text with a secret or an internal host is refused without a PR. Check list_docs / read_doc first: when a doc covers the topic already, link it instead.",
+  schema: {
+    mapId: z.string().describe('The map ID'),
+    question: z.string().min(1).max(2000).describe('The question whose topic the docs should cover'),
+  },
+  handler: async (backend, { mapId, question }) => {
+    const c = await backend.addAnswerToDocs(mapId, question);
+    const head =
+      c.status === 'merged'
+        ? `Merged: ${c.created ? `new doc ${c.path}` : `section "${c.heading}" in ${c.path}`} — read it with read_doc (path ${c.path}, section "${c.heading}").`
+        : c.status === 'refused'
+          ? `Refused — no PR was opened.`
+          : c.status === 'merging'
+            ? `Every guard held; the PR merges as soon as the forge lets it (its checks are still running).`
+            : `The PR waits for a person.`;
+    return `${head}\n${docChangeLine(c)}${c.check ? `\nSecond check: ${c.check.verdict}${c.check.reasons.length ? ` — ${c.check.reasons.join('; ')}` : ''}` : ''}`;
+  },
+});
+
+export const listDocChangesTool = defineTool({
+  name: 'list_doc_changes',
+  description:
+    "Docs written from readers' questions on a map (\"Add this to the docs\"), newest first — map admins; the Showcase review's \"Docs written from questions\". Each with its doc and section, whether it merged on its own, waits for a person (and why) or was refused, its PR, who asked, and a revert PR if one was opened. Reverting is a person's act in the Showcase review.",
+  schema: {
+    mapId: z.string().describe('The map ID'),
+  },
+  handler: async (backend, { mapId }) => {
+    const list = await backend.listDocChanges(mapId);
+    if (list.length === 0) return 'No docs written from questions on this map yet.';
+    return `${list.length} doc change(s) written from questions:\n${list.map(docChangeLine).join('\n')}`;
+  },
+});
+
+export const showcaseTools = [
+  getShowcaseTool,
+  updateShowcaseChapterTool,
+  listShowcaseSuggestionsTool,
+  draftShowcaseTool,
+  buildQuickShowcaseTool,
+  addAnswerToDocsTool,
+  listDocChangesTool,
+];

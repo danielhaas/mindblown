@@ -1,0 +1,115 @@
+/**
+ * Docs written from questions (Showcase 15, services/askDocs.ts): one row
+ * per "Add this to the docs" — the change, its PR, the second check, and
+ * whether it merged on its own or waits for a person.
+ */
+import { and, desc, eq, gte, inArray } from 'drizzle-orm';
+import { docSectionAnchor, type DocChange, type DocChangeCheck, type DocChangeStatus } from '@mindblown/core';
+import { db } from './connection.js';
+import { docChanges, users } from './schema.js';
+
+type Row = typeof docChanges.$inferSelect;
+
+const STATUSES: readonly DocChangeStatus[] = ['merged', 'merging', 'waiting', 'refused'];
+
+function toChange(r: Row, askedByName: string | null): DocChange {
+  return {
+    id: r.id,
+    mapId: r.mapId,
+    askedBy: r.askedBy ?? null,
+    askedByName,
+    topic: r.topic,
+    path: r.path,
+    heading: r.heading,
+    anchor: docSectionAnchor(r.heading),
+    created: r.created,
+    section: r.section,
+    sources: (r.sources ?? []) as string[],
+    status: STATUSES.includes(r.status as DocChangeStatus) ? (r.status as DocChangeStatus) : 'waiting',
+    check: (r.check ?? null) as DocChangeCheck | null,
+    reasons: (r.reasons ?? []) as string[],
+    pr: r.prNumber != null && r.prUrl ? { number: r.prNumber, url: r.prUrl } : null,
+    branch: r.branch ?? null,
+    mergeCommit: r.mergeCommit ?? null,
+    revertPr: r.revertPrNumber != null && r.revertPrUrl ? { number: r.revertPrNumber, url: r.revertPrUrl } : null,
+    createdAt: r.createdAt.toISOString(),
+    mergedAt: r.mergedAt ? r.mergedAt.toISOString() : null,
+  };
+}
+
+const withName = () =>
+  db.select({ row: docChanges, name: users.name }).from(docChanges).leftJoin(users, eq(users.id, docChanges.askedBy));
+
+export interface NewDocChange {
+  mapId: string;
+  askedBy: string;
+  topic: string;
+  path: string;
+  heading: string;
+  created: boolean;
+  section: string;
+  sources: string[];
+  status: DocChangeStatus;
+  check: DocChangeCheck | null;
+  reasons: string[];
+  prNumber?: number | null;
+  prUrl?: string | null;
+  branch?: string | null;
+  headSha?: string | null;
+  mergeCommit?: string | null;
+  mergedAt?: Date | null;
+}
+
+export async function insertDocChange(input: NewDocChange): Promise<DocChange> {
+  const [row] = await db.insert(docChanges).values(input).returning();
+  return (await getDocChange(input.mapId, row.id))!;
+}
+
+export async function getDocChange(mapId: string, id: string): Promise<DocChange | null> {
+  const [hit] = await withName().where(and(eq(docChanges.mapId, mapId), eq(docChanges.id, id)));
+  return hit ? toChange(hit.row, hit.name ?? null) : null;
+}
+
+/** The head the PR was opened with — a merge retry pins to it. */
+export async function headShaOf(id: string): Promise<string | null> {
+  const [row] = await db.select({ headSha: docChanges.headSha }).from(docChanges).where(eq(docChanges.id, id));
+  return row?.headSha ?? null;
+}
+
+export async function updateDocChange(
+  id: string,
+  patch: Partial<Pick<Row, 'status' | 'reasons' | 'mergeCommit' | 'mergedAt' | 'revertPrNumber' | 'revertPrUrl'>>,
+): Promise<void> {
+  await db.update(docChanges).set(patch).where(eq(docChanges.id, id));
+}
+
+/** A map's doc changes, newest first. */
+export async function listDocChanges(mapId: string, opts: { statuses?: DocChangeStatus[]; limit?: number } = {}): Promise<DocChange[]> {
+  const where = opts.statuses ? and(eq(docChanges.mapId, mapId), inArray(docChanges.status, opts.statuses)) : eq(docChanges.mapId, mapId);
+  const rows = await withName().where(where).orderBy(desc(docChanges.createdAt)).limit(opts.limit ?? 100);
+  return rows.map((r) => toChange(r.row, r.name ?? null));
+}
+
+/** How many doc changes this reader started on this map since `since` — the rate limit. */
+export async function countByReaderSince(mapId: string, userId: string, since: Date): Promise<number> {
+  const rows = await db
+    .select({ id: docChanges.id })
+    .from(docChanges)
+    .where(and(eq(docChanges.mapId, mapId), eq(docChanges.askedBy, userId), gte(docChanges.createdAt, since)));
+  return rows.length;
+}
+
+/** Changes every guard cleared whose merge the forge has not done yet (checks still running) — retried. */
+export async function listMerging(): Promise<DocChange[]> {
+  const rows = await withName().where(eq(docChanges.status, 'merging'));
+  return rows.map((r) => toChange(r.row, r.name ?? null));
+}
+
+/** Auto-merged doc changes on these maps since `since` — for the owners' daily mail. */
+export async function mergedSince(mapIds: string[], since: Date): Promise<DocChange[]> {
+  if (mapIds.length === 0) return [];
+  const rows = await withName()
+    .where(and(inArray(docChanges.mapId, mapIds), eq(docChanges.status, 'merged'), gte(docChanges.mergedAt, since)))
+    .orderBy(desc(docChanges.mergedAt));
+  return rows.map((r) => toChange(r.row, r.name ?? null));
+}

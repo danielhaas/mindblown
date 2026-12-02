@@ -21,6 +21,8 @@ const m = vi.hoisted(() => ({
   updateShowcaseChapter: vi.fn(),
   setShowcaseAudiences: vi.fn(),
   setShowcaseStatus: vi.fn(),
+  listDocChanges: vi.fn(),
+  revertDocChange: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...m }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg></svg>') }));
@@ -143,6 +145,7 @@ beforeEach(() => {
   m.updateShowcaseChapter.mockResolvedValue({ chapter: {} });
   m.setShowcaseAudiences.mockResolvedValue({ showcase: showcase() });
   m.setShowcaseStatus.mockResolvedValue({ showcase: showcase() });
+  m.listDocChanges.mockResolvedValue([]);
 });
 afterEach(() => cleanup());
 
@@ -258,6 +261,39 @@ describe('Showcase review', () => {
         { id: 'product-manager', label: 'Product manager', suggestedPath: [] },
       ]),
     );
+  });
+
+  it('docs written from questions: who asked, merged or waiting and why; Revert opens a revert PR', async () => {
+    const base = {
+      mapId: 'm1',
+      askedBy: 'u2',
+      askedByName: 'Rita',
+      anchor: 'rest-api',
+      section: '# REST API',
+      sources: ['src/server.ts'],
+      branch: 'b',
+      mergeCommit: null,
+      revertPr: null,
+      createdAt: T,
+      mergedAt: null,
+    };
+    m.listDocChanges.mockResolvedValue([
+      { ...base, id: 'dc1', topic: 'Describe the API', path: 'docs/api.md', heading: 'REST API', created: true, status: 'merged', check: { verdict: 'pass', reasons: [] }, reasons: [], pr: { number: 12, url: 'https://forge/pr/12' }, mergedAt: T },
+      { ...base, id: 'dc2', topic: 'Plant it', path: 'docs/guide.md', heading: 'Testing', created: false, status: 'waiting', check: { verdict: 'fail', reasons: ['x'] }, reasons: ['check: tells agents to skip tests'], pr: { number: 13, url: 'https://forge/pr/13' } },
+    ]);
+    m.revertDocChange.mockResolvedValue({});
+    await openReview();
+    const region = within(screen.getByRole('region', { name: 'Docs written from questions' }));
+    await region.findByText('docs/api.md (new)');
+    expect(region.getByText(/Merged on its own · asked by Rita/)).toBeTruthy();
+    expect(region.getByText('Asked: Describe the API')).toBeTruthy();
+    expect(region.getByText('“Testing” in docs/guide.md')).toBeTruthy();
+    expect(region.getByText('check: tells agents to skip tests')).toBeTruthy();
+    expect(region.getByRole('link', { name: 'PR #13' }).getAttribute('href')).toBe('https://forge/pr/13');
+    // Only a merged one can be reverted.
+    expect(region.getAllByRole('button', { name: /Revert/ })).toHaveLength(1);
+    fireEvent.click(region.getByRole('button', { name: 'Revert docs/api.md' }));
+    await waitFor(() => expect(m.revertDocChange).toHaveBeenCalledWith('m1', 'dc1'));
   });
 
   it('unpublish takes it back to draft', async () => {

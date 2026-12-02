@@ -68,6 +68,7 @@ export type {
   RepoTree,
   RepoTreeFile,
   PutFileInput,
+  DeleteFileInput,
   PutFileResult,
   CreatePullRequestInput,
   RequestOptions,

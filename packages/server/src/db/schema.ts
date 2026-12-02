@@ -1129,6 +1129,37 @@ export const docDriftRuns = pgTable(
   (t) => [index('doc_drift_runs_map_idx').on(t.mapId, t.ranAt)],
 );
 
+// ── Docs written from questions (Showcase 15, services/askDocs.ts) ──
+// One row per "Add this to the docs": the doc change, its PR, the second
+// check, and whether it merged on its own or waits for a person.
+export const docChanges = pgTable(
+  'doc_changes',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    askedBy: uuid('asked_by').references(() => users.id, { onDelete: 'set null' }),
+    topic: text('topic').notNull(),
+    path: text('path').notNull(),
+    heading: text('heading').notNull(),
+    created: boolean('created').notNull().default(false),
+    section: text('section').notNull(),
+    sources: jsonb('sources').notNull().default([]),
+    status: text('status').notNull(),
+    check: jsonb('check'),
+    reasons: jsonb('reasons').notNull().default([]),
+    prNumber: integer('pr_number'),
+    prUrl: text('pr_url'),
+    branch: text('branch'),
+    headSha: text('head_sha'),
+    mergeCommit: text('merge_commit'),
+    revertPrNumber: integer('revert_pr_number'),
+    revertPrUrl: text('revert_pr_url'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    mergedAt: timestamp('merged_at', { withTimezone: true }),
+  },
+  (t) => [index('doc_changes_map_idx').on(t.mapId, t.createdAt)],
+);
+
 // ── Setup suggestions (#723) ──────────────────────────────────────
 // One row per (person, map, suggestion key): what the last sweep found
 // (`suggestion`, `holds`), when it was first shown, and the person's

@@ -212,6 +212,18 @@ describe('GitHubForge wire format', () => {
     await expect(forge.putFile('o', 'r', input)).rejects.toMatchObject({ status: 409 });
   });
 
+  it('putFile without a base sha creates (no sha sent); deleteFile is DELETE contents with the sha', async () => {
+    const t = fakeTransport();
+    const forge = new GitHubForge({ token: 't', fetchImpl: t.fetchImpl });
+    t.respond({ status: 201, body: { content: { sha: 'nb' }, commit: { sha: 'nc' } } }, { status: 200, body: { commit: { sha: 'dc' } } });
+    await forge.putFile('o', 'r', { path: 'docs/api.md', branch: 'b', content: new TextEncoder().encode('hi'), blobSha: null, message: 'docs: add' });
+    expect(t.calls[0].method).toBe('PUT');
+    expect(JSON.parse(t.calls[0].body!)).toEqual({ message: 'docs: add', content: 'aGk=', branch: 'b' });
+    expect(await forge.deleteFile('o', 'r', { path: 'docs/api.md', branch: 'b', blobSha: 'nb', message: 'docs: remove' })).toEqual({ commitSha: 'dc' });
+    expect(t.calls[1].method).toBe('DELETE');
+    expect(t.calls[1].url).toBe('https://api.github.com/repos/o/r/contents/docs/api.md');
+  });
+
   it('createPullRequest answers number + html_url', async () => {
     const t = fakeTransport();
     const forge = new GitHubForge({ token: 't', fetchImpl: t.fetchImpl });

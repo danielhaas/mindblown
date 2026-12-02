@@ -15,7 +15,10 @@
  * "Navy App: 24 without estimate, 3 oversized", linking to the map's lint
  * panel — and one line per open setup suggestion (#723,
  * services/setupSuggestions) — and, to a map's admins, one line per
- * reader suggestion waiting on its showcase (Showcase tab → Review).
+ * reader suggestion waiting on its showcase (Showcase tab → Review) —
+ * and, to a map's admins, one line per doc change written from a reader's
+ * question that merged on its own since the last day (Showcase 15,
+ * services/askDocs.ts), with the review's Revert one click away.
  * Nothing open and no hygiene line, no mail.
  * Fleet service users get none; a person can switch it off
  * (routes/digestMail.ts).
@@ -34,8 +37,8 @@
  * mail's, with the same retry rule; maps muted for Slack DMs are left out
  * of it. Without SLACK_BOT_TOKEN no DM goes.
  */
-import { isNoQuestion, lintDigestLine, notLiveLabel, showcaseSuggestionLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
-import type { AskRow, LintRun, MergeReview, PendingApproval, SlackMessage, SuggestionView } from '@mindblown/core';
+import { docChangeLabel, isNoQuestion, lintDigestLine, notLiveLabel, showcaseSuggestionLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
+import type { AskRow, DocChange, LintRun, MergeReview, PendingApproval, SlackMessage, SuggestionView } from '@mindblown/core';
 import { paginateGitHub } from '@mindblown/integrations';
 import * as digestDb from '../db/digestMails.js';
 import * as slackDb from '../db/slack.js';
@@ -44,6 +47,7 @@ import * as mapDb from '../db/maps.js';
 import * as lintRunsDb from '../db/lintRuns.js';
 import * as mergeReviewDb from '../db/mergeReviews.js';
 import * as showcaseDb from '../db/showcase.js';
+import * as docChangesDb from '../db/docChanges.js';
 import { emailConfigured, escapeHtml, sendEmail } from '../lib/email.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
 import { checkMapAccess } from '../lib/mapAccess.js';
@@ -417,6 +421,27 @@ async function showcaseItemsForUser(userId: string, liveMaps: Array<{ id: string
   return showcaseItems(await showcaseDb.listPendingSuggestionsForMaps([...mine.keys()]), mine);
 }
 
+/** Doc changes written from readers' questions that merged on their own, for the map's admins: one line each, to the Showcase review. */
+export function docChangeItems(list: DocChange[], maps: Map<string, string>): DigestItem[] {
+  return list
+    .filter((c) => maps.has(c.mapId) && c.status === 'merged')
+    .map((c) => ({
+      groupId: c.mapId,
+      groupName: maps.get(c.mapId)!,
+      question: `Docs written from a question, merged on its own: ${docChangeLabel(c)} — keep it or revert it?`,
+      title: null,
+      since: c.mergedAt,
+      url: `${FRONTEND_URL}/?map=${c.mapId}&view=showcase`,
+    }));
+}
+
+async function docChangeItemsForUser(userId: string, liveMaps: Array<{ id: string; name: string }>, now: Date): Promise<DigestItem[]> {
+  const mine = new Map<string, string>();
+  for (const m of liveMaps) if (!(await checkMapAccess(userId, m.id, 'admin'))) mine.set(m.id, m.name);
+  if (mine.size === 0) return [];
+  return docChangeItems(await docChangesDb.mergedSince([...mine.keys()], new Date(now.getTime() - DAY_MS)), mine);
+}
+
 export interface DigestGroup {
   name: string;
   items: DigestItem[];
@@ -534,6 +559,8 @@ export async function openItemsForUser(
   const suggestions = await listSuggestions(userId, {}, now).catch(() => ({ items: [] }));
   items.push(...suggestionItems(suggestions.items, live));
   items.push(...(await showcaseItemsForUser(userId, liveMaps)));
+  // Best effort like the low-risk merges: a failed read leaves them out, not the mail.
+  items.push(...(await docChangeItemsForUser(userId, liveMaps, now).catch(() => [])));
   return items;
 }
 
