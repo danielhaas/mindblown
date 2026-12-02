@@ -206,3 +206,17 @@ export function showcaseReadPaths(toolCalls: Array<{ name: string; args?: Record
   }
   return out;
 }
+
+/**
+ * The answer shown from a streamed reply: the text split at each tool call
+ * (one segment per turn). Text the model writes before a tool call is its
+ * progress ("I'll check the docs first…"), not the answer, so the answer is
+ * the text after the last tool call. When that is empty (still running, or
+ * the step limit hit) the segments are shown joined by a blank line, so a
+ * sentence never runs into the next heading.
+ */
+export function showcaseAnswerText(segments: readonly string[]): string {
+  const last = segments.length > 0 ? segments[segments.length - 1] : '';
+  if (last.trim()) return last.trim();
+  return segments.map((s) => s.trim()).filter(Boolean).join('\n\n');
+}

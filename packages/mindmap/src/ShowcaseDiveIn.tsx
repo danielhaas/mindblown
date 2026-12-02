@@ -27,6 +27,7 @@ import {
   diveTopicItems,
   normaliseDiveTitle,
   parseShowcaseAnswer,
+  showcaseAnswerText,
   showcaseReadPaths,
   showcaseToolLabel,
   type DiveTopicItem,
@@ -144,6 +145,8 @@ export function ShowcaseDiveIn({ mapId, chapter, userId, canBuild, aiOn, repo, o
     abortRef.current = controller;
     const toolCalls: ToolCall[] = [];
     const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    // One segment per turn: the text before a tool call is progress, not the answer (showcaseAnswerText).
+    const segments: string[] = [''];
     let answer = '';
     setOpen({ title, state: 'building', toolCalls: [] });
     try {
@@ -153,8 +156,11 @@ export function ShowcaseDiveIn({ mapId, chapter, userId, canBuild, aiOn, repo, o
         dive: title,
         signal: controller.signal,
       })) {
-        if (ev.type === 'delta') answer += ev.content ?? '';
-        else if (ev.type === 'tool_call') {
+        if (ev.type === 'delta') {
+          segments[segments.length - 1] += ev.content ?? '';
+          answer = showcaseAnswerText(segments);
+        } else if (ev.type === 'tool_call') {
+          segments.push('');
           toolCalls.push({ id: ev.id ?? '', name: ev.name ?? '', args: ev.args ?? {}, done: false });
           calls.push({ name: ev.name ?? '', args: ev.args ?? {} });
         } else if (ev.type === 'tool_result') {

@@ -29,6 +29,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   parseShowcaseAnswer,
+  showcaseAnswerText,
   showcaseReadPaths,
   showcaseToolLabel,
   type ShowcaseAnswerSource,
@@ -118,6 +119,8 @@ export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSug
 
     const controller = new AbortController();
     abortRef.current = controller;
+    // One segment per turn: the text before a tool call is progress, not the answer (showcaseAnswerText).
+    const segments: string[] = [''];
     let answer = '';
     const toolCalls: ToolCall[] = [];
     try {
@@ -126,8 +129,13 @@ export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSug
         chapterId: currentChapter?.id ?? null,
         signal: controller.signal,
       })) {
-        if (ev.type === 'delta') answer += ev.content ?? '';
-        else if (ev.type === 'tool_call') toolCalls.push({ id: ev.id ?? '', name: ev.name ?? '', args: ev.args ?? {} });
+        if (ev.type === 'delta') {
+          segments[segments.length - 1] += ev.content ?? '';
+          answer = showcaseAnswerText(segments);
+        } else if (ev.type === 'tool_call') {
+          toolCalls.push({ id: ev.id ?? '', name: ev.name ?? '', args: ev.args ?? {} });
+          segments.push('');
+        }
         else if (ev.type === 'tool_result') {
           const tc = toolCalls.find((t) => t.id === ev.id) ?? toolCalls.find((t) => t.name === ev.name && t.result === undefined);
           if (tc) tc.result = ev.result;

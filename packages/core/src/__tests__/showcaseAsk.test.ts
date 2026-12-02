@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseShowcaseAnswer, showcaseReadPaths, showcaseToolLabel } from '../showcaseAsk.js';
+import { parseShowcaseAnswer, showcaseAnswerText, showcaseReadPaths, showcaseToolLabel } from '../showcaseAsk.js';
 
 const chapters = [
   { id: 'c0', title: 'What it is', position: 0 },
@@ -74,5 +74,19 @@ describe('showcaseToolLabel / showcaseReadPaths', () => {
         { name: 'read_doc', args: { path: 'README.md' } },
       ]),
     ).toEqual(['README.md', 'lib/a.ts']);
+  });
+});
+
+describe('showcaseAnswerText', () => {
+  it('text, tool call, text: the answer is the text after the last tool call', () => {
+    expect(showcaseAnswerText(["I'll check the docs first.", '## The HTTP API\n\nThree routes.'])).toBe('## The HTTP API\n\nThree routes.');
+    expect(showcaseAnswerText(['Looking.', '', 'It syncs.'])).toBe('It syncs.');
+  });
+
+  it('nothing after the last tool call yet: what there is, a blank line between turns', () => {
+    expect(showcaseAnswerText(["I'll check the docs first.", ''])).toBe("I'll check the docs first.");
+    expect(showcaseAnswerText(['First.', 'Second.', ''])).toBe('First.\n\nSecond.');
+    expect(showcaseAnswerText(['Plain answer.'])).toBe('Plain answer.');
+    expect(showcaseAnswerText([])).toBe('');
   });
 });
