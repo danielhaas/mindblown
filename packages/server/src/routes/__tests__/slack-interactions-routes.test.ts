@@ -454,24 +454,63 @@ describe('merging a PR from a DM (#711)', () => {
     expect(m.prSummary).not.toHaveBeenCalled();
   });
 
-  it('Merge in the dialog merges as the person at the head they saw and edits the DM; a refusal reopens it and says why', async () => {
+  it('Merge in the dialog keeps it open as the progress view: "Merging…" at once, then "Merged" and the DM edited', async () => {
     const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def' });
-    const submit = () => signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { callback_id: SLACK_MERGE_VIEW, private_metadata: ctx } });
+    m.updateView.mockResolvedValue({ ok: true });
     m.mergePr.mockResolvedValueOnce({ merged: true, repo: 'o/r', number: 12, url: 'u', method: 'squash', mergeCommitSha: 's', nodeStatus: 'done', landedOnDefault: true });
     const app = await buildApp();
-    await app.inject(submit());
+    const res = await app.inject(signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_MERGE_VIEW, private_metadata: ctx } }));
+    const ack = res.json() as { response_action: string; view: { submit?: unknown } };
+    expect(ack.response_action).toBe('update');
+    expect(JSON.stringify(ack.view)).toContain('Merging PR #12');
+    expect(ack.view.submit).toBeUndefined();
     await settled();
     expect(m.mergePr).toHaveBeenCalledWith('u1', 'm1', 'n1', { expectedHeadSha: 'abc1234def' });
+    expect(m.updateView.mock.calls[0][0]).toBe('V9');
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('Merged PR #12');
     expect(m.updateMessage.mock.calls[0][2]).toMatchObject({ text: 'Dan merged PR #12 — MindBlown: Payments' });
     expect(m.forgetSlackPrReads).toHaveBeenCalledWith('u1');
+    expect(m.postEphemeral).not.toHaveBeenCalled();
+  });
 
-    m.updateMessage.mockClear();
+  it('a refused merge says why in the dialog and reopens the row; the DM stays as it was', async () => {
+    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def' });
+    m.updateView.mockResolvedValue({ ok: true });
     m.mergePr.mockResolvedValueOnce({ merged: false, code: 'HEAD_MOVED', message: "PR #12's head moved since you looked." });
-    await app.inject(submit());
-    await vi.waitFor(() => expect(m.postEphemeral).toHaveBeenCalled());
+    const app = await buildApp();
+    await app.inject(signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_MERGE_VIEW, private_metadata: ctx } }));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    expect(m.updateView.mock.calls[0][0]).toBe('V9');
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain("Not merged: PR #12's head moved since you looked.");
     expect(m.reopenItem).toHaveBeenCalledWith('u1', 'pr:n1:12');
-    expect(m.postEphemeral.mock.calls[0][2]).toBe("Not merged: PR #12's head moved since you looked.");
     expect(m.updateMessage).not.toHaveBeenCalled();
+    expect(m.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('when the dialog is gone (closed: not_found), the outcome comes as an ephemeral instead', async () => {
+    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def' });
+    m.updateView.mockResolvedValue({ ok: false, error: 'not_found' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    m.mergePr.mockResolvedValueOnce({ merged: false, code: 'HEAD_MOVED', message: "PR #12's head moved since you looked." });
+    const app = await buildApp();
+    await app.inject(signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_MERGE_VIEW, private_metadata: ctx } }));
+    await vi.waitFor(() => expect(m.postEphemeral).toHaveBeenCalled());
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', "Not merged: PR #12's head moved since you looked.");
+    expect(m.reopenItem).toHaveBeenCalledWith('u1', 'pr:n1:12');
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('an early exit (already handled) shows in the dialog too', async () => {
+    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def' });
+    m.updateView.mockResolvedValue({ ok: true });
+    m.markResolved.mockResolvedValue(false);
+    const app = await buildApp();
+    await app.inject(signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_MERGE_VIEW, private_metadata: ctx } }));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('Already handled');
+    expect(m.mergePr).not.toHaveBeenCalled();
+    expect(m.postEphemeral).not.toHaveBeenCalled();
   });
 });
 
