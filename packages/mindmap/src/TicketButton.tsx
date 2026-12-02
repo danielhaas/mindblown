@@ -1,7 +1,17 @@
 import { useState } from 'react';
 import { submitFeedbackTicket } from './api.js';
 
-export function TicketButton() {
+/**
+ * The floating "Report an issue" bubble, bottom right. Hidden on the
+ * Showcase tab: there the Ask panel is the chat, and its input row sits in
+ * the same corner — the bubble would cover the panel's "Ask" button.
+ */
+export function TicketButton({ view }: { view?: string } = {}) {
+  if (view === 'showcase') return null;
+  return <TicketButtonInner />;
+}
+
+function TicketButtonInner() {
   const [isOpen, setIsOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
