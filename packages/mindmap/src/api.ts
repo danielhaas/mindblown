@@ -60,6 +60,7 @@ import type {
   ShowcaseWrongOutcome,
   DocChange,
 } from '@mindblown/core';
+import type { DocDriftRun } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 
 // Empty = same origin. In dev, Vite proxies `/api` and `/ws` to the server
@@ -3157,6 +3158,11 @@ export interface RepoDocText {
 
 export function listRepoDocs(mapId: string): Promise<RepoDocsList> {
   return request<RepoDocsList>(`/api/maps/${mapId}/docs`);
+}
+
+/** The doc-drift sweep's runs, newest first (Wiki 5/5 reads them for the pages' freshness). */
+export function listDocDriftRuns(mapId: string, limit = 50): Promise<{ runs: DocDriftRun[]; running: boolean }> {
+  return request(`/api/maps/${mapId}/doc-drift/runs?limit=${limit}`);
 }
 
 export function readRepoDoc(mapId: string, path: string): Promise<RepoDocText> {

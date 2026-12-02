@@ -8,12 +8,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-const { listRepoDocs, readRepoDoc, getDocsFill } = vi.hoisted(() => ({ listRepoDocs: vi.fn(), readRepoDoc: vi.fn(), getDocsFill: vi.fn() }));
+const { listRepoDocs, readRepoDoc, getDocsFill, listDocDriftRuns } = vi.hoisted(() => ({ listRepoDocs: vi.fn(), readRepoDoc: vi.fn(), getDocsFill: vi.fn(), listDocDriftRuns: vi.fn() }));
 vi.mock('../api.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api.js')>()),
   listRepoDocs,
   readRepoDoc,
   getDocsFill,
+  listDocDriftRuns,
 }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
@@ -45,6 +46,7 @@ beforeEach(() => {
   Element.prototype.scrollTo ??= () => {};
   setRepo(Object.keys(TEXT));
   readRepoDoc.mockReset().mockImplementation(async (_m: string, path: string) => ({ path, sha: `sha-${path}`, size: 10, text: TEXT[path], utf8: true, webUrl: `https://f/o/r/blob/main/${path}` }));
+  listDocDriftRuns.mockReset().mockResolvedValue({ runs: [], running: false });
   getDocsFill.mockReset().mockResolvedValue({ enabled: false, canFill: true, reason: null, message: null, openTicket: null, started: false, offer: true });
   useMindmapStore.setState({
     currentMapId: 'm1',
@@ -55,6 +57,7 @@ beforeEach(() => {
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
     wikiPage: null,
+    nodes: {},
   });
 });
 afterEach(() => cleanup());
@@ -136,5 +139,50 @@ describe('Wiki tab', () => {
     render(<DocsView />);
     expect(await screen.findByText('No repository connected')).toBeTruthy();
     expect(screen.getByText(/Connect a GitHub or Gitea repo/)).toBeTruthy();
+  });
+});
+
+describe('Wiki freshness (doc-drift sweep)', () => {
+  const run = (docs: unknown[]) => ({ id: 'r1', mapId: 'm1', ranAt: '2026-11-20T10:00:00.000Z', trigger: 'schedule', provider: 'claude', docsTotal: 3, docs, showcase: [], tokensUsed: 0, error: null });
+
+  it('a flagged page shows the banner with the reason and its ticket, and a dot in the sidebar; a clean page the "Checked" footer', async () => {
+    listDocDriftRuns.mockResolvedValue({
+      running: false,
+      runs: [
+        run([
+          { path: 'README.md', sha: 'sha-README.md', outcome: 'stale', contradictions: [{ claim: 'Clerk', actual: 'Keycloak', evidence: [] }], nodeId: 'n1', note: null },
+          { path: 'docs/api.md', sha: 'sha-docs/api.md', outcome: 'clean', contradictions: [], nodeId: null, note: null },
+        ]),
+      ],
+    });
+    const selectNode = vi.fn();
+    useMindmapStore.setState({ nodes: { n1: { id: 'n1', text: 'Docs: README.md describes Clerk; the code uses Keycloak' } } as never, selectNode });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Navy' });
+    const banner = await screen.findByRole('status', { name: 'May be out of date' });
+    expect(banner.textContent).toContain('May be out of date: describes Clerk; the code uses Keycloak');
+    expect(banner.textContent).toContain('Checked against the code');
+    fireEvent.click(within(banner).getByRole('button', { name: 'Open the ticket' }));
+    expect(selectNode).toHaveBeenCalledWith('n1');
+    const flagged = within(nav()).getAllByRole('img', { name: 'May be out of date' });
+    expect(flagged).toHaveLength(1);
+    expect(flagged[0].closest('button')!.textContent).toBe('Overview');
+
+    fireEvent.click(within(nav()).getByRole('button', { name: /^API/ }));
+    await screen.findByRole('heading', { name: 'API' });
+    expect(screen.queryByRole('status', { name: 'May be out of date' })).toBeNull();
+    expect(screen.getByText(/^Checked against the code/)).toBeTruthy();
+  });
+
+  it('a page edited after the finding is not flagged', async () => {
+    listDocDriftRuns.mockResolvedValue({
+      running: false,
+      runs: [run([{ path: 'README.md', sha: 'sha-older', outcome: 'stale', contradictions: [{ claim: 'Clerk', actual: 'Keycloak', evidence: [] }], nodeId: 'n1', note: null }])],
+    });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Navy' });
+    expect(await screen.findByText(/^Edited since the doc-drift check/)).toBeTruthy();
+    expect(screen.queryByRole('status', { name: 'May be out of date' })).toBeNull();
+    expect(within(nav()).queryByRole('img', { name: 'May be out of date' })).toBeNull();
   });
 });

@@ -161,6 +161,9 @@ describe('doc-drift sweep', () => {
     expect(brief).toContain('`src/auth/keycloak.ts:3`');
     expect(brief).toContain('`package.json`');
     expect(brief).toContain('Done when:');
+    // The ticket sends the reader to the wiki page, not to the forge (Wiki 5/5).
+    expect(brief).toContain(`/?map=${navy.map.id}&view=wiki&page=README.md`);
+    expect(brief).not.toContain('github.com/o/navy/blob');
 
     // The model's search went to the repo tool with the map's id, as a remote consumer (Claude).
     expect(searchRepo).toHaveBeenCalledWith(navy.map.id, 'clerk', undefined, 'remote');
