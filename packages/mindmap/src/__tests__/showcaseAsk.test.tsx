@@ -20,6 +20,10 @@ const m = vi.hoisted(() => ({
   askShowcaseOwner: vi.fn(),
   createShowcaseDive: vi.fn(),
   suggestKeepShowcaseDive: vi.fn(),
+  // The view also loads these (live blocks, the reader's own suggestions):
+  // stubbed so no test reaches the real network, which behaves differently on CI.
+  fetchFleetJournal: vi.fn(),
+  listShowcaseSuggestions: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...m }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
@@ -117,6 +121,8 @@ beforeEach(() => {
   m.getShowcase.mockResolvedValue(SHOWCASE);
   m.listRepoDocs.mockResolvedValue(REPO);
   m.aiConfig.mockResolvedValue({ capabilities: { chat: true } });
+  m.fetchFleetJournal.mockRejectedValue(new Error('no journal'));
+  m.listShowcaseSuggestions.mockResolvedValue({ suggestions: [] });
   setMap('view');
 });
 afterEach(() => cleanup());
