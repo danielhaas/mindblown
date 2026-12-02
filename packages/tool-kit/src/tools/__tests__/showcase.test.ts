@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import type { ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseView } from '@mindblown/core';
-import { getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
+import { draftShowcaseTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
 import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
 
@@ -37,6 +37,7 @@ function sampleView(): ShowcaseView {
       status: 'published',
       audiences: [{ id: 'pm', label: 'Product manager', suggestedPath: [0] }],
       sourceCommit: 'abc1234',
+      openQuestions: [],
       publishedBy: 'u1',
       publishedAt: T,
       createdAt: T,
@@ -125,5 +126,34 @@ describe('showcase tools', () => {
     const pending = await listShowcaseSuggestionsTool.handler(backend, { mapId: 'm1', status: 'pending' } as never);
     expect(pending).toContain('2 showcase suggestion(s)');
     expect(await listShowcaseSuggestionsTool.handler(backend, { mapId: 'm1', status: 'approved' } as never)).toContain('No approved');
+  });
+
+  it('get_showcase lists the draft\'s open questions', async () => {
+    const view = sampleView();
+    view.showcase!.status = 'draft';
+    view.showcase!.openQuestions = ['**Score formula.** Is the training half dropped?'];
+    const out = await getShowcaseTool.handler(memoryBackend(view).backend, { mapId: 'm1' } as never);
+    expect(out).toContain('# Showcase (draft)');
+    expect(out).toContain('## Open questions\n1. **Score formula.** Is the training half dropped?');
+  });
+
+  it('draft_showcase forwards the audience and says whether it created the ticket', async () => {
+    const calls: Array<{ mapId: string; input: { audience?: string } }> = [];
+    let created = true;
+    const backend = {
+      draftShowcase: async (mapId: string, input: { audience?: string }) => {
+        calls.push({ mapId, input });
+        return { node: { id: 'n1', text: 'Showcase draft: write …', status: 'todo' }, created };
+      },
+    } as unknown as ToolBackend;
+    expect(await draftShowcaseTool.handler(backend, { mapId: 'm1', audience: 'a new PM' } as never)).toContain('Created the draft ticket');
+    created = false;
+    expect(await draftShowcaseTool.handler(backend, { mapId: 'm1' } as never)).toContain('already open');
+    expect(calls).toEqual([
+      { mapId: 'm1', input: { audience: 'a new PM' } },
+      { mapId: 'm1', input: {} },
+    ]);
+    expect(allTools.map((t) => t.name)).toContain('draft_showcase');
+    expect(() => z.object(draftShowcaseTool.schema).parse({ mapId: 'm', audience: 'x'.repeat(201) })).toThrow();
   });
 });

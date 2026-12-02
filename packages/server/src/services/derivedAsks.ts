@@ -84,6 +84,8 @@ import {
   briefAnswerAction,
   briefAskNodeId,
   buildDeployProbeAsk,
+  buildShowcaseQuestionAsk,
+  showcaseQuestionAskMapId,
   deployProbeAskMapId,
   deployProbeFromAnswer,
   buildBriefAsk,
@@ -149,6 +151,7 @@ import { latestDeployDrift } from './deployDrift.js';
 import { syncNodeToGitHub } from '../routes/nodes.js';
 import { mapOwnerAnswerer } from './flagBlocker.js';
 import { briefRowState } from './briefDrafts.js';
+import * as showcaseDb from '../db/showcase.js';
 
 const rowKey = (r: { mapId?: string | null; ask: { id: string } }) => `${r.mapId ?? ''}|${r.ask.id}`;
 
@@ -259,6 +262,12 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
     if (!data.map.deployProbe && data.map.fleetId && repo && repo !== own) {
       out.push(openRow(buildDeployProbeAsk(data.map, 'Dan'), mapId, now, data.map.createdAt));
     }
+
+    // The showcase draft's open questions, to the map owner — while the draft holds them.
+    const showcase = await showcaseDb.getShowcase(mapId).catch(() => null);
+    for (const q of showcase?.openQuestions ?? []) {
+      out.push(openRow(buildShowcaseQuestionAsk(data.map, q, await answerer(), { sourceCommit: showcase!.sourceCommit }), mapId, now, showcase!.updatedAt));
+    }
   }
   return out;
 }
@@ -326,7 +335,12 @@ export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], 
     stored.filter((r) => r.status === 'answered' && parseLintAskId(r.ask.id)).map((r) => `${rowKey(r)}|${r.ask.question}`),
   );
   // A gate row answered for this gated-out set stays answered until the set changes (its id).
-  const answered = new Set(stored.filter((r) => r.status !== 'open' && gateAskMapId(r.ask.id)).map(rowKey));
+  // So does a showcase draft's question (its id fingerprints the question).
+  const answered = new Set(
+    stored
+      .filter((r) => (r.status !== 'open' && gateAskMapId(r.ask.id)) || (r.status === 'answered' && showcaseQuestionAskMapId(r.ask.id)))
+      .map(rowKey),
+  );
   // Any other ask on the node answered since the run that found a lint
   // finding settles that finding too: the person has looked at the node.
   const nodeAnsweredAt = new Map<string, number>();
@@ -448,6 +462,7 @@ async function stepIssueWrites(
 export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput, userId: string | null): Promise<AnswerAskOutcome> {
   if (gateAskMapId(key.askId)) return answerGateAsk(key, input, userId);
   if (deployProbeAskMapId(key.askId)) return answerDeployProbeAsk(key, input, userId);
+  if (showcaseQuestionAskMapId(key.askId)) return answerShowcaseQuestion(key, input);
   const nodeId = derivedAskNodeId(key.askId);
   if (!nodeId || !key.mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
@@ -628,6 +643,26 @@ async function answerDeployProbeAsk(key: asksDb.AskKey, input: AskAnswerInput, u
   const status = input.action === 'answered' ? 'answered' : input.action === 'later' ? 'later' : 'delegated';
   const saved = await asksDb.recordAnswer(key, row.ask, { status, answer, answeredBy: by, answeredAt: now, writes, workerPending: false });
   return { row: saved, plan: planAskWrites(row.ask, answer, null, now.toISOString().slice(0, 10)), ok: writes.every((w) => w.done), node: null, changedFields: [] };
+}
+
+/**
+ * A showcase draft's open question: the answer is recorded (the Questions
+ * card's ledger), the row is gone for good — the owner works it into the
+ * draft. Later / Delegate snooze it like any row.
+ */
+async function answerShowcaseQuestion(key: asksDb.AskKey, input: AskAnswerInput): Promise<AnswerAskOutcome> {
+  const mapId = showcaseQuestionAskMapId(key.askId);
+  if (!mapId || mapId !== key.mapId) throw new AskNotFoundError(key.askId);
+  const now = new Date();
+  const [row] = (await derivedAskRows([mapId], now)).filter((r) => r.ask.id === key.askId);
+  if (!row) throw new AskNotFoundError(key.askId);
+  const by = input.by?.trim() || 'Dan';
+  const answer: AskAnswerInput = { ...input, by };
+  const detail = input.action === 'answered' ? (input.decision ?? '').trim() : input.action + (input.delegateTo ? ` → ${input.delegateTo}` : '');
+  const writes: AskWrite[] = [{ kind: 'ledger-only', target: row.ask.id, detail, done: true }];
+  const status = input.action === 'answered' ? 'answered' : input.action === 'later' ? 'later' : 'delegated';
+  const saved = await asksDb.recordAnswer(key, row.ask, { status, answer, answeredBy: by, answeredAt: now, writes, workerPending: false });
+  return { row: saved, plan: planAskWrites(row.ask, answer, null, now.toISOString().slice(0, 10)), ok: true, node: null, changedFields: [] };
 }
 
 /**
