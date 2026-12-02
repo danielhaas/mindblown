@@ -24,6 +24,11 @@ const run: DocDriftRun = {
     { path: 'docs/a.md', sha: 'b', outcome: 'clean', nodeId: null, note: null, contradictions: [] },
     { path: 'docs/b.md', sha: null, outcome: 'open', nodeId: 'n0', note: 'Ticket "Docs: docs/b.md …" is still open.', contradictions: [] },
   ],
+  showcase: [
+    { kind: 'chapter', id: 'c1', title: 'Sign-in', chapterTitle: null, outcome: 'rewrite', suggestionId: 's1', note: 'Names Clerk; src/auth.ts uses Keycloak' },
+    { kind: 'dive', id: 'd1', title: 'Tokens', chapterTitle: 'Sign-in', outcome: 'current', suggestionId: null, note: null },
+    { kind: 'chapter', id: 'c2', title: 'Vision', chapterTitle: null, outcome: 'current', suggestionId: null, note: 'This chapter names no files — it cannot be checked on merge. Add its sources so a merge flags it.' },
+  ],
 };
 
 function backend(runs: DocDriftRun[] = [run]) {
@@ -44,6 +49,14 @@ describe('doc_drift_runs', () => {
     expect(out).toContain('· Sign-in uses Clerk — code: Keycloak [src/auth.ts:3]');
     expect(out).toContain('- docs/a.md: clean');
     expect(out).toContain('- docs/b.md: ticket open → ticket n0');
+  });
+
+  it('lists the showcase sections the run checked next to the docs', async () => {
+    const out = await docDriftRunsTool.handler(backend() as unknown as ToolBackend, { mapId: 'm1' });
+    expect(out).toContain('Showcase: 3 of 3 sections checked, 1 out of date');
+    expect(out).toContain('- chapter "Sign-in" [id: c1]: OUT OF DATE — rewrite waits in the showcase review → suggestion s1 (Names Clerk; src/auth.ts uses Keycloak)');
+    expect(out).toContain('- dive "Tokens" (in "Sign-in") [id: d1]: still true');
+    expect(out).toContain('- chapter "Vision" [id: c2]: still true (This chapter names no files — it cannot be checked on merge.');
   });
 
   it('run: true starts a run first', async () => {

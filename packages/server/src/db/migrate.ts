@@ -1770,6 +1770,10 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`
     CREATE INDEX IF NOT EXISTS doc_drift_runs_map_idx ON doc_drift_runs (map_id, ran_at)
   `);
+  // Showcase 14: the run checks the published showcase too — its sections and what came of each.
+  await db.execute(sql`
+    ALTER TABLE doc_drift_runs ADD COLUMN IF NOT EXISTS showcase JSONB NOT NULL DEFAULT '[]'::jsonb
+  `);
   // ── Personal leave (#664) ──────────────────────────────────────
   // user_leave: a person's days off; maps.workers: who does the map's
   // work, one user id per worker track. Empty = nobody's leave applies,

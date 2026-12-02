@@ -236,6 +236,9 @@ describe('Showcase review', () => {
     );
 
     m.updateShowcaseChapter.mockClear();
+    // The save leaves the review busy until its reload lands; a click on the
+    // still-disabled button is dropped (flaked on a slow CI runner).
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Move Chapter 1 up' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Move Chapter 1 up' }));
     await waitFor(() => expect(m.updateShowcaseChapter).toHaveBeenCalledTimes(2));
     expect(m.updateShowcaseChapter).toHaveBeenCalledWith('m1', 'c1', { position: 0 });

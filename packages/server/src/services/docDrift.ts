@@ -23,8 +23,15 @@
  * AI policy applies: `none` = no run; `local` = the local model only, and
  * the repo tools refuse any other consumer.
  *
- * Every run is stored (db/docDriftRuns.ts) — the docs it looked at and what
- * came of each — so the owner sees what was checked.
+ * The run checks the map's published showcase too (Showcase 14,
+ * services/showcaseFreshness.ts checkShowcaseForSweep): each chapter and
+ * published dive against the code, the ones checked longest ago first —
+ * still true → confirmed at the branch head, drifted → flagged for the
+ * owner's review. With a showcase to check, the docs get DOCS_SHARE of the
+ * run's token budget and the showcase the rest.
+ *
+ * Every run is stored (db/docDriftRuns.ts) — the docs and showcase sections
+ * it looked at and what came of each — so the owner sees what was checked.
  */
 import {
   buildIsDonePredicate,
@@ -48,6 +55,7 @@ import { consumerOf, getMapAiPolicy, resolveProviderForMap } from '../ai/policy.
 import type { ChatProvider, NormalizedMessage, NormalizedToolCall } from '../ai/providers/types.js';
 import { listRepoDocs, readRepoDoc, snapshot, webUrl } from './repoDocs.js';
 import { readRepoFile, searchRepo } from './repoCode.js';
+import { checkShowcaseForSweep, publishedShowcaseSections } from './showcaseFreshness.js';
 import { broadcast } from '../ws.js';
 
 /** Docs checked per run. */
@@ -58,6 +66,8 @@ export const MAX_STEPS = 10;
 export const DOC_TOKEN_BUDGET = 60_000;
 /** Rough tokens one run may use; the docs after it are skipped. */
 export const RUN_TOKEN_BUDGET = 200_000;
+/** The docs' share of RUN_TOKEN_BUDGET when the map has a published showcase to check; the showcase gets the rest. */
+export const DOCS_SHARE = 0.5;
 /** Doc text handed to the model; longer docs are cut. */
 const DOC_TEXT_MAX = 30_000;
 /** Contradictions kept per doc. */
@@ -284,6 +294,7 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
     provider: null,
     docsTotal: 0,
     docs: [],
+    showcase: [],
     tokensUsed: 0,
     error: null,
   };
@@ -299,8 +310,12 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
     const snap = await snapshot(mapId);
     const previous = await runsDb.listRuns(mapId, 20);
     const lastChecked = new Map<string, string>();
+    const sectionChecked = new Map<string, string>();
     const filedIds = new Map<string, Set<string>>();
     for (const r of [...previous].reverse()) {
+      for (const sec of r.showcase) {
+        if (sec.outcome !== 'skipped' && sec.outcome !== 'flagged') sectionChecked.set(sec.id, r.ranAt);
+      }
       for (const d of r.docs) {
         if (d.outcome === 'clean' || d.outcome === 'stale' || d.outcome === 'error') lastChecked.set(d.path, r.ranAt);
         if (d.nodeId) filedIds.set(d.path, (filedIds.get(d.path) ?? new Set()).add(d.nodeId));
@@ -309,6 +324,8 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
     const isDone = buildIsDonePredicate(map.statusWorkflow ?? []);
     const live = nodes.filter((n) => !n.deletedAt);
     const io = repoToolIo(mapId, provider);
+    const showcase = await publishedShowcaseSections(mapId);
+    const docsBudget = showcase && showcase.refs.length > 0 ? Math.floor(RUN_TOKEN_BUDGET * DOCS_SHARE) : RUN_TOKEN_BUDGET;
 
     let checked = 0;
     for (const doc of docsToCheck(list.docs, lastChecked)) {
@@ -318,7 +335,7 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
         run.docs.push({ ...result, sha: null, outcome: 'open', nodeId: open.id, note: `Ticket "${open.text}" is still open.` });
         continue;
       }
-      if (checked >= MAX_DOCS || run.tokensUsed >= RUN_TOKEN_BUDGET) {
+      if (checked >= MAX_DOCS || run.tokensUsed >= docsBudget) {
         // Listed only up to the cap: the rest waits for a later week.
         if (run.docs.filter((d) => d.outcome === 'skipped').length < MAX_DOCS) {
           run.docs.push({ ...result, sha: null, note: checked >= MAX_DOCS ? `The run checks ${MAX_DOCS} docs; this one comes in a later run.` : 'The run\'s token budget is used up; this one comes in a later run.' });
@@ -328,7 +345,7 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
       checked++;
       try {
         const { text } = await readRepoDoc(mapId, doc.path);
-        const checkedDoc = await checkDoc(provider, { path: doc.path, text }, io, Math.min(DOC_TOKEN_BUDGET, RUN_TOKEN_BUDGET - run.tokensUsed));
+        const checkedDoc = await checkDoc(provider, { path: doc.path, text }, io, Math.min(DOC_TOKEN_BUDGET, docsBudget - run.tokensUsed));
         run.tokensUsed += checkedDoc.tokens;
         const contradictions = keepEvidenced(checkedDoc.contradictions, snap.files, doc.path);
         if (contradictions.length === 0) {
@@ -340,6 +357,12 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
       } catch (err) {
         run.docs.push({ ...result, outcome: 'error', note: err instanceof Error ? err.message : String(err) });
       }
+    }
+
+    if (showcase && showcase.refs.length > 0) {
+      const checkedShowcase = await checkShowcaseForSweep(mapId, { provider, io, now, budget: RUN_TOKEN_BUDGET - run.tokensUsed, lastChecked: sectionChecked });
+      run.showcase = checkedShowcase.results;
+      run.tokensUsed += checkedShowcase.tokens;
     }
   } catch (err) {
     run.error = err instanceof Error ? err.message : String(err);

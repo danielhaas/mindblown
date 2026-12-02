@@ -113,7 +113,7 @@ export { LINT_RULE_IDS, LINT_ACTIONS, LINT_ACTION_IDS, LINT_FIX_ACTIONS, LINT_DA
 export type { LintRuleId, LintActionId, LintHandling, LintAutoFix, LintRun, LintRunFix, LintRunAsk } from './lint.js';
 // Doc-drift sweep (map setting docDriftSweep, server services/docDrift.ts)
 export { DOC_DRIFT_TAG, DOC_DRIFT_INTERVAL_DAYS, docDriftTicketTitle, docDriftTicketBrief } from './docDrift.js';
-export type { DocDriftEvidence, DocDriftContradiction, DocDriftOutcome, DocDriftDocResult, DocDriftRun } from './docDrift.js';
+export type { DocDriftEvidence, DocDriftContradiction, DocDriftOutcome, DocDriftDocResult, DocDriftShowcaseOutcome, DocDriftShowcaseResult, DocDriftRun } from './docDrift.js';
 
 // Release ordering
 export { compareVersions, effectiveVersionId, findVersionOrderInversions, nodesInVersion } from './versions.js';
@@ -719,6 +719,7 @@ export {
   showcaseTestNamed,
   showcaseFreshness,
   showcaseFreshnessLines,
+  showcaseStaleCause,
   LIVE_BLOCK_KINDS,
   LIVE_BLOCKS_GUIDE,
   LIVE_RECENTLY_SHIPPED_DEFAULT,

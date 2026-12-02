@@ -1,6 +1,6 @@
 /**
  * The doc-drift sweep's runs (services/docDrift.ts): one row per run, so
- * the owner sees what was checked and what came of each doc.
+ * the owner sees what was checked and what came of each doc and showcase section.
  */
 import { desc, eq, inArray } from 'drizzle-orm';
 import type { DocDriftRun } from '@mindblown/core';
@@ -18,6 +18,7 @@ function toRun(r: Row): DocDriftRun {
     provider: r.provider ?? null,
     docsTotal: r.docsTotal,
     docs: (r.docs ?? []) as DocDriftRun['docs'],
+    showcase: (r.showcase ?? []) as DocDriftRun['showcase'],
     tokensUsed: r.tokensUsed,
     error: r.error ?? null,
   };
@@ -33,6 +34,7 @@ export async function saveRun(run: Omit<DocDriftRun, 'id' | 'mapName'>): Promise
       provider: run.provider,
       docsTotal: run.docsTotal,
       docs: run.docs,
+      showcase: run.showcase,
       tokensUsed: run.tokensUsed,
       error: run.error,
     })

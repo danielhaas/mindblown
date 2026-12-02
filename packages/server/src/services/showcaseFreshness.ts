@@ -21,8 +21,14 @@
  *              model, or no rewrite → the owner checks it (state `owner`).
  *
  * A webhook replay of the same merge changes nothing (claimFreshnessMerge).
+ *
+ * weekly   → the doc-drift sweep (services/docDrift.ts, Showcase 14) also
+ *            checks the published showcase, section by section, against the
+ *            code — also the sections no merge ever touches, and those that
+ *            name no files at all (checkShowcaseForSweep). Same outcomes.
  */
 import type {
+  DocDriftShowcaseResult,
   ShowcaseChapter,
   ShowcaseDive,
   ShowcaseSource,
@@ -279,43 +285,56 @@ async function flagAndRecheck(
   }
 
   for (const f of checked) {
-    if (failure) {
-      await toOwner(f, `${failure} — check it by hand.`);
-      continue;
-    }
-    const v = verdicts!.find((x) => x.id === f.id);
-    if (!v) {
-      await toOwner(f, 'The re-check gave no answer for it — check it by hand.');
-      continue;
-    }
-    if (v.verdict === 'current' && f.missingTests.length === 0) {
-      await showcaseDb.setSectionStale(f.ref.kind, f.ref.section.id, null, pr.mergeCommitSha ?? f.ref.section.sourceCommit);
-      result.cleared++;
-      continue;
-    }
-    const reason = v.verdict === 'current'
-      ? `The test it cites (${f.missingTests.join(', ')}) is gone.`
-      : v.reason || 'The re-check found it out of date.';
-    if (!v.rewrite || v.rewrite === f.ref.section.body) {
-      await toOwner(f, `${reason} No rewrite came with it — check it by hand.`);
-      continue;
-    }
-    const chapterId = f.ref.kind === 'chapter' ? f.ref.section.id : f.ref.section.chapterId;
-    const suggestion = await showcaseDb.insertSuggestion({
-      showcaseId,
-      kind: 'text-fix',
-      chapterId,
-      paragraph: null,
-      diveId: f.ref.kind === 'dive' ? f.ref.section.id : null,
-      text: v.rewrite,
-      suggestedBy: null,
-    });
-    await showcaseDb.setSectionStale(f.ref.kind, f.ref.section.id, { ...f.ref.section.stale!, state: 'rewrite', suggestionId: suggestion.id, note: reason });
-    result.rewrites++;
+    const outcome = await settleSection(showcaseId, f.ref, f.ref.section.stale!, { verdict: verdicts?.find((x) => x.id === f.id), failure, missingTests: f.missingTests }, pr.mergeCommitSha);
+    if (outcome.outcome === 'current') result.cleared++;
+    else if (outcome.outcome === 'rewrite') result.rewrites++;
+    else result.owner++;
   }
   await showcaseDb.markFreshnessChecked(showcaseId, now);
   broadcast(mapId, { type: 'showcase:updated' });
   return result;
+}
+
+/**
+ * What the re-check's answer means for one section — shared by the merge
+ * re-check and the weekly check (checkShowcaseForSweep):
+ *   current (and no cited test gone) → the flag goes, its commit moves to `confirmedCommit`;
+ *   out of date with a rewrite       → a rewrite suggestion for the owner, flag state `rewrite`;
+ *   anything else                    → flag state `owner`, `note` says why.
+ * `flag` is the flag the section gets when it is not current.
+ */
+export async function settleSection(
+  showcaseId: string,
+  ref: ShowcaseSectionRef,
+  flag: ShowcaseStaleFlag,
+  answer: { verdict: RecheckVerdict | undefined; failure: string | null; missingTests: string[] },
+  confirmedCommit: string | null,
+): Promise<{ outcome: 'current' | 'rewrite' | 'owner'; suggestionId: string | null; note: string | null }> {
+  const section = ref.section;
+  const toOwner = async (note: string) => {
+    await showcaseDb.setSectionStale(ref.kind, section.id, { ...flag, state: 'owner', suggestionId: null, note });
+    return { outcome: 'owner' as const, suggestionId: null, note };
+  };
+  const { verdict: v, failure, missingTests } = answer;
+  if (failure) return toOwner(`${failure} — check it by hand.`);
+  if (!v) return toOwner('The re-check gave no answer for it — check it by hand.');
+  if (v.verdict === 'current' && missingTests.length === 0) {
+    await showcaseDb.setSectionStale(ref.kind, section.id, null, confirmedCommit ?? section.sourceCommit);
+    return { outcome: 'current', suggestionId: null, note: null };
+  }
+  const reason = v.verdict === 'current' ? `The test it cites (${missingTests.join(', ')}) is gone.` : v.reason || 'The re-check found it out of date.';
+  if (!v.rewrite || v.rewrite === section.body) return toOwner(`${reason} No rewrite came with it — check it by hand.`);
+  const suggestion = await showcaseDb.insertSuggestion({
+    showcaseId,
+    kind: 'text-fix',
+    chapterId: ref.kind === 'chapter' ? section.id : ref.section.chapterId,
+    paragraph: null,
+    diveId: ref.kind === 'dive' ? section.id : null,
+    text: v.rewrite,
+    suggestedBy: null,
+  });
+  await showcaseDb.setSectionStale(ref.kind, section.id, { ...flag, state: 'rewrite', suggestionId: suggestion.id, note: reason });
+  return { outcome: 'rewrite', suggestionId: suggestion.id, note: reason };
 }
 
 /** Fills `missingTests`: each source naming a test whose (changed) file no longer has it, or is gone. Best effort. */
@@ -338,4 +357,172 @@ async function findMissingTests(mapId: string, flagged: Flagged[]): Promise<void
   } catch (err) {
     console.warn(`[showcase] reading cited tests on map ${mapId} failed:`, err instanceof Error ? err.message : err);
   }
+}
+
+// ── The weekly check (Showcase 14) ───────────────────────────────
+
+/** Sections one weekly run checks (like the docs' MAX_DOCS); the rest come in a later run. */
+export const SWEEP_MAX_SECTIONS = 6;
+/** Rough tokens one section's check may use before the model must answer. */
+export const SWEEP_SECTION_TOKEN_BUDGET = 60_000;
+
+export const SWEEP_SYSTEM_PROMPT = `You keep a software project's showcase true. A showcase is a guided read-through of what was built, written from the code: chapters and deeper "dive" topics, each anchored to the repository files it was written from.
+
+This is the regular check, not a merge: you get ONE section and the files it names as its sources. Check what it says against the code as it is now on the default branch — read its sources with read_repo_file, find what it names with search_repo. Check the claims a reader relies on: names, rules, flows, examples, the tests it cites.
+
+- "current": everything the section claims still holds, or you could not show otherwise. A claim you could not check is not outdated.
+- "outdated": the section says something the code no longer does, and you can name the file that shows it. Give a short reason that names that file, and the section's full new text in "rewrite": the same markdown, the same length and tone, only what is no longer true changed. Keep ":::live" marker lines and \`\`\`mermaid blocks as they are unless they are wrong.
+
+Never invent: only what the code shows.
+
+Answer with ONLY this JSON object, no markdown fences:
+{"sections": [{"id": "S1", "verdict": "current" | "outdated", "reason": "<one line; empty when current>", "rewrite": "<full new markdown; empty when current>"}]}`;
+
+const sourcePath = (src: ShowcaseSource) => src.path.trim().replace(/^\.?\//, '');
+
+/** The owner's note on a section that names no files: no merge can ever flag it. */
+export function noSourcesNote(kind: 'chapter' | 'dive'): string {
+  return `This ${kind} names no files — it cannot be checked on merge. Add its sources so a merge flags it.`;
+}
+
+/** The weekly check's one message: the section, its sources, its text. */
+export function sweepMessage(ref: ShowcaseSectionRef, missingTests: string[]): string {
+  const s = ref.section;
+  const head = ref.kind === 'chapter' ? `## S1 — chapter "${s.title}"` : `## S1 — dive "${s.title}" (in the chapter "${ref.chapterTitle}")`;
+  const sources = s.sources.filter((src) => sourcePath(src));
+  return [
+    head,
+    sources.length > 0
+      ? `Sources: ${sources.map((src) => `${sourcePath(src)}${src.test ? ` (test "${src.test}")` : ''}`).join(', ')}`
+      : 'Sources: none named — find what it describes with search_repo.',
+    ...missingTests.map((t) => `NOTE: the test it cites, ${t}, is no longer in its file — the section cannot be current as written.`),
+    '',
+    cut(s.body, SECTION_TEXT_MAX, 'section'),
+    ...(ref.kind === 'chapter' && ref.section.example ? ['', `Example (kept apart from the text): ${cut(ref.section.example, 2_000, 'example')}`] : []),
+  ].join('\n');
+}
+
+/** Sections in the order the weekly check takes them: never checked first, then the ones checked longest ago; reading order on a tie. */
+export function sectionsToCheck(refs: ShowcaseSectionRef[], lastChecked: Map<string, string>): ShowcaseSectionRef[] {
+  return refs
+    .map((ref, i) => ({ ref, i, at: lastChecked.get(ref.section.id) ?? '' }))
+    .sort((a, b) => (a.at !== b.at ? (a.at < b.at ? -1 : 1) : a.i - b.i))
+    .map((x) => x.ref);
+}
+
+/** The published showcase's sections — published chapters and their published dives, in reading order; null when the map has no published showcase. */
+export async function publishedShowcaseSections(mapId: string): Promise<{ showcaseId: string; refs: ShowcaseSectionRef[] } | null> {
+  const showcase = await showcaseDb.getShowcase(mapId);
+  if (!showcase || showcase.status !== 'published') return null;
+  const chapters = (await showcaseDb.listChapters(showcase.id)).filter((c) => c.status === 'published');
+  const dives = (await showcaseDb.listDives(chapters.map((c) => c.id))).filter((d) => d.state === 'published');
+  const refs: ShowcaseSectionRef[] = [];
+  for (const section of chapters) {
+    refs.push({ kind: 'chapter', section });
+    for (const d of dives) if (d.chapterId === section.id) refs.push({ kind: 'dive', section: d, chapterTitle: section.title });
+  }
+  return { showcaseId: showcase.id, refs };
+}
+
+/** The default branch's head commit — what a section still true is now confirmed against. Best effort: null when the forge does not say. */
+async function headCommit(mapId: string): Promise<string | null> {
+  try {
+    const snap = await snapshot(mapId);
+    const branch = await snap.forge.requestJson<{ commit?: { sha?: string; id?: string } }>(
+      `/repos/${snap.owner}/${snap.repo}/branches/${encodeURIComponent(snap.branch)}`,
+    );
+    return branch?.commit?.sha ?? branch?.commit?.id ?? null;
+  } catch (err) {
+    console.warn(`[showcase] reading the head commit of map ${mapId} failed — confirmed commits stay as they are:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+export interface ShowcaseSweepOptions {
+  provider: ChatProvider;
+  io: DocCheckIo;
+  now: Date;
+  /** Rough tokens the showcase part of the run may use. */
+  budget: number;
+  /** Section id → when a run last checked it (ISO). */
+  lastChecked: Map<string, string>;
+}
+
+/**
+ * The doc-drift run's showcase part (Showcase 14): each section of the
+ * published showcase against the code, one model call each, the ones
+ * checked longest ago first, within SWEEP_MAX_SECTIONS and `budget`.
+ * Outcomes as on a merge (settleSection): still true → its commit moves to
+ * the default branch head; drifted → flagged, a rewrite for the owner's
+ * review or `owner`. A section already flagged is left to the owner; a
+ * failed check is an `error`, tried again next run. A section naming no
+ * files gets a note for the owner. The caller checked the AI policy.
+ */
+export async function checkShowcaseForSweep(mapId: string, opts: ShowcaseSweepOptions): Promise<{ results: DocDriftShowcaseResult[]; tokens: number }> {
+  const results: DocDriftShowcaseResult[] = [];
+  let tokens = 0;
+  const published = await publishedShowcaseSections(mapId);
+  if (!published || published.refs.length === 0) return { results, tokens };
+  const { showcaseId } = published;
+
+  const order = sectionsToCheck(published.refs, opts.lastChecked);
+  const candidates = order.filter((ref) => !ref.section.stale).slice(0, SWEEP_MAX_SECTIONS);
+  const flagged: Flagged[] = candidates.map((ref) => ({ id: 'S1', ref, files: ref.section.sources.map(sourcePath).filter(Boolean), missingTests: [] }));
+  if (flagged.length > 0) await findMissingTests(mapId, flagged); // reads the branch as it is now
+  const head = flagged.length > 0 ? await headCommit(mapId) : null;
+
+  let checked = 0;
+  let changed = false;
+  for (const ref of order) {
+    const s = ref.section;
+    const base: DocDriftShowcaseResult = {
+      kind: ref.kind,
+      id: s.id,
+      title: s.title,
+      chapterTitle: ref.kind === 'dive' ? ref.chapterTitle : null,
+      outcome: 'skipped',
+      suggestionId: null,
+      note: null,
+    };
+    const noSources = s.sources.every((src) => !sourcePath(src)) ? noSourcesNote(ref.kind) : null;
+    const withNote = (note: string | null) => [note, noSources].filter(Boolean).join(' ') || null;
+    if (s.stale) {
+      results.push({ ...base, outcome: 'flagged', suggestionId: s.stale.suggestionId, note: withNote('Already flagged "may be out of date" — it waits for the owner.') });
+      continue;
+    }
+    const f = flagged.find((x) => x.ref === ref);
+    if (!f || checked >= SWEEP_MAX_SECTIONS || tokens >= opts.budget) {
+      const why = !f || checked >= SWEEP_MAX_SECTIONS
+        ? `The run checks ${SWEEP_MAX_SECTIONS} showcase sections; this one comes in a later run.`
+        : "The run's token budget is used up; this one comes in a later run.";
+      results.push({ ...base, note: withNote(why) });
+      continue;
+    }
+    checked++;
+    try {
+      const run = await runRepoToolTurns(opts.provider, SWEEP_SYSTEM_PROMPT, sweepMessage(ref, f.missingTests), opts.io, Math.min(SWEEP_SECTION_TOKEN_BUDGET, opts.budget - tokens));
+      tokens += run.tokens;
+      const verdict = parseRecheckReply(run.answer)?.find((v) => v.id === 'S1');
+      if (!verdict) throw new Error('The check did not answer as asked');
+      const flag: ShowcaseStaleFlag = {
+        state: 'owner',
+        flaggedAt: opts.now.toISOString(),
+        prNumber: null,
+        mergeCommit: head,
+        files: f.files,
+        suggestionId: null,
+        note: null,
+      };
+      const settled = await settleSection(showcaseId, ref, flag, { verdict, failure: null, missingTests: f.missingTests }, head);
+      changed = true;
+      results.push({ ...base, outcome: settled.outcome, suggestionId: settled.suggestionId, note: withNote(settled.note) });
+    } catch (err) {
+      results.push({ ...base, outcome: 'error', note: withNote(err instanceof Error ? err.message : String(err)) });
+    }
+  }
+  if (changed) {
+    await showcaseDb.markFreshnessChecked(showcaseId, opts.now);
+    broadcast(mapId, { type: 'showcase:updated' });
+  }
+  return { results, tokens };
 }

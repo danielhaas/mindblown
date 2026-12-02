@@ -26,7 +26,8 @@ function renderChapterHead(c: ShowcaseChapter): string {
 function renderStale(stale: ShowcaseStaleFlag | null | undefined): string | null {
   if (!stale) return null;
   const what = stale.state === 'checking' ? 'being re-checked' : stale.state === 'rewrite' ? 'a rewrite waits for the owner' : 'the owner checks it';
-  return `⚠ May be out of date — PR #${stale.prNumber} changed ${stale.files.join(', ')}; ${what}${stale.note ? ` (${stale.note})` : ''}`;
+  const cause = stale.prNumber == null ? `the weekly check found it no longer matches the code${stale.files.length ? ` (${stale.files.join(', ')})` : ''}` : `PR #${stale.prNumber} changed ${stale.files.join(', ')}`;
+  return `⚠ May be out of date — ${cause}; ${what}${stale.note ? ` (${stale.note})` : ''}`;
 }
 
 const sourceSchema = z.object({

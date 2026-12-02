@@ -231,13 +231,14 @@ function SuggestionCard({
     <article style={cardStyle} aria-label={showcaseSuggestionLabel(s, item.chapterTitle, dive?.title ?? null)}>
       <div style={{ fontSize: 13, fontWeight: 600, color: INK }}>{showcaseSuggestionLabel(s, item.chapterTitle, dive?.title ?? null)}</div>
       <div style={{ fontSize: 11.5, color: FAINT, marginTop: 2 }}>
-        {who ? `from ${who} · ` : item.stale ? `from the re-check after PR #${item.stale.prNumber} · ` : ''}
+        {who ? `from ${who} · ` : item.stale ? (item.stale.prNumber == null ? 'from the weekly check · ' : `from the re-check after PR #${item.stale.prNumber} · `) : ''}
         {new Date(s.createdAt).toLocaleDateString()}
         {dive && s.kind === 'keep-dive' ? ` · opened ${dive.opens}×` : ''}
       </div>
       {item.stale?.note && (
         <div style={{ fontSize: 12, color: MUTED, marginTop: 4 }}>
-          {item.stale.note} Changed: {item.stale.files.join(', ')}.
+          {item.stale.note}
+          {item.stale.files.length > 0 ? ` ${item.stale.prNumber == null ? 'Sources' : 'Changed'}: ${item.stale.files.join(', ')}.` : ''}
         </div>
       )}
 
