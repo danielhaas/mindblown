@@ -2022,6 +2022,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE showcase_chapters ADD COLUMN IF NOT EXISTS stale JSONB`);
   await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS source_commit TEXT`);
   await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS stale JSONB`);
+  // Showcase 13: the quick version, written from the README, docs and map — the fleet's draft replaces it.
+  await db.execute(sql`ALTER TABLE showcases ADD COLUMN IF NOT EXISTS quick BOOLEAN NOT NULL DEFAULT false`);
 
   console.log('[db] Migrations complete.');
 }

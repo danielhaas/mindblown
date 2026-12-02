@@ -888,6 +888,14 @@ export function draftShowcase(mapId: string, audience: string): Promise<{ node: 
   return request(`/api/maps/${mapId}/showcase/draft`, { method: 'POST', body: JSON.stringify({ audience }) });
 }
 
+/**
+ * The quick version of a map with no showcase (Showcase 13, admin): written in seconds from the README,
+ * docs and map, stored as the draft showcase. 409 when the map already has one.
+ */
+export function buildQuickShowcase(mapId: string): Promise<{ showcase: Showcase; chapters: number; via: 'ai' | 'assembled'; fallback: string | null }> {
+  return request(`/api/maps/${mapId}/showcase/quick`, { method: 'POST', body: JSON.stringify({}) });
+}
+
 /** Start an empty showcase (a draft with no chapters) — for a map that cannot draft one. */
 export function startEmptyShowcase(mapId: string): Promise<unknown> {
   return request(`/api/maps/${mapId}/showcase`, { method: 'PUT', body: JSON.stringify({}) });

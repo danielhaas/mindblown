@@ -45,6 +45,7 @@ export const httpBackend: ToolBackend = {
   updateShowcaseChapter: (mapId, chapterId, fields) => api.updateShowcaseChapter(mapId, chapterId, fields),
   listShowcaseSuggestions: (mapId, opts) => api.listShowcaseSuggestions(mapId, opts),
   draftShowcase: (mapId, input) => api.draftShowcase(mapId, input),
+  buildQuickShowcase: (mapId) => api.buildQuickShowcase(mapId),
   createNode: (mapId, parentId, text, fields) => api.createNode(mapId, parentId, text, fields),
   updateNode: (mapId, nodeId, fields) => api.updateNode(mapId, nodeId, fields),
   deleteNode: (mapId, nodeId) => api.deleteNode(mapId, nodeId),

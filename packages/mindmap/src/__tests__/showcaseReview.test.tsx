@@ -38,6 +38,7 @@ const showcase = (over: Partial<Showcase> = {}): Showcase => ({
   audiences: [{ id: 'dev', label: 'Developer', suggestedPath: [0] }],
   sourceCommit: null,
   openQuestions: [],
+  quick: false,
   freshnessCheckedAt: null,
   freshnessMerge: null,
   publishedBy: 'u9',

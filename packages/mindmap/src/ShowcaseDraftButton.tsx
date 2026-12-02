@@ -17,7 +17,12 @@ import { useMindmapStore } from './store.js';
 const box: React.CSSProperties = { fontSize: 12, color: '#334155', display: 'flex', flexDirection: 'column', gap: 6 };
 const button: React.CSSProperties = { fontSize: 12, padding: '3px 8px', cursor: 'pointer', alignSelf: 'flex-start' };
 
-export function ShowcaseDraftButton({ style }: { style?: React.CSSProperties } = {}) {
+/** `label`: the button's text. `startEmpty`: offer "Start empty" when it cannot draft (not beside an existing showcase). */
+export function ShowcaseDraftButton({
+  style,
+  label = 'Draft a showcase',
+  startEmpty = true,
+}: { style?: React.CSSProperties; label?: string; startEmpty?: boolean } = {}) {
   const boxStyle = { ...box, ...style };
   const mapId = useMindmapStore((s) => s.currentMapId);
   const isAdmin = useIsMapAdmin();
@@ -65,7 +70,7 @@ export function ShowcaseDraftButton({ style }: { style?: React.CSSProperties } =
     return (
       <div style={boxStyle}>
         <span>{ready.message}</span>
-        {ready.reason !== 'published' && (
+        {startEmpty && ready.reason !== 'published' && (
           <button
             type="button"
             style={button}
@@ -95,7 +100,7 @@ export function ShowcaseDraftButton({ style }: { style?: React.CSSProperties } =
             setAsking(true);
           }}
         >
-          Draft a showcase
+          {label}
         </button>
       </div>
     );

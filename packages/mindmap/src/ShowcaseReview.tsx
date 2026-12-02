@@ -22,7 +22,7 @@ import type {
   ShowcaseReview as ReviewData,
   ShowcaseReviewItem,
 } from '@mindblown/core';
-import { showcaseSuggestionLabel } from '@mindblown/core';
+import { SHOWCASE_QUICK_NOTE, quickShowcaseReplaceNote, showcaseSuggestionLabel } from '@mindblown/core';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 import { Markdown } from './Markdown.js';
@@ -101,6 +101,11 @@ export function ShowcaseReview({
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <span style={{ flex: 1, fontSize: 13, color: INK }}>
             {published ? 'Published — every reader of this map sees it.' : 'Draft — only the map’s admins see it.'}
+            {showcase.quick && (
+              <span style={{ display: 'block', marginTop: 4, color: '#64748b', fontSize: 12 }}>
+                {SHOWCASE_QUICK_NOTE}. {quickShowcaseReplaceNote(showcase, chapters)}
+              </span>
+            )}
           </span>
           <button
             type="button"

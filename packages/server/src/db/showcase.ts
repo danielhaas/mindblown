@@ -37,6 +37,7 @@ function toShowcase(r: ShowcaseRow): Showcase {
     audiences: (r.audiences ?? []) as ShowcaseAudience[],
     sourceCommit: r.sourceCommit ?? null,
     openQuestions: (r.openQuestions ?? []) as string[],
+    quick: r.quick ?? false,
     freshnessCheckedAt: iso(r.freshnessCheckedAt),
     freshnessMerge: r.freshnessMerge ?? null,
     publishedBy: r.publishedBy ?? null,
@@ -340,21 +341,31 @@ export interface DraftChapterRow {
  * the showcase row becomes this draft, its old chapters go (their dives and
  * suggestions with them), the new chapters and their dives (published —
  * part of the draft) come in. Refuses (null) when the showcase is published.
+ *
+ * `quick` marks the quick version (Showcase 13); the fleet's import clears
+ * it. `ifAbsent`: only when the map has no showcase yet (null otherwise) —
+ * the quick version never replaces anything.
  */
 export async function replaceWithDraft(
   mapId: string,
-  fields: { audiences: ShowcaseAudience[]; sourceCommit: string | null; openQuestions: string[] },
+  fields: { audiences: ShowcaseAudience[]; sourceCommit: string | null; openQuestions: string[]; quick?: boolean },
   chapters: DraftChapterRow[],
+  opts: { ifAbsent?: boolean } = {},
 ): Promise<Showcase | null> {
   return db.transaction(async (tx) => {
     const [current] = await tx.select().from(showcases).where(eq(showcases.mapId, mapId)).limit(1).for('update');
     if (current?.status === 'published') return null;
-    const set = { ...fields, status: 'draft', publishedBy: null, publishedAt: null };
-    const [row] = await tx
-      .insert(showcases)
-      .values({ mapId, ...set })
-      .onConflictDoUpdate({ target: showcases.mapId, set: { ...set, updatedAt: new Date() } })
-      .returning();
+    if (current && opts.ifAbsent) return null;
+    const set = { ...fields, quick: fields.quick ?? false, status: 'draft', publishedBy: null, publishedAt: null };
+    // Two first opens at once: the insert that loses the race gets no row.
+    const [row] = opts.ifAbsent
+      ? await tx.insert(showcases).values({ mapId, ...set }).onConflictDoNothing({ target: showcases.mapId }).returning()
+      : await tx
+          .insert(showcases)
+          .values({ mapId, ...set })
+          .onConflictDoUpdate({ target: showcases.mapId, set: { ...set, updatedAt: new Date() } })
+          .returning();
+    if (!row) return null;
     await tx.delete(showcaseChapters).where(eq(showcaseChapters.showcaseId, row.id));
     for (const [position, c] of chapters.entries()) {
       const [chapter] = await tx

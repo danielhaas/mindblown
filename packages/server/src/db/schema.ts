@@ -1165,6 +1165,8 @@ export const showcases = pgTable('showcases', {
   audiences: jsonb('audiences').notNull().default([]),
   sourceCommit: text('source_commit'),
   openQuestions: jsonb('open_questions').notNull().default([]),
+  // Showcase 13: the quick version (core showcaseQuick.ts) — the fleet's draft replaces it.
+  quick: boolean('quick').notNull().default(false),
   freshnessCheckedAt: timestamp('freshness_checked_at', { withTimezone: true }),
   freshnessMerge: text('freshness_merge'),
   publishedBy: uuid('published_by').references(() => users.id, { onDelete: 'set null' }),

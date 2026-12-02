@@ -7,7 +7,7 @@
  * decides in the UI (same rule as fleet approvals).
  */
 import { z } from 'zod';
-import { SHOWCASE_CHAPTER_STATUSES, SHOWCASE_SUGGESTION_STATUSES, showcaseFreshness, showcaseFreshnessLines } from '@mindblown/core';
+import { SHOWCASE_CHAPTER_STATUSES, SHOWCASE_QUICK_NOTE, SHOWCASE_SUGGESTION_STATUSES, showcaseFreshness, showcaseFreshnessLines } from '@mindblown/core';
 import type { ShowcaseChapter, ShowcaseChapterInput, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
@@ -38,7 +38,7 @@ const sourceSchema = z.object({
 export const getShowcaseTool = defineTool({
   name: 'get_showcase',
   description:
-    "The map's showcase: a guided read-through of what was built, written from one commit. Its status (draft/published), the audiences it offers with their suggested chapter path, and every chapter in reading order (title, reading minutes, markdown body, example, sources) with its published dive topics. A chapter or dive a merge touched shows \"May be out of date\" with where its re-check stands; a Freshness line sums them up. Chapter ids are what update_showcase_chapter takes.",
+    "The map's showcase: a guided read-through of what was built, written from one commit. Its status (draft/published), whether it is the quick version (from the README, docs and map, not the code), the audiences it offers with their suggested chapter path, and every chapter in reading order (title, reading minutes, markdown body, example, sources) with its published dive topics. A chapter or dive a merge touched shows \"May be out of date\" with where its re-check stands; a Freshness line sums them up. Chapter ids are what update_showcase_chapter takes.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },
@@ -48,6 +48,7 @@ export const getShowcaseTool = defineTool({
     const s = view.showcase;
     const out = [
       `# Showcase (${s.status})${s.sourceCommit ? ` — written from ${s.sourceCommit}` : ''}`,
+      s.quick ? `${SHOWCASE_QUICK_NOTE}. draft_showcase has the fleet write the full one from the code; its import replaces this.` : null,
       s.publishedAt ? `Published ${s.publishedAt}` : null,
       s.audiences.length > 0
         ? `Audiences: ${s.audiences.map((a) => `${a.label} [${a.id}] → chapters ${a.suggestedPath.join(', ') || '—'}`).join('; ')}`
@@ -143,4 +144,18 @@ export const draftShowcaseTool = defineTool({
   },
 });
 
-export const showcaseTools = [getShowcaseTool, updateShowcaseChapterTool, listShowcaseSuggestionsTool, draftShowcaseTool];
+export const buildQuickShowcaseTool = defineTool({
+  name: 'build_quick_showcase',
+  description:
+    "Give a map with no showcase a quick first version in seconds (map admins): written from the repo's README and docs list and the map's top two levels — never from the code — by the map's AI within its AI policy (with policy none, or when the AI fails, assembled without a model: \"What it is\", one chapter per top-level branch with live blocks, the docs). Stored as the draft showcase, marked quick; only admins see it until it is published. draft_showcase's import replaces it with the fleet's full draft. Refused when the map already has a showcase.",
+  schema: {
+    mapId: z.string().describe('The map ID'),
+  },
+  handler: async (backend, { mapId }) => {
+    const r = await backend.buildQuickShowcase(mapId);
+    const how = r.via === 'ai' ? "by the map's AI" : `assembled without a model${r.fallback ? ` (the AI failed: ${r.fallback})` : ''}`;
+    return `Built the quick version of the showcase: ${r.chapters} chapter(s), ${how}. It is a draft — only the map's admins see it until it is published. get_showcase shows it; draft_showcase has the fleet write the full one from the code.`;
+  },
+});
+
+export const showcaseTools = [getShowcaseTool, updateShowcaseChapterTool, listShowcaseSuggestionsTool, draftShowcaseTool, buildQuickShowcaseTool];

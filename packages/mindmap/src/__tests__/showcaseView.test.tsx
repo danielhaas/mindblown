@@ -10,7 +10,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { Node, Showcase, ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
 import { computeTree } from '@mindblown/core';
 
-const { getShowcase, setShowcaseStatus, listRepoDocs, fetchFleetJournal, markShowcaseSectionFresh, getShowcaseDraftReadiness } = vi.hoisted(() => ({
+const { getShowcase, setShowcaseStatus, listRepoDocs, fetchFleetJournal, markShowcaseSectionFresh, getShowcaseDraftReadiness, buildQuickShowcase } = vi.hoisted(() => ({
+  buildQuickShowcase: vi.fn(),
   getShowcase: vi.fn(),
   getShowcaseDraftReadiness: vi.fn(),
   markShowcaseSectionFresh: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('../api.js', async (importOriginal) => ({
   fetchFleetJournal,
   markShowcaseSectionFresh,
   getShowcaseDraftReadiness,
+  buildQuickShowcase,
 }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
@@ -55,6 +57,7 @@ const showcase = (over: Partial<Showcase> = {}): Showcase => ({
   ],
   sourceCommit: 'abcdef1234567890',
   openQuestions: [],
+  quick: false,
   freshnessCheckedAt: null,
   freshnessMerge: null,
   publishedBy: 'u9',
@@ -113,6 +116,7 @@ beforeEach(() => {
   clearQueuedDoc();
   getShowcase.mockReset();
   setShowcaseStatus.mockReset();
+  buildQuickShowcase.mockReset().mockRejectedValue(new Error('not in this test'));
   listRepoDocs.mockReset().mockResolvedValue(REPO);
   fetchFleetJournal.mockReset().mockRejectedValue(new Error('no journal'));
 });
@@ -131,12 +135,46 @@ describe('Showcase tab', () => {
     expect(reconcileView('stakeholder', 'showcase')).toBe('showcase');
   });
 
-  it('no showcase: an admin gets a working "Draft a showcase" (asks who it is for), a reader "No showcase yet"', async () => {
+  it('no showcase: an admin\'s open builds the quick version at once; it says so, with "Draft a showcase from the code" beside it', async () => {
+    const quick = { showcase: showcase({ status: 'draft', quick: true, publishedAt: null, publishedBy: null }), chapters: [chapter(0)] };
+    getShowcase.mockResolvedValueOnce({ showcase: null, chapters: [] }).mockResolvedValue(quick);
+    buildQuickShowcase.mockResolvedValue({ showcase: quick.showcase, chapters: 1, via: 'assembled', fallback: null });
+    getShowcaseDraftReadiness.mockResolvedValue({ defaultAudience: 'a new teammate', openTicket: null, canDraft: true, reason: null, message: null });
+    setMap({ admin: true });
+    render(<ShowcaseView />);
+    const note = await screen.findByRole('note', { name: 'Quick version' });
+    expect(note.textContent).toContain('Quick version — written from the README, docs and map, not from the code');
+    expect(note.textContent).toContain('The fleet’s full draft replaces it when it is imported.');
+    expect(await within(note).findByRole('button', { name: 'Draft a showcase from the code' })).toBeTruthy();
+    expect(buildQuickShowcase).toHaveBeenCalledTimes(1);
+    expect(buildQuickShowcase).toHaveBeenCalledWith('m1');
+  });
+
+  it('a reader never builds the quick version; an edited quick version tells the owner the import replaces the edits', async () => {
+    getShowcase.mockResolvedValue({ showcase: null, chapters: [] });
+    setMap({ admin: false });
+    const reader = render(<ShowcaseView />);
+    await reader.findByText('No showcase yet');
+    expect(buildQuickShowcase).not.toHaveBeenCalled();
+    reader.unmount();
+
+    const edited = { ...chapter(0), createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T12:00:00.000Z' };
+    getShowcase.mockResolvedValue({ showcase: showcase({ status: 'draft', quick: true, publishedAt: null, publishedBy: null }), chapters: [edited] });
+    getShowcaseDraftReadiness.mockResolvedValue({ defaultAudience: 'a new teammate', openTicket: null, canDraft: true, reason: null, message: null });
+    setMap({ admin: true });
+    render(<ShowcaseView />);
+    const note = await screen.findByRole('note', { name: 'Quick version' });
+    expect(note.textContent).toContain('your edits to 1 chapter included');
+    expect(buildQuickShowcase).not.toHaveBeenCalled();
+  });
+
+  it('no showcase and the quick version fails: an admin gets the reason and a working "Draft a showcase" (asks who it is for), a reader "No showcase yet"', async () => {
     getShowcase.mockResolvedValue({ showcase: null, chapters: [] });
     getShowcaseDraftReadiness.mockResolvedValue({ defaultAudience: 'a new teammate', openTicket: null, canDraft: true, reason: null, message: null });
     setMap({ admin: true });
     const admin = render(<ShowcaseView />);
     const draft = await admin.findByRole('button', { name: 'Draft a showcase' });
+    expect(admin.getByRole('alert').textContent).toContain('not in this test');
     expect((draft as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(draft);
     expect(((await admin.findByLabelText('Who is it for?')) as HTMLInputElement).value).toBe('a new teammate');

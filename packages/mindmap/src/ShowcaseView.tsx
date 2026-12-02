@@ -12,9 +12,12 @@
  * Docs tab, any other file on the forge), Back / Next. At phone width the
  * rail stacks above the chapter.
  *
- * No showcase: admins get "Draft a showcase" (ShowcaseDraftButton: a
- * ticket for the map's fleet, or "Start empty" without a repo or fleet),
- * everyone else "No showcase yet". A
+ * No showcase: an admin's open builds the quick version at once (Showcase
+ * 13, POST …/showcase/quick: from the README, docs and map, not the code);
+ * a quick version says so, with "Draft a showcase from the code" beside it
+ * (ShowcaseDraftButton: a ticket for the map's fleet, whose draft replaces
+ * it). When the quick version cannot be built, "Draft a showcase" (or
+ * "Start empty" without a repo or fleet). Everyone else "No showcase yet". A
  * draft reaches admins only (the server holds it back from the rest),
  * with a Publish button.
  *
@@ -26,6 +29,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ShowcaseChapterView, ShowcaseSuggestion, ShowcaseView as ShowcaseData, FleetJournal } from '@mindblown/core';
+import { SHOWCASE_QUICK_NOTE, quickShowcaseReplaceNote } from '@mindblown/core';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 import { useIsMapAdmin } from './SetupView.js';
@@ -95,6 +99,10 @@ export function ShowcaseView() {
   const [askOn, setAskOn] = useState(false);
   const [marking, setMarking] = useState(false);
   const [freshError, setFreshError] = useState<string | null>(null);
+  // The quick version (Showcase 13): built once per map when an admin opens an empty tab.
+  const [quickBuilding, setQuickBuilding] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
+  const quickTried = useRef<string | null>(null);
   const mapRef = useRef(mapId);
   mapRef.current = mapId;
   const bodyRef = useRef<HTMLElement>(null);
@@ -160,6 +168,27 @@ export function ShowcaseView() {
   useEffect(() => {
     void load();
   }, [isAdmin, load]);
+
+  useEffect(() => {
+    if (!mapId || !isAdmin || !data || data.showcase || quickTried.current === mapId) return;
+    quickTried.current = mapId;
+    setQuickBuilding(true);
+    setQuickError(null);
+    api.buildQuickShowcase(mapId).then(
+      () => {
+        if (mapRef.current !== mapId) return;
+        setQuickBuilding(false);
+        void load();
+      },
+      (err) => {
+        if (mapRef.current !== mapId) return;
+        setQuickBuilding(false);
+        setQuickError(err instanceof Error ? err.message : String(err));
+        // Someone else's open may have built it meanwhile.
+        void load();
+      },
+    );
+  }, [mapId, isAdmin, data, load]);
 
   const showcase = data?.showcase ?? null;
   const chapters = useMemo(() => readerChapters(data?.chapters ?? [], isAdmin), [data, isAdmin]);
@@ -242,6 +271,13 @@ export function ShowcaseView() {
       </div>
     );
   }
+  if (!showcase && isAdmin && quickBuilding) {
+    return (
+      <div style={containerStyle}>
+        <Placeholder title="Writing a quick version…" body="From the README, the docs and the map — a few seconds. The fleet's full draft from the code can replace it later." />
+      </div>
+    );
+  }
   if (!showcase) {
     return (
       <div style={containerStyle}>
@@ -251,6 +287,11 @@ export function ShowcaseView() {
             <div style={{ fontSize: 13, maxWidth: 380, margin: '0 auto 14px', lineHeight: 1.6 }}>
               A showcase walks a reader through what this map built, chapter by chapter, from the code in its repo.
             </div>
+            {quickError && (
+              <div role="alert" style={{ fontSize: 12, color: '#b91c1c', maxWidth: 380, margin: '0 auto 12px' }}>
+                The quick version could not be built: {quickError}
+              </div>
+            )}
             {/* Drafting from the repo (Showcase 4/12): a ticket for the map's fleet, or "Start empty" without one. */}
             <div style={{ display: 'flex', justifyContent: 'center' }}>
               <ShowcaseDraftButton />
@@ -375,6 +416,14 @@ export function ShowcaseView() {
         </aside>
 
         <main className="mb-showcase-body" ref={bodyRef}>
+          {isAdmin && showcase.quick && (
+            <div style={draftBannerStyle} role="note" aria-label="Quick version">
+              <span style={{ flex: 1, minWidth: 200 }}>
+                <strong>{SHOWCASE_QUICK_NOTE}.</strong> {quickShowcaseReplaceNote(showcase, chapters)}
+              </span>
+              <ShowcaseDraftButton label="Draft a showcase from the code" startEmpty={false} />
+            </div>
+          )}
           {showcase.status === 'draft' && (
             <div style={draftBannerStyle}>
               <span style={{ flex: 1, minWidth: 200 }}>This showcase is a draft — only the map's admins see it.</span>

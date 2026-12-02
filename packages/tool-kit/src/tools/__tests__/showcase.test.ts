@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import type { ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseView } from '@mindblown/core';
-import { draftShowcaseTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
+import { buildQuickShowcaseTool, draftShowcaseTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
 import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
 
@@ -38,6 +38,7 @@ function sampleView(): ShowcaseView {
       audiences: [{ id: 'pm', label: 'Product manager', suggestedPath: [0] }],
       sourceCommit: 'abc1234',
       openQuestions: [],
+      quick: false,
       freshnessCheckedAt: T,
       freshnessMerge: 'abc1234',
       publishedBy: 'u1',
@@ -162,5 +163,30 @@ describe('showcase tools', () => {
     ]);
     expect(allTools.map((t) => t.name)).toContain('draft_showcase');
     expect(() => z.object(draftShowcaseTool.schema).parse({ mapId: 'm', audience: 'x'.repeat(201) })).toThrow();
+  });
+  it('get_showcase says when it is the quick version; a full one does not', async () => {
+    const view = sampleView();
+    expect(await getShowcaseTool.handler(memoryBackend(view).backend, { mapId: 'm1' } as never)).not.toContain('Quick version');
+    view.showcase!.quick = true;
+    view.showcase!.status = 'draft';
+    const out = await getShowcaseTool.handler(memoryBackend(view).backend, { mapId: 'm1' } as never);
+    expect(out).toContain('Quick version — written from the README, docs and map, not from the code');
+    expect(out).toContain('draft_showcase');
+  });
+
+  it('build_quick_showcase builds it for the map and says how it was written', async () => {
+    const calls: string[] = [];
+    let result = { showcase: sampleView().showcase!, chapters: 4, via: 'ai' as 'ai' | 'assembled', fallback: null as string | null };
+    const backend = {
+      buildQuickShowcase: async (mapId: string) => {
+        calls.push(mapId);
+        return result;
+      },
+    } as unknown as ToolBackend;
+    expect(await buildQuickShowcaseTool.handler(backend, { mapId: 'm1' } as never)).toContain("4 chapter(s), by the map's AI");
+    result = { ...result, via: 'assembled', fallback: 'timeout' };
+    expect(await buildQuickShowcaseTool.handler(backend, { mapId: 'm1' } as never)).toContain('assembled without a model (the AI failed: timeout)');
+    expect(calls).toEqual(['m1', 'm1']);
+    expect(allTools.map((t) => t.name)).toContain('build_quick_showcase');
   });
 });
