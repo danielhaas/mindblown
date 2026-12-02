@@ -2499,6 +2499,8 @@ export async function* aiChat(
     surface?: 'showcase';
     /** surface 'showcase': the chapter the reader has open. */
     chapterId?: string | null;
+    /** surface 'showcase': the wiki page the reader asks from — the AI reads it first. */
+    page?: string | null;
     /** surface 'showcase': "Dive in more" — build a dive section on this topic of the chapter. */
     dive?: string | null;
   },
@@ -2515,6 +2517,7 @@ export async function* aiChat(
       messages,
       selectedNodeId: options?.selectedNodeId ?? null,
       ...(options?.surface ? { surface: options.surface, chapterId: options.chapterId ?? null } : {}),
+      ...(options?.surface && options.page ? { page: options.page } : {}),
       ...(options?.surface && options.dive ? { dive: options.dive } : {}),
     }),
     signal: options?.signal,

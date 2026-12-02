@@ -143,7 +143,7 @@ describe('Ask about this project', () => {
     expect(m.aiChat).toHaveBeenCalledWith(
       'm1',
       [{ role: 'user', content: 'Where should I start reading the code?' }],
-      expect.objectContaining({ surface: 'showcase', chapterId: 'c0' }),
+      expect.objectContaining({ surface: 'showcase', chapterId: 'c0', page: null }),
     );
     s.push({ type: 'tool_call', id: 't1', name: 'read_repo_file', args: { path: 'lib/push-core.ts' } });
     // 5 s, not the 1 s default: on a loaded CI runner the first streamed render can take longer.
@@ -159,6 +159,8 @@ describe('Ask about this project', () => {
     expect(panel.queryByText(/Sources: chapter/)).toBeNull();
     // A file on the forge, a doc in the Docs tab, a chapter here.
     expect(panel.getByRole('link', { name: 'lib/push-core.ts' }).getAttribute('href')).toBe('https://forge/o/r/blob/main/lib/push-core.ts');
+    // A doc is a wiki page: its link points into the wiki, not to the forge.
+    expect(panel.getByRole('link', { name: 'docs/sync.md § Retries' }).getAttribute('href')).toBe('?map=m1&view=wiki&page=docs%2Fsync.md');
     fireEvent.click(panel.getByRole('link', { name: 'docs/sync.md § Retries' }));
     expect(queuedDoc('m1')).toEqual({ path: 'docs/sync.md', hash: 'retries' });
     fireEvent.click(panel.getByRole('link', { name: 'Chapter “How pushes work”' }));

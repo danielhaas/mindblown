@@ -49,6 +49,7 @@ import {
   readerChapters,
   sourceLabel,
   sourceTarget,
+  wikiPageHref,
 } from '../showcase.js';
 
 const showcase = (over: Partial<Showcase> = {}): Showcase => ({
@@ -358,6 +359,8 @@ describe('showcase rules', () => {
     const repo = { docPaths: new Set(['docs/a.md']), fileWebUrlBase: 'https://f/o/r/src/branch/main/' };
     expect(sourceTarget({ path: './docs/a.md', section: 'Set up' }, repo)).toEqual({ kind: 'doc', path: 'docs/a.md', hash: 'set-up' });
     expect(sourceTarget({ path: 'src/a b.ts' }, repo)).toEqual({ kind: 'forge', url: 'https://f/o/r/src/branch/main/src/a%20b.ts' });
+    // A doc's app link is the wiki page (Wiki 2/5), the map kept.
+    expect(wikiPageHref('m1', 'docs/a.md')).toBe('?map=m1&view=wiki&page=docs%2Fa.md');
     expect(sourceTarget({ path: 'docs/a.md' }, null)).toEqual({ kind: 'text' });
     expect(sourceLabel({ path: 'x.ts', test: 't' })).toBe('x.ts (test: t)');
   });

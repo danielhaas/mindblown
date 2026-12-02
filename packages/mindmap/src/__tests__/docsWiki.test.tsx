@@ -14,6 +14,8 @@ vi.mock('../api.js', async (importOriginal) => ({
   listRepoDocs,
   readRepoDoc,
   getDocsFill,
+  // The Ask box (Wiki 2/5, tested in wikiAsk.test.tsx) is off here: no test reaches the real network.
+  aiConfig: vi.fn(async () => ({ capabilities: { chat: false } })),
 }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 

@@ -59,7 +59,7 @@ import * as mapDb from '../db/maps.js';
 import { broadcast } from '../ws.js';
 import { computeTree, userReporter, type Node as CoreNode } from '@mindblown/core';
 import { buildMcpInjector } from './mcp.js';
-import { showcaseSystemPrompt } from '../ai/showcaseChat.js';
+import { showcaseSystemPrompt, wikiPageContext } from '../ai/showcaseChat.js';
 import { getShowcaseView } from '../services/showcase.js';
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -505,6 +505,8 @@ Node to break down: "${targetNode.text}"`;
       surface?: 'slack' | 'showcase';
       /** surface 'showcase': the chapter the reader has open. */
       chapterId?: string | null;
+      /** surface 'showcase': the wiki page the reader asks from (Wiki 2/5) — read first. */
+      page?: string | null;
       /** surface 'showcase': "Dive in more" (Showcase 7/12) — build a dive section on this topic of the chapter. */
       dive?: string | null;
     };
@@ -619,6 +621,7 @@ Node to break down: "${targetNode.text}"`;
           mapName: mapDetail.map.name,
           view: showcaseView,
           chapterTitle: showcaseView.chapters.find((c) => c.id === body.chapterId)?.title ?? null,
+          page: wikiPageContext(body.page),
           dive:
             typeof body.dive === 'string' && body.dive.trim()
               ? { topic: body.dive.trim().slice(0, 200), chapter: showcaseView.chapters.find((c) => c.id === body.chapterId) ?? null }
