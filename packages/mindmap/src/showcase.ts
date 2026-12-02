@@ -3,7 +3,8 @@
  * reader sees, the audience's suggested path, what a source links to,
  * the "About this showcase" lines, and the per-reader read marks.
  */
-import type { Showcase, ShowcaseAudience, ShowcaseChapterView, ShowcaseSource, ShowcaseSuggestion } from '@mindblown/core';
+import type { Showcase, ShowcaseAudience, ShowcaseChapterView, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
+import { showcaseFreshness, showcaseFreshnessLines } from '@mindblown/core';
 import { headingSlug } from './docs.js';
 
 /** In reading order. A draft chapter is the owner's work in progress: admins only. */
@@ -56,8 +57,7 @@ function shortDate(iso: string): string {
 
 /**
  * The "About this showcase" lines: what it was written from, who published
- * it. (The freshness line — how far the code moved since — comes with the
- * freshness check; until then the commit and its date say how old it is.)
+ * it. How current it is stands in the Freshness box (freshnessLines).
  */
 export function aboutLines(showcase: Showcase, nameOf: (userId: string) => string | null): string[] {
   const lines: string[] = [];
@@ -194,4 +194,23 @@ export function writeStoredAudience(mapId: string, audienceId: string, store: St
   } catch {
     // As above.
   }
+}
+
+// ── Freshness (Showcase 10/12) ───────────────────────────────────
+
+/** The Freshness box: the chapters the reader sees and their published dives. */
+export function freshnessLines(showcase: Showcase, chapters: ShowcaseChapterView[]): string[] {
+  const sections = chapters.flatMap((c) => [c, ...c.dives.filter((d) => d.state === 'published')]);
+  const time = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  };
+  return showcaseFreshnessLines(showcaseFreshness(showcase, sections), time);
+}
+
+/** The note on a flagged section: which merge, and where its re-check stands. */
+export function staleNote(stale: ShowcaseStaleFlag): string {
+  const where =
+    stale.state === 'checking' ? 'it is being re-checked' : stale.state === 'rewrite' ? 'a rewrite waits for the owner' : 'the owner checks it';
+  return `May be out of date — PR #${stale.prNumber} changed the code it describes; ${where}.`;
 }

@@ -38,6 +38,8 @@ const showcase = (over: Partial<Showcase> = {}): Showcase => ({
   audiences: [{ id: 'dev', label: 'Developer', suggestedPath: [0] }],
   sourceCommit: null,
   openQuestions: [],
+  freshnessCheckedAt: null,
+  freshnessMerge: null,
   publishedBy: 'u9',
   publishedAt: T,
   createdAt: T,
@@ -54,6 +56,8 @@ const chapter = (position: number, over: Partial<ShowcaseChapterView> = {}): Sho
   example: null,
   sources: [],
   status: 'published',
+  sourceCommit: null,
+  stale: null,
   createdAt: T,
   updatedAt: T,
   dives: [],
@@ -68,6 +72,8 @@ const dive = (id: string, over: Partial<ShowcaseDive> = {}): ShowcaseDive => ({
   state: 'private',
   createdBy: 'u2',
   opens: 0,
+  sourceCommit: null,
+  stale: null,
   createdAt: T,
   updatedAt: T,
   ...over,
@@ -90,12 +96,13 @@ const suggestion = (id: string, over: Partial<ShowcaseSuggestion> = {}): Showcas
 
 const REVIEW: ShowcaseReview = {
   pending: [
-    { suggestion: suggestion('x1'), chapterTitle: 'Chapter 0', current: 'Second of 0.', dive: null },
+    { suggestion: suggestion('x1'), chapterTitle: 'Chapter 0', current: 'Second of 0.', dive: null, stale: null },
     {
       suggestion: suggestion('x2', { kind: 'keep-dive', paragraph: null, diveId: 'dk', text: null }),
       chapterTitle: 'Chapter 0',
       current: null,
       dive: dive('dk', { state: 'suggested', opens: 4 }),
+      stale: null,
     },
   ],
   dives: [

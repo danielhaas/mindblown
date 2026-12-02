@@ -22,6 +22,7 @@ const svc = vi.hoisted(() => ({
   review: vi.fn(),
   opened: vi.fn(),
   publishDive: vi.fn(),
+  fresh: vi.fn(),
   readiness: vi.fn(),
   startDraft: vi.fn(),
 }));
@@ -48,6 +49,7 @@ vi.mock('../../services/showcase.js', async () => {
     getReview: (...a: unknown[]) => svc.review(...a),
     markDiveOpened: (...a: unknown[]) => svc.opened(...a),
     publishDive: (...a: unknown[]) => svc.publishDive(...a),
+    markSectionFresh: (...a: unknown[]) => svc.fresh(...a),
   };
 });
 vi.mock('../../services/showcaseDraft.js', async () => {
@@ -210,6 +212,21 @@ describe('showcase routes', () => {
     svc.publishDive.mockResolvedValueOnce(undefined);
     expect((await app.inject({ method: 'POST', url: `${base}/dives/d1/publish` })).statusCode).toBe(204);
     expect(svc.publishDive).toHaveBeenCalledWith(MAP, 'd1');
+  });
+
+  it('marking a flagged section up to date needs admin; kind and id go through; a bad kind is a 400', async () => {
+    const app = await buildApp();
+    expect((await app.inject({ method: 'POST', url: `${base}/sections/chapter/c1/fresh` })).statusCode).toBe(403);
+    expect(svc.fresh).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'admin' };
+    svc.fresh.mockResolvedValueOnce(undefined);
+    expect((await app.inject({ method: 'POST', url: `${base}/sections/dive/d1/fresh` })).statusCode).toBe(204);
+    expect(svc.fresh).toHaveBeenCalledWith(MAP, 'dive', 'd1');
+    svc.fresh.mockRejectedValueOnce(new service.ShowcaseValidationError('kind is chapter or dive'));
+    expect((await app.inject({ method: 'POST', url: `${base}/sections/node/x/fresh` })).statusCode).toBe(400);
+    svc.fresh.mockRejectedValueOnce(new service.ShowcaseNotFoundError('no'));
+    expect((await app.inject({ method: 'POST', url: `${base}/sections/chapter/gone/fresh` })).statusCode).toBe(404);
   });
 
   it('an API key or agent token never decides, even as admin (needs a web session)', async () => {

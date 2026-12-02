@@ -3,8 +3,11 @@
  * (core showcase.ts, GET /api/maps/:id/showcase).
  *
  * Left rail: the "I'm a" audience switch (its suggested chapters marked),
- * the chapters with reading time and a ✓ once read (this browser), and
- * "About this showcase". Right: one chapter — body (markdown, Mermaid
+ * the chapters with reading time and a ✓ once read (this browser),
+ * "About this showcase" and the Freshness box (Showcase 10/12: sections a
+ * merge flagged, being re-checked or with a rewrite waiting, and when it was
+ * last checked; a flagged chapter carries ⚠ and a note, and an admin may mark
+ * it up to date). Right: one chapter — body (markdown, Mermaid
  * drawn), "Example from the code", "Where this lives" (a doc opens in the
  * Docs tab, any other file on the forge), Back / Next. At phone width the
  * rail stacks above the chapter.
@@ -32,6 +35,7 @@ import { ChapterBody, StatusStrip } from './LiveBlocks.js';
 import { LIVE_JOURNAL_DAYS, type LiveInput } from './liveBlocks.js';
 import {
   aboutLines,
+  freshnessLines,
   isSuggested,
   markChapterRead,
   ownSuggestionLabel,
@@ -41,6 +45,7 @@ import {
   readStoredAudience,
   sourceLabel,
   sourceTarget,
+  staleNote,
   suggestionOutcome,
   writeStoredAudience,
 } from './showcase.js';
@@ -56,6 +61,7 @@ const ACCENT_SOFT = '#eef2ff';
 const GOOD = '#15803d';
 const WARN_SOFT = '#fffbeb';
 const WARN_LINE = '#fde68a';
+const WARN = '#b45309';
 
 type RepoInfo = { docPaths: ReadonlySet<string>; fileWebUrlBase: string } | null;
 
@@ -81,6 +87,8 @@ export function ShowcaseView() {
   const [read, setRead] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [marking, setMarking] = useState(false);
+  const [freshError, setFreshError] = useState<string | null>(null);
   const mapRef = useRef(mapId);
   mapRef.current = mapId;
   const bodyRef = useRef<HTMLElement>(null);
@@ -184,6 +192,20 @@ export function ShowcaseView() {
       setPublishError(err instanceof Error ? err.message : String(err));
     } finally {
       setPublishing(false);
+    }
+  };
+
+  const markFresh = async (id: string) => {
+    if (!mapId || marking) return;
+    setMarking(true);
+    try {
+      setFreshError(null);
+      await api.markShowcaseSectionFresh(mapId, 'chapter', id);
+      await load();
+    } catch (err) {
+      setFreshError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMarking(false);
     }
   };
 
@@ -311,6 +333,11 @@ export function ShowcaseView() {
                     {i + 1}. {c.title}
                     {c.status === 'draft' && <span style={{ color: FAINT, fontWeight: 400 }}> (draft)</span>}
                   </span>
+                  {c.stale && (
+                    <span style={{ color: WARN, flex: 'none' }} title={staleNote(c.stale)} aria-label="May be out of date">
+                      ⚠
+                    </span>
+                  )}
                   <span style={{ fontSize: 11, color: FAINT, flex: 'none' }}>{Math.max(1, Math.round(c.readingMinutes))} min</span>
                   <span style={{ width: 14, color: GOOD, flex: 'none', textAlign: 'right' }} aria-label={read.has(c.id) ? 'Read' : undefined}>
                     {read.has(c.id) ? '✓' : ''}
@@ -324,7 +351,12 @@ export function ShowcaseView() {
             {aboutLines(showcase, nameOf).map((line) => (
               <div key={line}>{line}</div>
             ))}
-            {/* Freshness line ("the code moved on since") — Showcase 10/12 fills it in. */}
+          </div>
+          <div style={aboutStyle} aria-label="Freshness">
+            <div style={{ fontWeight: 600, color: INK, marginBottom: 4 }}>Freshness</div>
+            {freshnessLines(showcase, chapters).map((line) => (
+              <div key={line}>{line}</div>
+            ))}
           </div>
         </aside>
 
@@ -344,6 +376,17 @@ export function ShowcaseView() {
                 Chapter {index + 1} of {chapters.length} · {Math.max(1, Math.round(current.readingMinutes))} min read
               </div>
               <h1 style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', margin: '0 0 18px' }}>{current.title}</h1>
+              {current.stale && (
+                <div style={staleBannerStyle} role="note">
+                  <span style={{ flex: 1, minWidth: 200 }}>{staleNote(current.stale)}</span>
+                  {isAdmin && (
+                    <button type="button" onClick={() => void markFresh(current.id)} disabled={marking} style={secondaryButtonStyle}>
+                      Still true — mark up to date
+                    </button>
+                  )}
+                  {freshError && <span style={{ flexBasis: '100%', color: '#b91c1c', fontSize: 12 }}>{freshError}</span>}
+                </div>
+              )}
               {live && <StatusStrip input={live} />}
               <div className="mb-md">
                 <ChapterBody body={current.body} input={live} />
@@ -514,6 +557,8 @@ const draftBannerStyle: React.CSSProperties = {
   maxWidth: 860,
   boxSizing: 'border-box',
 };
+
+const staleBannerStyle: React.CSSProperties = { ...draftBannerStyle, fontSize: 12.5, color: WARN };
 
 const exampleStyle: React.CSSProperties = {
   maxWidth: 860,

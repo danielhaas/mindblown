@@ -295,7 +295,7 @@ export class GitHubForge implements ForgeClient {
 
   /** Every page (GitHub lists up to 3000 files, 100 a page) — merge risk (#740) must see them all. */
   async listPullRequestFileStats(owner: string, repo: string, prNumber: number): Promise<ForgePullRequestFile[]> {
-    type Row = { filename: string; additions: number; deletions: number; previous_filename?: string | null };
+    type Row = { filename: string; additions: number; deletions: number; previous_filename?: string | null; patch?: string | null };
     const rows: Row[] = [];
     for (let page = 1; page <= PR_FILE_MAX_PAGES; page++) {
       const batch = await this.requestJson<Row[]>(`/repos/${owner}/${repo}/pulls/${prNumber}/files?per_page=100${page > 1 ? `&page=${page}` : ''}`);

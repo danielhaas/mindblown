@@ -10,8 +10,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { Node, Showcase, ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
 import { computeTree } from '@mindblown/core';
 
-const { getShowcase, setShowcaseStatus, listRepoDocs, fetchFleetJournal } = vi.hoisted(() => ({
+const { getShowcase, setShowcaseStatus, listRepoDocs, fetchFleetJournal, markShowcaseSectionFresh } = vi.hoisted(() => ({
   getShowcase: vi.fn(),
+  markShowcaseSectionFresh: vi.fn(),
   setShowcaseStatus: vi.fn(),
   listRepoDocs: vi.fn(),
   fetchFleetJournal: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock('../api.js', async (importOriginal) => ({
   setShowcaseStatus,
   listRepoDocs,
   fetchFleetJournal,
+  markShowcaseSectionFresh,
 }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
@@ -51,6 +53,8 @@ const showcase = (over: Partial<Showcase> = {}): Showcase => ({
   ],
   sourceCommit: 'abcdef1234567890',
   openQuestions: [],
+  freshnessCheckedAt: null,
+  freshnessMerge: null,
   publishedBy: 'u9',
   publishedAt: '2026-11-30T10:00:00Z',
   createdAt: '2026-11-29T10:00:00Z',
@@ -68,6 +72,8 @@ const chapter = (position: number, over: Partial<ShowcaseChapterView> = {}): Sho
   example: null,
   sources: [],
   status: 'published',
+  sourceCommit: null,
+  stale: null,
   createdAt: '2026-11-29T10:00:00Z',
   updatedAt: '2026-11-29T10:00:00Z',
   dives: [],
@@ -200,6 +206,40 @@ describe('Showcase tab', () => {
     fireEvent.click(screen.getByRole('link', { name: 'docs/sync.md § How it works' }));
     expect(queuedDoc('m1')).toEqual({ path: 'docs/sync.md', hash: 'how-it-works' });
     expect(useMindmapStore.getState().activeView).toBe('docs');
+  });
+
+  it('freshness: the rail box says what waits and when it was checked; a flagged chapter carries a marker and a note', async () => {
+    const stale = { state: 'checking' as const, flaggedAt: '2026-12-02T10:00:00Z', prNumber: 42, mergeCommit: 'abc', files: ['src/a.ts'], suggestionId: null, note: null };
+    getShowcase.mockResolvedValue({
+      showcase: showcase({ audiences: [], freshnessCheckedAt: '2026-12-02T10:00:00Z' }),
+      chapters: [chapter(0, { stale }), chapter(1, { stale: { ...stale, state: 'rewrite' } }), chapter(2)],
+    });
+    setMap({ admin: false });
+    render(<ShowcaseView />);
+    const rail = within(await screen.findByRole('complementary', { name: 'Showcase chapters' }));
+    expect(rail.getByText('1 section being re-checked')).toBeTruthy();
+    expect(rail.getByText('1 rewrite waiting')).toBeTruthy();
+    expect(rail.getByText(/^Last checked /)).toBeTruthy();
+    expect(rail.getAllByLabelText('May be out of date')).toHaveLength(2);
+    expect(screen.getByRole('note').textContent).toContain('May be out of date — PR #42 changed the code it describes; it is being re-checked.');
+    // A reader cannot clear it.
+    expect(screen.queryByRole('button', { name: /mark up to date/ })).toBeNull();
+    fireEvent.click(rail.getByRole('button', { name: /Chapter 2/ }));
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  it('freshness: nothing flagged reads "Up to date"; an admin marks a flagged chapter up to date', async () => {
+    const stale = { state: 'owner' as const, flaggedAt: 'x', prNumber: 5, mergeCommit: 'abc', files: ['src/a.ts'], suggestionId: null, note: 'No AI' };
+    getShowcase.mockResolvedValue({ showcase: showcase({ audiences: [] }), chapters: [chapter(0, { stale })] });
+    markShowcaseSectionFresh.mockResolvedValue(undefined);
+    setMap({ admin: true });
+    render(<ShowcaseView />);
+    await screen.findByText('1 section for the owner to check');
+    getShowcase.mockResolvedValue({ showcase: showcase({ audiences: [] }), chapters: [chapter(0)] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Still true — mark up to date' }));
+    await screen.findByText('Up to date');
+    expect(markShowcaseSectionFresh).toHaveBeenCalledWith('m1', 'chapter', 'c0');
+    expect(screen.queryByRole('note')).toBeNull();
   });
 
   it('without a readable repo the sources are plain text', async () => {
