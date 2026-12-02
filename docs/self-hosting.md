@@ -153,6 +153,7 @@ MindBlown runs without any LLM. AI features are switched on by configuring a bac
 | `AI_EMBED_API_KEY` | Bearer token for `AI_EMBED_BASE_URL`. Defaults to `AI_API_KEY` when the embeddings share the chat host, otherwise to none. |
 | `AI_MAX_CONCURRENCY` | Parallel requests to the local backend. Default 1 (Ollama serves one request per model); raise it on vLLM. |
 | `AI_THINKING` | `off` switches a thinking model's reasoning phase off via `chat_template_kwargs.enable_thinking=false` (vLLM, llama.cpp with Qwen3). Turns a 10 s JSON draft into under a second on qwen3.6-27b. Leave unset on Ollama. |
+| `AI_PRIORITY` | The local backend supports request priority (vLLM started with `--scheduling-policy priority`). `on` sends `priority: -10` on requests a person waits for (in-app chat), so they run ahead of background jobs (drafts, triage, embeddings), which stay at 0; an integer sends that value instead. Unset by default: a vLLM on the default `fcfs` policy rejects any non-zero priority. |
 | `AI_REASONING_EFFORT` | `low` / `medium` / `high` for a thinking model whose reasoning you keep (LM Studio): sent as `reasoning_effort` and adds 4096 tokens of output headroom. Leave unset on Ollama, which rejects the parameter. |
 | `ANTHROPIC_API_KEY` | Claude API key. Enables the Claude backend (public internet). |
 | `ANTHROPIC_MODEL` | Claude model for chat. |

@@ -19,6 +19,7 @@ import { allTools as sharedTools, specToOpenAiTool } from '@mindblown/tool-kit';
 import { defineTool } from '@mindblown/tool-kit';
 import type { Node as CoreNode } from '@mindblown/core';
 import { createChatBackend } from './backend.js';
+import { consumerOf } from './policy.js';
 import { semanticSearch } from './embeddings.js';
 import type { ChatProvider, ProviderName } from './providers/types.js';
 import { getIntakeChatTools, getMiChatTools } from './miTools.js';
@@ -65,6 +66,8 @@ const SHARED_CHAT_TOOL_NAMES = new Set<string>([
   'bulk_set_progress',
   'read_attachment',
   'setup_status',
+  'read_repo_file',
+  'search_repo',
 ]);
 
 /**
@@ -74,6 +77,9 @@ const SHARED_CHAT_TOOL_NAMES = new Set<string>([
  */
 const SHARED_AUDIENCE: Record<string, (audience: ToolAudience) => boolean> = {
   setup_status: (a) => hasMiTools(a),
+  // Two more tools drift a small local model; its map's policy is checked per call.
+  read_repo_file: (a) => hasMiTools(a),
+  search_repo: (a) => hasMiTools(a),
 };
 
 // Cast widens the union of concrete ToolSpec<{...}> shapes back to the
@@ -220,6 +226,8 @@ interface ToolContext {
   userId: string;
   mapId: string;
   injector?: Injector;
+  /** The provider the result goes to — the map's AI policy is judged against it (repo code). Absent = remote. */
+  provider?: ToolAudience;
 }
 
 /**
@@ -249,7 +257,7 @@ export async function executeTool(
   // The model sometimes omits mapId; inject it from the chat context.
   const enrichedArgs = { mapId: ctx.mapId, ...args };
 
-  const backend = createChatBackend(ctx.userId);
+  const backend = createChatBackend(ctx.userId, { aiConsumer: consumerOf(ctx.provider) });
   try {
     return await spec.handler(backend, enrichedArgs);
   } catch (err) {

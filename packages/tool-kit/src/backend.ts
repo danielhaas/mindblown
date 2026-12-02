@@ -798,6 +798,10 @@ export interface ToolBackend {
   readRepoDoc(mapId: string, path: string): Promise<RepoDocText>;
   /** Branch + commit + pull request with the new text — `POST /api/maps/:id/docs/propose` (#552). Throws on a stale `baseSha`. */
   proposeRepoDocEdit(mapId: string, input: ProposeDocEditInput): Promise<ProposeDocEditResult>;
+  /** Lines of any text file of the repo's default branch — `GET /api/maps/:id/repo/file`. Refused by the map's AI policy, for a binary file, a `..` path or a path not in the repo. */
+  readRepoFile(mapId: string, path: string, opts?: ReadRepoFileOptions): Promise<RepoFilePage>;
+  /** Literal, case-insensitive search over the repo's text files — `GET /api/maps/:id/repo/search`. Refused by the map's AI policy. */
+  searchRepo(mapId: string, query: string, pathGlob?: string): Promise<RepoSearchResult>;
 
   // ── Outgoing webhooks ───────────────────────────────────────────
   /** The map's subscriptions and its workspace's — `GET /api/maps/:id/webhooks`. Never the secret. */
@@ -887,6 +891,48 @@ export interface ProposeDocEditResult {
   branch: string;
   commitSha: string;
   pullRequest: { number: number; url: string };
+}
+
+// ── Repo code (read-only, behind the map's AI policy) ──────────────
+
+export interface ReadRepoFileOptions {
+  /** First line to return, 1-based. Default 1. */
+  offset?: number;
+  /** Lines to return. The server defaults to 400 and caps at 2000; a page also stops at 64 KB. */
+  limit?: number;
+}
+
+export interface RepoFilePage {
+  repo: { owner: string; name: string; branch: string };
+  path: string;
+  sha: string;
+  size: number;
+  webUrl: string;
+  /** 1-based, inclusive. `endLine < startLine` = nothing left (offset past the end). */
+  startLine: number;
+  endLine: number;
+  totalLines: number;
+  text: string;
+}
+
+export interface RepoSearchMatch {
+  path: string;
+  /** 1-based. */
+  line: number;
+  /** The matching line, cut at 300 characters. */
+  text: string;
+}
+
+export interface RepoSearchResult {
+  repo: { owner: string; name: string; branch: string };
+  query: string;
+  pathGlob: string | null;
+  /** `forge` = the forge's code search picked the files (GitHub); `tree` = a bounded walk of the tree. */
+  method: 'forge' | 'tree';
+  matches: RepoSearchMatch[];
+  filesScanned: number;
+  /** Why the result may miss matches (a cap hit, a truncated tree); null when complete. */
+  incomplete: string | null;
 }
 
 // ── Attachments ────────────────────────────────────────────────────

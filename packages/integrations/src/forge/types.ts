@@ -401,6 +401,12 @@ export interface ForgeClient {
   getRepoTree(owner: string, repo: string, ref: string): Promise<RepoTree>;
   /** A blob's content (decoded from the forge's base64). */
   getBlob(owner: string, repo: string, sha: string): Promise<Uint8Array>;
+  /**
+   * Paths of default-branch files the forge's code search matches for
+   * `query` (best first, at most `limit`). `null` = the forge has no code
+   * search over its API (Gitea) — the caller walks the tree itself.
+   */
+  searchCode(owner: string, repo: string, query: string, opts?: { limit?: number }): Promise<string[] | null>;
 
   // Repo writes (#552) — doc edits go to a fresh branch + PR, never to the default branch.
   /** New branch `name` at the head of `from`. An existing name is a `ForgeApiError` (GitHub 422, Gitea 409). */

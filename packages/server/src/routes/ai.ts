@@ -745,6 +745,7 @@ Rules:
             messages,
             tools: getChatToolSpecs(provider),
             signal: controller.signal,
+            interactive: true,
           })) {
             armWatchdog();
             if (ev.type === 'text_delta') {
@@ -808,6 +809,7 @@ Rules:
               userId,
               mapId: body.mapId,
               injector: buildMcpInjector(app),
+              provider,
             });
           }
         } catch (err: any) {

@@ -166,6 +166,8 @@ function makeRecorder(): Recorder {
     listRepoDocs: async () => { throw new Error('not used'); },
     readRepoDoc: async () => { throw new Error('not used'); },
     proposeRepoDocEdit: async () => { throw new Error('not used'); },
+    readRepoFile: async () => { throw new Error('not used'); },
+    searchRepo: async () => { throw new Error('not used'); },
     listWebhooks: async () => { throw new Error('not used'); },
     webhookStats: async () => { throw new Error('not used'); },
     createWebhook: async () => { throw new Error('not used'); },

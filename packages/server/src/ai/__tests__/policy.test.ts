@@ -56,6 +56,8 @@ import {
   resolveProviderForMap,
   resolveProviderForPolicy,
   mapAllowsEmbeddings,
+  assertMapContentMayReach,
+  consumerOf,
 } from '../policy.js';
 
 const CLAUDE = { name: 'anthropic', model: 'claude-test' };
@@ -143,5 +145,41 @@ describe('mapAllowsEmbeddings', () => {
     expect(await mapAllowsEmbeddings('m1')).toBe(true);
     mocks.embedEnabled = false;
     expect(await mapAllowsEmbeddings('m1')).toBe(false);
+  });
+});
+
+describe('assertMapContentMayReach (repo code for AI tools)', () => {
+  it('any → every consumer', async () => {
+    mocks.rows = [{ aiPolicy: 'any' }];
+    await expect(assertMapContentMayReach('m1', 'remote')).resolves.toBeUndefined();
+    await expect(assertMapContentMayReach('m1', 'local')).resolves.toBeUndefined();
+  });
+
+  it('local → the local backend only; Claude / MCP callers are refused', async () => {
+    mocks.rows = [{ aiPolicy: 'local' }];
+    await expect(assertMapContentMayReach('m1', 'local')).resolves.toBeUndefined();
+    const err = await assertMapContentMayReach('m1', 'remote').catch((e) => e);
+    expect(err).toBeInstanceOf(AiPolicyError);
+    expect(err.policy).toBe('local');
+  });
+
+  it('none → off for every consumer', async () => {
+    mocks.rows = [{ aiPolicy: 'none' }];
+    for (const c of ['local', 'remote'] as const) {
+      const err = await assertMapContentMayReach('m1', c).catch((e) => e);
+      expect(err).toBeInstanceOf(AiPolicyError);
+      expect(err.policy).toBe('none');
+    }
+  });
+
+  it('an unreadable policy fails closed', async () => {
+    mocks.throwOnSelect = true;
+    await expect(assertMapContentMayReach('m1', 'local')).rejects.toBeInstanceOf(AiPolicyError);
+  });
+
+  it('consumerOf: only the ollama provider is local; unknown is remote', () => {
+    expect(consumerOf({ name: 'ollama' })).toBe('local');
+    expect(consumerOf(CLAUDE)).toBe('remote');
+    expect(consumerOf(undefined)).toBe('remote');
   });
 });

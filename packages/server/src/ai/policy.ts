@@ -120,3 +120,31 @@ export async function resolveProviderForMap(mapId: string): Promise<ChatProvider
 export async function mapAllowsEmbeddings(mapId: string): Promise<boolean> {
   return (await capabilitiesForMap(mapId)).embeddings;
 }
+
+/**
+ * Where a tool result goes: `local` = the local backend (the ollama
+ * provider), `remote` = anything else — Claude, or an MCP / API caller,
+ * whose model MindBlown cannot know.
+ */
+export type AiConsumer = 'local' | 'remote';
+
+/** The consumer a chat provider is: only the ollama provider is the local backend. */
+export function consumerOf(provider: { name: string } | undefined): AiConsumer {
+  return provider?.name === 'ollama' ? 'local' : 'remote';
+}
+
+/**
+ * Gate for the map's repo code handed to a model (read_repo_file,
+ * search_repo). `none`: never; `local`: only to the local backend;
+ * `any`: to every consumer. Throws `AiPolicyError` when refused —
+ * fail-closed like `getMapAiPolicy`.
+ */
+export async function assertMapContentMayReach(mapId: string, consumer: AiConsumer): Promise<void> {
+  const policy = await getMapAiPolicy(mapId);
+  if (policy === 'none') {
+    throw new AiPolicyError('none', 'AI is disabled for this map by its AI policy — AI tools cannot read its repo.');
+  }
+  if (policy === 'local' && consumer !== 'local') {
+    throw new AiPolicyError('local', "This map's AI policy allows only the local model — its repo code cannot go to this AI.");
+  }
+}
