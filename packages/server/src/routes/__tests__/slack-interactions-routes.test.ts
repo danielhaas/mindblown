@@ -417,6 +417,33 @@ describe('merging a PR from a DM (#711)', () => {
     expect(JSON.stringify(view)).toContain('src/a.ts');
   });
 
+  it('a PR with merge conflicts: the dialog says why and offers no Merge — the fleet fixes its own, others are told what to do', async () => {
+    m.openView.mockResolvedValue({ ok: true, data: { view: { id: 'V1' } } });
+    m.mergerRefusal.mockResolvedValue(null);
+    m.updateView.mockResolvedValue({ ok: true });
+    const app = await buildApp();
+    const shown = async (over: { worker?: string | null; mergeable?: boolean | null }) => {
+      m.updateView.mockClear();
+      m.prSummary.mockResolvedValue({ ...summary, mergeable: false, waits: 'Merge conflict', ...over });
+      await app.inject(signed(clicked(SLACK_ACTION.merge, PR)));
+      await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+      return m.updateView.mock.calls[0][1] as { callback_id?: string; submit?: unknown; private_metadata?: string };
+    };
+    const fleet = await shown({ worker: 'w-1' });
+    expect(fleet.submit).toBeUndefined();
+    expect(fleet.callback_id).toBeUndefined();
+    expect(fleet.private_metadata).toBeUndefined();
+    expect(JSON.stringify(fleet)).toContain('PR #12 has merge conflicts with its base');
+    expect(JSON.stringify(fleet)).toContain('The fleet resolves them by itself');
+    const outside = await shown({ worker: null });
+    expect(outside.submit).toBeUndefined();
+    expect(JSON.stringify(outside)).toContain('Resolve the conflicts on the branch, or close the PR.');
+    expect(JSON.stringify(outside)).not.toContain('fleet');
+    // Still computing (null): the dialog opens as before; a submit may say "try again".
+    const computing = await shown({ mergeable: null });
+    expect(computing.callback_id).toBe(SLACK_MERGE_VIEW);
+  });
+
   it('someone not allowed to merge sees why in the dialog, and the PR is not read', async () => {
     m.openView.mockResolvedValue({ ok: true, data: { view: { id: 'V1' } } });
     m.mergerRefusal.mockResolvedValue({ code: 'FORBIDDEN', message: "Only people on the map's trusted list may merge its PRs." });
