@@ -33,6 +33,12 @@ export interface RunTurnOptions {
   maxTokens?: number;
   /** Abort the upstream HTTP call (client disconnect or watchdog timeout). */
   signal?: AbortSignal;
+  /**
+   * A person is waiting for this answer (in-app chat, showcase answers and
+   * dives). On a local vLLM with `AI_PRIORITY` set it jumps the queue;
+   * background jobs leave it unset. Claude ignores it.
+   */
+  interactive?: boolean;
 }
 
 export type ProviderName = 'ollama' | 'anthropic';
@@ -63,6 +69,12 @@ export interface CompletionOptions {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
+  /**
+   * A person is waiting for this answer (in-app chat, showcase answers and
+   * dives). On a local vLLM with `AI_PRIORITY` set it jumps the queue;
+   * background jobs leave it unset. Claude ignores it.
+   */
+  interactive?: boolean;
 }
 
 export interface ChatProvider {
