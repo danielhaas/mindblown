@@ -175,6 +175,17 @@ describe('GitHubForge wire format', () => {
     expect(t.calls[0].url).toBe('https://api.github.com/repos/o/r/git/blobs/b1');
   });
 
+  it('searchCode: one quoted phrase scoped to the repo, paths back', async () => {
+    const t = fakeTransport();
+    const forge = new GitHubForge({ token: 't', fetchImpl: t.fetchImpl });
+    t.respond({ status: 200, body: { total_count: 2, items: [{ path: 'src/push.ts' }, { path: 'docs/push.md' }] } });
+    expect(await forge.searchCode('o', 'r', 'send "push"', { limit: 5 })).toEqual(['src/push.ts', 'docs/push.md']);
+    const url = new URL(t.calls[0].url);
+    expect(url.pathname).toBe('/search/code');
+    expect(url.searchParams.get('q')).toBe('"send  push" repo:o/r');
+    expect(url.searchParams.get('per_page')).toBe('5');
+  });
+
   it('createBranch resolves the base head, then creates the ref; deleteBranch drops it', async () => {
     const t = fakeTransport();
     const forge = new GitHubForge({ token: 't', fetchImpl: t.fetchImpl });

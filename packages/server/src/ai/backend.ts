@@ -59,6 +59,8 @@ import { checkMapAccess } from '../lib/mapAccess.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap as moveNodeToMapService } from '../services/moveToMap.js';
 import { listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc } from '../services/repoDocs.js';
+import { readRepoFile, searchRepo } from '../services/repoCode.js';
+import type { AiConsumer } from './policy.js';
 import { slackChannelAnswered } from '../services/slackChannel.js';
 
 function toIsoString(value: unknown): string {
@@ -142,7 +144,9 @@ function toNodeWithComputed(
  * Builds a backend scoped to a single authenticated user. Mutations broadcast
  * on the relevant mapId so connected frontends update in real time.
  */
-export function createChatBackend(userId: string): ToolBackend {
+export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsumer } = {}): ToolBackend {
+  // Who reads the repo code: the chat passes its provider; unknown = remote (fail-closed under aiPolicy local).
+  const aiConsumer = opts.aiConsumer ?? 'remote';
   // An answer writes to the ask's map; a fleet-level one tells every map of the fleet.
   const answerAndBroadcast = async (key: AskKey, input: AskAnswerInput) => {
     const out = await answerAskService(key, input, userId);
@@ -707,6 +711,9 @@ export function createChatBackend(userId: string): ToolBackend {
     readRepoDoc: (mapId, path) => readRepoDoc(mapId, path),
     // Not a read: the chat guard asks edit on the map.
     proposeRepoDocEdit: async (mapId, input) => proposeRepoDocEdit(mapId, input, await proposerName(userId)),
+    // Repo code: the map's AI policy is checked in the service, against the provider this chat runs on.
+    readRepoFile: (mapId, path, readOpts) => readRepoFile(mapId, path, readOpts ?? {}, aiConsumer),
+    searchRepo: (mapId, query, pathGlob) => searchRepo(mapId, query, pathGlob, aiConsumer),
 
     // ── Outgoing webhooks ─────────────────────────────────────────
     //
@@ -754,6 +761,8 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'readAttachment',
   'listRepoDocs',
   'readRepoDoc',
+  'readRepoFile',
+  'searchRepo',
   'prSummary',
   'listComments',
   'webhookStats',

@@ -613,6 +613,11 @@ export class GiteaForge implements ForgeClient {
     return blobBytes(await this.requestJson<RawBlob>(`/repos/${owner}/${repo}/git/blobs/${sha}`));
   }
 
+  /** Gitea's code search (the repo indexer) is web-only — no API to call. */
+  async searchCode(_owner: string, _repo: string, _query: string, _opts?: { limit?: number }): Promise<null> {
+    return null;
+  }
+
   // ── Repo writes ─────────────────────────────────────────────────
 
   async createBranch(owner: string, repo: string, name: string, from: string): Promise<void> {

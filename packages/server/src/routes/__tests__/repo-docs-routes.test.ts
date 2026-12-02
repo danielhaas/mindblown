@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   readRepoDoc: vi.fn(),
   readRepoImage: vi.fn(),
   proposeRepoDocEdit: vi.fn(),
+  readRepoFile: vi.fn(),
+  searchRepo: vi.fn(),
 }));
 
 const RANK: Record<string, number> = { view: 1, edit: 2, admin: 3 };
@@ -40,7 +42,22 @@ vi.mock('../../services/repoDocs.js', () => {
   };
 });
 
+vi.mock('../../services/repoCode.js', () => ({ readRepoFile: mocks.readRepoFile, searchRepo: mocks.searchRepo }));
+vi.mock('../../ai/policy.js', () => {
+  class AiPolicyError extends Error {
+    readonly code = 'AI_POLICY';
+    constructor(
+      readonly policy: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+  return { AiPolicyError };
+});
+
 import { repoDocsRoutes } from '../repoDocs.js';
+import { AiPolicyError } from '../../ai/policy.js';
 import { RepoDocsError } from '../../services/repoDocs.js';
 
 async function buildApp(): Promise<FastifyInstance> {
@@ -58,6 +75,56 @@ beforeEach(() => {
   mocks.readRepoDoc.mockReset();
   mocks.readRepoImage.mockReset();
   mocks.proposeRepoDocEdit.mockReset();
+  mocks.readRepoFile.mockReset();
+  mocks.searchRepo.mockReset();
+});
+
+describe('GET /api/maps/:id/repo/file and /repo/search (MCP read_repo_file / search_repo)', () => {
+  it('a viewer reads a file; the service is asked as a REMOTE consumer with the parsed paging', async () => {
+    mocks.readRepoFile.mockResolvedValue({ path: 'src/a.ts', text: 'x' });
+    const res = await (await buildApp()).inject({ method: 'GET', url: '/api/maps/m1/repo/file?path=src%2Fa.ts&offset=10&limit=50' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ path: 'src/a.ts', text: 'x' });
+    expect(mocks.readRepoFile).toHaveBeenCalledWith('m1', 'src/a.ts', { offset: 10, limit: 50 }, 'remote');
+  });
+
+  it('no path, or a bad offset / limit, is a 400 before the service', async () => {
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: '/api/maps/m1/repo/file' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/maps/m1/repo/file?path=a&offset=0' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/maps/m1/repo/file?path=a&limit=-3' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/maps/m1/repo/search' })).statusCode).toBe(400);
+    expect(mocks.readRepoFile).not.toHaveBeenCalled();
+    expect(mocks.searchRepo).not.toHaveBeenCalled();
+  });
+
+  it('search forwards q and pathGlob as a remote consumer', async () => {
+    mocks.searchRepo.mockResolvedValue({ matches: [] });
+    const res = await (await buildApp()).inject({ method: 'GET', url: '/api/maps/m1/repo/search?q=sendPush&pathGlob=src%2F**' });
+    expect(res.statusCode).toBe(200);
+    expect(mocks.searchRepo).toHaveBeenCalledWith('m1', 'sendPush', 'src/**', 'remote');
+  });
+
+  it('no view on the map → 403, nothing read', async () => {
+    mocks.permission = null;
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: '/api/maps/m1/repo/file?path=a' })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/maps/m1/repo/search?q=ab' })).statusCode).toBe(403);
+    expect(mocks.readRepoFile).not.toHaveBeenCalled();
+    expect(mocks.searchRepo).not.toHaveBeenCalled();
+  });
+
+  it('the AI policy refusing → 503 AI_POLICY with the policy; service errors keep their status', async () => {
+    mocks.searchRepo.mockRejectedValue(new AiPolicyError('local', 'only the local model'));
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/api/maps/m1/repo/search?q=ab' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: { code: 'AI_POLICY', policy: 'local', message: 'only the local model' } });
+    mocks.readRepoFile.mockRejectedValue(new RepoDocsError(415, 'BINARY', "'a.png' is a binary file"));
+    const bin = await app.inject({ method: 'GET', url: '/api/maps/m1/repo/file?path=a.png' });
+    expect(bin.statusCode).toBe(415);
+    expect(bin.json().error.code).toBe('BINARY');
+  });
 });
 
 describe('POST /api/maps/:id/docs/propose (#552)', () => {

@@ -343,6 +343,13 @@ describe('GiteaForge wire format', () => {
     expect(t.calls[0].url).toBe('https://git.example/api/v1/repos/dan/r/git/blobs/7c88');
   });
 
+  it('searchCode: no API code search on Gitea — null, nothing sent', async () => {
+    const t = fakeTransport();
+    const forge = forgeWith(t);
+    expect(await forge.searchCode('dan', 'r', 'push')).toBeNull();
+    expect(t.calls).toHaveLength(0);
+  });
+
   it('createBranch / deleteBranch use the branches endpoint (measured 1.27)', async () => {
     const t = fakeTransport();
     const forge = forgeWith(t);

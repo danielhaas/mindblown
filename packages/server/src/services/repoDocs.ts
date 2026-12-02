@@ -39,21 +39,25 @@ const BLOB_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 
 export class RepoDocsError extends Error {
   constructor(
-    readonly status: 400 | 404 | 409 | 413 | 422 | 502,
-    readonly code: 'NO_REPO' | 'NOT_FOUND' | 'TOO_LARGE' | 'FORGE_ERROR' | 'CONFLICT' | 'NO_CHANGE' | 'NOT_UTF8',
+    readonly status: 400 | 404 | 409 | 413 | 415 | 422 | 502,
+    readonly code: 'NO_REPO' | 'NOT_FOUND' | 'TOO_LARGE' | 'FORGE_ERROR' | 'CONFLICT' | 'NO_CHANGE' | 'NOT_UTF8' | 'BAD_PATH' | 'BINARY' | 'VALIDATION_ERROR',
     message: string,
   ) {
     super(message);
   }
 }
 
-interface Snapshot {
+export interface Snapshot {
   forge: ForgeClient;
   owner: string;
   repo: string;
   branch: string;
   treeSha: string;
-  /** Docs and images only — the rest of the tree is never served, so never held. */
+  /**
+   * Every file of the tree. Docs and images are served by the routes here;
+   * the rest only to the code-reading AI tools (services/repoCode, behind
+   * the map's AI policy).
+   */
   files: Map<string, RepoTreeFile>;
   truncated: boolean;
 }
@@ -127,7 +131,7 @@ async function loadSnapshot(mapId: string): Promise<Snapshot> {
       repo: ctx.repo,
       branch,
       treeSha: tree.sha,
-      files: new Map(tree.files.filter((f) => DOC_PATH.test(f.path) || imageType(f.path)).map((f) => [f.path, f])),
+      files: new Map(tree.files.map((f) => [f.path, f])),
       truncated: tree.truncated,
     };
   } catch (err) {
@@ -154,7 +158,8 @@ async function bindingOf(mapId: string): Promise<string> {
   return row ? `${row.installation ?? ''}|${row.owner ?? ''}/${row.name ?? ''}`.toLowerCase() : '';
 }
 
-async function snapshot(mapId: string): Promise<Snapshot> {
+/** The map's repo tree on its default branch, cached briefly — shared with services/repoCode. */
+export async function snapshot(mapId: string): Promise<Snapshot> {
   const binding = await bindingOf(mapId);
   const now = Date.now();
   // Expired trees go, so maps nobody reads any more hold nothing.
@@ -171,7 +176,8 @@ async function snapshot(mapId: string): Promise<Snapshot> {
   return snap;
 }
 
-async function blob(snap: Snapshot, file: RepoTreeFile): Promise<Uint8Array> {
+/** One blob's bytes, cached by sha — shared with services/repoCode. */
+export async function blob(snap: Snapshot, file: RepoTreeFile): Promise<Uint8Array> {
   const key = `${snap.owner}/${snap.repo}@${file.sha}`.toLowerCase();
   const hit = blobs.get(key);
   if (hit) {
@@ -205,7 +211,7 @@ async function blob(snap: Snapshot, file: RepoTreeFile): Promise<Uint8Array> {
   return read;
 }
 
-function webUrl(snap: Snapshot, path?: string): string {
+export function webUrl(snap: Snapshot, path?: string): string {
   const repoUrl = `${snap.forge.endpoint.webBaseUrl}/${snap.owner}/${snap.repo}`;
   if (path === undefined) return repoUrl;
   const encoded = path.split('/').map(encodeURIComponent).join('/');

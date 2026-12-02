@@ -99,6 +99,8 @@ export const httpBackend: ToolBackend = {
   listRepoDocs: (mapId) => api.listRepoDocs(mapId),
   readRepoDoc: (mapId, path) => api.readRepoDoc(mapId, path),
   proposeRepoDocEdit: (mapId, input) => api.proposeRepoDocEdit(mapId, input),
+  readRepoFile: (mapId, path, opts) => api.readRepoFile(mapId, path, opts),
+  searchRepo: (mapId, query, pathGlob) => api.searchRepo(mapId, query, pathGlob),
   // ── Outgoing webhooks ───────────────────────────────────────────
   listWebhooks: (mapId) => api.listWebhooks(mapId),
   webhookStats: (mapId) => api.webhookStats(mapId),
