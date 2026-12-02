@@ -83,11 +83,11 @@ export function ShowcaseAskPanel({ mapId, chapters, currentChapter, repo, canSug
   const endRef = useRef<HTMLDivElement>(null);
   const running = turns.some((t) => t.running);
 
-  // Another map: another conversation. Leaving: stop the running answer.
-  useEffect(() => {
-    setTurns([]);
-    return () => abortRef.current?.abort();
-  }, [mapId]);
+  // Leaving (or another map): stop the running answer. Another map gets a
+  // fresh panel (ShowcaseView keys it by map), so nothing is cleared here —
+  // a reset in a mount effect could run after a fast first question and
+  // wipe it.
+  useEffect(() => () => abortRef.current?.abort(), [mapId]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ block: 'end' });

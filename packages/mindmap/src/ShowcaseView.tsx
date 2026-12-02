@@ -442,6 +442,7 @@ export function ShowcaseView() {
         </main>
         {askOn && mapId && (
           <ShowcaseAskPanel
+            key={mapId}
             mapId={mapId}
             chapters={chapters}
             currentChapter={current}
