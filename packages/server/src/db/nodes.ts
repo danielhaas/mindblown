@@ -1459,9 +1459,23 @@ export async function findPrematureCloseCandidates(
  * apart by asking the forge. Oldest mirror first; the caller applies its
  * own recheck window and budget.
  */
+/**
+ * A node whose PR mirror still says `open`. `mirrorOnly`: the node is done
+ * and its issue already closed (the work landed through another PR) — nothing
+ * is held, only the mirror has to learn the PR is gone (#752).
+ */
+export interface HeldCloseCandidate {
+  nodeId: string;
+  externalId: string;
+  prNumber: number;
+  mirrorSyncedAt: string | null;
+  done: boolean;
+  mirrorOnly: boolean;
+}
+
 export async function findHeldCloseCandidates(
   repoFullName: string,
-): Promise<Array<{ nodeId: string; externalId: string; prNumber: number; mirrorSyncedAt: string | null; done: boolean }>> {
+): Promise<Array<HeldCloseCandidate>> {
   const rows = await db
     .select({
       id: nodes.id,
@@ -1483,7 +1497,7 @@ export async function findHeldCloseCandidates(
       ),
     );
 
-  const out: Array<{ nodeId: string; externalId: string; prNumber: number; mirrorSyncedAt: string | null; done: boolean }> = [];
+  const out: HeldCloseCandidate[] = [];
   for (const row of rows) {
     const looksDone = row.percentComplete === 100 || row.status === 'done';
     const pr = row.linkedPr as LinkedPrState | null;
@@ -1492,11 +1506,15 @@ export async function findHeldCloseCandidates(
       (l) =>
         isForgeLink(l) &&
         l.syncEnabled &&
-        (!looksDone || l.state === 'open') &&
+        // A done node's link with no known state (legacy) is left out, as before.
+        (!looksDone || l.state === 'open' || l.state === 'closed') &&
         l.externalId.startsWith(`${repoFullName}#`),
     );
     if (!link) continue;
-    out.push({ nodeId: row.id, externalId: link.externalId, prNumber: pr.number, mirrorSyncedAt: pr.lastSyncedAt ?? null, done: looksDone });
+    // Done with its issue already closed: no close is held, but the mirror
+    // still lists a PR that may be long gone (#752) — check it too.
+    const mirrorOnly = looksDone && link.state === 'closed';
+    out.push({ nodeId: row.id, externalId: link.externalId, prNumber: pr.number, mirrorSyncedAt: pr.lastSyncedAt ?? null, done: looksDone, mirrorOnly });
   }
   out.sort((a, b) => (a.mirrorSyncedAt ?? '').localeCompare(b.mirrorSyncedAt ?? ''));
   return out;

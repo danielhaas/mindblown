@@ -22,6 +22,8 @@ import type { AskRow } from './asks.js';
 import { isNoQuestion } from './asks.js';
 import type { PendingApproval } from './approval.js';
 import type { PrSummary, PrWaiting } from './prMerge.js';
+import { BLOCKER_ASK_PREFIX, GATE_ASK_PREFIX, STEP_ASK_PREFIX } from './humanSteps.js';
+import { LINT_ASK_PREFIX } from './lint.js';
 
 /** A person's Slack link as the API returns it. */
 export interface SlackLinkView {
@@ -97,6 +99,8 @@ export interface SlackItem {
   /** Waiting since (ISO); null = unknown. */
   since: string | null;
   url: string;
+  /** The tickets it is about: an ask's node, a PR's tickets (#752 — a PR DM takes in their blocker asks). */
+  nodeIds?: string[];
 }
 
 /**
@@ -125,6 +129,39 @@ function shorten(s: string, max: number): string {
 }
 
 /**
+ * Whether an ask is worth a DM of its own (#752): one that holds the fleet
+ * or a ticket now (a decision, a blocker, a stalled ticket, a deploy). A
+ * person's own steps (ops tasks), daily-check findings and the dispatch-gate
+ * question can wait days — they go to the daily digest only, so they do not
+ * bury the urgent DMs.
+ */
+export function slackDmWorthyAsk(ask: { id: string; hint: string }): boolean {
+  if (ask.hint === 'ops-task') return false;
+  return ![STEP_ASK_PREFIX, LINT_ASK_PREFIX, GATE_ASK_PREFIX].some((p) => ask.id.startsWith(p));
+}
+
+/**
+ * A blocker ask that only repeats a PR DM is left out (#752): the worker's
+ * note about the PR ("PR #12 is high risk … merge it by hand", "CI failed on
+ * PR #12 …") on a ticket of that PR — the PR DM says the same and carries the
+ * button. Any other blocker on the ticket stays a DM of its own, with its
+ * answer buttons.
+ */
+export function foldBlockerAsksIntoPrs(items: SlackItem[]): SlackItem[] {
+  const prByNode = new Map<string, number[]>();
+  for (const i of items) {
+    if (i.kind !== 'pr' || i.ref.kind !== 'pr') continue;
+    for (const n of i.nodeIds ?? []) prByNode.set(n, [...(prByNode.get(n) ?? []), i.ref.number]);
+  }
+  if (prByNode.size === 0) return items;
+  return items.filter((i) => {
+    if (i.kind !== 'ask' || i.ref.kind !== 'ask' || !i.ref.askId.startsWith(BLOCKER_ASK_PREFIX)) return true;
+    const numbers = (i.nodeIds ?? []).flatMap((n) => prByNode.get(n) ?? []);
+    return !numbers.some((n) => new RegExp(`PR #${n}(?!\\d)`).test(i.question));
+  });
+}
+
+/**
  * The open asks of one fleet inbox filed under `answerer` — the same rows the
  * daily mail lists (open, a real question, on a live map in `maps` or
  * fleet-level), narrowed to the person they wait on: a DM per question for
@@ -142,7 +179,9 @@ export function askSlackItems(
     if (r.status !== 'open' || isNoQuestion(r.ask) || !sameName(String(r.ask.answerer ?? ''), answerer)) continue;
     const mapId = r.mapId ?? null;
     if (mapId && !maps.has(mapId)) continue;
+    const nodeId = r.ask.unblocks?.node_id ?? null;
     out.push({
+      ...(nodeId ? { nodeIds: [nodeId] } : {}),
       key: `ask:${mapId ?? `fleet:${fleet.id}`}:${r.ask.id}`,
       kind: 'ask',
       ref: { kind: 'ask', fleetId: fleet.id, mapId, askId: r.ask.id },
@@ -190,27 +229,43 @@ function riskLine(risk: { tier: string; reasons: string[]; headSha: string }): s
   return `Merge risk ${risk.tier} (head ${risk.headSha.slice(0, 7)})${reasons ? `: ${reasons}` : ''}${risk.reasons.length > 4 ? ` (+${risk.reasons.length - 4} more)` : ''}`;
 }
 
-/** PRs waiting on a person (#711), on live maps in `maps` — the caller passes only maps whose PRs this person may merge. */
+/**
+ * PRs waiting on a person (#711), on live maps in `maps` — the caller passes only maps whose PRs this person may merge.
+ * One DM per PR (#752): a PR that closes several tickets lists them in one DM, not one each.
+ */
 export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, frontendUrl: string): SlackItem[] {
-  return list
-    .filter((p) => maps.has(p.mapId) && !p.mapArchived)
-    .map((p) => ({
+  const groups = new Map<string, PrWaiting[]>();
+  for (const p of list) {
+    if (!maps.has(p.mapId) || p.mapArchived) continue;
+    // Per map (mute and the View link follow the map). A fleet row without a forge context has no repo: one DM per ticket.
+    const id = p.repo ? `${p.mapId}\u0000${p.repo}#${p.number}` : `${p.nodeId}:${p.number}`;
+    groups.set(id, [...(groups.get(id) ?? []), p]);
+  }
+  return [...groups.values()].map((ps) => {
+    // A ticket on it that still needs work decides: no merge button until all are mergeable.
+    const p = ps.find((x) => !MERGEABLE_WAITS.has(x.waits)) ?? ps[0];
+    const mergeable = MERGEABLE_WAITS.has(p.waits);
+    const tickets = ps.length > 1 ? `Tickets: ${ps.map((x) => x.ticket).join('; ')}` : p.title && p.title !== p.ticket ? `Ticket: ${p.ticket}` : null;
+    const risk = ps.find((x) => x.risk)?.risk;
+    return {
       // Mergeable or not is part of the key: a PR whose CI turns green gets a fresh DM with the merge button (the old one closes).
-      key: `pr:${p.nodeId}:${p.number}:${MERGEABLE_WAITS.has(p.waits) ? 'merge' : 'fix'}`,
+      // One ticket keeps the per-ticket key (a DM already sent stays as it is); several share one per PR.
+      key: `pr:${ps.length > 1 ? `${p.repo}#${p.number}` : `${p.nodeId}:${p.number}`}:${mergeable ? 'merge' : 'fix'}`,
       kind: 'pr' as const,
       ref: { kind: 'pr' as const, mapId: p.mapId, nodeId: p.nodeId, number: p.number },
       mapId: p.mapId,
       groupName: maps.get(p.mapId)!,
       question: `PR ${p.repo ? `${p.repo}` : ''}#${p.number} — ${p.waits} · ${CI_WORDS[p.ci] ?? p.ci}`,
-      title: p.title ?? p.ticket,
-      detail:
-        [p.title && p.title !== p.ticket ? `Ticket: ${p.ticket}` : null, p.risk ? riskLine(p.risk) : null].filter(Boolean).join('\n') || null,
+      title: p.title ?? (ps.length > 1 ? `${ps.length} tickets` : p.ticket),
+      detail: [tickets, risk ? riskLine(risk) : null].filter(Boolean).join('\n') || null,
       options: [],
-      since: p.since,
+      since: ps.map((x) => x.since).filter((x): x is string => !!x).sort()[0] ?? p.since,
       url: `${frontendUrl}/?map=${p.mapId}&node=${p.nodeId}`,
       prUrl: slackSafeUrl(p.url),
-      mergeable: MERGEABLE_WAITS.has(p.waits),
-    }));
+      mergeable,
+      nodeIds: ps.map((x) => x.nodeId),
+    };
+  });
 }
 
 /** One map's deploy state for its admins (#713). */
