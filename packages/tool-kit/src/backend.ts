@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -628,6 +628,14 @@ export interface ToolBackend {
    * stored as the draft showcase. Refused (409) when the map has a showcase.
    */
   buildQuickShowcase(mapId: string): Promise<{ showcase: Showcase; chapters: number; via: 'ai' | 'assembled'; fallback: string | null }>;
+  /**
+   * "Add this to the docs" (Showcase 15, REST POST /api/maps/:id/showcase/ask/docs — view is enough): the map's AI
+   * writes a docs/ section on the question's topic from the code, a second AI call checks it, and the PR merges
+   * on its own when every guard holds — else it waits for a person, with the reasons.
+   */
+  addAnswerToDocs(mapId: string, question: string): Promise<DocChange>;
+  /** Docs written from readers' questions, newest first — map admins (REST GET /api/maps/:id/showcase/doc-changes). */
+  listDocChanges(mapId: string): Promise<DocChange[]>;
 
   createNode(
     mapId: string,

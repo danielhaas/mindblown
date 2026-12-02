@@ -6,6 +6,9 @@
  *     changes — a text fix beside the paragraph it replaces, a kept dive
  *     with its body — with Approve / Edit and approve / Reject. Deciding is
  *     a person's act in this UI; there is no MCP tool for it.
+ *   - Docs written from questions (Showcase 15): every "Add this to the
+ *     docs" — merged on its own, waiting for a person (and why) or refused —
+ *     with who asked, the PR, and Revert (opens a revert PR) on a merged one.
  *   - Readers' private dive topics, most opened first: Add to showcase.
  *   - Chapters: inline edit of title, body, example, sources, reading time,
  *     status; ↑ / ↓ for the order.
@@ -16,6 +19,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import type {
+  DocChange,
   Showcase,
   ShowcaseAudience,
   ShowcaseChapterView,
@@ -59,6 +63,7 @@ export function ShowcaseReview({
   const [review, setReview] = useState<ReviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [docChanges, setDocChanges] = useState<DocChange[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -74,6 +79,18 @@ export function ShowcaseReview({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadDocChanges = useCallback(async () => {
+    try {
+      setDocChanges(await api.listDocChanges(mapId));
+    } catch {
+      setDocChanges([]);
+    }
+  }, [mapId]);
+
+  useEffect(() => {
+    void loadDocChanges();
+  }, [loadDocChanges]);
 
   /** Run a write; reload both on success; the error shows at the top. */
   const act = async (write: () => Promise<unknown>): Promise<boolean> => {
@@ -129,6 +146,22 @@ export function ShowcaseReview({
         {review && review.pending.length === 0 && <div style={noteStyle}>Nothing waits for you.</div>}
         {review?.pending.map((item) => (
           <SuggestionCard key={item.suggestion.id} item={item} nameOf={nameOf} busy={busy} act={act} mapId={mapId} />
+        ))}
+      </section>
+
+      <section style={sectionStyle} aria-label="Docs written from questions">
+        <h2 style={h2Style}>Docs written from questions{docChanges ? ` (${docChanges.length})` : ''}</h2>
+        <div style={{ ...noteStyle, marginBottom: 8 }}>
+          Readers&rsquo; &ldquo;Add this to the docs&rdquo;: written from the code, checked a second time, and merged on their own when every guard held.
+        </div>
+        {docChanges && docChanges.length === 0 && <div style={noteStyle}>None yet.</div>}
+        {docChanges?.map((c) => (
+          <DocChangeRow
+            key={c.id}
+            change={c}
+            busy={busy}
+            onRevert={() => act(() => api.revertDocChange(mapId, c.id)).then(() => loadDocChanges())}
+          />
         ))}
       </section>
 
@@ -568,3 +601,50 @@ const secondaryButtonStyle: React.CSSProperties = {
 };
 const primaryButtonStyle: React.CSSProperties = { ...secondaryButtonStyle, border: `1px solid ${ACCENT}`, background: ACCENT, color: '#fff' };
 const iconButtonStyle: React.CSSProperties = { ...secondaryButtonStyle, padding: '3px 8px' };
+
+const DOC_STATUS: Record<DocChange['status'], string> = {
+  merged: 'Merged on its own',
+  merging: 'Merging when the checks finish',
+  waiting: 'Waits for a person',
+  refused: 'Refused — no PR',
+};
+
+function DocChangeRow({ change: c, busy, onRevert }: { change: DocChange; busy: boolean; onRevert: () => void }) {
+  return (
+    <div style={{ borderTop: `1px solid ${HAIRLINE}`, padding: '8px 0', fontSize: 12.5, color: INK }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+        <span style={{ flex: 1, minWidth: 200 }}>
+          <strong>{c.created ? `${c.path} (new)` : `“${c.heading}” in ${c.path}`}</strong>
+          <span style={{ color: MUTED }}>
+            {' '}
+            · {DOC_STATUS[c.status]}
+            {c.askedByName ? ` · asked by ${c.askedByName}` : ''} · {new Date(c.createdAt).toLocaleDateString()}
+          </span>
+        </span>
+        {c.pr && (
+          <a href={c.pr.url} target="_blank" rel="noreferrer" style={{ color: ACCENT, fontSize: 12 }}>
+            PR #{c.pr.number}
+          </a>
+        )}
+        {c.status === 'merged' &&
+          (c.revertPr ? (
+            <a href={c.revertPr.url} target="_blank" rel="noreferrer" style={{ color: ACCENT, fontSize: 12 }}>
+              Revert PR #{c.revertPr.number}
+            </a>
+          ) : (
+            <button type="button" disabled={busy} style={secondaryButtonStyle} onClick={onRevert} aria-label={`Revert ${c.path}`}>
+              Revert
+            </button>
+          ))}
+      </div>
+      <div style={{ color: FAINT, fontSize: 12, marginTop: 2 }}>Asked: {c.topic}</div>
+      {c.reasons.length > 0 && (
+        <ul style={{ margin: '4px 0 0 16px', padding: 0, color: MUTED, fontSize: 12 }}>
+          {c.reasons.map((r) => (
+            <li key={r}>{r}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

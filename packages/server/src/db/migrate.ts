@@ -1774,6 +1774,33 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`
     ALTER TABLE doc_drift_runs ADD COLUMN IF NOT EXISTS showcase JSONB NOT NULL DEFAULT '[]'::jsonb
   `);
+  // ── Docs written from questions (Showcase 15) ──────────────────
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS doc_changes (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      asked_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      topic TEXT NOT NULL,
+      path TEXT NOT NULL,
+      heading TEXT NOT NULL,
+      created BOOLEAN NOT NULL DEFAULT FALSE,
+      section TEXT NOT NULL,
+      sources JSONB NOT NULL DEFAULT '[]'::jsonb,
+      status TEXT NOT NULL,
+      "check" JSONB,
+      reasons JSONB NOT NULL DEFAULT '[]'::jsonb,
+      pr_number INTEGER,
+      pr_url TEXT,
+      branch TEXT,
+      head_sha TEXT,
+      merge_commit TEXT,
+      revert_pr_number INTEGER,
+      revert_pr_url TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      merged_at TIMESTAMPTZ
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS doc_changes_map_idx ON doc_changes (map_id, created_at)`);
   // ── Personal leave (#664) ──────────────────────────────────────
   // user_leave: a person's days off; maps.workers: who does the map's
   // work, one user id per worker track. Empty = nobody's leave applies,

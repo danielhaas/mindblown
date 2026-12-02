@@ -825,3 +825,28 @@ export type {
   ShowcaseChangeRequest,
   ShowcaseWrongOutcome,
 } from './showcaseWrong.js';
+export {
+  ASK_DOCS_PER_DAY,
+  ASK_DOCS_HARD_CAP_PER_DAY,
+  DOCS_COVERED_MARKER,
+  QUESTION_ECHO_WORDS,
+  validateDocChangeInput,
+  isDocsMarkdownPath,
+  parseDocWriteReply,
+  docSectionAnchor,
+  relativeRepoLink,
+  docSectionText,
+  insertDocSection,
+  newDocText,
+  removeDocSection,
+  echoesQuestion,
+  scanDocText,
+  parseDocCheckVerdict,
+  withinDocChangeLimit,
+  docChangeMergeDecision,
+  docChangePrTitle,
+  docChangePrBody,
+  docChangeRevertBody,
+  docChangeLabel,
+} from './askDocs.js';
+export type { DocChange, DocChangeCheck, DocChangeInput, DocChangeStatus, DocWriteDraft, DocScanFinding, DocChangeMergeInput } from './askDocs.js';

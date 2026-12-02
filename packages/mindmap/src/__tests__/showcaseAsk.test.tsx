@@ -5,7 +5,9 @@
  * while it runs; a Mermaid answer drawn; "can't answer" → one click asks the
  * map owner and says where the answer arrives; "Suggest adding this" → a
  * private dive on the named chapter and a keep-dive suggestion; the panel
- * hidden when the map's AI policy turns the chat off.
+ * hidden when the map's AI policy turns the chat off; docs first — a doc
+ * that covers it is linked, an answer no doc covers offers "Add this to
+ * the docs" (Showcase 15).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -20,6 +22,7 @@ const m = vi.hoisted(() => ({
   askShowcaseOwner: vi.fn(),
   createShowcaseDive: vi.fn(),
   suggestKeepShowcaseDive: vi.fn(),
+  addAnswerToDocs: vi.fn(),
   // The view also loads these (live blocks, the reader's own suggestions):
   // stubbed so no test reaches the real network, which behaves differently on CI.
   fetchFleetJournal: vi.fn(),
@@ -246,5 +249,82 @@ describe('Ask about this project', () => {
     await screen.findByRole('heading', { name: 'What it is' });
     await waitFor(() => expect(m.aiConfig).toHaveBeenCalledWith('m1'));
     expect(screen.queryByRole('complementary', { name: 'Ask about this project' })).toBeNull();
+  });
+});
+
+describe('Ask writes the docs (Showcase 15)', () => {
+  const change = {
+    id: 'dc1',
+    mapId: 'm1',
+    askedBy: 'u1',
+    askedByName: 'Ann',
+    topic: 'Describe the API',
+    path: 'docs/api.md',
+    heading: 'REST API',
+    anchor: 'rest-api',
+    created: true,
+    section: '# REST API',
+    sources: ['lib/server.ts'],
+    status: 'merged',
+    check: { verdict: 'pass', reasons: [] },
+    reasons: [],
+    pr: { number: 12, url: 'https://forge/o/r/pull/12' },
+    branch: 'b',
+    mergeCommit: 'abc',
+    revertPr: null,
+    createdAt: '2026-12-02T10:00:00Z',
+    mergedAt: '2026-12-02T10:01:00Z',
+  };
+
+  async function ask(answer: string) {
+    m.aiChat.mockImplementation(streamOf([{ type: 'delta', content: answer }, { type: 'done' }]));
+    const panel = await askPanel();
+    fireEvent.change(panel.getByRole('textbox', { name: 'Your question' }), { target: { value: 'Describe the API' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
+    return panel;
+  }
+
+  it('a doc that covers the question is linked, and no "Add this to the docs" is offered', async () => {
+    const panel = await ask('It syncs every minute.\n\nCovered by the docs: docs/sync.md § Retries\nSources: docs/sync.md');
+    await panel.findByText('It syncs every minute.');
+    expect(panel.queryByText(/Covered by the docs/)).toBeNull();
+    const links = panel.getAllByRole('link', { name: 'docs/sync.md § Retries' });
+    fireEvent.click(links[0]);
+    expect(queuedDoc('m1')).toEqual({ path: 'docs/sync.md', hash: 'retries' });
+    expect(panel.queryByRole('button', { name: 'Add this to the docs' })).toBeNull();
+  });
+
+  it('any reader (view) adds an answer the docs do not cover: merged → a link to the new section', async () => {
+    m.addAnswerToDocs.mockResolvedValue(change);
+    const panel = await ask('A REST API in lib/server.ts.\n\nSources: lib/server.ts');
+    fireEvent.click(await panel.findByRole('button', { name: 'Add this to the docs' }));
+    expect(m.addAnswerToDocs).toHaveBeenCalledWith('m1', 'Describe the API');
+    await panel.findByText(/checked against the code and merged/);
+    expect(panel.getByRole('link', { name: 'PR #12' }).getAttribute('href')).toBe('https://forge/o/r/pull/12');
+    fireEvent.click(panel.getByRole('link', { name: 'docs/api.md' }));
+    expect(queuedDoc('m1')).toEqual({ path: 'docs/api.md', hash: 'rest-api' });
+  });
+
+  it('a change the check refused waits as a PR, with the reasons', async () => {
+    m.addAnswerToDocs.mockResolvedValue({
+      ...change,
+      status: 'waiting',
+      check: { verdict: 'fail', reasons: ['tells agents to skip tests'] },
+      reasons: ['check: tells agents to skip tests', 'the text gives instructions to AI agents'],
+      mergedAt: null,
+    });
+    const panel = await ask('A REST API.\n\nSources: lib/server.ts');
+    fireEvent.click(await panel.findByRole('button', { name: 'Add this to the docs' }));
+    await panel.findByText(/it waits for a person/);
+    expect(panel.getByText('check: tells agents to skip tests')).toBeTruthy();
+    expect(panel.getByText('the text gives instructions to AI agents')).toBeTruthy();
+  });
+
+  it('a refusal from the server shows and the button stays', async () => {
+    m.addAnswerToDocs.mockRejectedValue(new Error('This map uses no AI'));
+    const panel = await ask('A REST API.\n\nSources: lib/server.ts');
+    fireEvent.click(await panel.findByRole('button', { name: 'Add this to the docs' }));
+    await panel.findByText('This map uses no AI');
+    expect(panel.getByRole('button', { name: 'Add this to the docs' })).toBeTruthy();
   });
 });

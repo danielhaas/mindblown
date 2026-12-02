@@ -6,7 +6,10 @@
  *   - markdown, optionally one ```mermaid block;
  *   - a last line `Sources: chapter "<title>"; <repo path>; …`;
  *   - or, when the sources do not answer it, a single line
- *     `UNANSWERED: <why>` — the panel then offers to ask the map owner.
+ *     `UNANSWERED: <why>` — the panel then offers to ask the map owner;
+ *   - when a doc of the repo already covers it (Showcase 15), a line
+ *     `Covered by the docs: <path> § <section>` — the panel links that
+ *     doc instead of offering "Add this to the docs".
  *
  * A question the reader sends on to the owner becomes a ticket tagged
  * READER_QUESTION_TAG with a question blocker: the Questions card asks
@@ -44,12 +47,15 @@ export interface ParsedShowcaseAnswer {
   /** Why the sources do not answer it; null = answered. */
   unanswered: string | null;
   sources: ShowcaseAnswerSource[];
+  /** The doc that already covers the question (Showcase 15); null = no doc does. */
+  coveredBy: { path: string; section: string | null } | null;
 }
 
 type ChapterRef = { id: string; title: string; position: number };
 
 const SOURCES_LINE = /^[ \t>*_-]*Sources?[*_]*[ \t]*:[*_]*[ \t]*(.*)$/gim;
 const UNANSWERED_LINE = /^[ \t*_]*UNANSWERED:[*_]*[ \t]*(.*)$/im;
+const COVERED_LINE = /^[ \t>*_-]*Covered by the docs[*_]*[ \t]*:[*_]*[ \t]*(.*)$/im;
 const PATH_LIKE = /^[\w@.\-]+(\/[\w@.\-]+)*\.[\w-]+$|^[\w@.\-]+(\/[\w@.\-]+)+\/?$/;
 
 function clean(item: string): string {
@@ -107,6 +113,13 @@ export function parseShowcaseAnswer(text: string, chapters: ChapterRef[], readPa
   const unansweredMatch = UNANSWERED_LINE.exec(body);
   const unanswered = unansweredMatch ? unansweredMatch[1].trim() || 'The showcase, docs and code do not say.' : null;
   if (unansweredMatch) body = body.replace(UNANSWERED_LINE, '');
+  const coveredMatch = COVERED_LINE.exec(body);
+  let coveredBy: ParsedShowcaseAnswer['coveredBy'] = null;
+  if (coveredMatch) {
+    body = body.replace(COVERED_LINE, '');
+    const f = fileOf(clean(coveredMatch[1]));
+    if (f && /\.(md|markdown)$/i.test(f.path)) coveredBy = f;
+  }
 
   const items: string[] = [];
   const lines = [...body.matchAll(SOURCES_LINE)];
@@ -157,7 +170,8 @@ export function parseShowcaseAnswer(text: string, chapters: ChapterRef[], readPa
       if (f) add({ kind: 'file', path: f.path, section: null });
     }
   }
-  return { body: body.replace(/\n{3,}/g, '\n\n').trim(), unanswered, sources };
+  if (coveredBy && !unanswered && !seen.has(`f:${coveredBy.path}`)) sources.unshift({ kind: 'file', ...coveredBy });
+  return { body: body.replace(/\n{3,}/g, '\n\n').trim(), unanswered, sources, coveredBy: unanswered ? null : coveredBy };
 }
 
 /** The line the panel shows while a tool runs: what the AI is reading right now. */

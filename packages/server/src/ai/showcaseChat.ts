@@ -4,7 +4,7 @@
  * and providers as the map chat; read-only tools (ai/tools.ts
  * getShowcaseToolSpecs) and the answer contract of core showcaseAsk.ts.
  */
-import { SHOWCASE_UNANSWERED_MARKER, type ShowcaseChapterView, type ShowcaseView } from '@mindblown/core';
+import { DOCS_COVERED_MARKER, SHOWCASE_UNANSWERED_MARKER, type ShowcaseChapterView, type ShowcaseView } from '@mindblown/core';
 
 /** How much showcase text goes into the prompt; the rest is one get_showcase away. */
 const SHOWCASE_PROMPT_CHARS = 12_000;
@@ -42,7 +42,7 @@ function diveInstructions(topic: string, chapter: ShowcaseChapterView | null): s
     : 'Start with the chapter itself, then go wider in the order above.';
   return `
 The reader asked to dive into: "${topic.replace(/"/g, "'")}"${chapter ? ` (under the chapter "${chapter.title}")` : ''}.
-Build ONE short section for it. ${where}
+Build ONE short section for it. ${where} When one of the repo's docs already covers the topic, build the section from that doc and name it first in the Sources line.
 
 Write it exactly in this shape:
 ### <a short heading, at most 8 words>
@@ -80,6 +80,9 @@ ${showcase}
 How to answer:
 - Short and concrete, in markdown. Name files and functions as they are in the repo.
 - When a picture helps (a flow, the parts and how they talk), add ONE \`\`\`mermaid block (flowchart or sequenceDiagram).
+- Docs first: before you read code, look whether one of the repo's docs (list_docs, read_doc) already covers the question. When one does, answer from it and say so: put a line
+  ${DOCS_COVERED_MARKER} <doc path> § <the section heading>
+  right before the Sources line (e.g. "${DOCS_COVERED_MARKER} docs/api.md § Endpoints"). The reader gets a link to it. Leave the line out when no doc covers it.
 - End with one line naming every source you used, separated by ";": chapters as chapter "<its title>", files by their repo path, e.g.
   Sources: chapter "${view.chapters[0]?.title ?? 'Overview'}"; docs/architecture.md; lib/push-core.ts
 - Only say what these sources show. If they do not answer the question, do not guess and do not answer from general knowledge: reply with exactly one line

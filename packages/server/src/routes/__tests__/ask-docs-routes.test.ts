@@ -1,0 +1,118 @@
+/**
+ * Ask writes the docs (Showcase 15) — the real routes plugin, the service
+ * stubbed. What the route owns: view to ask for a doc change, admin for
+ * the review list and the revert, which service call with which
+ * arguments, and error → status.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import Fastify, { type FastifyInstance } from 'fastify';
+
+const MAP = 'mmmm-mmmm';
+const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
+const svc = vi.hoisted(() => ({ add: vi.fn(), list: vi.fn(), revert: vi.fn() }));
+
+vi.mock('../../services/askDocs.js', () => {
+  class AskDocsError extends Error {
+    constructor(
+      readonly status: number,
+      readonly code: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    AskDocsError,
+    addAnswerToDocs: (...a: unknown[]) => svc.add(...a),
+    listDocChanges: (...a: unknown[]) => svc.list(...a),
+    revertDocChange: (...a: unknown[]) => svc.revert(...a),
+  };
+});
+vi.mock('../../db/permissions.js', () => ({
+  getPermission: async (mapId: string) => state.perm[mapId] ?? null,
+  hasPermission: (actual: string | null, required: string) => {
+    const rank: Record<string, number> = { view: 1, edit: 2, admin: 3 };
+    return actual != null && rank[actual] >= rank[required];
+  },
+}));
+
+import { askDocsRoutes } from '../askDocs.js';
+import { AskDocsError } from '../../services/askDocs.js';
+
+let userId: string | undefined = 'u1';
+
+async function buildApp(): Promise<FastifyInstance> {
+  const app = Fastify({ logger: false });
+  app.addHook('preHandler', async (req) => {
+    Object.assign(req, { userId });
+  });
+  await app.register(askDocsRoutes);
+  return app;
+}
+
+const base = `/api/maps/${MAP}/showcase`;
+
+beforeEach(() => {
+  userId = 'u1';
+  state.perm = { [MAP]: 'view' };
+  for (const m of Object.values(svc)) m.mockReset();
+});
+
+describe('POST /showcase/ask/docs — "Add this to the docs"', () => {
+  it('a viewer may ask: the service gets the map, the reader and the body; 201 with the change', async () => {
+    const app = await buildApp();
+    const change = { id: 'c1', status: 'merged', path: 'docs/api.md' };
+    svc.add.mockResolvedValueOnce(change);
+    const res = await app.inject({ method: 'POST', url: `${base}/ask/docs`, payload: { question: 'Describe the API' } });
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toEqual(change);
+    expect(svc.add).toHaveBeenCalledWith(MAP, 'u1', { question: 'Describe the API' });
+  });
+
+  it('no access 403, no user 401, a service refusal keeps its status and code', async () => {
+    const app = await buildApp();
+    state.perm = {};
+    expect((await app.inject({ method: 'POST', url: `${base}/ask/docs`, payload: { question: 'x' } })).statusCode).toBe(403);
+    state.perm = { [MAP]: 'view' };
+    userId = undefined;
+    expect((await app.inject({ method: 'POST', url: `${base}/ask/docs`, payload: { question: 'x' } })).statusCode).toBe(401);
+    userId = 'u1';
+    svc.add.mockRejectedValueOnce(new AskDocsError(429, 'RATE_LIMITED', 'too many'));
+    const limited = await app.inject({ method: 'POST', url: `${base}/ask/docs`, payload: { question: 'x' } });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().error.code).toBe('RATE_LIMITED');
+    svc.add.mockRejectedValueOnce(new AskDocsError(409, 'NO_AI', 'no AI'));
+    expect((await app.inject({ method: 'POST', url: `${base}/ask/docs`, payload: {} })).statusCode).toBe(409);
+    expect(svc.add).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the review list and the revert need admin', () => {
+  it('a viewer gets 403 and the service is not called', async () => {
+    const app = await buildApp();
+    state.perm = { [MAP]: 'edit' };
+    expect((await app.inject({ method: 'GET', url: `${base}/doc-changes` })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `${base}/doc-changes/c1/revert` })).statusCode).toBe(403);
+    expect(svc.list).not.toHaveBeenCalled();
+    expect(svc.revert).not.toHaveBeenCalled();
+  });
+
+  it('an admin lists and reverts; a refusal keeps its status', async () => {
+    state.perm = { [MAP]: 'admin' };
+    const app = await buildApp();
+    svc.list.mockResolvedValueOnce([{ id: 'c1' }]);
+    const list = await app.inject({ method: 'GET', url: `${base}/doc-changes` });
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toEqual({ changes: [{ id: 'c1' }] });
+    expect(svc.list).toHaveBeenCalledWith(MAP);
+
+    svc.revert.mockResolvedValueOnce({ id: 'c1', revertPr: { number: 9, url: 'u' } });
+    const rev = await app.inject({ method: 'POST', url: `${base}/doc-changes/c1/revert` });
+    expect(rev.statusCode).toBe(200);
+    expect(svc.revert).toHaveBeenCalledWith(MAP, 'u1', 'c1');
+    svc.revert.mockRejectedValueOnce(new AskDocsError(409, 'EDITED', 'edited since'));
+    const edited = await app.inject({ method: 'POST', url: `${base}/doc-changes/c1/revert` });
+    expect(edited.statusCode).toBe(409);
+    expect(edited.json().error.code).toBe('EDITED');
+  });
+});

@@ -10,6 +10,7 @@ import { publishMapToWiki } from '../services/wikiPublish.js';
 import * as showcaseService from '../services/showcase.js';
 import * as showcaseDraft from '../services/showcaseDraft.js';
 import { buildQuickShowcase } from '../services/showcaseQuick.js';
+import * as askDocs from '../services/askDocs.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, parseTickWindow, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -362,6 +363,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     listShowcaseSuggestions: (mapId, opts) => showcaseService.listSuggestions(mapId, userId, opts ?? {}),
     draftShowcase: (mapId, input) => showcaseDraft.startShowcaseDraft(mapId, userId, input),
     buildQuickShowcase: (mapId) => buildQuickShowcase(mapId),
+    addAnswerToDocs: (mapId, question) => askDocs.addAnswerToDocs(mapId, userId, { question }),
+    listDocChanges: (mapId) => askDocs.listDocChanges(mapId),
 
     async createNode(mapId, parentId, text, fields) {
       // Wrong-map guard: same as the REST create — created, held, reported.
@@ -807,6 +810,8 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   'draftShowcase',
   // The quick version: POST /api/maps/:id/showcase/quick asks admin.
   'buildQuickShowcase',
+  // Docs written from questions: GET /api/maps/:id/showcase/doc-changes asks admin.
+  'listDocChanges',
 ]);
 
 /** Backend methods that take no mapId — they scope themselves to the user. */

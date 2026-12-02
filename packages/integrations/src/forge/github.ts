@@ -24,6 +24,7 @@ import {
   type MilestoneRef,
   type CreatePullRequestInput,
   type PutFileInput,
+  type DeleteFileInput,
   type PutFileResult,
   type RepoTree,
   type RequestOptions,
@@ -360,9 +361,17 @@ export class GitHubForge implements ForgeClient {
   async putFile(owner: string, repo: string, input: PutFileInput): Promise<PutFileResult> {
     const res = await this.requestJson<RawPutFile>(contentsPath(owner, repo, input.path), {
       method: 'PUT',
-      body: { message: input.message, content: toBase64(input.content), sha: input.blobSha, branch: input.branch },
+      body: { message: input.message, content: toBase64(input.content), ...(input.blobSha ? { sha: input.blobSha } : {}), branch: input.branch },
     });
     return { blobSha: res.content.sha, commitSha: res.commit.sha };
+  }
+
+  async deleteFile(owner: string, repo: string, input: DeleteFileInput): Promise<{ commitSha: string }> {
+    const res = await this.requestJson<{ commit: { sha: string } }>(contentsPath(owner, repo, input.path), {
+      method: 'DELETE',
+      body: { message: input.message, sha: input.blobSha, branch: input.branch },
+    });
+    return { commitSha: res.commit.sha };
   }
 
   async createPullRequest(owner: string, repo: string, input: CreatePullRequestInput): Promise<{ number: number; url: string }> {
