@@ -19,6 +19,7 @@ import { upsertRollup } from '../../db/fleet.js';
 import { createWebhook, resetWebhooksForTests, runWaitingOnHumanSweep, startWebhooks } from '../webhooks.js';
 import { readFleetWaiting, waitingOnHumansForUser } from '../waitingOnHumans.js';
 import { setLatestProbeResult } from '../deployProbe.js';
+import * as showcase from '../showcase.js';
 import type { Ask, FleetRollup, FleetWorkerStatus } from '@mindblown/core';
 
 interface Sent {
@@ -114,6 +115,24 @@ describe('waiting on humans', () => {
     // Through the reader's scope (the REST / MCP path).
     const all = await waitingOnHumansForUser(owner.id);
     expect(Array.isArray(all) && all[0].total.decisions).toBe(2);
+  });
+
+  it('a pending showcase suggestion waits on the map owner as an approval; decided, it is gone', async () => {
+    const { owner, fleet, map } = await seed();
+    const ch = await showcase.createChapter(map.id, { title: 'Rollups', body: 'One.\n\nTwo.' });
+    await showcase.saveShowcase(map.id, owner.id, { status: 'published' });
+    const fix = await showcase.createSuggestion(map.id, owner.id, { kind: 'text-fix', chapterId: ch.id, paragraph: 1, text: 'Too.' });
+    const scope = { fleetId: fleet.id, fleetName: 'claudia', mapIds: [map.id], fleetLevel: true };
+    const { items, summary } = await readFleetWaiting(scope, T0);
+    expect(items.find((i) => i.ref === `showcase-${fix.id}`)).toMatchObject({
+      kind: 'approval',
+      person: 'Rita',
+      title: 'Showcase: Text fix in “Rollups”, paragraph 2',
+      mapId: map.id,
+    });
+    expect(summary.people.find((p) => p.person === 'Rita')?.approvals).toBe(2);
+    await showcase.decideSuggestion(map.id, owner.id, fix.id, 'reject');
+    expect((await readFleetWaiting(scope, T0)).items.some((i) => i.ref === `showcase-${fix.id}`)).toBe(false);
   });
 
   it('merged, not live: a step for the map owner past the threshold; no probe: the setup question for Dan', async () => {

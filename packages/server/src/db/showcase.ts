@@ -3,7 +3,7 @@
  * their dives, and reader suggestions. Rows only — who may see or write
  * what lives in services/showcase.ts.
  */
-import { and, asc, eq, inArray, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type {
   Showcase,
   ShowcaseAudience,
@@ -67,6 +67,7 @@ function toDive(r: DiveRow): ShowcaseDive {
     sources: (r.sources ?? []) as ShowcaseSource[],
     state: r.state as ShowcaseDiveState,
     createdBy: r.createdBy ?? null,
+    opens: r.opens ?? 0,
     createdAt: iso(r.createdAt)!,
     updatedAt: iso(r.updatedAt)!,
   };
@@ -187,8 +188,17 @@ export async function insertDive(
   return toDive(r);
 }
 
-export async function setDiveState(diveId: string, state: ShowcaseDiveState): Promise<void> {
-  await db.update(showcaseDives).set({ state, updatedAt: new Date() }).where(eq(showcaseDives.id, diveId));
+export async function setDiveState(
+  diveId: string,
+  state: ShowcaseDiveState,
+  edits: { title?: string; body?: string } = {},
+): Promise<void> {
+  await db.update(showcaseDives).set({ ...edits, state, updatedAt: new Date() }).where(eq(showcaseDives.id, diveId));
+}
+
+/** One more open of the dive (a reader opened it). */
+export async function incrementDiveOpens(diveId: string): Promise<void> {
+  await db.update(showcaseDives).set({ opens: sql`${showcaseDives.opens} + 1` }).where(eq(showcaseDives.id, diveId));
 }
 
 // ── Suggestions ─────────────────────────────────────────────────
@@ -245,4 +255,26 @@ export async function decideSuggestion(
     .where(and(eq(showcaseSuggestions.id, suggestionId), eq(showcaseSuggestions.status, 'pending')))
     .returning();
   return r ? toSuggestion(r) : null;
+}
+
+/** A pending suggestion on one of these maps, with the chapter and dive titles it names. */
+export interface PendingShowcaseSuggestion {
+  mapId: string;
+  suggestion: ShowcaseSuggestion;
+  chapterTitle: string | null;
+  diveTitle: string | null;
+}
+
+/** Every pending suggestion on these maps' showcases, oldest first (waiting_on_humans, the daily mail). */
+export async function listPendingSuggestionsForMaps(mapIds: string[]): Promise<PendingShowcaseSuggestion[]> {
+  if (mapIds.length === 0) return [];
+  const rows = await db
+    .select({ mapId: showcases.mapId, suggestion: showcaseSuggestions, chapterTitle: showcaseChapters.title, diveTitle: showcaseDives.title })
+    .from(showcaseSuggestions)
+    .innerJoin(showcases, eq(showcases.id, showcaseSuggestions.showcaseId))
+    .leftJoin(showcaseChapters, eq(showcaseChapters.id, showcaseSuggestions.chapterId))
+    .leftJoin(showcaseDives, eq(showcaseDives.id, showcaseSuggestions.diveId))
+    .where(and(inArray(showcases.mapId, mapIds), eq(showcaseSuggestions.status, 'pending')))
+    .orderBy(asc(showcaseSuggestions.createdAt));
+  return rows.map((r) => ({ mapId: r.mapId, suggestion: toSuggestion(r.suggestion), chapterTitle: r.chapterTitle ?? null, diveTitle: r.diveTitle ?? null }));
 }

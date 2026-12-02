@@ -709,6 +709,8 @@ export {
   validateShowcaseDiveInput,
   validateShowcaseSuggestionInput,
   validateShowcaseSettingsInput,
+  validateShowcaseDecisionInput,
+  showcaseSuggestionLabel,
 } from './showcase.js';
 export type {
   ShowcaseStatus,
@@ -728,4 +730,8 @@ export type {
   ShowcaseDiveInput,
   ShowcaseSuggestionInput,
   ShowcaseSettingsInput,
+  ShowcaseDecisionInput,
+  ShowcaseReview,
+  ShowcaseReviewItem,
+  ShowcaseReviewDive,
 } from './showcase.js';

@@ -1994,6 +1994,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_dives_chapter_idx ON showcase_dives (chapter_id)`);
+  // Showcase 9/12: how often readers opened a dive, so the owner can promote popular private ones.
+  await db.execute(sql`ALTER TABLE showcase_dives ADD COLUMN IF NOT EXISTS opens INTEGER NOT NULL DEFAULT 0`);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS showcase_suggestions (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
