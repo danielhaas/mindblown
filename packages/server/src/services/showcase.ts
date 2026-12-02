@@ -14,6 +14,7 @@ import {
   replaceShowcaseParagraph,
   showcaseParagraphs,
   validateShowcaseChapterInput,
+  validateShowcaseDecisionInput,
   validateShowcaseDiveInput,
   validateShowcaseSettingsInput,
   validateShowcaseSuggestionInput,
@@ -22,6 +23,7 @@ import {
   type ShowcaseChapterInput,
   type ShowcaseDive,
   type ShowcaseDiveInput,
+  type ShowcaseReview,
   type ShowcaseSettingsInput,
   type ShowcaseSuggestion,
   type ShowcaseSuggestionInput,
@@ -215,25 +217,36 @@ export async function createSuggestion(mapId: string, userId: string | null, inp
 /**
  * Approve or reject a pending suggestion (admin, a person in the UI).
  * keep-dive: the dive becomes published or rejected. text-fix approved:
- * the paragraph (or body) takes the proposed text. A suggestion already
- * decided, or a paragraph that no longer exists, is a conflict.
+ * the paragraph (or body) takes the proposed text. `edits` = approve with
+ * the owner's changes: a text fix's `text`, a kept dive's `title` / `body`.
+ * A suggestion already decided, or a paragraph that no longer exists, is a
+ * conflict.
  */
 export async function decideSuggestion(
   mapId: string,
   userId: string | null,
   suggestionId: string,
   decision: unknown,
+  edits: { text?: unknown; title?: unknown; body?: unknown } = {},
 ): Promise<ShowcaseSuggestion> {
   if (decision !== 'approve' && decision !== 'reject') throw new ShowcaseValidationError('decision is approve or reject');
   const showcase = await requireShowcase(mapId);
   const suggestion = await showcaseDb.getSuggestion(showcase.id, suggestionId);
   if (!suggestion) throw new ShowcaseNotFoundError(`Suggestion ${suggestionId} not found`);
+  const input = { decision, text: edits.text, title: edits.title, body: edits.body };
+  check(validateShowcaseDecisionInput(input, suggestion.kind));
   if (suggestion.status !== 'pending') throw new ShowcaseConflictError(`Suggestion ${suggestionId} is already ${suggestion.status}`);
 
   let newBody: { chapterId: string; body: string } | null = null;
-  if (decision === 'approve' && suggestion.kind === 'text-fix' && suggestion.chapterId) {
+  let newDiveBody: { diveId: string; body: string } | null = null;
+  if (decision === 'approve' && suggestion.kind === 'text-fix' && suggestion.diveId) {
+    // The re-check's rewrite of a dive (Showcase 10/12): the dive's body takes the text.
+    const dive = await showcaseDb.getDiveOnMap(mapId, suggestion.diveId);
+    if (!dive) throw new ShowcaseConflictError(`Dive ${suggestion.diveId} is gone`);
+    newDiveBody = { diveId: dive.id, body: (input.text as string | undefined) ?? suggestion.text ?? '' };
+  } else if (decision === 'approve' && suggestion.kind === 'text-fix' && suggestion.chapterId) {
     const chapter = await requireChapter(mapId, suggestion.chapterId);
-    const text = suggestion.text ?? '';
+    const text = (input.text as string | undefined) ?? suggestion.text ?? '';
     const body = suggestion.paragraph === null ? text : replaceShowcaseParagraph(chapter.body, suggestion.paragraph, text);
     if (body === null) throw new ShowcaseConflictError(`Chapter ${chapter.id} no longer has paragraph ${suggestion.paragraph}`);
     newBody = { chapterId: chapter.id, body };
@@ -242,8 +255,110 @@ export async function decideSuggestion(
   const decided = await showcaseDb.decideSuggestion(suggestion.id, decision === 'approve' ? 'approved' : 'rejected', userId);
   if (!decided) throw new ShowcaseConflictError(`Suggestion ${suggestionId} was decided meanwhile`);
   if (suggestion.kind === 'keep-dive' && suggestion.diveId) {
-    await showcaseDb.setDiveState(suggestion.diveId, decision === 'approve' ? 'published' : 'rejected');
+    const diveEdits: { title?: string; body?: string } = {};
+    if (decision === 'approve' && typeof input.title === 'string') diveEdits.title = input.title.trim();
+    if (decision === 'approve' && typeof input.body === 'string') diveEdits.body = input.body;
+    await showcaseDb.setDiveState(suggestion.diveId, decision === 'approve' ? 'published' : 'rejected', diveEdits);
   }
   if (newBody) await showcaseDb.updateChapter(newBody.chapterId, { body: newBody.body });
+  if (newDiveBody) await showcaseDb.setDiveBody(newDiveBody.diveId, newDiveBody.body);
+  await clearFlagOfSuggestion(mapId, decided);
   return decided;
+}
+
+/**
+ * The owner decided the re-check's rewrite: approved (the text is new) or
+ * rejected (the owner says it still holds) — either way the section is
+ * current again, confirmed at the merge that flagged it.
+ */
+async function clearFlagOfSuggestion(mapId: string, suggestion: ShowcaseSuggestion): Promise<void> {
+  if (suggestion.kind !== 'text-fix') return;
+  const section = suggestion.diveId
+    ? await showcaseDb.getDiveOnMap(mapId, suggestion.diveId)
+    : suggestion.chapterId
+      ? await showcaseDb.getChapterOnMap(mapId, suggestion.chapterId)
+      : null;
+  if (!section?.stale || section.stale.suggestionId !== suggestion.id) return;
+  await showcaseDb.setSectionStale(suggestion.diveId ? 'dive' : 'chapter', section.id, null, section.stale.mergeCommit ?? section.sourceCommit);
+}
+
+/**
+ * The owner checked a flagged section and it still holds (admin): the
+ * flag goes, the section is confirmed at the merge that flagged it. A
+ * rewrite waiting for it stays in the review list.
+ */
+export async function markSectionFresh(mapId: string, kind: unknown, sectionId: string): Promise<void> {
+  if (kind !== 'chapter' && kind !== 'dive') throw new ShowcaseValidationError('kind is chapter or dive');
+  const section = kind === 'dive' ? await showcaseDb.getDiveOnMap(mapId, sectionId) : await showcaseDb.getChapterOnMap(mapId, sectionId);
+  if (!section) throw new ShowcaseNotFoundError(`${kind === 'dive' ? 'Dive' : 'Chapter'} ${sectionId} not found`);
+  if (!section.stale) return;
+  await showcaseDb.setSectionStale(kind, section.id, null, section.stale.mergeCommit ?? section.sourceCommit);
+}
+
+/**
+ * What waits for the owner (admin): each pending suggestion with what it
+ * changes — the paragraph (or body) a text fix replaces, the dive a
+ * keep-dive publishes — and every reader's private or suggested dive with
+ * how often it was opened, most opened first. Readers' private dives are
+ * not shown (they stay private until the reader asks to keep one).
+ */
+export async function getReview(mapId: string): Promise<ShowcaseReview> {
+  const showcase = await showcaseDb.getShowcase(mapId);
+  if (!showcase) return { pending: [], dives: [] };
+  const [chapters, pending] = await Promise.all([
+    showcaseDb.listChapters(showcase.id),
+    showcaseDb.listSuggestions(showcase.id, { status: 'pending' }),
+  ]);
+  const dives = await showcaseDb.listDives(chapters.map((c) => c.id));
+  const chapterById = new Map(chapters.map((c) => [c.id, c]));
+  const diveById = new Map(dives.map((d) => [d.id, d]));
+  return {
+    pending: pending.map((suggestion) => {
+      const chapter = suggestion.chapterId ? chapterById.get(suggestion.chapterId) ?? null : null;
+      let current: string | null = null;
+      if (suggestion.kind === 'text-fix' && suggestion.diveId) {
+        current = diveById.get(suggestion.diveId)?.body ?? null;
+      } else if (chapter && suggestion.kind === 'text-fix') {
+        current = suggestion.paragraph === null ? chapter.body : showcaseParagraphs(chapter.body)[suggestion.paragraph] ?? null;
+      }
+      const dive = suggestion.diveId ? diveById.get(suggestion.diveId) ?? null : null;
+      const flag = (suggestion.diveId ? dive : chapter)?.stale ?? null;
+      return {
+        suggestion,
+        chapterTitle: chapter?.title ?? null,
+        current,
+        dive,
+        stale: flag?.suggestionId === suggestion.id ? flag : null,
+      };
+    }),
+    // A private dive is the reader's own: never listed, never promoted
+    // unless they ask to keep it (then it is a pending keep-dive above).
+    // Listed: the dives a reader asked to keep (suggested) or that were
+    // rejected once — the owner may reconsider those.
+    dives: dives
+      .filter((d) => d.state === 'suggested' || d.state === 'rejected')
+      .map((d) => ({ ...d, chapterTitle: chapterById.get(d.chapterId)?.title ?? '' }))
+      .sort((a, b) => b.opens - a.opens || a.createdAt.localeCompare(b.createdAt)),
+  };
+}
+
+/** A reader opened a dive they may see: count it. */
+export async function markDiveOpened(mapId: string, diveId: string, userId: string | null): Promise<void> {
+  const dive = await showcaseDb.getDiveOnMap(mapId, diveId);
+  if (!dive || !canSeeDive(dive, userId, await isAdmin(mapId, userId))) throw new ShowcaseNotFoundError(`Dive ${diveId} not found`);
+  await showcaseDb.incrementDiveOpens(dive.id);
+}
+
+/**
+ * Promote a dive into the showcase (admin): a rejected one — its reader
+ * once asked to keep it — becomes published. A suggested one is decided
+ * through its suggestion; a private one stays its reader's until they ask.
+ */
+export async function publishDive(mapId: string, diveId: string): Promise<void> {
+  const dive = await showcaseDb.getDiveOnMap(mapId, diveId);
+  if (!dive) throw new ShowcaseNotFoundError(`Dive ${diveId} not found`);
+  if (dive.state === 'private') throw new ShowcaseForbiddenError(`Dive ${diveId} is a reader's private dive; it joins the showcase only when they ask to keep it`);
+  if (dive.state === 'suggested') throw new ShowcaseConflictError(`Dive ${diveId} waits as a suggestion; approve that instead`);
+  if (dive.state === 'published') return;
+  await showcaseDb.setDiveState(dive.id, 'published');
 }

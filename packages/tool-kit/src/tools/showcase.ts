@@ -7,8 +7,8 @@
  * decides in the UI (same rule as fleet approvals).
  */
 import { z } from 'zod';
-import { SHOWCASE_CHAPTER_STATUSES, SHOWCASE_SUGGESTION_STATUSES } from '@mindblown/core';
-import type { ShowcaseChapter, ShowcaseChapterInput, ShowcaseSource, ShowcaseSuggestion } from '@mindblown/core';
+import { SHOWCASE_CHAPTER_STATUSES, SHOWCASE_SUGGESTION_STATUSES, showcaseFreshness, showcaseFreshnessLines } from '@mindblown/core';
+import type { ShowcaseChapter, ShowcaseChapterInput, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
 function renderSources(sources: ShowcaseSource[]): string | null {
@@ -22,6 +22,13 @@ function renderChapterHead(c: ShowcaseChapter): string {
   return `## ${c.position}. ${c.title} (${c.readingMinutes} min, ${c.status}) [id: ${c.id}]`;
 }
 
+/** "May be out of date" (Showcase 10/12): which merge flagged it and where its re-check stands. */
+function renderStale(stale: ShowcaseStaleFlag | null | undefined): string | null {
+  if (!stale) return null;
+  const what = stale.state === 'checking' ? 'being re-checked' : stale.state === 'rewrite' ? 'a rewrite waits for the owner' : 'the owner checks it';
+  return `⚠ May be out of date — PR #${stale.prNumber} changed ${stale.files.join(', ')}; ${what}${stale.note ? ` (${stale.note})` : ''}`;
+}
+
 const sourceSchema = z.object({
   path: z.string().min(1).describe('Repo path, e.g. packages/core/src/compute.ts'),
   section: z.string().optional().describe('Doc section, for a markdown source'),
@@ -31,7 +38,7 @@ const sourceSchema = z.object({
 export const getShowcaseTool = defineTool({
   name: 'get_showcase',
   description:
-    "The map's showcase: a guided read-through of what was built, written from one commit. Its status (draft/published), the audiences it offers with their suggested chapter path, and every chapter in reading order (title, reading minutes, markdown body, example, sources) with its published dive topics. Chapter ids are what update_showcase_chapter takes.",
+    "The map's showcase: a guided read-through of what was built, written from one commit. Its status (draft/published), the audiences it offers with their suggested chapter path, and every chapter in reading order (title, reading minutes, markdown body, example, sources) with its published dive topics. A chapter or dive a merge touched shows \"May be out of date\" with where its re-check stands; a Freshness line sums them up. Chapter ids are what update_showcase_chapter takes.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },
@@ -46,15 +53,23 @@ export const getShowcaseTool = defineTool({
         ? `Audiences: ${s.audiences.map((a) => `${a.label} [${a.id}] → chapters ${a.suggestedPath.join(', ') || '—'}`).join('; ')}`
         : null,
     ].filter((l): l is string => l !== null);
+    const published = view.chapters.flatMap((c) => [c, ...c.dives.filter((d) => d.state === 'published')]);
+    out.push(`Freshness: ${showcaseFreshnessLines(showcaseFreshness(s, published), (t) => t).join(' · ')}`);
     if (view.chapters.length === 0) out.push('', 'No chapters yet.');
     const questions = s.openQuestions ?? [];
     for (const c of view.chapters) {
-      out.push('', renderChapterHead(c), '', c.body);
+      out.push('', renderChapterHead(c));
+      const stale = renderStale(c.stale);
+      if (stale) out.push(stale);
+      out.push('', c.body);
       if (c.example) out.push('', `Example: ${c.example}`);
       const src = renderSources(c.sources);
       if (src) out.push('', src);
       for (const d of c.dives.filter((x) => x.state === 'published')) {
-        out.push('', `### Dive: ${d.title} [id: ${d.id}]`, '', d.body);
+        out.push('', `### Dive: ${d.title} [id: ${d.id}]`);
+        const dstale = renderStale(d.stale);
+        if (dstale) out.push(dstale);
+        out.push('', d.body);
         const dsrc = renderSources(d.sources);
         if (dsrc) out.push('', dsrc);
       }
@@ -67,14 +82,14 @@ export const getShowcaseTool = defineTool({
 export const updateShowcaseChapterTool = defineTool({
   name: 'update_showcase_chapter',
   description:
-    "Change one chapter of the map's showcase (map admins). Only the fields given change. body is markdown and may hold one ```mermaid block. get_showcase lists the chapter ids.",
+    "Change one chapter of the map's showcase (map admins). Only the fields given change. body is markdown and may hold one ```mermaid block. Never write the project's current state (progress, open counts, what shipped, who works on what) as text: put a live marker on a line of its own and the Showcase tab computes it from the map — :::live status, :::live open-by-area, :::live recently-shipped [count], :::live in-progress (an unknown marker shows nothing). get_showcase lists the chapter ids.",
   schema: {
     mapId: z.string().describe('The map ID'),
     chapterId: z.string().describe('The chapter id from get_showcase'),
     title: z.string().min(1).max(200).optional().describe('Chapter title'),
     position: z.number().int().min(0).optional().describe('0-based reading order'),
     readingMinutes: z.number().min(0).optional().describe('Reading time in minutes'),
-    body: z.string().optional().describe('Markdown body'),
+    body: z.string().optional().describe('Markdown body; :::live <status|open-by-area|recently-shipped|in-progress> lines become live blocks'),
     example: z.string().nullable().optional().describe('Example text; null clears it'),
     sources: z.array(sourceSchema).optional().describe('Replaces the list of sources'),
     status: z.enum(SHOWCASE_CHAPTER_STATUSES as unknown as [string, ...string[]]).optional().describe('draft | published'),

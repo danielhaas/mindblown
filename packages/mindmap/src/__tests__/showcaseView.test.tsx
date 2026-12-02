@@ -7,18 +7,23 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { Showcase, ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
+import type { Node, Showcase, ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
+import { computeTree } from '@mindblown/core';
 
-const { getShowcase, setShowcaseStatus, listRepoDocs } = vi.hoisted(() => ({
+const { getShowcase, setShowcaseStatus, listRepoDocs, fetchFleetJournal, markShowcaseSectionFresh } = vi.hoisted(() => ({
   getShowcase: vi.fn(),
+  markShowcaseSectionFresh: vi.fn(),
   setShowcaseStatus: vi.fn(),
   listRepoDocs: vi.fn(),
+  fetchFleetJournal: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api.js')>()),
   getShowcase,
   setShowcaseStatus,
   listRepoDocs,
+  fetchFleetJournal,
+  markShowcaseSectionFresh,
 }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
@@ -48,6 +53,8 @@ const showcase = (over: Partial<Showcase> = {}): Showcase => ({
   ],
   sourceCommit: 'abcdef1234567890',
   openQuestions: [],
+  freshnessCheckedAt: null,
+  freshnessMerge: null,
   publishedBy: 'u9',
   publishedAt: '2026-11-30T10:00:00Z',
   createdAt: '2026-11-29T10:00:00Z',
@@ -65,6 +72,8 @@ const chapter = (position: number, over: Partial<ShowcaseChapterView> = {}): Sho
   example: null,
   sources: [],
   status: 'published',
+  sourceCommit: null,
+  stale: null,
   createdAt: '2026-11-29T10:00:00Z',
   updatedAt: '2026-11-29T10:00:00Z',
   dives: [],
@@ -81,7 +90,10 @@ const REPO = {
 function setMap({ admin }: { admin: boolean }) {
   useMindmapStore.setState({
     currentMapId: 'm1',
-    currentMap: { id: 'm1', name: 'Shop', createdBy: 'owner', archivedAt: null } as never,
+    currentMap: { id: 'm1', name: 'Shop', createdBy: 'owner', archivedAt: null, rootNodeId: 'root', statusWorkflow: [] } as never,
+    nodes: {},
+    computed: new Map(),
+    versions: [],
     user: { id: 'u1', name: 'Ann' } as never,
     members: [
       { userId: 'u1', name: 'Ann', email: 'a@x', permission: admin ? 'admin' : 'view' },
@@ -100,6 +112,7 @@ beforeEach(() => {
   getShowcase.mockReset();
   setShowcaseStatus.mockReset();
   listRepoDocs.mockReset().mockResolvedValue(REPO);
+  fetchFleetJournal.mockReset().mockRejectedValue(new Error('no journal'));
 });
 afterEach(() => cleanup());
 
@@ -195,6 +208,40 @@ describe('Showcase tab', () => {
     expect(useMindmapStore.getState().activeView).toBe('docs');
   });
 
+  it('freshness: the rail box says what waits and when it was checked; a flagged chapter carries a marker and a note', async () => {
+    const stale = { state: 'checking' as const, flaggedAt: '2026-12-02T10:00:00Z', prNumber: 42, mergeCommit: 'abc', files: ['src/a.ts'], suggestionId: null, note: null };
+    getShowcase.mockResolvedValue({
+      showcase: showcase({ audiences: [], freshnessCheckedAt: '2026-12-02T10:00:00Z' }),
+      chapters: [chapter(0, { stale }), chapter(1, { stale: { ...stale, state: 'rewrite' } }), chapter(2)],
+    });
+    setMap({ admin: false });
+    render(<ShowcaseView />);
+    const rail = within(await screen.findByRole('complementary', { name: 'Showcase chapters' }));
+    expect(rail.getByText('1 section being re-checked')).toBeTruthy();
+    expect(rail.getByText('1 rewrite waiting')).toBeTruthy();
+    expect(rail.getByText(/^Last checked /)).toBeTruthy();
+    expect(rail.getAllByLabelText('May be out of date')).toHaveLength(2);
+    expect(screen.getByRole('note').textContent).toContain('May be out of date — PR #42 changed the code it describes; it is being re-checked.');
+    // A reader cannot clear it.
+    expect(screen.queryByRole('button', { name: /mark up to date/ })).toBeNull();
+    fireEvent.click(rail.getByRole('button', { name: /Chapter 2/ }));
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  it('freshness: nothing flagged reads "Up to date"; an admin marks a flagged chapter up to date', async () => {
+    const stale = { state: 'owner' as const, flaggedAt: 'x', prNumber: 5, mergeCommit: 'abc', files: ['src/a.ts'], suggestionId: null, note: 'No AI' };
+    getShowcase.mockResolvedValue({ showcase: showcase({ audiences: [] }), chapters: [chapter(0, { stale })] });
+    markShowcaseSectionFresh.mockResolvedValue(undefined);
+    setMap({ admin: true });
+    render(<ShowcaseView />);
+    await screen.findByText('1 section for the owner to check');
+    getShowcase.mockResolvedValue({ showcase: showcase({ audiences: [] }), chapters: [chapter(0)] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Still true — mark up to date' }));
+    await screen.findByText('Up to date');
+    expect(markShowcaseSectionFresh).toHaveBeenCalledWith('m1', 'chapter', 'c0');
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
   it('without a readable repo the sources are plain text', async () => {
     listRepoDocs.mockRejectedValue(new Error('NO_REPO'));
     getShowcase.mockResolvedValue({ showcase: showcase(), chapters: [chapter(0, { sources: [{ path: 'src/a.ts' }] })] });
@@ -202,6 +249,40 @@ describe('Showcase tab', () => {
     render(<ShowcaseView />);
     await screen.findByText('src/a.ts');
     expect(screen.queryByRole('link', { name: 'src/a.ts' })).toBeNull();
+  });
+});
+
+describe('Showcase live blocks', () => {
+  const leaf = (id: string, text: string, extra: Partial<Node> = {}) =>
+    ({ id, mapId: 'm1', parentId: 'area', childrenIds: [], text, status: null, percentComplete: 0, effortEstimate: 1, dependencies: [], claimedBySession: null, claimedAt: null, ...extra }) as unknown as Node;
+  const nodes = [
+    leaf('root', 'Shop', { parentId: null, childrenIds: ['area'] }),
+    leaf('area', 'Checkout', { parentId: 'root', childrenIds: ['a', 'b'] }),
+    leaf('a', 'Card payments', { percentComplete: 100 }),
+    leaf('b', 'Invoices', { claimedBySession: 'njoerd:worker-3:default', claimedAt: '2026-12-01T10:00:00Z' }),
+  ];
+
+  it('a status strip above the chapter; markers become blocks; an unknown marker shows nothing', async () => {
+    getShowcase.mockResolvedValue({
+      showcase: showcase({ audiences: [] }),
+      chapters: [chapter(0, { body: 'Where we are.\n\n:::live open-by-area\n\n:::live weather\n\n:::live in-progress\n\n:::live recently-shipped\n\nThe end.' })],
+    });
+    setMap({ admin: false });
+    useMindmapStore.setState({ nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), computed: computeTree(nodes) });
+    render(<ShowcaseView />);
+    await screen.findByText('Where we are.');
+    const strip = screen.getByRole('region', { name: 'Live from the map' });
+    expect(strip.textContent).toContain('50% done');
+    expect(strip.textContent).toContain('1 open');
+    expect(strip.textContent).toContain('— delivered in 7 days'); // journal not readable
+    const areas = screen.getByRole('region', { name: 'Open work by area' });
+    expect(areas.textContent).toContain('Checkout');
+    expect(areas.textContent).toContain('1 open');
+    expect(screen.getByRole('region', { name: 'In progress right now' }).textContent).toContain('Invoicesnjoerd · worker-3');
+    expect(screen.getByRole('region', { name: 'Recently shipped' }).textContent).toContain('Not available right now.');
+    expect(screen.getByText('The end.')).toBeTruthy();
+    expect(document.body.textContent).not.toContain(':::');
+    expect(document.body.textContent).not.toContain('weather');
   });
 });
 

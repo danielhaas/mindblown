@@ -709,6 +709,17 @@ export {
   validateShowcaseDiveInput,
   validateShowcaseSuggestionInput,
   validateShowcaseSettingsInput,
+  validateShowcaseDecisionInput,
+  showcaseSuggestionLabel,
+  showcaseSourceHits,
+  showcaseTestNamed,
+  showcaseFreshness,
+  showcaseFreshnessLines,
+  LIVE_BLOCK_KINDS,
+  LIVE_BLOCKS_GUIDE,
+  LIVE_RECENTLY_SHIPPED_DEFAULT,
+  LIVE_RECENTLY_SHIPPED_MAX,
+  splitLiveMarkers,
 } from './showcase.js';
 export type {
   ShowcaseStatus,
@@ -728,6 +739,16 @@ export type {
   ShowcaseDiveInput,
   ShowcaseSuggestionInput,
   ShowcaseSettingsInput,
+  ShowcaseDecisionInput,
+  ShowcaseReview,
+  ShowcaseReviewItem,
+  ShowcaseReviewDive,
+  ShowcaseStaleState,
+  ShowcaseStaleFlag,
+  ShowcaseChangedFile,
+  ShowcaseFreshness,
+  LiveBlockKind,
+  ShowcaseBodyPart,
 } from './showcase.js';
 // Showcase draft: the file a map's fleet writes, imported on merge (server services/showcaseDraft.ts)
 export {

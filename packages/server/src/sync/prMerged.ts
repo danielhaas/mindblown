@@ -26,6 +26,7 @@ import * as events from '../db/events.js';
 import { broadcast } from '../ws.js';
 import type { GitHubMapContext } from '../lib/githubContext.js';
 import { importShowcaseDraftsForMerge } from '../services/showcaseDraft.js';
+import { checkShowcaseFreshnessForMerge } from '../services/showcaseFreshness.js';
 
 export interface MergedPr {
   number: number;
@@ -227,10 +228,18 @@ export async function applyMergedPr(
   // showcase (services/showcaseDraft.ts). Only on the first delivery
   // (`recorded`) — a replay imports nothing. In the background: it reads
   // the forge, and the webhook answers now.
+  //
+  // Then keep the showcase true (services/showcaseFreshness.ts): the merge's
+  // changed files flag the sections anchored to them, one re-check by the
+  // map's AI clears them or leaves a rewrite for the owner. After the draft
+  // import, so a draft written from this merge is not flagged by it.
   const drafted = transitions.filter((t) => t.recorded && t.nodeId).map((t) => t.nodeId);
-  if (drafted.length > 0) {
-    void importShowcaseDraftsForMerge(repoFullName, drafted, { number: pr.number, mergeCommitSha }).catch(() => {});
-  }
+  const draftImport = drafted.length > 0
+    ? importShowcaseDraftsForMerge(repoFullName, drafted, { number: pr.number, mergeCommitSha }).catch(() => {})
+    : Promise.resolve();
+  void draftImport
+    .then(() => checkShowcaseFreshnessForMerge(repoFullName, { number: pr.number, mergeCommitSha }, { resolveForge: opts.resolveForge }))
+    .catch(() => {});
 
   // GitHub's own auto-close honors closing keywords only in the PR
   // BODY. Title-only refs leave the issue open after the merge —

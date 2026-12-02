@@ -3,7 +3,13 @@ import {
   canSeeDive,
   replaceShowcaseParagraph,
   showcaseParagraphs,
+  showcaseFreshness,
+  showcaseFreshnessLines,
+  showcaseSourceHits,
+  showcaseSuggestionLabel,
+  showcaseTestNamed,
   validateShowcaseAudiences,
+  validateShowcaseDecisionInput,
   validateShowcaseChapterInput,
   validateShowcaseDiveInput,
   validateShowcaseSettingsInput,
@@ -64,5 +70,66 @@ describe('validation', () => {
   it('the view type is exported from the package root', () => {
     const view: ShowcaseView = { showcase: null, chapters: [] };
     expect(view.chapters).toEqual([]);
+  });
+});
+
+describe('owner decisions', () => {
+  it('approve or reject; edits only with approve and only those that fit the kind', () => {
+    expect(validateShowcaseDecisionInput({ decision: 'approve' }, 'text-fix')).toBeNull();
+    expect(validateShowcaseDecisionInput({ decision: 'reject' }, 'keep-dive')).toBeNull();
+    expect(validateShowcaseDecisionInput({ decision: 'maybe' }, 'text-fix')).toMatch(/approve or reject/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', text: 'Better.' }, 'text-fix')).toBeNull();
+    expect(validateShowcaseDecisionInput({ decision: 'reject', text: 'Better.' }, 'text-fix')).toMatch(/only with approve/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', text: ' ' }, 'text-fix')).toMatch(/empty/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', title: 'T' }, 'text-fix')).toMatch(/only text/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', title: 'T', body: 'B' }, 'keep-dive')).toBeNull();
+    expect(validateShowcaseDecisionInput({ decision: 'approve', text: 'x' }, 'keep-dive')).toMatch(/title and body/);
+    expect(validateShowcaseDecisionInput({ decision: 'approve', title: '' }, 'keep-dive')).toMatch(/empty/);
+  });
+
+  it('labels name the change', () => {
+    expect(showcaseSuggestionLabel({ kind: 'text-fix', paragraph: 0 }, 'Rollups', null)).toBe('Text fix in “Rollups”, paragraph 1');
+    expect(showcaseSuggestionLabel({ kind: 'text-fix', paragraph: null }, 'Rollups', null)).toBe('Rewrite of “Rollups”');
+    expect(showcaseSuggestionLabel({ kind: 'keep-dive', paragraph: null }, null, 'Why')).toBe('Keep the dive “Why” in a chapter');
+    expect(showcaseSuggestionLabel({ kind: 'text-fix', paragraph: null }, 'Rollups', 'Why')).toBe('Rewrite of the dive “Why” in “Rollups”');
+  });
+});
+
+describe('showcase freshness (Showcase 10/12)', () => {
+  const changed = [
+    { path: 'packages/core/src/compute.ts' },
+    { path: 'docs/guide/setup.md' },
+    { path: 'src/new-name.ts', previousPath: 'src/old-name.ts' },
+  ];
+
+  it('a changed file hits a source by its path, under a source directory, or by a renamed file\'s old path', () => {
+    expect(showcaseSourceHits([{ path: 'packages/core/src/compute.ts' }], changed)).toEqual(['packages/core/src/compute.ts']);
+    expect(showcaseSourceHits([{ path: './packages/core/src/compute.ts' }], changed)).toEqual(['packages/core/src/compute.ts']);
+    expect(showcaseSourceHits([{ path: 'docs/' }], changed)).toEqual(['docs/guide/setup.md']);
+    expect(showcaseSourceHits([{ path: 'docs/guide' }], changed)).toEqual(['docs/guide/setup.md']);
+    expect(showcaseSourceHits([{ path: 'src/old-name.ts' }], changed)).toEqual(['src/new-name.ts']);
+    // A prefix that is not a directory is no hit; nor is an untouched file.
+    expect(showcaseSourceHits([{ path: 'packages/core/src/comp' }, { path: 'README.md' }], changed)).toEqual([]);
+    expect(showcaseSourceHits([], changed)).toEqual([]);
+  });
+
+  it('a test is named while its file still has the name', () => {
+    expect(showcaseTestNamed("it('rolls up by effort', …)", 'rolls up by effort')).toBe(true);
+    expect(showcaseTestNamed("it('rolls up by count', …)", 'rolls up by effort')).toBe(false);
+    expect(showcaseTestNamed('anything', '  ')).toBe(true);
+  });
+
+  it('the Freshness box counts flagged sections by state; nothing flagged is "Up to date"', () => {
+    const flag = (state: 'checking' | 'rewrite' | 'owner') => ({
+      stale: { state, flaggedAt: 'x', prNumber: 1, mergeCommit: null, files: [], suggestionId: null, note: null },
+    });
+    const f = showcaseFreshness({ freshnessCheckedAt: '2026-12-02T12:00:00Z' }, [flag('checking'), flag('checking'), flag('rewrite'), { stale: null }]);
+    expect(f).toEqual({ checking: 2, rewrites: 1, owner: 0, checkedAt: '2026-12-02T12:00:00Z' });
+    expect(showcaseFreshnessLines(f, () => 'today 12:00')).toEqual(['2 sections being re-checked', '1 rewrite waiting', 'Last checked today 12:00']);
+    expect(showcaseFreshnessLines(showcaseFreshness({ freshnessCheckedAt: null }, [{ stale: null }, flag('owner')]), String)).toEqual([
+      '1 section for the owner to check',
+      'Not checked against a merge yet',
+    ]);
+    expect(showcaseFreshnessLines(showcaseFreshness({ freshnessCheckedAt: null }, []), String)[0]).toBe('Up to date');
   });
 });

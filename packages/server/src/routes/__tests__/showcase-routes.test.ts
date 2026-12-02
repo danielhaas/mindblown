@@ -19,6 +19,10 @@ const svc = vi.hoisted(() => ({
   listSuggestions: vi.fn(),
   createSuggestion: vi.fn(),
   decide: vi.fn(),
+  review: vi.fn(),
+  opened: vi.fn(),
+  publishDive: vi.fn(),
+  fresh: vi.fn(),
   readiness: vi.fn(),
   startDraft: vi.fn(),
 }));
@@ -42,6 +46,10 @@ vi.mock('../../services/showcase.js', async () => {
     listSuggestions: (...a: unknown[]) => svc.listSuggestions(...a),
     createSuggestion: (...a: unknown[]) => svc.createSuggestion(...a),
     decideSuggestion: (...a: unknown[]) => svc.decide(...a),
+    getReview: (...a: unknown[]) => svc.review(...a),
+    markDiveOpened: (...a: unknown[]) => svc.opened(...a),
+    publishDive: (...a: unknown[]) => svc.publishDive(...a),
+    markSectionFresh: (...a: unknown[]) => svc.fresh(...a),
   };
 });
 vi.mock('../../services/showcaseDraft.js', async () => {
@@ -176,7 +184,49 @@ describe('showcase routes', () => {
     svc.decide.mockResolvedValueOnce({ id: 's1', status: 'approved' });
     const ok = await app.inject({ method: 'POST', url, payload: { decision: 'approve' } });
     expect(ok.json()).toEqual({ suggestion: { id: 's1', status: 'approved' } });
-    expect(svc.decide).toHaveBeenCalledWith(MAP, 'u1', 's1', 'approve');
+    expect(svc.decide).toHaveBeenCalledWith(MAP, 'u1', 's1', 'approve', { text: undefined, title: undefined, body: undefined });
+
+    svc.decide.mockResolvedValueOnce({ id: 's1', status: 'approved' });
+    await app.inject({ method: 'POST', url, payload: { decision: 'approve', text: 'Edited.', title: 'T', body: 'B' } });
+    expect(svc.decide).toHaveBeenLastCalledWith(MAP, 'u1', 's1', 'approve', { text: 'Edited.', title: 'T', body: 'B' });
+  });
+
+  it('the review needs admin; a viewer counts a dive open; promoting a dive needs admin and a web session', async () => {
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: `${base}/review` })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `${base}/dives/d1/publish` })).statusCode).toBe(403);
+    expect(svc.review).not.toHaveBeenCalled();
+    expect(svc.publishDive).not.toHaveBeenCalled();
+
+    svc.opened.mockResolvedValueOnce(undefined);
+    expect((await app.inject({ method: 'POST', url: `${base}/dives/d1/opened` })).statusCode).toBe(204);
+    expect(svc.opened).toHaveBeenCalledWith(MAP, 'd1', 'u1');
+    svc.opened.mockRejectedValueOnce(new service.ShowcaseNotFoundError('no'));
+    expect((await app.inject({ method: 'POST', url: `${base}/dives/d2/opened` })).statusCode).toBe(404);
+
+    state.perm = { [MAP]: 'admin' };
+    svc.review.mockResolvedValueOnce({ pending: [], dives: [] });
+    const review = await app.inject({ method: 'GET', url: `${base}/review` });
+    expect(review.json()).toEqual({ pending: [], dives: [] });
+    expect(svc.review).toHaveBeenCalledWith(MAP);
+    svc.publishDive.mockResolvedValueOnce(undefined);
+    expect((await app.inject({ method: 'POST', url: `${base}/dives/d1/publish` })).statusCode).toBe(204);
+    expect(svc.publishDive).toHaveBeenCalledWith(MAP, 'd1');
+  });
+
+  it('marking a flagged section up to date needs admin; kind and id go through; a bad kind is a 400', async () => {
+    const app = await buildApp();
+    expect((await app.inject({ method: 'POST', url: `${base}/sections/chapter/c1/fresh` })).statusCode).toBe(403);
+    expect(svc.fresh).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'admin' };
+    svc.fresh.mockResolvedValueOnce(undefined);
+    expect((await app.inject({ method: 'POST', url: `${base}/sections/dive/d1/fresh` })).statusCode).toBe(204);
+    expect(svc.fresh).toHaveBeenCalledWith(MAP, 'dive', 'd1');
+    svc.fresh.mockRejectedValueOnce(new service.ShowcaseValidationError('kind is chapter or dive'));
+    expect((await app.inject({ method: 'POST', url: `${base}/sections/node/x/fresh` })).statusCode).toBe(400);
+    svc.fresh.mockRejectedValueOnce(new service.ShowcaseNotFoundError('no'));
+    expect((await app.inject({ method: 'POST', url: `${base}/sections/chapter/gone/fresh` })).statusCode).toBe(404);
   });
 
   it('an API key or agent token never decides, even as admin (needs a web session)', async () => {
@@ -195,6 +245,9 @@ describe('showcase routes', () => {
       expect(res.json().error.code).toBe('SHOWCASE_DECISION_NEEDS_SESSION');
     }
     expect(svc.decide).not.toHaveBeenCalled();
+    auth = { authSource: 'api-key' };
+    expect((await app.inject({ method: 'POST', url: `${base}/dives/d1/publish` })).json().error.code).toBe('SHOWCASE_DECISION_NEEDS_SESSION');
+    expect(svc.publishDive).not.toHaveBeenCalled();
     auth = { authSource: 'jwt', actor: 'person' };
     svc.decide.mockResolvedValueOnce({ id: 's1', status: 'approved' });
     expect((await app.inject({ method: 'POST', url, payload: { decision: 'approve' } })).statusCode).toBe(200);

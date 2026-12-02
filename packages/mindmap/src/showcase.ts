@@ -3,7 +3,8 @@
  * reader sees, the audience's suggested path, what a source links to,
  * the "About this showcase" lines, and the per-reader read marks.
  */
-import type { Showcase, ShowcaseAudience, ShowcaseChapterView, ShowcaseSource } from '@mindblown/core';
+import type { Showcase, ShowcaseAudience, ShowcaseChapterView, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
+import { showcaseFreshness, showcaseFreshnessLines } from '@mindblown/core';
 import { headingSlug } from './docs.js';
 
 /** In reading order. A draft chapter is the owner's work in progress: admins only. */
@@ -56,8 +57,7 @@ function shortDate(iso: string): string {
 
 /**
  * The "About this showcase" lines: what it was written from, who published
- * it. (The freshness line — how far the code moved since — comes with the
- * freshness check; until then the commit and its date say how old it is.)
+ * it. How current it is stands in the Freshness box (freshnessLines).
  */
 export function aboutLines(showcase: Showcase, nameOf: (userId: string) => string | null): string[] {
   const lines: string[] = [];
@@ -70,6 +70,76 @@ export function aboutLines(showcase: Showcase, nameOf: (userId: string) => strin
     lines.push('Draft: not published yet.');
   }
   return lines;
+}
+
+// ── Owner review (ShowcaseReview.tsx) ────────────────────────────
+
+/** Sources as editable text: one per line, `path`, then ` § section` or ` (test: name)` — what sourceLabel shows. */
+export function sourcesToText(sources: ShowcaseSource[]): string {
+  return sources.map(sourceLabel).join('\n');
+}
+
+/** The inverse of sourcesToText; blank lines dropped. */
+export function textToSources(text: string): ShowcaseSource[] {
+  const out: ShowcaseSource[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const section = line.match(/^(.*?)\s*§\s*(.+)$/);
+    if (section && section[1].trim()) {
+      out.push({ path: section[1].trim(), section: section[2].trim() });
+      continue;
+    }
+    const test = line.match(/^(.*?)\s*\(test:\s*(.+)\)$/);
+    if (test && test[1].trim()) {
+      out.push({ path: test[1].trim(), test: test[2].trim() });
+      continue;
+    }
+    out.push({ path: line });
+  }
+  return out;
+}
+
+/**
+ * Move a chapter one place up (-1) or down (+1) in reading order: the
+ * position writes that make it so (the two chapters swap), or [] at an end.
+ */
+export function moveChapter(
+  chapters: Array<Pick<ShowcaseChapterView, 'id' | 'position'>>,
+  chapterId: string,
+  dir: -1 | 1,
+): Array<{ id: string; position: number }> {
+  const ordered = [...chapters].sort((a, b) => a.position - b.position);
+  const i = ordered.findIndex((c) => c.id === chapterId);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= ordered.length) return [];
+  // Positions may have gaps or repeats: renumber by index so the swap is exact.
+  return [
+    { id: ordered[i].id, position: j },
+    { id: ordered[j].id, position: i },
+    ...ordered.map((c, k) => ({ id: c.id, position: k })).filter((c, k) => k !== i && k !== j && ordered[k].position !== k),
+  ];
+}
+
+/** An audience id for a new label: a slug, unique among `taken`. */
+export function audienceIdFor(label: string, taken: ReadonlySet<string>): string {
+  const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'audience';
+  let id = base;
+  for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+  return id;
+}
+
+/** A reader's own suggestion, named under the chapter it is about. */
+export function ownSuggestionLabel(s: Pick<ShowcaseSuggestion, 'kind' | 'paragraph'>, diveTitle: string | null): string {
+  if (s.kind === 'keep-dive') return `Keep the dive “${diveTitle ?? 'untitled'}”`;
+  return s.paragraph == null ? 'Your rewrite of this chapter' : `Your fix to paragraph ${s.paragraph + 1}`;
+}
+
+/** What a reader reads about their own suggestion's outcome. */
+export function suggestionOutcome(s: Pick<ShowcaseSuggestion, 'kind' | 'status'>): string {
+  if (s.status === 'pending') return 'waiting for the owner';
+  if (s.status === 'rejected') return s.kind === 'keep-dive' ? 'not kept — it stays yours' : 'not taken';
+  return s.kind === 'keep-dive' ? 'kept — every reader sees it now' : 'taken — the chapter reads this way now';
 }
 
 // ── Per-reader memory (this browser) ─────────────────────────────
@@ -124,4 +194,23 @@ export function writeStoredAudience(mapId: string, audienceId: string, store: St
   } catch {
     // As above.
   }
+}
+
+// ── Freshness (Showcase 10/12) ───────────────────────────────────
+
+/** The Freshness box: the chapters the reader sees and their published dives. */
+export function freshnessLines(showcase: Showcase, chapters: ShowcaseChapterView[]): string[] {
+  const sections = chapters.flatMap((c) => [c, ...c.dives.filter((d) => d.state === 'published')]);
+  const time = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  };
+  return showcaseFreshnessLines(showcaseFreshness(showcase, sections), time);
+}
+
+/** The note on a flagged section: which merge, and where its re-check stands. */
+export function staleNote(stale: ShowcaseStaleFlag): string {
+  const where =
+    stale.state === 'checking' ? 'it is being re-checked' : stale.state === 'rewrite' ? 'a rewrite waits for the owner' : 'the owner checks it';
+  return `May be out of date — PR #${stale.prNumber} changed the code it describes; ${where}.`;
 }

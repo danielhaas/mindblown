@@ -38,6 +38,8 @@ function sampleView(): ShowcaseView {
       audiences: [{ id: 'pm', label: 'Product manager', suggestedPath: [0] }],
       sourceCommit: 'abc1234',
       openQuestions: [],
+      freshnessCheckedAt: T,
+      freshnessMerge: 'abc1234',
       publishedBy: 'u1',
       publishedAt: T,
       createdAt: T,
@@ -54,11 +56,13 @@ function sampleView(): ShowcaseView {
         example: 'A shop',
         sources: [{ path: 'packages/core/src/compute.ts', test: 'rolls up' }],
         status: 'published',
+        sourceCommit: null,
+        stale: { state: 'checking', flaggedAt: T, prNumber: 42, mergeCommit: 'def5678', files: ['packages/core/src/compute.ts'], suggestionId: null, note: null },
         createdAt: T,
         updatedAt: T,
         dives: [
-          { id: 'd1', chapterId: 'c1', title: 'Weighted rollup', body: 'By effort.', sources: [], state: 'published', createdBy: 'u1', createdAt: T, updatedAt: T },
-          { id: 'd2', chapterId: 'c1', title: 'My private dive', body: 'Only mine.', sources: [], state: 'private', createdBy: 'u2', createdAt: T, updatedAt: T },
+          { id: 'd1', chapterId: 'c1', title: 'Weighted rollup', body: 'By effort.', sources: [], state: 'published', createdBy: 'u1', opens: 0, sourceCommit: null, stale: null, createdAt: T, updatedAt: T },
+          { id: 'd2', chapterId: 'c1', title: 'My private dive', body: 'Only mine.', sources: [], state: 'private', createdBy: 'u2', opens: 3, sourceCommit: null, stale: null, createdAt: T, updatedAt: T },
         ],
       },
     ],
@@ -80,6 +84,9 @@ describe('showcase tools', () => {
     expect(out).toContain('packages/core/src/compute.ts test "rolls up"');
     expect(out).toContain('Dive: Weighted rollup');
     expect(out).not.toContain('My private dive');
+    // Showcase 10/12: a flagged chapter says so, and the Freshness line sums it up.
+    expect(out).toContain('⚠ May be out of date — PR #42 changed packages/core/src/compute.ts; being re-checked');
+    expect(out).toContain('Freshness: 1 section being re-checked · Last checked');
     const none = await getShowcaseTool.handler(memoryBackend({ showcase: null, chapters: [] }).backend, { mapId: 'm1' } as never);
     expect(none).toContain('no showcase');
   });

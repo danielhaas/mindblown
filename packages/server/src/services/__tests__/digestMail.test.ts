@@ -143,6 +143,10 @@ vi.mock('../../db/mergeReviews.js', () => ({
   reviewsSince: async (mapIds: string[], since: Date) =>
     mergeReviewsState.rows.filter((r) => mapIds.includes(r.mapId) && Date.parse(r.reviewedAt) >= since.getTime()),
 }));
+const showcaseState = vi.hoisted(() => ({ pending: [] as Array<{ mapId: string; suggestion: Record<string, unknown>; chapterTitle: string | null; diveTitle: string | null }> }));
+vi.mock('../../db/showcase.js', () => ({
+  listPendingSuggestionsForMaps: async (mapIds: string[]) => showcaseState.pending.filter((p) => mapIds.includes(p.mapId)),
+}));
 vi.mock('../approvals.js', () => ({ listPendingApprovals: async (u: string) => ({ items: state.approvals[u] ?? [] }) }));
 
 import {
@@ -226,6 +230,7 @@ beforeEach(() => {
   slack.postDm.mockImplementation(async () => ({ ok: true }));
   state.lintRuns = {};
   state.suggestions = {};
+  showcaseState.pending = [];
   sendEmail.mockReset();
   sendEmail.mockImplementation(async () => ({ ok: true }));
   state.smtp = true;
@@ -358,6 +363,26 @@ describe('once a day', () => {
     const mail = (sendEmail.mock.calls[0] as unknown as [{ subject: string; text: string }])[0];
     expect(mail.subject).toBe('2 open items in MindBlown');
     expect(mail.text).toContain('Proposed n1');
+  });
+
+  it('showcase suggestions: one line each to the map\'s admins, linked to the Showcase tab', async () => {
+    const suggestion = (id: string) => ({ id, kind: 'text-fix', paragraph: 0, text: 'Better words.', createdAt: '2026-10-30T19:10:00Z' });
+    showcaseState.pending = [
+      { mapId: 'm1', suggestion: suggestion('s1'), chapterTitle: 'Rollups', diveTitle: null },
+      { mapId: 'm2', suggestion: { ...suggestion('s2'), kind: 'keep-dive', paragraph: null, text: null }, chapterTitle: 'Gantt', diveTitle: 'Why' },
+    ];
+    state.role['u1|m2'] = 'edit';
+    const items = await openItemsForUser('u1', MORNING);
+    expect(items).toEqual([
+      {
+        groupId: 'm1',
+        groupName: 'Alpha',
+        question: 'Showcase suggestion: Text fix in “Rollups”, paragraph 1 — approve, edit or reject?',
+        title: 'Better words.',
+        since: '2026-10-30T19:10:00Z',
+        url: expect.stringMatching(/\/\?map=m1&view=showcase$/),
+      },
+    ]);
   });
 
   it('nothing open: no mail', async () => {

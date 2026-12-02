@@ -52,6 +52,10 @@ export interface Showcase {
   sourceCommit: string | null;
   /** The draft's open questions (core showcaseDraft.ts); each is an ask to the map owner. */
   openQuestions: string[];
+  /** When a merge was last compared with the sections' sources (Showcase 10/12); null = never. */
+  freshnessCheckedAt: string | null;
+  /** The merge commit last compared — a webhook replay of it changes nothing. */
+  freshnessMerge: string | null;
   publishedBy: string | null;
   publishedAt: string | null;
   createdAt: string;
@@ -70,6 +74,10 @@ export interface ShowcaseChapter {
   example: string | null;
   sources: ShowcaseSource[];
   status: ShowcaseChapterStatus;
+  /** The commit this chapter was last confirmed against; null = the showcase's sourceCommit. */
+  sourceCommit: string | null;
+  /** Set when a merge touched its sources: "may be out of date" (Showcase 10/12). */
+  stale: ShowcaseStaleFlag | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -82,6 +90,12 @@ export interface ShowcaseDive {
   sources: ShowcaseSource[];
   state: ShowcaseDiveState;
   createdBy: string | null;
+  /** How often readers opened it (POST …/dives/:id/opened) — the owner promotes popular private ones. */
+  opens: number;
+  /** The commit this dive was last confirmed against; null = the showcase's sourceCommit. */
+  sourceCommit: string | null;
+  /** Set when a merge touched its sources (published dives only). */
+  stale: ShowcaseStaleFlag | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -94,7 +108,7 @@ export interface ShowcaseSuggestion {
   chapterId: string | null;
   /** 0-based paragraph of the chapter body (showcaseParagraphs); null = the whole chapter. */
   paragraph: number | null;
-  /** The dive a keep-dive is about. */
+  /** The dive a keep-dive is about; on a text fix: the dive whose body it rewrites (the re-check's rewrite). */
   diveId: string | null;
   /** The proposed text (a text fix); null for a keep-dive. */
   text: string | null;
@@ -136,6 +150,80 @@ export interface ShowcaseDiveInput {
 export type ShowcaseSuggestionInput =
   | { kind: 'keep-dive'; diveId: string }
   | { kind: 'text-fix'; chapterId: string; paragraph?: number | null; text: string };
+
+/**
+ * The owner's decision on a suggestion (POST …/suggestions/:id/decision).
+ * Approve with edits: a text fix's `text`, a kept dive's `title` / `body`
+ * replace what the reader proposed before it goes live.
+ */
+export interface ShowcaseDecisionInput {
+  decision: 'approve' | 'reject';
+  text?: string;
+  title?: string;
+  body?: string;
+}
+
+/** A pending suggestion with what it changes, for the owner's review. */
+export interface ShowcaseReviewItem {
+  suggestion: ShowcaseSuggestion;
+  chapterTitle: string | null;
+  /** The text a text fix replaces: the paragraph, or the whole body; null when it is gone. */
+  current: string | null;
+  /** The dive a keep-dive would publish (a dive rewrite: the dive it rewrites). */
+  dive: ShowcaseDive | null;
+  /** The re-check's flag, when this suggestion is its rewrite (Showcase 10/12): which merge, why. */
+  stale: ShowcaseStaleFlag | null;
+}
+
+/** A private dive (any reader's) and how often it was opened — the owner may promote it. */
+export interface ShowcaseReviewDive extends ShowcaseDive {
+  chapterTitle: string;
+}
+
+/** GET /api/maps/:id/showcase/review (admin). */
+export interface ShowcaseReview {
+  pending: ShowcaseReviewItem[];
+  /** Private and suggested dives, most opened first. */
+  dives: ShowcaseReviewDive[];
+}
+
+/** One line naming a suggestion, for the Review list, waiting_on_humans and the daily mail. */
+export function showcaseSuggestionLabel(
+  s: Pick<ShowcaseSuggestion, 'kind' | 'paragraph'>,
+  chapterTitle: string | null,
+  diveTitle: string | null,
+): string {
+  const chapter = chapterTitle ? `“${chapterTitle}”` : 'a chapter';
+  if (s.kind === 'keep-dive') return `Keep the dive “${diveTitle ?? 'untitled'}” in ${chapter}`;
+  if (s.kind === 'text-fix' && diveTitle) return `Rewrite of the dive “${diveTitle}” in ${chapter}`;
+  if (s.kind === 'text-fix') return s.paragraph == null ? `Rewrite of ${chapter}` : `Text fix in ${chapter}, paragraph ${s.paragraph + 1}`;
+  return `Suggestion on ${chapter}`;
+}
+
+/** Why this decision is not acceptable, or null. Edits only with approve, and only the ones that fit the kind. */
+export function validateShowcaseDecisionInput(input: unknown, kind: ShowcaseSuggestionKind): string | null {
+  if (!isObject(input)) return 'a decision is an object';
+  if (input.decision !== 'approve' && input.decision !== 'reject') return 'decision is approve or reject';
+  const edits = (['text', 'title', 'body'] as const).filter((k) => input[k] !== undefined);
+  if (edits.length === 0) return null;
+  if (input.decision !== 'approve') return 'edits come only with approve';
+  if (kind === 'text-fix') {
+    if (edits.some((k) => k !== 'text')) return 'a text fix takes only text';
+    if (typeof input.text !== 'string' || !input.text.trim()) return 'text must not be empty';
+    if (input.text.length > MAX_BODY) return `text is at most ${MAX_BODY} characters`;
+    return null;
+  }
+  if (edits.includes('text')) return 'a kept dive takes title and body, not text';
+  if (input.title !== undefined) {
+    if (typeof input.title !== 'string' || !input.title.trim()) return 'title must not be empty';
+    if (input.title.length > MAX_TITLE) return `title is at most ${MAX_TITLE} characters`;
+  }
+  if (input.body !== undefined) {
+    if (typeof input.body !== 'string' || !input.body.trim()) return 'body must not be empty';
+    if (input.body.length > MAX_BODY) return `body is at most ${MAX_BODY} characters`;
+  }
+  return null;
+}
 
 export interface ShowcaseSettingsInput {
   status?: ShowcaseStatus;
@@ -272,4 +360,207 @@ export function validateShowcaseSettingsInput(input: unknown): string | null {
     if (typeof input.sourceCommit !== 'string' || !/^[0-9a-f]{7,64}$/i.test(input.sourceCommit)) return 'sourceCommit is a commit sha';
   }
   return null;
+}
+
+// ── Live blocks (Showcase 3/12) ──────────────────────────────────
+//
+// "Where it stands" is never written text that goes stale: a chapter body
+// holds a marker line and the Showcase tab draws the block from the map
+// when the reader opens it.
+
+export type LiveBlockKind = 'status' | 'open-by-area' | 'recently-shipped' | 'in-progress';
+export const LIVE_BLOCK_KINDS: readonly LiveBlockKind[] = ['status', 'open-by-area', 'recently-shipped', 'in-progress'];
+
+/** How many deliveries `:::live recently-shipped` lists without a count. */
+export const LIVE_RECENTLY_SHIPPED_DEFAULT = 5;
+export const LIVE_RECENTLY_SHIPPED_MAX = 20;
+
+/**
+ * The markers, for whoever writes a chapter body (the draft brief points
+ * the AI here; update_showcase_chapter repeats the short form).
+ */
+export const LIVE_BLOCKS_GUIDE = `Live blocks — numbers computed from the map when the reader opens the chapter. Never write "where it stands" (progress, counts, what shipped, who works on what) as text: it goes stale. Put a marker on a line of its own instead:
+
+:::live status            progress of the active version (the root when there is none), open leaves, parked leaves, delivered in the last 7 days
+:::live open-by-area      open leaves per top-level branch of the map (the issue inbox listed last, parked branches left out)
+:::live recently-shipped  the last deliveries with their PR; add a count for more or fewer (":::live recently-shipped 10", at most 20)
+:::live in-progress       the tickets claimed right now, with the worker and fleet that hold them
+
+Every chapter already opens with a status strip; use :::live status only where the chapter's text talks about the numbers. A marker inside a code block is text. An unknown marker shows nothing.`;
+
+export type ShowcaseBodyPart =
+  | { type: 'markdown'; text: string }
+  | { type: 'live'; kind: LiveBlockKind; count: number | null };
+
+const LIVE_MARKER = /^ {0,3}:::live(?:\s(.*))?$/;
+/**
+ * The first drafts (Showcase 4/12 brief before this) wrote
+ * `<!-- live: progress|health|schedule|open-work|versions -->`; they still
+ * render, mapped onto today's kinds.
+ */
+const LEGACY_LIVE_MARKER = /^ {0,3}<!--\s*live:\s*([a-z-]+)\s*-->\s*$/;
+const LEGACY_LIVE_KINDS: Record<string, LiveBlockKind> = {
+  progress: 'status',
+  health: 'status',
+  schedule: 'status',
+  versions: 'status',
+  'open-work': 'open-by-area',
+};
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * A chapter body cut at its `:::live <kind> [count]` marker lines (each on
+ * a line of its own, outside code fences). An unknown kind is dropped —
+ * rendered as nothing, never as raw text. A bare `:::` line right after a
+ * marker (container-directive habit) is dropped with it.
+ */
+export function splitLiveMarkers(body: string): ShowcaseBodyPart[] {
+  const parts: ShowcaseBodyPart[] = [];
+  let buf: string[] = [];
+  let fence: string | null = null;
+  let afterMarker = false;
+  const flush = () => {
+    const text = buf.join('\n');
+    if (text.trim()) parts.push({ type: 'markdown', text });
+    buf = [];
+  };
+  for (const line of body.split('\n')) {
+    const wasAfterMarker = afterMarker;
+    afterMarker = false;
+    if (fence) {
+      buf.push(line);
+      const close = FENCE.exec(line);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length && line.trim() === close[1]) fence = null;
+      continue;
+    }
+    const open = FENCE.exec(line);
+    if (open) {
+      fence = open[1];
+      buf.push(line);
+      continue;
+    }
+    const legacy = LEGACY_LIVE_MARKER.exec(line);
+    if (legacy) {
+      flush();
+      const kind = LEGACY_LIVE_KINDS[legacy[1]];
+      // Two legacy markers often stood together (progress + health): one block is enough.
+      const last = parts[parts.length - 1];
+      if (kind && !(last?.type === 'live' && last.kind === kind)) parts.push({ type: 'live', kind, count: null });
+      continue;
+    }
+    const m = LIVE_MARKER.exec(line);
+    if (m) {
+      flush();
+      const [word, arg] = (m[1] ?? '').trim().split(/\s+/);
+      const kind = LIVE_BLOCK_KINDS.find((k) => k === word);
+      if (kind) parts.push({ type: 'live', kind, count: arg && /^\d+$/.test(arg) ? Number(arg) : null });
+      afterMarker = true;
+      continue;
+    }
+    if (wasAfterMarker && line.trim() === ':::') continue;
+    buf.push(line);
+  }
+  flush();
+  return parts;
+}
+
+// ── Freshness (Showcase 10/12) ───────────────────────────────────
+//
+// Every chapter and published dive knows what it was built from (its
+// sources) and the commit it was last confirmed against. A merge to the
+// default branch whose changed files hit a section's sources flags that
+// section — only that one — "may be out of date"; one re-check per merge
+// (the map's AI, within its aiPolicy) clears the flag or leaves a rewrite
+// suggestion for the owner.
+
+/**
+ * checking — flagged; the re-check of the merge has not answered yet;
+ * rewrite  — the re-check found it out of date; a rewrite suggestion waits for the owner;
+ * owner    — out of date or not checkable by the AI (no AI on the map, the
+ *            model failed, a named test is gone with no rewrite): the owner
+ *            checks it by hand (`note` says why).
+ */
+export type ShowcaseStaleState = 'checking' | 'rewrite' | 'owner';
+
+export interface ShowcaseStaleFlag {
+  state: ShowcaseStaleState;
+  flaggedAt: string;
+  /** The merge that flagged it (the latest one, when several did). */
+  prNumber: number;
+  mergeCommit: string | null;
+  /** The merge's changed files that hit its sources. */
+  files: string[];
+  /** The rewrite suggestion waiting for the owner (state rewrite). */
+  suggestionId: string | null;
+  /** Why it is out of date, or why the AI could not check it. */
+  note: string | null;
+}
+
+/** A file a merged PR changed (the forge's PR files). */
+export interface ShowcaseChangedFile {
+  path: string;
+  /** A renamed file's old path. */
+  previousPath?: string;
+}
+
+const normPath = (p: string) => p.trim().replace(/^\.?\//, '').replace(/\/+$/, '');
+
+/** Does this changed path touch this source path (the file itself, or a file under a source directory)? */
+function pathHits(source: string, changed: string): boolean {
+  const s = normPath(source);
+  const c = normPath(changed);
+  if (!s || !c) return false;
+  return c === s || c.startsWith(`${s}/`);
+}
+
+/**
+ * The changed files that hit these sources, in the order they changed. A
+ * renamed file hits by its old path too; a source naming a test hits when
+ * its test file changes (its name may have gone with the change — the
+ * re-check looks).
+ */
+export function showcaseSourceHits(sources: ShowcaseSource[], changed: ShowcaseChangedFile[]): string[] {
+  const hits: string[] = [];
+  for (const f of changed) {
+    const paths = [f.path, ...(f.previousPath ? [f.previousPath] : [])];
+    if (sources.some((s) => paths.some((p) => pathHits(s.path, p)))) hits.push(f.path);
+  }
+  return [...new Set(hits)];
+}
+
+/** Does a source file's text still name this test? A crude word match — enough to see a test renamed or removed. */
+export function showcaseTestNamed(fileText: string, testName: string): boolean {
+  const name = testName.trim();
+  return name.length === 0 || fileText.includes(name);
+}
+
+/** The Freshness box in the left rail. */
+export interface ShowcaseFreshness {
+  /** Sections flagged and waiting for the re-check. */
+  checking: number;
+  /** Sections the re-check found out of date, a rewrite waiting for the owner. */
+  rewrites: number;
+  /** Sections the owner checks by hand. */
+  owner: number;
+  checkedAt: string | null;
+}
+
+export function showcaseFreshness(
+  showcase: Pick<Showcase, 'freshnessCheckedAt'>,
+  sections: Array<{ stale: ShowcaseStaleFlag | null }>,
+): ShowcaseFreshness {
+  const count = (state: ShowcaseStaleState) => sections.filter((s) => s.stale?.state === state).length;
+  return { checking: count('checking'), rewrites: count('rewrite'), owner: count('owner'), checkedAt: showcase.freshnessCheckedAt };
+}
+
+/** The box's lines: "Up to date" or what waits, then when it was last checked. */
+export function showcaseFreshnessLines(f: ShowcaseFreshness, formatTime: (iso: string) => string): string[] {
+  const n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`;
+  const lines: string[] = [];
+  if (f.checking > 0) lines.push(`${n(f.checking, 'section', 'sections')} being re-checked`);
+  if (f.rewrites > 0) lines.push(`${n(f.rewrites, 'rewrite', 'rewrites')} waiting`);
+  if (f.owner > 0) lines.push(`${n(f.owner, 'section', 'sections')} for the owner to check`);
+  if (lines.length === 0) lines.push('Up to date');
+  lines.push(f.checkedAt ? `Last checked ${formatTime(f.checkedAt)}` : 'Not checked against a merge yet');
+  return lines;
 }

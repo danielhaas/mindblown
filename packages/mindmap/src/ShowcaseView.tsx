@@ -3,8 +3,11 @@
  * (core showcase.ts, GET /api/maps/:id/showcase).
  *
  * Left rail: the "I'm a" audience switch (its suggested chapters marked),
- * the chapters with reading time and a ✓ once read (this browser), and
- * "About this showcase". Right: one chapter — body (markdown, Mermaid
+ * the chapters with reading time and a ✓ once read (this browser),
+ * "About this showcase" and the Freshness box (Showcase 10/12: sections a
+ * merge flagged, being re-checked or with a rewrite waiting, and when it was
+ * last checked; a flagged chapter carries ⚠ and a note, and an admin may mark
+ * it up to date). Right: one chapter — body (markdown, Mermaid
  * drawn), "Example from the code", "Where this lives" (a doc opens in the
  * Docs tab, any other file on the forge), Back / Next. At phone width the
  * rail stacks above the chapter.
@@ -13,24 +16,37 @@
  * own ticket; disabled until then), everyone else "No showcase yet". A
  * draft reaches admins only (the server holds it back from the rest),
  * with a Publish button.
+ *
+ * Admins switch between Read and Review (ShowcaseReview.tsx: suggestions
+ * to approve / edit / reject, readers' dive topics by opens, chapter and
+ * audience editing, publish / unpublish); the Review switch carries the
+ * count of waiting suggestions. A reader sees what became of their own
+ * suggestions under the chapter they are about.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ShowcaseChapterView, ShowcaseView as ShowcaseData } from '@mindblown/core';
+import type { ShowcaseChapterView, ShowcaseSuggestion, ShowcaseView as ShowcaseData, FleetJournal } from '@mindblown/core';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { queueDocOpen } from './docs.js';
 import { MARKDOWN_CSS, Markdown } from './Markdown.js';
+import { ShowcaseReview } from './ShowcaseReview.js';
+import { ChapterBody, StatusStrip } from './LiveBlocks.js';
+import { LIVE_JOURNAL_DAYS, type LiveInput } from './liveBlocks.js';
 import {
   aboutLines,
+  freshnessLines,
   isSuggested,
   markChapterRead,
+  ownSuggestionLabel,
   pickAudience,
   readChapterIds,
   readerChapters,
   readStoredAudience,
   sourceLabel,
   sourceTarget,
+  staleNote,
+  suggestionOutcome,
   writeStoredAudience,
 } from './showcase.js';
 
@@ -45,14 +61,24 @@ const ACCENT_SOFT = '#eef2ff';
 const GOOD = '#15803d';
 const WARN_SOFT = '#fffbeb';
 const WARN_LINE = '#fde68a';
+const WARN = '#b45309';
 
 type RepoInfo = { docPaths: ReadonlySet<string>; fileWebUrlBase: string } | null;
 
 export function ShowcaseView() {
   const mapId = useMindmapStore((s) => s.currentMapId);
   const members = useMindmapStore((s) => s.members);
+  const currentMap = useMindmapStore((s) => s.currentMap);
+  const nodes = useMindmapStore((s) => s.nodes);
+  const computed = useMindmapStore((s) => s.computed);
+  const versions = useMindmapStore((s) => s.versions);
+  const [journal, setJournal] = useState<FleetJournal | null>(null);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
   const isAdmin = useIsMapAdmin();
+  const me = useMindmapStore((s) => s.user?.id ?? null);
+  const pending = useMindmapStore((s) => s.showcasePending);
+  const [mode, setMode] = useState<'read' | 'review'>('read');
+  const [mine, setMine] = useState<ShowcaseSuggestion[]>([]);
   const [data, setData] = useState<ShowcaseData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoInfo>(null);
@@ -61,6 +87,8 @@ export function ShowcaseView() {
   const [read, setRead] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [marking, setMarking] = useState(false);
+  const [freshError, setFreshError] = useState<string | null>(null);
   const mapRef = useRef(mapId);
   mapRef.current = mapId;
   const bodyRef = useRef<HTMLElement>(null);
@@ -72,6 +100,13 @@ export function ShowcaseView() {
       if (mapRef.current !== mapId) return;
       setData(next);
       setError(null);
+      // The reader's own suggestions and what became of them (an admin's list holds everyone's: keep theirs).
+      if (next.showcase) {
+        api.listShowcaseSuggestions(mapId).then(
+          (r) => mapRef.current === mapId && setMine(r.suggestions),
+          () => {},
+        );
+      }
     } catch (err) {
       if (mapRef.current === mapId) setError(err instanceof Error ? err.message : String(err));
     }
@@ -83,7 +118,18 @@ export function ShowcaseView() {
     setRepo(null);
     setChapterId(null);
     setPublishError(null);
+    setMine([]);
+    setMode('read');
+    setJournal(null);
     if (!mapId) return;
+    // Live blocks: what was delivered (with its PR) and which fleet holds a claim.
+    // Unreadable: those numbers show "—", the rest still comes from the map.
+    api.fetchFleetJournal(mapId, { from: new Date(Date.now() - LIVE_JOURNAL_DAYS * 86_400_000).toISOString() }).then(
+      (r) => {
+        if (mapRef.current === mapId) setJournal(r.journal);
+      },
+      () => {},
+    );
     setRead(readChapterIds(mapId));
     setAudienceId(readStoredAudience(mapId));
     // The repo's docs tell a doc (opens in the Docs tab) from any other file
@@ -108,6 +154,23 @@ export function ShowcaseView() {
   const current =
     chapters.find((c) => c.id === chapterId) ?? chapters.find((c) => isSuggested(audience, c)) ?? chapters[0] ?? null;
   const index = current ? chapters.indexOf(current) : -1;
+  // Computed when the reader opens the tab, and again as the map changes under them.
+  const live = useMemo<LiveInput | null>(
+    () =>
+      currentMap && currentMap.id === mapId
+        ? {
+            nodes,
+            computed,
+            rootNodeId: currentMap.rootNodeId,
+            inboxNodeId: currentMap.githubInboxNodeId ?? null,
+            statusWorkflow: currentMap.statusWorkflow,
+            versions,
+            journal,
+            now: new Date(),
+          }
+        : null,
+    [currentMap, mapId, nodes, computed, versions, journal],
+  );
 
   const open = (c: ShowcaseChapterView) => {
     setChapterId(c.id);
@@ -129,6 +192,20 @@ export function ShowcaseView() {
       setPublishError(err instanceof Error ? err.message : String(err));
     } finally {
       setPublishing(false);
+    }
+  };
+
+  const markFresh = async (id: string) => {
+    if (!mapId || marking) return;
+    setMarking(true);
+    try {
+      setFreshError(null);
+      await api.markShowcaseSectionFresh(mapId, 'chapter', id);
+      await load();
+    } catch (err) {
+      setFreshError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setMarking(false);
     }
   };
 
@@ -175,11 +252,35 @@ export function ShowcaseView() {
   }
 
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name ?? null;
+  const myOnChapter = current ? mine.filter((s) => s.suggestedBy === me && s.chapterId === current.id) : [];
+  const diveTitle = (diveId: string | null) => (current?.dives.find((d) => d.id === diveId)?.title ?? null);
 
   return (
-    <div style={containerStyle}>
+    <div style={{ ...containerStyle, display: 'flex', flexDirection: 'column' }}>
       <style>{showcaseCss}</style>
-      <div className="mb-showcase-grid">
+      {isAdmin && (
+        <div style={modeBarStyle} role="tablist" aria-label="Showcase mode">
+          {(['read', 'review'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={mode === m}
+              onClick={() => setMode(m)}
+              style={{ ...modeButtonStyle, ...(mode === m ? modeButtonActiveStyle : {}) }}
+            >
+              {m === 'read' ? 'Read' : 'Review'}
+              {m === 'review' && pending > 0 && <span style={badgeStyle}>{pending}</span>}
+            </button>
+          ))}
+        </div>
+      )}
+      {isAdmin && mode === 'review' && mapId ? (
+        <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 24px 48px' }}>
+          <ShowcaseReview mapId={mapId} showcase={showcase} chapters={chapters} nameOf={nameOf} onChanged={load} />
+        </div>
+      ) : (
+      <div className="mb-showcase-grid" style={{ flex: 1, minHeight: 0 }}>
         <aside className="mb-showcase-rail" aria-label="Showcase chapters">
           {showcase.audiences.length > 0 && (
             <div style={{ padding: '12px 14px 10px', borderBottom: `1px solid ${HAIRLINE}` }}>
@@ -232,6 +333,11 @@ export function ShowcaseView() {
                     {i + 1}. {c.title}
                     {c.status === 'draft' && <span style={{ color: FAINT, fontWeight: 400 }}> (draft)</span>}
                   </span>
+                  {c.stale && (
+                    <span style={{ color: WARN, flex: 'none' }} title={staleNote(c.stale)} aria-label="May be out of date">
+                      ⚠
+                    </span>
+                  )}
                   <span style={{ fontSize: 11, color: FAINT, flex: 'none' }}>{Math.max(1, Math.round(c.readingMinutes))} min</span>
                   <span style={{ width: 14, color: GOOD, flex: 'none', textAlign: 'right' }} aria-label={read.has(c.id) ? 'Read' : undefined}>
                     {read.has(c.id) ? '✓' : ''}
@@ -245,7 +351,12 @@ export function ShowcaseView() {
             {aboutLines(showcase, nameOf).map((line) => (
               <div key={line}>{line}</div>
             ))}
-            {/* Freshness line ("the code moved on since") — Showcase 10/12 fills it in. */}
+          </div>
+          <div style={aboutStyle} aria-label="Freshness">
+            <div style={{ fontWeight: 600, color: INK, marginBottom: 4 }}>Freshness</div>
+            {freshnessLines(showcase, chapters).map((line) => (
+              <div key={line}>{line}</div>
+            ))}
           </div>
         </aside>
 
@@ -265,9 +376,20 @@ export function ShowcaseView() {
                 Chapter {index + 1} of {chapters.length} · {Math.max(1, Math.round(current.readingMinutes))} min read
               </div>
               <h1 style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', margin: '0 0 18px' }}>{current.title}</h1>
+              {current.stale && (
+                <div style={staleBannerStyle} role="note">
+                  <span style={{ flex: 1, minWidth: 200 }}>{staleNote(current.stale)}</span>
+                  {isAdmin && (
+                    <button type="button" onClick={() => void markFresh(current.id)} disabled={marking} style={secondaryButtonStyle}>
+                      Still true — mark up to date
+                    </button>
+                  )}
+                  {freshError && <span style={{ flexBasis: '100%', color: '#b91c1c', fontSize: 12 }}>{freshError}</span>}
+                </div>
+              )}
+              {live && <StatusStrip input={live} />}
               <div className="mb-md">
-                {/* Live blocks (Showcase 3/12) plug into the body's markers here. */}
-                <Markdown>{current.body}</Markdown>
+                <ChapterBody body={current.body} input={live} />
               </div>
               {current.example && (
                 <section style={exampleStyle} aria-label="Example from the code">
@@ -310,6 +432,17 @@ export function ShowcaseView() {
                 </p>
               )}
               {/* Ask panel (Showcase 6/12), Dive in (7/12) and "This is wrong" (8/12) plug in here. */}
+              {myOnChapter.length > 0 && (
+                <section aria-label="Your suggestions" style={{ marginTop: 22, fontSize: 12.5, color: MUTED, lineHeight: 1.7 }}>
+                  <div style={{ fontWeight: 600, color: INK }}>Your suggestions</div>
+                  {myOnChapter.map((s) => (
+                    <div key={s.id}>
+                      {ownSuggestionLabel(s, diveTitle(s.diveId))}:{' '}
+                      <span style={{ color: s.status === 'approved' ? GOOD : s.status === 'rejected' ? '#b91c1c' : INK }}>{suggestionOutcome(s)}</span>
+                    </div>
+                  ))}
+                </section>
+              )}
               <div style={{ display: 'flex', gap: 8, marginTop: 28, paddingTop: 16, borderTop: `1px solid ${HAIRLINE}` }}>
                 <button type="button" disabled={index <= 0} onClick={() => open(chapters[index - 1])} style={secondaryButtonStyle}>
                   ← Back
@@ -338,6 +471,7 @@ export function ShowcaseView() {
           )}
         </main>
       </div>
+      )}
     </div>
   );
 }
@@ -354,6 +488,36 @@ function Placeholder({ title, body }: { title: string; body: string }) {
 // ── Styles ───────────────────────────────────────────────────────
 
 const containerStyle: React.CSSProperties = { height: '100%', background: PAPER, overflow: 'hidden' };
+
+const modeBarStyle: React.CSSProperties = {
+  display: 'flex',
+  gap: 2,
+  padding: '6px 14px',
+  borderBottom: `1px solid ${HAIRLINE}`,
+  background: RAISED,
+  flex: 'none',
+};
+const modeButtonStyle: React.CSSProperties = {
+  padding: '3px 12px',
+  fontSize: 12,
+  fontWeight: 500,
+  border: 'none',
+  borderRadius: 4,
+  background: 'transparent',
+  color: MUTED,
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+};
+const modeButtonActiveStyle: React.CSSProperties = { background: ACCENT_SOFT, color: ACCENT, fontWeight: 600 };
+const badgeStyle: React.CSSProperties = {
+  marginLeft: 5,
+  padding: '0 6px',
+  borderRadius: 8,
+  background: ACCENT,
+  color: '#fff',
+  fontSize: 10.5,
+  fontWeight: 600,
+};
 
 const selectStyle: React.CSSProperties = {
   flex: 1,
@@ -393,6 +557,8 @@ const draftBannerStyle: React.CSSProperties = {
   maxWidth: 860,
   boxSizing: 'border-box',
 };
+
+const staleBannerStyle: React.CSSProperties = { ...draftBannerStyle, fontSize: 12.5, color: WARN };
 
 const exampleStyle: React.CSSProperties = {
   maxWidth: 860,

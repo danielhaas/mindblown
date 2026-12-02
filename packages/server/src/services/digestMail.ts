@@ -14,7 +14,9 @@
  * plan-hygiene line from the daily self-check (lint/daily.ts):
  * "Navy App: 24 without estimate, 3 oversized", linking to the map's lint
  * panel — and one line per open setup suggestion (#723,
- * services/setupSuggestions). Nothing open and no hygiene line, no mail.
+ * services/setupSuggestions) — and, to a map's admins, one line per
+ * reader suggestion waiting on its showcase (Showcase tab → Review).
+ * Nothing open and no hygiene line, no mail.
  * Fleet service users get none; a person can switch it off
  * (routes/digestMail.ts).
  *
@@ -32,7 +34,7 @@
  * mail's, with the same retry rule; maps muted for Slack DMs are left out
  * of it. Without SLACK_BOT_TOKEN no DM goes.
  */
-import { isNoQuestion, lintDigestLine, notLiveLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
+import { isNoQuestion, lintDigestLine, notLiveLabel, showcaseSuggestionLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
 import type { AskRow, LintRun, MergeReview, PendingApproval, SlackMessage, SuggestionView } from '@mindblown/core';
 import { paginateGitHub } from '@mindblown/integrations';
 import * as digestDb from '../db/digestMails.js';
@@ -41,6 +43,7 @@ import { postDm, slackConfigured } from '../lib/slack.js';
 import * as mapDb from '../db/maps.js';
 import * as lintRunsDb from '../db/lintRuns.js';
 import * as mergeReviewDb from '../db/mergeReviews.js';
+import * as showcaseDb from '../db/showcase.js';
 import { emailConfigured, escapeHtml, sendEmail } from '../lib/email.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
 import { checkMapAccess } from '../lib/mapAccess.js';
@@ -393,6 +396,27 @@ export function suggestionItems(list: SuggestionView[], maps: Map<string, string
     }));
 }
 
+/** Reader suggestions waiting on a map's showcase, for its admins: one line each, to the Showcase tab. */
+export function showcaseItems(list: showcaseDb.PendingShowcaseSuggestion[], maps: Map<string, string>): DigestItem[] {
+  return list
+    .filter((p) => maps.has(p.mapId))
+    .map((p) => ({
+      groupId: p.mapId,
+      groupName: maps.get(p.mapId)!,
+      question: `Showcase suggestion: ${showcaseSuggestionLabel(p.suggestion, p.chapterTitle, p.diveTitle)} — approve, edit or reject?`,
+      title: p.suggestion.text ? p.suggestion.text.replace(/\s+/g, ' ').slice(0, 200) : null,
+      since: p.suggestion.createdAt,
+      url: `${FRONTEND_URL}/?map=${p.mapId}&view=showcase`,
+    }));
+}
+
+async function showcaseItemsForUser(userId: string, liveMaps: Array<{ id: string; name: string }>): Promise<DigestItem[]> {
+  const mine = new Map<string, string>();
+  for (const m of liveMaps) if (!(await checkMapAccess(userId, m.id, 'admin'))) mine.set(m.id, m.name);
+  if (mine.size === 0) return [];
+  return showcaseItems(await showcaseDb.listPendingSuggestionsForMaps([...mine.keys()]), mine);
+}
+
 export interface DigestGroup {
   name: string;
   items: DigestItem[];
@@ -509,6 +533,7 @@ export async function openItemsForUser(
   // Best effort: a failed read of the suggestions leaves them out, not the mail.
   const suggestions = await listSuggestions(userId, {}, now).catch(() => ({ items: [] }));
   items.push(...suggestionItems(suggestions.items, live));
+  items.push(...(await showcaseItemsForUser(userId, liveMaps)));
   return items;
 }
 
