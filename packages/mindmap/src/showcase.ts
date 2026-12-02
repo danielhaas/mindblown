@@ -4,7 +4,7 @@
  * the "About this showcase" lines, and the per-reader read marks.
  */
 import type { Showcase, ShowcaseAudience, ShowcaseChapterView, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
-import { showcaseFreshness, showcaseFreshnessLines, showcaseStaleCause } from '@mindblown/core';
+import { showcaseFreshness, showcaseFreshnessLines, showcaseParagraphs, showcaseStaleCause } from '@mindblown/core';
 import { headingSlug } from './docs.js';
 
 /** In reading order. A draft chapter is the owner's work in progress: admins only. */
@@ -222,7 +222,56 @@ export function freshnessLines(showcase: Showcase, chapters: ShowcaseChapterView
 
 /** The note on a flagged section: which merge (or the weekly check), and where its re-check stands. */
 export function staleNote(stale: ShowcaseStaleFlag): string {
+  if (stale.changeRequest) {
+    const r = stale.changeRequest;
+    const what = r.paragraph != null ? `paragraph ${r.paragraph + 1}` : 'this text';
+    return `May be out of date — the change ${r.ref ?? `“${r.text}”`} a reader asked for is done, so ${what} describes the old behaviour; the owner rewrites it.`;
+  }
   const where =
     stale.state === 'checking' ? 'it is being re-checked' : stale.state === 'rewrite' ? 'a rewrite waits for the owner' : 'the owner checks it';
   return `May be out of date — ${showcaseStaleCause(stale)}; ${where}.`;
+}
+
+// ── "This is wrong" (Showcase 8/12) ──────────────────────────────
+
+/** One rendered block of a chapter body; `paragraph` = its index for "This is wrong", null = no link under it. */
+export interface BodyBlock {
+  text: string;
+  paragraph: number | null;
+}
+
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
+const LIVE_ONLY = /^(?: {0,3}:::live(?:\s.*)?| {0,3}:::)$/;
+
+/**
+ * A chapter body cut into the paragraphs "This is wrong" names — the same
+ * indexes as core showcaseParagraphs, so a text fix replaces the paragraph
+ * the reader saw. A code block with blank lines in it spans several
+ * paragraphs: it renders as one block, without a link (a fix of one piece
+ * of it would break it). A paragraph of only live-block markers is computed,
+ * not written: no link either.
+ */
+export function bodyBlocks(body: string): BodyBlock[] {
+  const blocks: BodyBlock[] = [];
+  let open: string[] | null = null;
+  showcaseParagraphs(body).forEach((p, i) => {
+    const fences = p.split('\n').filter((l) => FENCE_LINE.test(l)).length;
+    if (open) {
+      open.push(p);
+      if (fences % 2 === 1) {
+        blocks.push({ text: open.join('\n\n'), paragraph: null });
+        open = null;
+      }
+      return;
+    }
+    if (fences % 2 === 1) {
+      open = [p];
+      return;
+    }
+    const liveOnly = p.split('\n').every((l) => LIVE_ONLY.test(l));
+    blocks.push({ text: p, paragraph: liveOnly ? null : i });
+  });
+  const left = open as string[] | null;
+  if (left) blocks.push({ text: left.join('\n\n'), paragraph: null });
+  return blocks;
 }

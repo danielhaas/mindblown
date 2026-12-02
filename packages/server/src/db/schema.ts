@@ -1232,3 +1232,23 @@ export const showcaseSuggestions = pgTable(
   },
   (t) => [index('showcase_suggestions_showcase_idx').on(t.showcaseId, t.status)],
 );
+
+// "This is wrong" → a change to the product (Showcase 8/12): the ticket a
+// reader filed against a chapter paragraph or a dive. The paragraph shows
+// "Change requested" until the ticket is done; then done_at is set and the
+// section flagged for a rewrite.
+export const showcaseChangeRequests = pgTable(
+  'showcase_change_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    showcaseId: uuid('showcase_id').notNull().references(() => showcases.id, { onDelete: 'cascade' }),
+    chapterId: uuid('chapter_id').notNull().references(() => showcaseChapters.id, { onDelete: 'cascade' }),
+    paragraph: integer('paragraph'),
+    diveId: uuid('dive_id').references(() => showcaseDives.id, { onDelete: 'cascade' }),
+    nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+    requestedBy: uuid('requested_by').references(() => users.id, { onDelete: 'set null' }),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('showcase_change_requests_showcase_idx').on(t.showcaseId)],
+);
