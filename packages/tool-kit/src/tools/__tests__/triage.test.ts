@@ -201,6 +201,8 @@ function makeRecorder(): Recorder {
     buildQuickShowcase: async () => { throw new Error('not used'); },
     addAnswerToDocs: async () => { throw new Error('not used'); },
     listDocChanges: async () => { throw new Error('not used'); },
+    getDocsFill: async () => { throw new Error('not used'); },
+    startDocsFill: async () => { throw new Error('not used'); },
   };
   return state;
 }

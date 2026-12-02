@@ -40,7 +40,7 @@ describe('mapSetupCatalogue', () => {
     const entries = mapSetupCatalogue(bare);
     expect(entries.map((e) => e.id)).toEqual([
       'description', 'repository', 'fleet', 'trusted-people', 'versions', 'estimates',
-      'fleet-auto-check', 'deploy-probe', 'slack-channel', 'slack-approvals', 'doc-drift-sweep',
+      'fleet-auto-check', 'deploy-probe', 'slack-channel', 'slack-approvals', 'doc-drift-sweep', 'docs-fill',
     ]);
     for (const e of entries) {
       expect(e.scope).toBe('map');
@@ -172,6 +172,16 @@ describe('mapSetupCatalogue', () => {
       ],
     };
     expect(get({ map: { ...repo, docDriftSweep: true }, lastDocDrift }, 'doc-drift-sweep').detail).toBe('On; the last run (2026-12-01) checked 2 docs, 1 stale one.');
+  });
+
+  it('docs fill: needs a repo and a fleet; on with the setting or once a fill ran', () => {
+    const repo = { githubRepoOwner: 'o', githubRepoName: 'navy' };
+    expect(get({}, 'docs-fill')).toMatchObject({ state: 'unavailable', unavailableReason: expect.stringContaining('repository') });
+    expect(get({ map: repo }, 'docs-fill')).toMatchObject({ state: 'unavailable', unavailableReason: expect.stringContaining('fleet') });
+    const ready = { ...repo, fleetId: 'f' };
+    expect(get({ map: ready }, 'docs-fill')).toMatchObject({ state: 'off', href: '/?map=m1&settings=ai-policy', detail: expect.stringContaining('Fill the docs') });
+    expect(get({ map: { ...ready, docsFill: true } }, 'docs-fill')).toMatchObject({ state: 'on', detail: 'On: the first showcase draft fills the docs too.' });
+    expect(get({ map: ready, docsFillStarted: true }, 'docs-fill')).toMatchObject({ state: 'on', detail: expect.stringContaining('A docs fill ran') });
   });
 
   it('slack channel: on with an active channel; approvals need ticket.proposed named', () => {

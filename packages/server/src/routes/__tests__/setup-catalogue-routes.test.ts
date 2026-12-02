@@ -102,6 +102,7 @@ describe('GET /api/maps/:id/setup', () => {
     expect(e['slack-channel']).toMatchObject({ state: 'on', detail: 'Posts to C0123ABCD.' });
     expect(e['slack-approvals'].state).toBe('on');
     expect(e['doc-drift-sweep']).toMatchObject({ state: 'off', href: '/?map=m1&settings=ai-policy' });
+    expect(e['docs-fill']).toMatchObject({ href: '/?map=m1&settings=ai-policy' });
   });
 
   it("doc-drift sweep: on, with the map's newest run", async () => {

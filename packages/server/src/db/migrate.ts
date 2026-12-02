@@ -1801,6 +1801,13 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS doc_changes_map_idx ON doc_changes (map_id, created_at)`);
+  // ── Fill the docs (Showcase 16) ────────────────────────────────
+  // maps.docs_fill: the maps that exist get FALSE (added with that default),
+  // maps created from now on TRUE (the default set after). doc_changes.source:
+  // 'ask' (Showcase 15) or 'fill' (a page of the fleet's docs fill).
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS docs_fill BOOLEAN NOT NULL DEFAULT FALSE`);
+  await db.execute(sql`ALTER TABLE maps ALTER COLUMN docs_fill SET DEFAULT TRUE`);
+  await db.execute(sql`ALTER TABLE doc_changes ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'ask'`);
   // ── Personal leave (#664) ──────────────────────────────────────
   // user_leave: a person's days off; maps.workers: who does the map's
   // work, one user id per worker track. Empty = nobody's leave applies,

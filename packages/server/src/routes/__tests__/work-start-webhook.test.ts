@@ -38,7 +38,11 @@ const mocks = vi.hoisted(() => ({
   updateNodeMock: vi.fn(),
   broadcastMock: vi.fn(),
   verifySignatureMock: vi.fn(async () => true),
+  checkDocsFillPrMock: vi.fn(async () => null),
 }));
+// A docs fill's PR (Showcase 16) is checked by its own service — its tests
+// are services/__tests__/docsFill.pglite.test.ts; here only the wiring.
+vi.mock('../../services/docsFill.js', () => ({ checkDocsFillPr: mocks.checkDocsFillPrMock }));
 
 // The SQL pre-filter (#310) is a raw jsonb predicate this file's drizzle
 // stub can't evaluate; the JS check after it decides, so pass everything.
@@ -200,7 +204,7 @@ function prPayload(action: string, body: string | null): Record<string, unknown>
       html_url: 'https://github.com/owner/repo/pull/42',
       title: 'feat: thing',
       body,
-      head: { ref: 'feat/thing', sha: 'abc123' },
+      head: { ref: 'feat/thing', sha: 'abc123', repo: { full_name: 'owner/repo' } },
       base: { ref: 'main' },
       user: { login: 'session-bot' },
       mergeable: null,
@@ -234,6 +238,7 @@ beforeEach(() => {
   mocks.updateNodeMock.mockReset();
   mocks.broadcastMock.mockReset();
   mocks.verifySignatureMock.mockReset().mockResolvedValue(true);
+  mocks.checkDocsFillPrMock.mockReset().mockResolvedValue(null);
   process.env.GITHUB_APP_WEBHOOK_SECRET = 'test-secret';
 });
 
@@ -316,5 +321,30 @@ describe('webhook: work-start sync (#245)', () => {
         (call[1] as Record<string, unknown> | undefined)?.assigneeIds !== undefined,
     );
     expect(assigneeCalls).toEqual([['n-10', { assigneeIds: ['session-bot'] }]]);
+  });
+});
+
+describe('webhook: a docs fill PR is handed to its check (Showcase 16)', () => {
+  it('opened / synchronize: the PR goes to checkDocsFillPr with its head; a draft or closed PR does not', async () => {
+    const app = await buildApp();
+    expect((await post(app, 'pull_request', prPayload('opened', 'MindBlown node: 420eb563'))).statusCode).toBe(200);
+    expect(mocks.checkDocsFillPrMock).toHaveBeenCalledWith('owner/repo', {
+      number: 42,
+      title: 'feat: thing',
+      body: 'MindBlown node: 420eb563',
+      url: 'https://github.com/owner/repo/pull/42',
+      headSha: 'abc123',
+      headRef: 'feat/thing',
+      headRepo: 'owner/repo',
+    });
+    await post(app, 'pull_request', prPayload('synchronize', 'x'));
+    expect(mocks.checkDocsFillPrMock).toHaveBeenCalledTimes(2);
+
+    const draft = prPayload('opened', 'x');
+    (draft.pull_request as Record<string, unknown>).draft = true;
+    await post(app, 'pull_request', draft);
+    await post(app, 'pull_request', prPayload('edited', 'x'));
+    expect(mocks.checkDocsFillPrMock).toHaveBeenCalledTimes(2);
+    await app.close();
   });
 });

@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -556,6 +556,7 @@ export interface ToolBackend {
       aiEstimateDrafts?: boolean;
       aiBriefDrafts?: boolean;
       docDriftSweep?: boolean;
+      docsFill?: boolean;
       lintAutoFix?: Partial<Record<string, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };
@@ -621,7 +622,10 @@ export interface ToolBackend {
    * fleet to write the draft from the code. An open draft ticket comes back as it is (`created: false`).
    * A map without a repo or a fleet, or with a published showcase, is refused with the reason.
    */
-  draftShowcase(mapId: string, input: { audience?: string }): Promise<{ node: { id: string; text: string; status: string | null }; created: boolean }>;
+  draftShowcase(
+    mapId: string,
+    input: { audience?: string },
+  ): Promise<{ node: { id: string; text: string; status: string | null }; created: boolean; docsFill?: DocsFillStart | null }>;
   /**
    * The quick version of a map with no showcase — map admins (REST POST /api/maps/:id/showcase/quick):
    * written in seconds from the README, docs and map (the map's AI within its policy, else assembled),
@@ -636,6 +640,13 @@ export interface ToolBackend {
   addAnswerToDocs(mapId: string, question: string): Promise<DocChange>;
   /** Docs written from readers' questions, newest first — map admins (REST GET /api/maps/:id/showcase/doc-changes). */
   listDocChanges(mapId: string): Promise<DocChange[]>;
+  /** Fill the docs (Showcase 16) — map admins (REST GET /api/maps/:id/showcase/docs-fill): can it fill, under way, offered. */
+  getDocsFill(mapId: string): Promise<DocsFillReadiness>;
+  /**
+   * Start a docs fill — map admins (REST POST /api/maps/:id/showcase/docs-fill): the gap check, then a
+   * "Fill the docs" ticket for the map's fleet (none when every page is covered; an open one comes back as it is).
+   */
+  startDocsFill(mapId: string): Promise<DocsFillStart>;
 
   createNode(
     mapId: string,

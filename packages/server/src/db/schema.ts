@@ -147,6 +147,8 @@ export const maps = pgTable('maps', {
   aiBriefDrafts: boolean('ai_brief_drafts').notNull().default(true),
   // Weekly doc-drift sweep (services/docDrift.ts) — opt-in.
   docDriftSweep: boolean('doc_drift_sweep').notNull().default(false),
+  // Fill the docs with the first showcase draft (services/docsFill.ts) — on for new maps.
+  docsFill: boolean('docs_fill').notNull().default(true),
   // Daily self-check (lint/daily.ts): rule id → false switches that rule's
   // auto-fix off. {} = every safe fix on.
   lintAutoFix: jsonb('lint_auto_fix').notNull().default({}),
@@ -1137,6 +1139,8 @@ export const docChanges = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    // 'ask' (Showcase 15) | 'fill' (a page of a docs fill, Showcase 16)
+    source: text('source').notNull().default('ask'),
     askedBy: uuid('asked_by').references(() => users.id, { onDelete: 'set null' }),
     topic: text('topic').notNull(),
     path: text('path').notNull(),

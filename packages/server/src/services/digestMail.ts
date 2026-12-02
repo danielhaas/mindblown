@@ -421,14 +421,14 @@ async function showcaseItemsForUser(userId: string, liveMaps: Array<{ id: string
   return showcaseItems(await showcaseDb.listPendingSuggestionsForMaps([...mine.keys()]), mine);
 }
 
-/** Doc changes written from readers' questions that merged on their own, for the map's admins: one line each, to the Showcase review. */
+/** Doc changes written from readers' questions or a docs fill (Showcase 16) that merged on their own, for the map's admins: one line each, to the Showcase review. */
 export function docChangeItems(list: DocChange[], maps: Map<string, string>): DigestItem[] {
   return list
     .filter((c) => maps.has(c.mapId) && c.status === 'merged')
     .map((c) => ({
       groupId: c.mapId,
       groupName: maps.get(c.mapId)!,
-      question: `Docs written from a question, merged on its own: ${docChangeLabel(c)} — keep it or revert it?`,
+      question: `${c.source === 'fill' ? 'A docs page' : 'Docs written from a question'}, merged on its own: ${docChangeLabel(c)} — keep it or revert it?`,
       title: null,
       since: c.mergedAt,
       url: `${FRONTEND_URL}/?map=${c.mapId}&view=showcase`,

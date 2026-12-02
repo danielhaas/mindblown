@@ -45,10 +45,12 @@ export interface DocChangeCheck {
 export interface DocChange {
   id: string;
   mapId: string;
-  /** Who asked (user id); null when the account is gone. */
+  /** ask: "Add this to the docs" under an answer (Showcase 15); fill: a page of a docs fill the fleet wrote (Showcase 16, docsFill.ts). */
+  source: 'ask' | 'fill';
+  /** Who asked (user id); null when the account is gone, and for a fill. */
   askedBy: string | null;
   askedByName: string | null;
-  /** The reader's question — the topic. Stored for the review, never written into the doc. */
+  /** The reader's question — the topic (a fill: the reference page, e.g. "API"). Stored for the review, never written into the doc. */
   topic: string;
   /** The doc written, e.g. docs/api.md. */
   path: string;
@@ -385,7 +387,8 @@ export function docChangeRevertBody(change: Pick<DocChange, 'path' | 'pr' | 'cre
 }
 
 /** One line for the daily mail and the review. */
-export function docChangeLabel(change: Pick<DocChange, 'path' | 'heading' | 'created' | 'askedByName' | 'pr'>): string {
+export function docChangeLabel(change: Pick<DocChange, 'path' | 'heading' | 'created' | 'askedByName' | 'pr'> & { source?: DocChange['source'] }): string {
   const what = change.created ? `${change.path} (new)` : `"${change.heading}" in ${change.path}`;
-  return `${what}${change.askedByName ? `, asked by ${change.askedByName}` : ''}${change.pr ? ` — PR #${change.pr.number}` : ''}`;
+  const who = change.source === 'fill' ? ', filled from the code' : change.askedByName ? `, asked by ${change.askedByName}` : '';
+  return `${what}${who}${change.pr ? ` — PR #${change.pr.number}` : ''}`;
 }

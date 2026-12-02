@@ -22,7 +22,8 @@
  *   POST   /api/maps/:id/showcase/wrong                        view   … + { case: product|text, title?, proposedText?, files?, reason? }
  *          → ShowcaseWrongOutcome ("This is wrong", Showcase 8/12 — services/showcaseWrong)
  *   GET    /api/maps/:id/showcase/draft                        admin  → ShowcaseDraftReadiness (can it draft, why not)
- *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created } (services/showcaseDraft.ts)
+ *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created, docsFill } (services/showcaseDraft.ts;
+ *          docsFill: the docs fill started with the first draft when the map's docsFill is on — services/docsFill.ts)
  *   POST   /api/maps/:id/showcase/quick                        admin  → 201 { showcase, chapters, via, fallback } — the quick version
  *          of a map with no showcase (services/showcaseQuick.ts); 409 when it has one
  *
@@ -250,8 +251,8 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
 
   app.post<MapParams & { Body: { audience?: unknown } }>('/api/maps/:id/showcase/draft', ADMIN, async (req, reply) => {
     try {
-      const { node, created } = await showcaseDraft.startShowcaseDraft(req.params.id, user(req), req.body ?? {});
-      return reply.status(created ? 201 : 200).send({ node, created });
+      const { node, created, docsFill } = await showcaseDraft.startShowcaseDraft(req.params.id, user(req), req.body ?? {});
+      return reply.status(created ? 201 : 200).send({ node, created, docsFill });
     } catch (err) {
       if (err instanceof showcaseDraft.ShowcaseDraftError) {
         return reply.status(err.status).send({ error: { code: err.code, message: err.message } });

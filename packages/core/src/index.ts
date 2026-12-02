@@ -850,3 +850,20 @@ export {
   docChangeLabel,
 } from './askDocs.js';
 export type { DocChange, DocChangeCheck, DocChangeInput, DocChangeStatus, DocWriteDraft, DocScanFinding, DocChangeMergeInput } from './askDocs.js';
+// Fill the docs (Showcase 16; server services/docsFill.ts)
+export {
+  DOCS_FILL_TAG,
+  DOCS_FILL_MAX_PAGES,
+  DOCS_FILL_DIR,
+  DOCS_FILL_PAGES,
+  isReferenceDocCandidate,
+  docsPagePath,
+  docsGapCheck,
+  docsGapLine,
+  addedSection,
+  citedFiles,
+  sectionHeading,
+  pageForPath,
+  docsFillPrIssues,
+} from './docsFill.js';
+export type { DocsPageKind, DocsGapStatus, DocsPageSpec, DocsGapEntry, DocsGap, RepoDocInput, DocsFillPrFile, DocsFillReadiness, DocsFillStart } from './docsFill.js';

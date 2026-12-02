@@ -152,7 +152,7 @@ export function ShowcaseReview({
       <section style={sectionStyle} aria-label="Docs written from questions">
         <h2 style={h2Style}>Docs written from questions{docChanges ? ` (${docChanges.length})` : ''}</h2>
         <div style={{ ...noteStyle, marginBottom: 8 }}>
-          Readers&rsquo; &ldquo;Add this to the docs&rdquo;: written from the code, checked a second time, and merged on their own when every guard held.
+          Readers&rsquo; &ldquo;Add this to the docs&rdquo; and the pages of the docs fill: written from the code, checked a second time, and merged on their own when every guard held.
         </div>
         {docChanges && docChanges.length === 0 && <div style={noteStyle}>None yet.</div>}
         {docChanges?.map((c) => (
@@ -618,7 +618,7 @@ function DocChangeRow({ change: c, busy, onRevert }: { change: DocChange; busy: 
           <span style={{ color: MUTED }}>
             {' '}
             · {DOC_STATUS[c.status]}
-            {c.askedByName ? ` · asked by ${c.askedByName}` : ''} · {new Date(c.createdAt).toLocaleDateString()}
+            {c.source === 'fill' ? ' · docs fill' : c.askedByName ? ` · asked by ${c.askedByName}` : ''} · {new Date(c.createdAt).toLocaleDateString()}
           </span>
         </span>
         {c.pr && (
@@ -637,7 +637,7 @@ function DocChangeRow({ change: c, busy, onRevert }: { change: DocChange; busy: 
             </button>
           ))}
       </div>
-      <div style={{ color: FAINT, fontSize: 12, marginTop: 2 }}>Asked: {c.topic}</div>
+      <div style={{ color: FAINT, fontSize: 12, marginTop: 2 }}>{c.source === 'fill' ? `Reference page: ${c.topic}` : `Asked: ${c.topic}`}</div>
       {c.reasons.length > 0 && (
         <ul style={{ margin: '4px 0 0 16px', padding: 0, color: MUTED, fontSize: 12 }}>
           {c.reasons.map((r) => (

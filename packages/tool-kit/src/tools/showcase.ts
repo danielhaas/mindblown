@@ -7,8 +7,8 @@
  * decides in the UI (same rule as fleet approvals).
  */
 import { z } from 'zod';
-import { SHOWCASE_CHAPTER_STATUSES, SHOWCASE_QUICK_NOTE, SHOWCASE_SUGGESTION_STATUSES, showcaseFreshness, showcaseFreshnessLines } from '@mindblown/core';
-import type { DocChange, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
+import { docsGapLine, SHOWCASE_CHAPTER_STATUSES, SHOWCASE_QUICK_NOTE, SHOWCASE_SUGGESTION_STATUSES, showcaseFreshness, showcaseFreshnessLines } from '@mindblown/core';
+import type { DocChange, DocsFillStart, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
 function renderSources(sources: ShowcaseSource[]): string | null {
@@ -139,16 +139,47 @@ export const listShowcaseSuggestionsTool = defineTool({
 export const draftShowcaseTool = defineTool({
   name: 'draft_showcase',
   description:
-    "Draft the map's showcase (map admins): creates a ticket on this map for its fleet, which writes docs/showcase-draft.md from the code in its own checkout of the repo. When that ticket's PR merges, MindBlown imports the file as the map's draft showcase (replacing an older draft, never a published one) and puts its open questions to the map owner. Needs a connected repo and a fleet. An open draft ticket is returned instead of a second one.",
+    "Draft the map's showcase (map admins): creates a ticket on this map for its fleet, which writes docs/showcase-draft.md from the code in its own checkout of the repo. When that ticket's PR merges, MindBlown imports the file as the map's draft showcase (replacing an older draft, never a published one) and puts its open questions to the map owner. Needs a connected repo and a fleet. An open draft ticket is returned instead of a second one. With the map's docsFill setting on and no docs fill run yet, the first draft also starts one (see fill_docs) and the draft links the reference pages.",
   schema: {
     mapId: z.string().describe('The map ID'),
     audience: z.string().max(200).optional().describe('Who the showcase is for, one line, e.g. "a new teammate or product manager"; default from the map'),
   },
   handler: async (backend, { mapId, audience }) => {
-    const { node, created } = await backend.draftShowcase(mapId, audience ? { audience } : {});
-    return created
+    const { node, created, docsFill } = await backend.draftShowcase(mapId, audience ? { audience } : {});
+    const head = created
       ? `Created the draft ticket "${node.text}" [id: ${node.id}]. The map's fleet writes the draft; it is imported as the draft showcase when the PR merges.`
       : `A draft ticket is already open: "${node.text}" [id: ${node.id}, status ${node.status ?? 'none'}]. Its merge imports the draft.`;
+    return docsFill ? `${head}
+
+Docs fill (the map's docsFill setting):
+${docsFillText(docsFill)}` : head;
+  },
+});
+
+/** A docs fill's answer: what happened and the gap list. */
+export function docsFillText(r: DocsFillStart): string {
+  const ticket = r.node ? ` [ticket id: ${r.node.id}]` : '';
+  return [`${r.message}${ticket}`, 'Gap list:', ...r.gap.pages.map(docsGapLine)].join('\n');
+}
+
+export const fillDocsTool = defineTool({
+  name: 'fill_docs',
+  description:
+    "Fill the docs of a map's repo (map admins; Showcase 16). Without start: whether the map can fill its docs (needs a repo and a fleet), whether a fill is under way or ever ran, and the map's docsFill setting (the first draft_showcase fills the docs too). start: true runs the gap check — six reference pages (overview, architecture with one mermaid diagram, API, data model, setup-run-test, glossary) against the repo's markdown, each covered (by which doc), thin (a doc misses the basics: a section is added to it) or missing (a new file under docs/) — and puts ONE \"Fill the docs\" ticket for the map's fleet with that list as its brief. The fleet writes only the thin and missing pages, at most 6, from the code with source file references, never rewriting an existing doc. Its PR is checked like an Ask doc change (only markdown added under docs/, the fixed-rule scan, a second AI check of every page against the files it cites) and merges on its own when every guard holds; otherwise it waits for a person with the reasons. Each page shows in list_doc_changes and the showcase review with Revert. Nothing to write → no ticket; an open fill ticket comes back as it is.",
+  schema: {
+    mapId: z.string().describe('The map ID'),
+    start: z.boolean().optional().describe('true: run the gap check and create the fill ticket; omit to only read the state'),
+  },
+  handler: async (backend, { mapId, start }) => {
+    if (start) return docsFillText(await backend.startDocsFill(mapId));
+    const r = await backend.getDocsFill(mapId);
+    const lines = [
+      `docsFill setting: ${r.enabled ? 'on (the first showcase draft fills the docs)' : 'off'}.`,
+      r.canFill ? 'This map can fill its docs.' : `Cannot fill: ${r.message}`,
+      r.openTicket ? `A fill is under way: "${r.openTicket.text}" [id: ${r.openTicket.id}, status ${r.openTicket.status ?? 'none'}].` : r.started ? 'A fill ran before (its pages: list_doc_changes).' : 'No fill has run yet.',
+    ];
+    if (r.offer) lines.push('fill_docs with start: true runs the gap check and creates the ticket.');
+    return lines.join('\n');
   },
 });
 
@@ -178,7 +209,7 @@ export function docChangeLine(c: DocChange): string {
           ? 'refused — no PR opened'
           : 'waits for a person';
   const pr = c.pr ? ` · PR #${c.pr.number} ${c.pr.url}` : '';
-  const who = c.askedByName ? ` · asked by ${c.askedByName}` : '';
+  const who = c.source === 'fill' ? ` · docs fill (${c.topic})` : c.askedByName ? ` · asked by ${c.askedByName}` : '';
   const why = c.reasons.length > 0 ? `\n  why: ${c.reasons.join('; ')}` : '';
   return `- ${where}: ${outcome}${pr}${who}${why}`;
 }
@@ -208,7 +239,7 @@ export const addAnswerToDocsTool = defineTool({
 export const listDocChangesTool = defineTool({
   name: 'list_doc_changes',
   description:
-    "Docs written from readers' questions on a map (\"Add this to the docs\"), newest first — map admins; the Showcase review's \"Docs written from questions\". Each with its doc and section, whether it merged on its own, waits for a person (and why) or was refused, its PR, who asked, and a revert PR if one was opened. Reverting is a person's act in the Showcase review.",
+    "Docs written from readers' questions on a map (\"Add this to the docs\") and the pages of a docs fill (fill_docs), newest first — map admins; the Showcase review's \"Docs written from questions\". Each with its doc and section, whether it merged on its own, waits for a person (and why) or was refused, its PR, who asked, and a revert PR if one was opened. Reverting is a person's act in the Showcase review.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },
@@ -227,4 +258,5 @@ export const showcaseTools = [
   buildQuickShowcaseTool,
   addAnswerToDocsTool,
   listDocChangesTool,
+  fillDocsTool,
 ];

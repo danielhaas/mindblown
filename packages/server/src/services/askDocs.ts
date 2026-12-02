@@ -159,10 +159,10 @@ async function docsUnderDocs(mapId: string): Promise<{ docs: Array<{ path: strin
   return { docs, sample, all };
 }
 
-type MergeTry = { status: 'merged'; mergeCommit: string | null } | { status: 'merging' | 'waiting'; reason: string };
+export type MergeTry = { status: 'merged'; mergeCommit: string | null } | { status: 'merging' | 'waiting'; reason: string };
 
-/** Merge as the map's automation, pinned to the head the guards saw. */
-async function tryMerge(mapId: string, prNumber: number, headSha: string): Promise<MergeTry> {
+/** Merge as the map's automation, pinned to the head the guards saw. Also the docs fill's merge (services/docsFill.ts). */
+export async function tryMerge(mapId: string, prNumber: number, headSha: string): Promise<MergeTry> {
   const ctx = await getForgeContextForMap(mapId).catch(() => null);
   if (!ctx) return { status: 'waiting', reason: 'the map has no forge connection to merge with' };
   const { forge, owner, repo } = ctx;
@@ -318,10 +318,14 @@ export async function addAnswerToDocs(mapId: string, userId: string, input: DocC
 export async function retryDocChangeMerges(now: Date = new Date()): Promise<{ merged: number; waiting: number }> {
   let merged = 0;
   let waiting = 0;
+  // A docs fill has several pages (rows) in one PR: one merge try per PR.
+  const tried = new Map<string, MergeTry>();
   for (const change of await docChangesDb.listMerging()) {
     const headSha = await docChangesDb.headShaOf(change.id);
     if (!change.pr || !headSha) continue;
-    const r = await tryMerge(change.mapId, change.pr.number, headSha);
+    const key = `${change.mapId}#${change.pr.number}@${headSha}`;
+    const r = tried.get(key) ?? (await tryMerge(change.mapId, change.pr.number, headSha));
+    tried.set(key, r);
     if (r.status === 'merged') {
       await docChangesDb.updateDocChange(change.id, { status: 'merged', reasons: [], mergeCommit: r.mergeCommit, mergedAt: now });
       merged++;

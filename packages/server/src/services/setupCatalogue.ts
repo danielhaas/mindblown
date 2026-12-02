@@ -8,7 +8,7 @@
  * The REST routes (routes/setupCatalogue.ts) and the chat backend both call
  * these, so the `setup_status` tool reads what GET /api/…/setup reads.
  */
-import { mapSetupCatalogue, personSetupCatalogue } from '@mindblown/core';
+import { DOCS_FILL_TAG, mapSetupCatalogue, personSetupCatalogue } from '@mindblown/core';
 import type { MapSetupView, PersonSetupView } from '@mindblown/core';
 import * as mapDb from '../db/maps.js';
 import * as fleetDb from '../db/fleets.js';
@@ -54,6 +54,7 @@ export async function mapSetup(mapId: string): Promise<MapSetupView | null> {
       .map((h) => ({ channel: h.slackChannel!, events: h.events, active: h.active })),
     slackConfigured: slackConfigured(),
     lastDocDrift: docDriftRuns[0] ?? null,
+    docsFillStarted: nodes.some((n) => !n.deletedAt && (n.tags ?? []).includes(DOCS_FILL_TAG)),
   });
   return { mapId, mapName: map.name, entries };
 }

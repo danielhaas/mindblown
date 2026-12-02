@@ -11,6 +11,7 @@ import * as showcaseService from '../services/showcase.js';
 import * as showcaseDraft from '../services/showcaseDraft.js';
 import { buildQuickShowcase } from '../services/showcaseQuick.js';
 import * as askDocs from '../services/askDocs.js';
+import * as docsFill from '../services/docsFill.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, parseTickWindow, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -365,6 +366,12 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     buildQuickShowcase: (mapId) => buildQuickShowcase(mapId),
     addAnswerToDocs: (mapId, question) => askDocs.addAnswerToDocs(mapId, userId, { question }),
     listDocChanges: (mapId) => askDocs.listDocChanges(mapId),
+    async getDocsFill(mapId) {
+      const ready = await docsFill.docsFillReadiness(mapId);
+      if (!ready) throw new Error(`Map ${mapId} not found`);
+      return ready;
+    },
+    startDocsFill: (mapId) => docsFill.startDocsFill(mapId, userId),
 
     async createNode(mapId, parentId, text, fields) {
       // Wrong-map guard: same as the REST create — created, held, reported.
@@ -812,6 +819,9 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   'buildQuickShowcase',
   // Docs written from questions: GET /api/maps/:id/showcase/doc-changes asks admin.
   'listDocChanges',
+  // Fill the docs: GET/POST /api/maps/:id/showcase/docs-fill ask admin.
+  'getDocsFill',
+  'startDocsFill',
 ]);
 
 /** Backend methods that take no mapId — they scope themselves to the user. */
