@@ -204,7 +204,7 @@ function prPayload(action: string, body: string | null): Record<string, unknown>
       html_url: 'https://github.com/owner/repo/pull/42',
       title: 'feat: thing',
       body,
-      head: { ref: 'feat/thing', sha: 'abc123' },
+      head: { ref: 'feat/thing', sha: 'abc123', repo: { full_name: 'owner/repo' } },
       base: { ref: 'main' },
       user: { login: 'session-bot' },
       mergeable: null,
@@ -335,6 +335,7 @@ describe('webhook: a docs fill PR is handed to its check (Showcase 16)', () => {
       url: 'https://github.com/owner/repo/pull/42',
       headSha: 'abc123',
       headRef: 'feat/thing',
+      headRepo: 'owner/repo',
     });
     await post(app, 'pull_request', prPayload('synchronize', 'x'));
     expect(mocks.checkDocsFillPrMock).toHaveBeenCalledTimes(2);

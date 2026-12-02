@@ -2069,6 +2069,7 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
           url: pr.html_url,
           headSha: pr.head.sha,
           headRef: pr.head.ref,
+          headRepo: pr.head.repo?.full_name ?? null,
         }).catch((err) => console.warn('[docs-fill] PR check failed:', err instanceof Error ? err.message : err));
       }
     }

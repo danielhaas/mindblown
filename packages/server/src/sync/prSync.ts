@@ -37,7 +37,7 @@ export interface GhPrPayload {
   state: 'open' | 'closed';
   merged: boolean;
   draft: boolean;
-  head: { ref: string; sha: string };
+  head: { ref: string; sha: string; repo?: { full_name: string } | null };
   base: { ref: string };
   html_url: string;
   user: { login: string } | null;

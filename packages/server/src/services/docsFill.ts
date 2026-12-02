@@ -246,6 +246,20 @@ export interface DocsFillPr {
   url: string;
   headSha: string;
   headRef: string;
+  /** owner/name of the repo the head branch lives in (a fork's differs); null when the forge did not say. */
+  headRepo: string | null;
+}
+
+/**
+ * Only the fleet's own branch for the fill ticket counts: a branch in the
+ * same repo (so pushed by someone with write access — the fleet) named
+ * `fleet/<first 8 of the ticket id>-…`, as the fleet names its branches.
+ * Naming the ticket in a PR's text is not enough: on a public repo anyone
+ * can open a PR from a fork that names it, and the fill merges on its own.
+ */
+export function isFleetFillBranch(repoFullName: string, pr: Pick<DocsFillPr, 'headRef' | 'headRepo'>, ticketId: string): boolean {
+  if (!pr.headRepo || pr.headRepo.toLowerCase() !== repoFullName.toLowerCase()) return false;
+  return pr.headRef.startsWith(`fleet/${ticketId.slice(0, 8)}-`);
 }
 
 export interface DocsFillCheckOptions {
@@ -280,6 +294,10 @@ const inFlight = new Set<string>();
 export async function checkDocsFillPr(repoFullName: string, pr: DocsFillPr, opts: DocsFillCheckOptions = {}): Promise<DocChange[] | null> {
   const ticket = await fillTicketOf(repoFullName, pr);
   if (!ticket) return null;
+  if (!isFleetFillBranch(repoFullName, pr, ticket.id)) {
+    console.warn(`[docs-fill] PR #${pr.number} on ${repoFullName} names fill ticket ${ticket.id} but is not the fleet's branch (${pr.headRepo ?? '?'}:${pr.headRef}) — not checked, waits for a person`);
+    return null;
+  }
   const key = `${ticket.mapId}#${pr.number}@${pr.headSha}`;
   if (inFlight.has(key)) return null;
   inFlight.add(key);

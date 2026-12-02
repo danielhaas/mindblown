@@ -156,7 +156,8 @@ const prOf = (number: number, ticketId: string, head = `fill-${number}`): DocsFi
   body: `Gap list …\n\nMindBlown node: ${ticketId}`,
   url: `https://web.example/o/r/pull/${number}`,
   headSha: head,
-  headRef: head,
+  headRef: `fleet/${ticketId.slice(0, 8)}-fill-the-docs`,
+  headRepo: 'o/r',
 });
 
 beforeEach(async () => {
@@ -290,5 +291,9 @@ describe('Fill the docs (PGlite, stubbed checker, in-memory forge)', () => {
 
     expect(await checkDocsFillPr('o/r', { ...prOf(number, node!.id), body: 'no ticket' }, { io })).toBeNull();
     expect(await checkDocsFillPr('other/repo', prOf(number, node!.id), { io })).toBeNull();
+    // Naming the ticket is not enough: a fork's PR, or another branch, is not the fill.
+    expect(await checkDocsFillPr('o/r', { ...prOf(number, node!.id), headRepo: 'stranger/r' }, { io })).toBeNull();
+    expect(await checkDocsFillPr('o/r', { ...prOf(number, node!.id), headRepo: null }, { io })).toBeNull();
+    expect(await checkDocsFillPr('o/r', { ...prOf(number, node!.id), headRef: 'docs-please-merge' }, { io })).toBeNull();
   });
 });
