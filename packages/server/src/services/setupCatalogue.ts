@@ -15,6 +15,7 @@ import * as fleetDb from '../db/fleets.js';
 import * as versionDb from '../db/versions.js';
 import * as digestDb from '../db/digestMails.js';
 import * as answererDb from '../db/answerer.js';
+import * as docDriftDb from '../db/docDriftRuns.js';
 import { getMapForgeKind } from '../lib/githubContext.js';
 import { forgeProblemForMap } from '../lib/forgeProblem.js';
 import { slackConfigured } from '../lib/slack.js';
@@ -27,7 +28,7 @@ export async function mapSetup(mapId: string): Promise<MapSetupView | null> {
   const data = await mapDb.getMap(mapId);
   if (!data) return null;
   const { map, nodes } = data;
-  const [forgeKind, forgeProblem, fleet, trust, versions, hooks] = await Promise.all([
+  const [forgeKind, forgeProblem, fleet, trust, versions, hooks, docDriftRuns] = await Promise.all([
     getMapForgeKind(mapId),
     // A failed reachability check must not fail the catalogue: "no problem known".
     forgeProblemForMap(map).catch(() => null),
@@ -35,6 +36,7 @@ export async function mapSetup(mapId: string): Promise<MapSetupView | null> {
     trustService.getTrustPolicy(mapId),
     versionDb.listVersions(mapId),
     webhookService.listWebhooks(mapId),
+    docDriftDb.listRuns(mapId, 1),
   ]);
   const entries = mapSetupCatalogue({
     map: { ...map, forgeKind, forgeProblem },
@@ -51,6 +53,7 @@ export async function mapSetup(mapId: string): Promise<MapSetupView | null> {
       .filter((h) => h.slackChannel)
       .map((h) => ({ channel: h.slackChannel!, events: h.events, active: h.active })),
     slackConfigured: slackConfigured(),
+    lastDocDrift: docDriftRuns[0] ?? null,
   });
   return { mapId, mapName: map.name, entries };
 }

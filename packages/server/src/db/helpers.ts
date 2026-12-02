@@ -166,6 +166,7 @@ export function dbMapToCore(row: Record<string, unknown>): MindMap {
     triageLabelWriteback: (get('triageLabelWriteback', 'triage_label_writeback') as boolean) ?? false,
     aiEstimateDrafts: (get('aiEstimateDrafts', 'ai_estimate_drafts') as boolean) ?? true,
     aiBriefDrafts: (get('aiBriefDrafts', 'ai_brief_drafts') as boolean) ?? true,
+    docDriftSweep: (get('docDriftSweep', 'doc_drift_sweep') as boolean) ?? false,
     lintAutoFix: sanitizeLintAutoFix(get('lintAutoFix', 'lint_auto_fix')),
     holidayJurisdiction: (get('holidayJurisdiction', 'holiday_jurisdiction') as string | null) ?? null,
     deployProbe: (get('deployProbe', 'deploy_probe') as string | null) ?? null,

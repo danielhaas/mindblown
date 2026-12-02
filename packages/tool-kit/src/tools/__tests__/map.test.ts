@@ -396,3 +396,14 @@ describe('update_map tool — mergeRisk (#740)', () => {
   });
 });
 
+
+describe('update_map tool — docDriftSweep', () => {
+  it('accepts the opt-in and forwards it to the backend', async () => {
+    const schema = z.object(updateMapTool.schema);
+    expect(schema.safeParse({ mapId: 'm1', docDriftSweep: true }).success).toBe(true);
+    expect(schema.safeParse({ mapId: 'm1', docDriftSweep: 'yes' }).success).toBe(false);
+    const recorder = makeRecordingBackend();
+    await updateMapTool.handler(recorder.backend, { mapId: 'm1', docDriftSweep: true } as never);
+    expect(recorder.lastUpdate).toEqual({ mapId: 'm1', fields: { docDriftSweep: true } });
+  });
+});

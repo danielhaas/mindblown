@@ -12,6 +12,7 @@ const s = vi.hoisted(() => ({
   fleetUser: false,
   slack: { configured: true, link: null } as Record<string, unknown>,
   slackConfigured: true,
+  docDriftRuns: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock('../../db/permissions.js', () => ({
@@ -48,6 +49,7 @@ vi.mock('../../services/webhooks.js', () => ({
 }));
 vi.mock('../../services/slack.js', () => ({ getSlackSettings: async () => s.slack }));
 vi.mock('../../lib/slack.js', () => ({ slackConfigured: () => s.slackConfigured }));
+vi.mock('../../db/docDriftRuns.js', () => ({ listRuns: async () => s.docDriftRuns }));
 
 import { setupCatalogueRoutes } from '../setupCatalogue.js';
 
@@ -67,6 +69,7 @@ beforeEach(() => {
   s.fleetUser = false;
   s.slack = { configured: true, link: null };
   s.slackConfigured = true;
+  s.docDriftRuns = [];
   s.map = {
     id: 'm1',
     name: 'Shop',
@@ -98,6 +101,14 @@ describe('GET /api/maps/:id/setup', () => {
     expect(e['deploy-probe']).toMatchObject({ state: 'off', settingsAnchor: 'deploy-probe', href: '/?map=m1&settings=deploy-probe' });
     expect(e['slack-channel']).toMatchObject({ state: 'on', detail: 'Posts to C0123ABCD.' });
     expect(e['slack-approvals'].state).toBe('on');
+    expect(e['doc-drift-sweep']).toMatchObject({ state: 'off', href: '/?map=m1&settings=ai-policy' });
+  });
+
+  it("doc-drift sweep: on, with the map's newest run", async () => {
+    s.map = { ...s.map, docDriftSweep: true };
+    s.docDriftRuns = [{ ranAt: '2026-12-01T06:00:00.000Z', error: null, docs: [{ path: 'README.md', outcome: 'stale' }, { path: 'a.md', outcome: 'clean' }] }];
+    const e = byId((await (await buildApp('u1')).inject({ method: 'GET', url: '/api/maps/m1/setup' })).json().entries);
+    expect(e['doc-drift-sweep']).toMatchObject({ state: 'on', detail: 'On; the last run (2026-12-01) checked 2 docs, 1 stale one.' });
   });
 
   it('403 for a member who is not a map admin', async () => {
