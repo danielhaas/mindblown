@@ -2569,7 +2569,7 @@ export function App() {
         />
       )}
 
-      <TicketButton />
+      <TicketButton view={activeView} />
     </div>
   );
 }
