@@ -337,6 +337,15 @@ export class GitHubForge implements ForgeClient {
     return blobBytes(await this.requestJson<RawBlob>(`/repos/${owner}/${repo}/git/blobs/${sha}`));
   }
 
+  /** `GET /search/code` — indexes the default branch only; the query goes in as one quoted phrase. */
+  async searchCode(owner: string, repo: string, query: string, opts?: { limit?: number }): Promise<string[]> {
+    const phrase = query.replace(/"/g, ' ').trim();
+    const limit = Math.max(1, Math.min(opts?.limit ?? 30, 100));
+    const q = `"${phrase}" repo:${owner}/${repo}`;
+    const res = await this.requestJson<{ items?: Array<{ path?: string }> }>(`/search/code?q=${encodeURIComponent(q)}&per_page=${limit}`);
+    return (res.items ?? []).map((i) => i.path).filter((p): p is string => typeof p === 'string');
+  }
+
   // ── Repo writes ─────────────────────────────────────────────────
 
   async createBranch(owner: string, repo: string, name: string, from: string): Promise<void> {

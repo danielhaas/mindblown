@@ -5,17 +5,29 @@
  *   GET /api/maps/:id/docs/file?path=      → one of them, as text
  *   GET /api/maps/:id/docs/image?path=     → an image a doc embeds by relative path
  *   POST /api/maps/:id/docs/propose        → branch + commit + PR with an edited doc (#552)
+ *   GET /api/maps/:id/repo/file?path=&offset=&limit=  → lines of any text file (read_repo_file)
+ *   GET /api/maps/:id/repo/search?q=&pathGlob=        → matching lines (search_repo)
+ *
+ * The two /repo routes serve AI tools over MCP: besides view on the map
+ * they pass the map's AI policy as a remote consumer — `local` and `none`
+ * refuse (503 AI_POLICY, as routes/ai). The in-app chat calls the service
+ * directly with the provider it runs on.
  *
  * Reads need view on the map (#403), the proposal edit. Rules and caching
  * live in services/repoDocs.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { guardMapRoutes } from '../lib/mapAccess.js';
+import { AiPolicyError } from '../ai/policy.js';
+import { readRepoFile, searchRepo } from '../services/repoCode.js';
 import { listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc, readRepoImage, RepoDocsError } from '../services/repoDocs.js';
 
 function sendError(reply: FastifyReply, err: unknown) {
   if (err instanceof RepoDocsError) {
     return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+  }
+  if (err instanceof AiPolicyError) {
+    return reply.status(503).send({ error: { code: 'AI_POLICY', policy: err.policy, message: err.message } });
   }
   throw err;
 }
@@ -26,6 +38,12 @@ function pathParam(path: string | undefined, reply: FastifyReply): string | null
     return null;
   }
   return path;
+}
+
+/** Absent → undefined; a positive integer → it; anything else → null (a 400). */
+function intParam(value: string | undefined): number | undefined | null {
+  if (value === undefined || value === '') return undefined;
+  return /^[1-9]\d{0,8}$/.test(value) ? Number(value) : null;
 }
 
 export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
@@ -66,6 +84,30 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
         .header('Cache-Control', 'private, no-cache')
         .header('ETag', etag)
         .send(Buffer.from(img.bytes));
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { path?: string; offset?: string; limit?: string } }>('/api/maps/:id/repo/file', async (req, reply) => {
+    const path = pathParam(req.query.path, reply);
+    if (!path) return reply;
+    const offset = intParam(req.query.offset);
+    const limit = intParam(req.query.limit);
+    if (offset === null || limit === null) {
+      return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'offset and limit must be positive integers' } });
+    }
+    try {
+      return reply.send(await readRepoFile(req.params.id, path, { offset, limit }, 'remote'));
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { q?: string; pathGlob?: string } }>('/api/maps/:id/repo/search', async (req, reply) => {
+    if (!req.query.q) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'q is required' } });
+    try {
+      return reply.send(await searchRepo(req.params.id, req.query.q, req.query.pathGlob, 'remote'));
     } catch (err) {
       return sendError(reply, err);
     }

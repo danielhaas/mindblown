@@ -8,10 +8,12 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('../backend.js', () => ({ createChatBackend: vi.fn() }));
+const chat = vi.hoisted(() => ({ readRepoFile: vi.fn() }));
+vi.mock('../backend.js', () => ({ createChatBackend: vi.fn(() => chat) }));
 vi.mock('../embeddings.js', () => ({ semanticSearch: vi.fn(async () => []) }));
 
-import { getChatToolSpecs, isSmallLocalModel } from '../tools.js';
+import { createChatBackend } from '../backend.js';
+import { executeTool, getChatToolSpecs, isSmallLocalModel } from '../tools.js';
 import { MI_CHAT_TOOL_NAMES, INTAKE_CHAT_TOOL_NAMES } from '../miTools.js';
 
 const has = (audience: { name: 'ollama' | 'anthropic'; model: string }, tool: string) =>
@@ -45,8 +47,8 @@ describe('getChatToolSpecs', () => {
     const claude = getChatToolSpecs({ name: 'anthropic', model: 'claude-opus-4-7' }).map((s) => s.name);
     expect(small.length).toBeGreaterThan(3);
     expect(claude).toEqual(expect.arrayContaining(small));
-    // semantic_search + setup_status + the MI and intake suites.
-    expect(claude.length - small.length).toBe(2 + MI_CHAT_TOOL_NAMES.length + INTAKE_CHAT_TOOL_NAMES.length);
+    // semantic_search + setup_status + read_repo_file + search_repo + the MI and intake suites.
+    expect(claude.length - small.length).toBe(4 + MI_CHAT_TOOL_NAMES.length + INTAKE_CHAT_TOOL_NAMES.length);
   });
 
   it('offers the management-information tools to Claude and large local models only', () => {
@@ -61,5 +63,37 @@ describe('getChatToolSpecs', () => {
     expect(has({ name: 'anthropic', model: 'claude-opus-4-7' }, 'setup_status')).toBe(true);
     expect(has({ name: 'ollama', model: 'qwen2.5:32b' }, 'setup_status')).toBe(true);
     expect(has({ name: 'ollama', model: 'qwen2.5:14b' }, 'setup_status')).toBe(false);
+  });
+});
+
+describe('repo code tools in the in-app chat', () => {
+  it('go to Claude and large local models, not to a small local model', () => {
+    for (const tool of ['read_repo_file', 'search_repo']) {
+      expect(has({ name: 'anthropic', model: 'claude-opus-4-7' }, tool), tool).toBe(true);
+      expect(has({ name: 'ollama', model: 'qwen2.5:32b' }, tool), tool).toBe(true);
+      expect(has({ name: 'ollama', model: 'qwen2.5:14b' }, tool), tool).toBe(false);
+    }
+  });
+
+  it('executeTool builds the backend for the provider the result goes to (the AI-policy consumer)', async () => {
+    chat.readRepoFile.mockResolvedValue({
+      repo: { owner: 'o', name: 'r', branch: 'main' }, path: 'a.ts', sha: 's', size: 1, webUrl: 'u',
+      startLine: 1, endLine: 1, totalLines: 1, text: 'x',
+    });
+    const ctx = { userId: 'u1', mapId: 'm1' };
+    const out = await executeTool('read_repo_file', { path: 'a.ts' }, { ...ctx, provider: { name: 'ollama', model: 'qwen2.5:32b' } });
+    expect(out).toContain('# a.ts');
+    expect(createChatBackend).toHaveBeenLastCalledWith('u1', { aiConsumer: 'local' });
+    expect(chat.readRepoFile).toHaveBeenLastCalledWith('m1', 'a.ts', { offset: undefined, limit: undefined });
+    await executeTool('read_repo_file', { path: 'a.ts' }, { ...ctx, provider: { name: 'anthropic', model: 'claude-opus-4-7' } });
+    expect(createChatBackend).toHaveBeenLastCalledWith('u1', { aiConsumer: 'remote' });
+    await executeTool('read_repo_file', { path: 'a.ts' }, ctx);
+    expect(createChatBackend).toHaveBeenLastCalledWith('u1', { aiConsumer: 'remote' });
+  });
+
+  it('a policy refusal comes back to the model as the tool result', async () => {
+    chat.readRepoFile.mockRejectedValue(new Error("This map's AI policy allows only the local model — its repo code cannot go to this AI."));
+    const out = await executeTool('read_repo_file', { path: 'a.ts' }, { userId: 'u1', mapId: 'm1', provider: { name: 'anthropic', model: 'c' } });
+    expect(out).toMatch(/^Error: .*allows only the local model/);
   });
 });

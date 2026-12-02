@@ -145,6 +145,8 @@ function makeRecordingBackend(): {
     listRepoDocs: async () => { throw new Error('not implemented'); },
     readRepoDoc: async () => { throw new Error('not implemented'); },
     proposeRepoDocEdit: async () => { throw new Error('not implemented'); },
+    readRepoFile: async () => { throw new Error('not implemented'); },
+    searchRepo: async () => { throw new Error('not implemented'); },
     listWebhooks: async () => { throw new Error('not implemented'); },
     webhookStats: async () => { throw new Error('not implemented'); },
     createWebhook: async () => { throw new Error('not implemented'); },

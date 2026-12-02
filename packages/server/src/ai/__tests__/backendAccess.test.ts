@@ -48,6 +48,8 @@ vi.mock('../../sync/closedIssueAudit.js', () => throwing());
 vi.mock('../../lib/githubContext.js', () => throwing());
 vi.mock('../../lib/media.js', () => throwing());
 vi.mock('../../lib/attachmentText.js', () => throwing());
+const repoCode = vi.hoisted(() => ({ readRepoFile: vi.fn(async () => 'file'), searchRepo: vi.fn(async () => 'hits') }));
+vi.mock('../../services/repoCode.js', () => repoCode);
 
 vi.mock('../../db/permissions.js', () => {
   const levels: Record<string, number> = { view: 1, edit: 2, admin: 3 };
@@ -145,5 +147,21 @@ describe('chat backend — map guard', () => {
     const msg = await outcome(asRecord.updateMap, 'map-edit', { fleetId: '11111111-2222-4333-8444-555555555555' });
     expect(msg).toMatch(/Only map admins/);
     expect(msg).not.toBe(DB_TOUCHED);
+  });
+});
+
+describe('chat backend — repo code goes out as the provider the chat runs on', () => {
+  it('passes the consumer to the service (which applies the map AI policy); unknown = remote', async () => {
+    await createChatBackend('u1', { aiConsumer: 'local' }).readRepoFile('map-view', 'src/a.ts', { offset: 3 });
+    expect(repoCode.readRepoFile).toHaveBeenLastCalledWith('map-view', 'src/a.ts', { offset: 3 }, 'local');
+    await createChatBackend('u1').searchRepo('map-view', 'push', '*.ts');
+    expect(repoCode.searchRepo).toHaveBeenLastCalledWith('map-view', 'push', '*.ts', 'remote');
+  });
+
+  it('needs view on the map named — a map the user cannot see is refused before the service', async () => {
+    repoCode.readRepoFile.mockClear();
+    const msg = await outcome(createChatBackend('u1', { aiConsumer: 'local' }).readRepoFile as AnyFn, 'map-none', 'a.ts');
+    expect(msg).toMatch(/access to this map/);
+    expect(repoCode.readRepoFile).not.toHaveBeenCalled();
   });
 });

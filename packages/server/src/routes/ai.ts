@@ -809,6 +809,7 @@ Rules:
               userId,
               mapId: body.mapId,
               injector: buildMcpInjector(app),
+              provider,
             });
           }
         } catch (err: any) {
