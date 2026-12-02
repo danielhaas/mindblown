@@ -19,7 +19,7 @@ describe('docDriftTicketBrief', () => {
     const brief = docDriftTicketBrief(
       'README.md',
       [{ claim: 'Sign-in uses Clerk', actual: 'Keycloak', evidence: [{ path: 'src/auth.ts', line: 12, detail: 'Keycloak client' }, { path: 'package.json', line: null, detail: 'no @clerk' }] }],
-      { repo: 'o/navy', branch: 'main', docUrl: 'https://github.com/o/navy/blob/main/README.md' },
+      { repo: 'o/navy', branch: 'main', pageUrl: 'https://mind.example/?map=m1&view=wiki&page=README.md' },
     );
     expect(brief).toContain('`README.md` in o/navy (branch main) contradicts the code');
     expect(brief).toContain('1. The doc says: Sign-in uses Clerk');
@@ -27,6 +27,7 @@ describe('docDriftTicketBrief', () => {
     expect(brief).toContain('   - `src/auth.ts:12` — Keycloak client');
     expect(brief).toContain('   - `package.json` — no @clerk');
     expect(brief).toContain('Done when: `README.md` describes what the code does');
-    expect(brief).toContain('Doc: https://github.com/o/navy/blob/main/README.md');
+    expect(brief).toContain('Wiki page: https://mind.example/?map=m1&view=wiki&page=README.md');
+    expect(brief).not.toContain('github.com');
   });
 });
