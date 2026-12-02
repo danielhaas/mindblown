@@ -58,12 +58,15 @@ async function requireChapter(mapId: string, chapterId: string): Promise<Showcas
   return chapter;
 }
 
-/** The showcase as this reader sees it: every chapter, the dives canSeeDive lets through. */
+/** The showcase as this reader sees it: every chapter, the dives canSeeDive lets through. A draft only for admins. */
 export async function getShowcaseView(mapId: string, userId: string | null): Promise<ShowcaseView> {
   const showcase = await showcaseDb.getShowcase(mapId);
   if (!showcase) return { showcase: null, chapters: [] };
+  const admin = await isAdmin(mapId, userId);
+  // A draft is the owner's work in progress: only map admins see it.
+  if (showcase.status !== 'published' && !admin) return { showcase: null, chapters: [] };
   const chapters = await showcaseDb.listChapters(showcase.id);
-  const [dives, admin] = await Promise.all([showcaseDb.listDives(chapters.map((c) => c.id)), isAdmin(mapId, userId)]);
+  const dives = await showcaseDb.listDives(chapters.map((c) => c.id));
   const visible = dives.filter((d) => canSeeDive(d, userId, admin));
   return {
     showcase,

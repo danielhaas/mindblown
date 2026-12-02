@@ -160,6 +160,27 @@ describe('showcase routes', () => {
     expect(svc.decide).toHaveBeenCalledWith(MAP, 'u1', 's1', 'approve');
   });
 
+  it('an API key or agent token never decides, even as admin (needs a web session)', async () => {
+    state.perm = { [MAP]: 'admin' };
+    const app = Fastify({ logger: false });
+    let auth: { authSource?: 'jwt' | 'api-key'; actor?: 'person' | 'agent' } = {};
+    app.addHook('preHandler', async (req) => {
+      Object.assign(req, { userId: 'u1' }, auth);
+    });
+    await app.register(showcaseRoutes);
+    const url = `${base}/suggestions/s1/decision`;
+    for (const a of [{ authSource: 'api-key' as const }, { authSource: 'jwt' as const, actor: 'agent' as const }]) {
+      auth = a;
+      const res = await app.inject({ method: 'POST', url, payload: { decision: 'approve' } });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().error.code).toBe('SHOWCASE_DECISION_NEEDS_SESSION');
+    }
+    expect(svc.decide).not.toHaveBeenCalled();
+    auth = { authSource: 'jwt', actor: 'person' };
+    svc.decide.mockResolvedValueOnce({ id: 's1', status: 'approved' });
+    expect((await app.inject({ method: 'POST', url, payload: { decision: 'approve' } })).statusCode).toBe(200);
+  });
+
   it('maps service errors to 400 / 403 / 404 / 409', async () => {
     state.perm = { [MAP]: 'admin' };
     const app = await buildApp();

@@ -10,9 +10,15 @@
  *   GET    /api/maps/:id/showcase/suggestions?status=          view   → { suggestions } (an admin: all; else the caller's own)
  *   POST   /api/maps/:id/showcase/suggestions                  edit   keep-dive | text-fix → { suggestion }
  *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject } → { suggestion }
+ *
+ * A decision needs a web session, like a fleet approval (#606): the
+ * suggestion is a reader's untrusted text, and an agent deciding on it
+ * could be talked into approving — so an API key or agent token gets 403
+ * SHOWCASE_DECISION_NEEDS_SESSION before anything is read.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { ShowcaseChapterInput, ShowcaseDiveInput, ShowcaseSettingsInput, ShowcaseSuggestionInput } from '@mindblown/core';
+import { isAgentRequest } from '../auth.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as showcase from '../services/showcase.js';
 
@@ -105,6 +111,14 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     '/api/maps/:id/showcase/suggestions/:suggestionId/decision',
     ADMIN,
     async (req, reply) => {
+      if (isAgentRequest(req)) {
+        return reply.status(403).send({
+          error: {
+            code: 'SHOWCASE_DECISION_NEEDS_SESSION',
+            message: 'Approving and rejecting showcase suggestions need a web session, not an API key — use the Showcase tab.',
+          },
+        });
+      }
       try {
         const suggestion = await showcase.decideSuggestion(req.params.id, user(req), req.params.suggestionId, req.body?.decision);
         return reply.send({ suggestion });

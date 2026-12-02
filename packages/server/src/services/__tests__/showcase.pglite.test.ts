@@ -62,7 +62,7 @@ describe('showcase (PGlite)', () => {
     const c0 = await showcase.createChapter(mapId, { title: 'Before', body: 'Zero.', position: 0 });
     expect(c1.position).toBe(0);
     await showcase.updateChapter(mapId, c1.id, { position: 1, example: 'e.g. a shop', status: 'published' });
-    const view = await showcase.getShowcaseView(mapId, reader);
+    const view = await showcase.getShowcaseView(mapId, owner);
     expect(view.showcase?.status).toBe('draft');
     expect(view.chapters.map((c) => [c.title, c.position])).toEqual([
       ['Before', 0],
@@ -72,11 +72,22 @@ describe('showcase (PGlite)', () => {
 
     await expect(showcase.updateChapter(otherMap, c1.id, { title: 'x' })).rejects.toBeInstanceOf(showcase.ShowcaseNotFoundError);
     await showcase.deleteChapter(mapId, c0.id);
-    expect((await showcase.getShowcaseView(mapId, reader)).chapters).toHaveLength(1);
+    expect((await showcase.getShowcaseView(mapId, owner)).chapters).toHaveLength(1);
+  });
+
+  it('a draft is seen only by map admins; readers see it once it is published', async () => {
+    await showcase.createChapter(mapId, { title: 'Work in progress', body: 'Not ready.' });
+    expect(await showcase.getShowcaseView(mapId, reader)).toEqual({ showcase: null, chapters: [] });
+    expect((await showcase.getShowcaseView(mapId, owner)).chapters.map((c) => c.title)).toEqual(['Work in progress']);
+    await showcase.saveShowcase(mapId, owner, { status: 'published' });
+    expect((await showcase.getShowcaseView(mapId, reader)).chapters.map((c) => c.title)).toEqual(['Work in progress']);
+    await showcase.saveShowcase(mapId, owner, { status: 'draft' });
+    expect(await showcase.getShowcaseView(mapId, reader)).toEqual({ showcase: null, chapters: [] });
   });
 
   it('a private dive is seen only by its creator; a suggested one also by the admin', async () => {
     const ch = await showcase.createChapter(mapId, { title: 'Ch', body: 'Body' });
+    await showcase.saveShowcase(mapId, owner, { status: 'published' });
     const pub = await showcase.createDive(mapId, ch.id, owner, { title: 'Official', body: 'x', state: 'published' });
     const mine = await showcase.createDive(mapId, ch.id, reader, { title: 'Mine', body: 'y', sources: [{ path: 'a.ts', test: 'it works' }] });
     expect(mine).toMatchObject({ state: 'private', createdBy: reader });
@@ -113,6 +124,7 @@ describe('showcase (PGlite)', () => {
 
   it('a rejected keep-dive goes back to its creator only', async () => {
     const ch = await showcase.createChapter(mapId, { title: 'Ch', body: 'Body' });
+    await showcase.saveShowcase(mapId, owner, { status: 'published' });
     const mine = await showcase.createDive(mapId, ch.id, reader, { title: 'Mine', body: 'y' });
     const s = await showcase.createSuggestion(mapId, reader, { kind: 'keep-dive', diveId: mine.id });
     await showcase.decideSuggestion(mapId, owner, s.id, 'reject');
@@ -123,6 +135,7 @@ describe('showcase (PGlite)', () => {
 
   it('text fixes: one paragraph or the whole body; the list is the admin\'s all, a reader\'s own', async () => {
     const ch = await showcase.createChapter(mapId, { title: 'Ch', body: 'First.\n\nSecnd.\n\nThird.' });
+    await showcase.saveShowcase(mapId, owner, { status: 'published' });
     await expect(showcase.createSuggestion(mapId, reader, { kind: 'text-fix', chapterId: ch.id, paragraph: 3, text: 'x' })).rejects.toBeInstanceOf(
       showcase.ShowcaseValidationError,
     );
