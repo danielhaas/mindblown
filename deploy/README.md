@@ -83,10 +83,12 @@ chown -R mindblown:mindblown /opt/mindblown
 sudo -u mindblown bash <<'EOF'
 cd /opt/mindblown
 pnpm install --frozen-lockfile
-# Empty VITE_API_URL → frontend uses same-origin requests, which Caddy reverse-proxies.
-VITE_API_URL="" pnpm build
+deploy/build.sh
 EOF
 ```
+
+`deploy/build.sh` is the production build — use it rather than a bare `pnpm build`
+(see [Updates / redeploys](#updates--redeploys) for what it does differently).
 
 > **Don't pass `--prod` to pnpm install.** The API runs via `tsx`, which is in `devDependencies`.
 
@@ -295,15 +297,35 @@ diff -r /var/lib/mindblown/media /var/backups/mindblown/media   # empty after th
 ## Updates / redeploys
 
 ```bash
-sudo -u mindblown bash <<'EOF'
+sudo -u mindblown bash -euo pipefail <<'EOF' && systemctl restart mindblown-api
 cd /opt/mindblown
-git pull
+git pull --ff-only
 pnpm install --frozen-lockfile
-VITE_API_URL="" pnpm build
+deploy/build.sh
 EOF
-systemctl restart mindblown-api
 systemctl reload caddy   # only if you changed the Caddyfile
 ```
+
+The `&&` on the first line is the point: the API restarts only when the pull,
+the install and every package build succeeded. A failure prints the error, exits
+non-zero and leaves the running API and site as they were — fix the cause and
+re-run the block.
+
+What `deploy/build.sh` does on top of `pnpm build`, and why (02.12.2026: the
+mindmap build was OOM-killed mid-deploy and the site answered 404 for ~3 min):
+
+- **One package at a time** (`turbo run build --concurrency=1`). In parallel, vite
+  and three `tsc` processes do not fit in 2 GB next to Postgres and the API.
+- **A bigger heap for vite**: `NODE_OPTIONS=--max-old-space-size=1600` (MB). Set
+  `MINDBLOWN_BUILD_HEAP_MB` to change it, e.g. after resizing the LXC.
+- **The frontend builds aside.** vite writes into `packages/mindmap/dist.next`;
+  only when it exits 0 is `dist` (what Caddy serves) replaced by two renames
+  (`packages/mindmap/scripts/build-aside.mjs`). A failed or killed build leaves the
+  old `dist` in place and fails the script. This also applies to `pnpm build`
+  locally.
+- **No swallowed compiler errors.** The `tsc` package builds no longer end in
+  `|| true`, so a killed or failing compiler fails the deploy instead of leaving a
+  stale `dist` behind.
 
 The API runs migrations on every startup, so schema changes apply automatically.
 
@@ -317,7 +339,8 @@ systemctl daemon-reload
 **The `sudo -u mindblown` covers the pull, not just the build — keep it that way.**
 Pulling as root and building as `mindblown` works for a long time and then doesn't:
 root-owned files pile up in the tree, and nothing complains until a build has to
-*delete* one. Vite's `emptyDir` on `packages/mindmap/dist` is where it surfaces:
+*delete* one. Vite's `emptyDir` on `packages/mindmap/dist` (now `dist.next`, or the
+swap into `dist`) is where it surfaces:
 
 ```
 EPERM: operation not permitted, unlink '/opt/mindblown/packages/mindmap/dist/assets/index-<hash>.js'
@@ -700,7 +723,7 @@ If `MEDIA_DIR` points somewhere unwritable, the server fails to start rather tha
 
 ### Why the directory is outside the checkout
 
-A release is `git pull && pnpm build`, and the build rewrites `packages/mindmap/dist` in full. Anything stored under the checkout is a deploy away from being gone.
+A release is `git pull && deploy/build.sh`, and the build replaces `packages/mindmap/dist` in full. Anything stored under the checkout is a deploy away from being gone.
 
 ### Who can read an uploaded file
 
