@@ -14,6 +14,8 @@
  *   GET    /api/maps/:id/showcase/suggestions?status=          view   → { suggestions } (an admin: all; else the caller's own)
  *   POST   /api/maps/:id/showcase/suggestions                  edit   keep-dive | text-fix → { suggestion }
  *   POST   /api/maps/:id/showcase/suggestions/:sid/decision    admin  { decision: approve|reject, text?, title?, body? } → { suggestion }
+ *   POST   /api/maps/:id/showcase/questions                    view   { question, context? } → ShowcaseQuestionOutcome
+ *          (a question the reader's chat could not answer, sent to the map owner — services/showcaseQuestion)
  *   GET    /api/maps/:id/showcase/draft                        admin  → ShowcaseDraftReadiness (can it draft, why not)
  *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created } (services/showcaseDraft.ts)
  *
@@ -27,6 +29,7 @@ import type { ShowcaseChapterInput, ShowcaseDecisionInput, ShowcaseDiveInput, Sh
 import { isAgentRequest } from '../auth.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as showcase from '../services/showcase.js';
+import { askOwner, ShowcaseQuestionError } from '../services/showcaseQuestion.js';
 import * as showcaseDraft from '../services/showcaseDraft.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
@@ -174,6 +177,20 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  // Asking is what a reader does: view is enough (the default for a POST is edit).
+  app.post<MapParams & { Body: { question?: unknown; context?: unknown } }>(
+    '/api/maps/:id/showcase/questions',
+    { config: { mapAccess: 'view' as const } },
+    async (req, reply) => {
+      if (!req.userId) return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+      try {
+        return reply.status(201).send(await askOwner(req.params.id, req.userId, req.body ?? {}));
+      } catch (err) {
+        if (err instanceof ShowcaseQuestionError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+        throw err;
+      }
+    },
+  );
   app.get<MapParams>('/api/maps/:id/showcase/draft', ADMIN, async (req, reply) => {
     const ready = await showcaseDraft.showcaseDraftReadiness(req.params.id);
     if (!ready) return reply.status(404).send({ error: { code: 'NOT_FOUND', message: `Map ${req.params.id} not found` } });

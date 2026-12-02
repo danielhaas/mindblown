@@ -42,6 +42,8 @@ import type {
   PersonSetupView,
   Showcase,
   ShowcaseView,
+  ShowcaseDive,
+  ShowcaseSource,
   ShowcaseAudience,
   ShowcaseChapter,
   ShowcaseChapterInput,
@@ -2464,7 +2466,14 @@ export async function* aiChat(
     content: string;
     toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown>; result?: unknown }>;
   }>,
-  options?: { selectedNodeId?: string | null; signal?: AbortSignal },
+  options?: {
+    selectedNodeId?: string | null;
+    signal?: AbortSignal;
+    /** 'showcase': "Ask about this project" — read-only tools, answers with sources. */
+    surface?: 'showcase';
+    /** surface 'showcase': the chapter the reader has open. */
+    chapterId?: string | null;
+  },
 ): AsyncGenerator<ChatSSEEvent> {
   const token = getToken();
   const res = await fetch(`${BASE_URL}/api/ai/chat`, {
@@ -2477,6 +2486,7 @@ export async function* aiChat(
       mapId,
       messages,
       selectedNodeId: options?.selectedNodeId ?? null,
+      ...(options?.surface ? { surface: options.surface, chapterId: options.chapterId ?? null } : {}),
     }),
     signal: options?.signal,
   });
@@ -3163,6 +3173,32 @@ export function getShowcase(mapId: string): Promise<ShowcaseView> {
 /** Publish or take back to draft (map admins). */
 export function setShowcaseStatus(mapId: string, status: Showcase['status']): Promise<{ showcase: Showcase }> {
   return request(`/api/maps/${mapId}/showcase`, { method: 'PUT', body: JSON.stringify({ status }) });
+}
+
+/** Where a reader's question to the map owner went (server services/showcaseQuestion). */
+export interface ShowcaseQuestionOutcome {
+  node: { id: string; text: string };
+  answerer: string;
+  onQuestionsCard: boolean;
+}
+
+/** Send a question the showcase chat could not answer to the map owner (view is enough). */
+export function askShowcaseOwner(mapId: string, question: string, context?: string | null): Promise<ShowcaseQuestionOutcome> {
+  return request(`/api/maps/${mapId}/showcase/questions`, { method: 'POST', body: JSON.stringify({ question, context: context ?? undefined }) });
+}
+
+/** A private dive on a chapter (edit on the map): only its creator sees it until the owner keeps it. */
+export function createShowcaseDive(
+  mapId: string,
+  chapterId: string,
+  dive: { title: string; body: string; sources?: ShowcaseSource[] },
+): Promise<{ dive: ShowcaseDive }> {
+  return request(`/api/maps/${mapId}/showcase/chapters/${chapterId}/dives`, { method: 'POST', body: JSON.stringify(dive) });
+}
+
+/** Ask the owner to keep a dive in the showcase (its creator, edit on the map). */
+export function suggestKeepShowcaseDive(mapId: string, diveId: string): Promise<{ suggestion: ShowcaseSuggestion }> {
+  return request(`/api/maps/${mapId}/showcase/suggestions`, { method: 'POST', body: JSON.stringify({ kind: 'keep-dive', diveId }) });
 }
 
 /** Replace the audiences and their suggested paths (map admins). */

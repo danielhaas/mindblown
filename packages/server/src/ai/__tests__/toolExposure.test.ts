@@ -97,3 +97,27 @@ describe('repo code tools in the in-app chat', () => {
     expect(out).toMatch(/^Error: .*allows only the local model/);
   });
 });
+
+describe('getShowcaseToolSpecs — the reader\'s chat on the Showcase tab', () => {
+  it('offers read-only tools only, the repo tools to a small local model too', async () => {
+    const { getShowcaseToolSpecs } = await import('../tools.js');
+    const small = getShowcaseToolSpecs({ name: 'ollama', model: 'qwen2.5:14b' }).map((s) => s.name);
+    const claude = getShowcaseToolSpecs({ name: 'anthropic', model: 'claude-opus-4-7' }).map((s) => s.name);
+    expect(small.sort()).toEqual(['get_map', 'get_showcase', 'list_docs', 'read_doc', 'read_repo_file', 'search_nodes', 'search_repo']);
+    expect(claude.sort()).toEqual([...small, 'semantic_search'].sort());
+  });
+
+  it('refuses any other tool the model asks for, before the backend is touched', async () => {
+    vi.mocked(createChatBackend).mockClear();
+    const out = await executeTool('update_node', { nodeId: 'n1', text: 'x' }, { userId: 'u1', mapId: 'm1', surface: 'showcase' });
+    expect(out).toMatch(/^Error: "update_node" is not available here/);
+    expect(createChatBackend).not.toHaveBeenCalled();
+  });
+
+  it('runs a read tool the normal chat does not have (get_showcase)', async () => {
+    (chat as Record<string, unknown>).getShowcase = vi.fn(async () => ({ showcase: null, chapters: [] }));
+    const out = await executeTool('get_showcase', {}, { userId: 'u1', mapId: 'm1', surface: 'showcase' });
+    expect(out).toBe('This map has no showcase yet.');
+    expect(await executeTool('get_showcase', {}, { userId: 'u1', mapId: 'm1' })).toMatch(/Unknown tool/);
+  });
+});

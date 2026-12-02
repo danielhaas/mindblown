@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { aiConfig } from '../ai/client.js';
 import {
   getChatToolSpecs,
+  getShowcaseToolSpecs,
   executeTool,
   hasMiTools,
   renderTreeForPrompt,
@@ -58,6 +59,8 @@ import * as mapDb from '../db/maps.js';
 import { broadcast } from '../ws.js';
 import { computeTree, userReporter, type Node as CoreNode } from '@mindblown/core';
 import { buildMcpInjector } from './mcp.js';
+import { showcaseSystemPrompt } from '../ai/showcaseChat.js';
+import { getShowcaseView } from '../services/showcase.js';
 
 // ── Helpers ──────────────────────────────────────────────────────
 
@@ -498,7 +501,10 @@ Node to break down: "${targetNode.text}"`;
       }>;
       selectedNodeId?: string | null;
       /** 'slack' (#707): the answer is read in Slack, away from the map — link what it names. */
-      surface?: 'slack';
+      /** 'showcase': "Ask about this project" on the Showcase tab — read-only tools, answers with sources. */
+      surface?: 'slack' | 'showcase';
+      /** surface 'showcase': the chapter the reader has open. */
+      chapterId?: string | null;
     };
 
     if (!body.mapId || !Array.isArray(body.messages) || body.messages.length === 0) {
@@ -585,6 +591,10 @@ Node to break down: "${targetNode.text}"`;
       const treeText = renderTreeForPrompt(mapDetail.nodes);
 
       const rootId = rootNode?.id ?? '';
+      // The reader's chat: the showcase as this reader may see it (a draft only for admins).
+      const showcaseChat = body.surface === 'showcase';
+      const showcaseView = showcaseChat ? await getShowcaseView(body.mapId, userId === 'system' ? null : userId) : null;
+      const toolsFor = (p: ChatProvider) => (showcaseChat ? getShowcaseToolSpecs(p) : getChatToolSpecs(p));
       // Focus context: when the user has a node selected, give the model a
       // tighter view (path + subtree) so deictic phrases like "this" / "here"
       // resolve. Falls through to the full-tree render if nothing is selected
@@ -601,6 +611,14 @@ Node to break down: "${targetNode.text}"`;
       // The prompt depends on the provider (pacing, tools, search hints) —
       // rebuilt when a Claude outage moves the chat to the local model.
       const promptFor = (provider: ChatProvider): string => {
+      if (showcaseView) {
+        return showcaseSystemPrompt({
+          mapId: body.mapId,
+          mapName: mapDetail.map.name,
+          view: showcaseView,
+          chapterTitle: showcaseView.chapters.find((c) => c.id === body.chapterId)?.title ?? null,
+        });
+      }
       // Tell the model to recover from typos with whatever search tool it
       // has. Anthropic gets semantic_search; Ollama only sees search_nodes
       // (the local 14B model drifts when both are exposed at once).
@@ -743,7 +761,7 @@ Rules:
           for await (const ev of provider.runTurn({
             systemPrompt,
             messages,
-            tools: getChatToolSpecs(provider),
+            tools: toolsFor(provider),
             signal: controller.signal,
             interactive: true,
           })) {
@@ -810,6 +828,7 @@ Rules:
               mapId: body.mapId,
               injector: buildMcpInjector(app),
               provider,
+              ...(showcaseChat ? { surface: 'showcase' as const } : {}),
             });
           }
         } catch (err: any) {

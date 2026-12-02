@@ -1,0 +1,194 @@
+/**
+ * "Ask about this project" — the reader's chat on the Showcase tab.
+ *
+ * The answer contract the server's prompt asks for (routes/ai.ts, surface
+ * 'showcase') and the panel reads back (mindmap ShowcaseAskPanel):
+ *   - markdown, optionally one ```mermaid block;
+ *   - a last line `Sources: chapter "<title>"; <repo path>; …`;
+ *   - or, when the sources do not answer it, a single line
+ *     `UNANSWERED: <why>` — the panel then offers to ask the map owner.
+ *
+ * A question the reader sends on to the owner becomes a ticket tagged
+ * READER_QUESTION_TAG with a question blocker: the Questions card asks
+ * the owner, and the answer is written on that ticket, which is then done.
+ */
+
+/** The marker line of an answer the sources do not give. */
+export const SHOWCASE_UNANSWERED_MARKER = 'UNANSWERED:';
+
+/** The tag of a ticket that holds a reader's question to the map owner. */
+export const READER_QUESTION_TAG = 'reader-question';
+
+/** The parent those tickets hang under, made on first use below the map root. */
+export const READER_QUESTIONS_PARENT = 'Reader questions';
+
+/** The tools the reader's chat may use: read-only, every one. */
+export const SHOWCASE_CHAT_TOOLS: readonly string[] = [
+  'get_showcase',
+  'list_docs',
+  'read_doc',
+  'read_repo_file',
+  'search_repo',
+  'get_map',
+  'search_nodes',
+  'semantic_search',
+];
+
+export type ShowcaseAnswerSource =
+  | { kind: 'chapter'; chapterId: string; title: string }
+  | { kind: 'file'; path: string; section: string | null };
+
+export interface ParsedShowcaseAnswer {
+  /** The answer without its Sources line and marker. */
+  body: string;
+  /** Why the sources do not answer it; null = answered. */
+  unanswered: string | null;
+  sources: ShowcaseAnswerSource[];
+}
+
+type ChapterRef = { id: string; title: string; position: number };
+
+const SOURCES_LINE = /^[ \t>*_-]*Sources?[*_]*[ \t]*:[*_]*[ \t]*(.*)$/gim;
+const UNANSWERED_LINE = /^[ \t*_]*UNANSWERED:[*_]*[ \t]*(.*)$/im;
+const PATH_LIKE = /^[\w@.\-]+(\/[\w@.\-]+)*\.[\w-]+$|^[\w@.\-]+(\/[\w@.\-]+)+\/?$/;
+
+function clean(item: string): string {
+  return item
+    .trim()
+    .replace(/^[-*]\s+/, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[`*_]/g, '')
+    .replace(/[.。]$/, '')
+    .trim();
+}
+
+function unquote(s: string): string {
+  return s.trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim();
+}
+
+function chapterOf(text: string, chapters: ChapterRef[], prefixed: boolean): ChapterRef | null {
+  const sorted = [...chapters].sort((a, b) => a.position - b.position);
+  let rest = text;
+  if (prefixed) {
+    rest = rest.replace(/^chapter\b\s*/i, '');
+    const num = /^(\d+)\s*[.:)\-–—]?\s*/.exec(rest);
+    if (num) {
+      const after = unquote(rest.slice(num[0].length));
+      if (!after) return sorted[Number(num[1]) - 1] ?? null;
+      rest = after;
+    }
+  }
+  const t = unquote(rest).toLowerCase();
+  if (!t) return null;
+  return sorted.find((c) => c.title.trim().toLowerCase() === t) ?? (prefixed ? sorted.find((c) => c.title.toLowerCase().includes(t) || t.includes(c.title.toLowerCase())) ?? null : null);
+}
+
+function fileOf(text: string): { path: string; section: string | null } | null {
+  let t = unquote(text);
+  let section: string | null = null;
+  const sec = /\s*(?:§|#)\s*(.+)$/.exec(t);
+  if (sec) {
+    section = sec[1].trim() || null;
+    t = t.slice(0, sec.index);
+  }
+  // Line refs ("foo.ts:12-30", "foo.ts (lines 3–9)") point into the file; the file is the source.
+  t = t.replace(/\s*\(.*\)\s*$/, '').replace(/:\d+([-–]\d+)?$/, '').replace(/^\.?\/+/, '').trim();
+  return PATH_LIKE.test(t) ? { path: t, section } : null;
+}
+
+/**
+ * Read an answer back: its body, whether it is the "cannot answer" marker,
+ * and its sources — the ones its Sources line names (chapters matched to
+ * the showcase's, repo paths), then the files the tools read for it
+ * (`readPaths`) that the line left out.
+ */
+export function parseShowcaseAnswer(text: string, chapters: ChapterRef[], readPaths: string[] = []): ParsedShowcaseAnswer {
+  let body = text;
+  const unansweredMatch = UNANSWERED_LINE.exec(body);
+  const unanswered = unansweredMatch ? unansweredMatch[1].trim() || 'The showcase, docs and code do not say.' : null;
+  if (unansweredMatch) body = body.replace(UNANSWERED_LINE, '');
+
+  const items: string[] = [];
+  const lines = [...body.matchAll(SOURCES_LINE)];
+  if (lines.length > 0) {
+    const last = lines[lines.length - 1];
+    let list = last[1];
+    // A list under a bare "Sources:" line: the bullet lines that follow it.
+    if (!list.trim()) {
+      const after = body.slice((last.index ?? 0) + last[0].length).split('\n');
+      const bullets: string[] = [];
+      for (const l of after) {
+        if (/^\s*[-*]\s+/.test(l)) bullets.push(l);
+        else if (l.trim() && bullets.length > 0) break;
+      }
+      list = bullets.join(';');
+      body = body.slice(0, last.index) + after.filter((l) => !bullets.includes(l)).join('\n');
+    } else {
+      body = body.slice(0, last.index) + body.slice((last.index ?? 0) + last[0].length);
+    }
+    const parts = list.split(/[;\n]/);
+    items.push(...(parts.length === 1 && !/chapter/i.test(list) ? list.split(',') : parts));
+  }
+
+  const sources: ShowcaseAnswerSource[] = [];
+  const seen = new Set<string>();
+  const add = (s: ShowcaseAnswerSource) => {
+    const key = s.kind === 'chapter' ? `c:${s.chapterId}` : `f:${s.path}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    sources.push(s);
+  };
+  for (const raw of items) {
+    const item = clean(raw);
+    if (!item) continue;
+    const prefixed = /^chapter\b/i.test(item);
+    const ch = chapterOf(item, chapters, prefixed);
+    if (ch) {
+      add({ kind: 'chapter', chapterId: ch.id, title: ch.title });
+      continue;
+    }
+    if (prefixed) continue;
+    const f = fileOf(item);
+    if (f) add({ kind: 'file', ...f });
+  }
+  if (!unanswered) {
+    for (const p of readPaths) {
+      const f = fileOf(p);
+      if (f) add({ kind: 'file', path: f.path, section: null });
+    }
+  }
+  return { body: body.replace(/\n{3,}/g, '\n\n').trim(), unanswered, sources };
+}
+
+/** The line the panel shows while a tool runs: what the AI is reading right now. */
+export function showcaseToolLabel(name: string, args: Record<string, unknown> = {}): string {
+  const s = (k: string) => (typeof args[k] === 'string' ? (args[k] as string).trim() : '');
+  switch (name) {
+    case 'read_repo_file':
+    case 'read_doc':
+      return s('path') ? `Reading ${s('path')}…` : 'Reading a file…';
+    case 'search_repo':
+      return s('query') ? `Searching the code for "${s('query')}"…` : 'Searching the code…';
+    case 'list_docs':
+      return 'Looking through the docs…';
+    case 'get_showcase':
+      return 'Reading the showcase…';
+    case 'get_map':
+    case 'search_nodes':
+    case 'semantic_search':
+      return 'Looking through the map…';
+    default:
+      return `Running ${name}…`;
+  }
+}
+
+/** The repo files an answer's tool calls read (read_doc, read_repo_file), in order. */
+export function showcaseReadPaths(toolCalls: Array<{ name: string; args?: Record<string, unknown> }>): string[] {
+  const out: string[] = [];
+  for (const tc of toolCalls) {
+    if (tc.name !== 'read_doc' && tc.name !== 'read_repo_file') continue;
+    const p = tc.args?.path;
+    if (typeof p === 'string' && p.trim() && !out.includes(p.trim())) out.push(p.trim());
+  }
+  return out;
+}

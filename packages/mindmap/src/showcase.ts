@@ -196,6 +196,18 @@ export function writeStoredAudience(mapId: string, audienceId: string, store: St
   }
 }
 
+/**
+ * The starter questions of "Ask about this project". Generic for now; the
+ * showcase draft (Showcase 4/12) brings questions of its own.
+ */
+export function starterQuestions(): string[] {
+  return [
+    'What does this project do, in a few sentences?',
+    'Draw the main parts and how they talk to each other.',
+    'Where should I start reading the code?',
+  ];
+}
+
 // ── Freshness (Showcase 10/12) ───────────────────────────────────
 
 /** The Freshness box: the chapters the reader sees and their published dives. */

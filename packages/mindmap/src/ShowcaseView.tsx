@@ -30,6 +30,7 @@ import { useMindmapStore } from './store.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { queueDocOpen } from './docs.js';
 import { MARKDOWN_CSS, Markdown } from './Markdown.js';
+import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { ShowcaseReview } from './ShowcaseReview.js';
 import { ChapterBody, StatusStrip } from './LiveBlocks.js';
 import { LIVE_JOURNAL_DAYS, type LiveInput } from './liveBlocks.js';
@@ -68,6 +69,7 @@ type RepoInfo = { docPaths: ReadonlySet<string>; fileWebUrlBase: string } | null
 export function ShowcaseView() {
   const mapId = useMindmapStore((s) => s.currentMapId);
   const members = useMindmapStore((s) => s.members);
+  const user = useMindmapStore((s) => s.user);
   const currentMap = useMindmapStore((s) => s.currentMap);
   const nodes = useMindmapStore((s) => s.nodes);
   const computed = useMindmapStore((s) => s.computed);
@@ -87,6 +89,8 @@ export function ShowcaseView() {
   const [read, setRead] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
+  // "Ask about this project": only where the map's AI policy lets the chat run.
+  const [askOn, setAskOn] = useState(false);
   const [marking, setMarking] = useState(false);
   const [freshError, setFreshError] = useState<string | null>(null);
   const mapRef = useRef(mapId);
@@ -118,10 +122,17 @@ export function ShowcaseView() {
     setRepo(null);
     setChapterId(null);
     setPublishError(null);
+    setAskOn(false);
     setMine([]);
     setMode('read');
     setJournal(null);
     if (!mapId) return;
+    api.aiConfig(mapId).then(
+      (cfg) => {
+        if (mapRef.current === mapId) setAskOn(cfg.capabilities.chat);
+      },
+      () => {},
+    );
     // Live blocks: what was delivered (with its PR) and which fleet holds a claim.
     // Unreadable: those numbers show "—", the rest still comes from the map.
     api.fetchFleetJournal(mapId, { from: new Date(Date.now() - LIVE_JOURNAL_DAYS * 86_400_000).toISOString() }).then(
@@ -252,6 +263,8 @@ export function ShowcaseView() {
   }
 
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name ?? null;
+  // A suggestion is a private dive first: edit on the map (the server checks again).
+  const canSuggest = isAdmin || members.some((m) => m.userId === user?.id && (m.permission === 'edit' || m.permission === 'admin'));
   const myOnChapter = current ? mine.filter((s) => s.suggestedBy === me && s.chapterId === current.id) : [];
   const diveTitle = (diveId: string | null) => (current?.dives.find((d) => d.id === diveId)?.title ?? null);
 
@@ -280,7 +293,7 @@ export function ShowcaseView() {
           <ShowcaseReview mapId={mapId} showcase={showcase} chapters={chapters} nameOf={nameOf} onChanged={load} />
         </div>
       ) : (
-      <div className="mb-showcase-grid" style={{ flex: 1, minHeight: 0 }}>
+      <div className={askOn ? 'mb-showcase-grid mb-showcase-grid-ask' : 'mb-showcase-grid'} style={{ flex: 1, minHeight: 0 }}>
         <aside className="mb-showcase-rail" aria-label="Showcase chapters">
           {showcase.audiences.length > 0 && (
             <div style={{ padding: '12px 14px 10px', borderBottom: `1px solid ${HAIRLINE}` }}>
@@ -431,7 +444,7 @@ export function ShowcaseView() {
                   })}
                 </p>
               )}
-              {/* Ask panel (Showcase 6/12), Dive in (7/12) and "This is wrong" (8/12) plug in here. */}
+              {/* Dive in (Showcase 7/12) and "This is wrong" (8/12) plug in here. */}
               {myOnChapter.length > 0 && (
                 <section aria-label="Your suggestions" style={{ marginTop: 22, fontSize: 12.5, color: MUTED, lineHeight: 1.7 }}>
                   <div style={{ fontWeight: 600, color: INK }}>Your suggestions</div>
@@ -470,6 +483,21 @@ export function ShowcaseView() {
             <Placeholder title="No chapters yet" body={isAdmin ? 'Add chapters through the API or an agent (update_showcase_chapter).' : ''} />
           )}
         </main>
+        {askOn && mapId && (
+          <ShowcaseAskPanel
+            key={mapId}
+            mapId={mapId}
+            chapters={chapters}
+            currentChapter={current}
+            repo={repo}
+            canSuggest={canSuggest}
+            onOpenChapter={(id) => {
+              const c = chapters.find((x) => x.id === id);
+              if (c) open(c);
+            }}
+            onOpenDoc={openDoc}
+          />
+        )}
       </div>
       )}
     </div>
@@ -604,9 +632,17 @@ const showcaseCss = `
   .mb-showcase-body { overflow: auto; padding: 24px 32px 64px; min-height: 0; }
   .mb-showcase-chapter { max-width: 860px; }
   .mb-showcase-body button:disabled { opacity: 0.5; cursor: default; }
+  .mb-showcase-grid-ask { grid-template-columns: 280px minmax(0, 1fr) 360px; }
   ${MARKDOWN_CSS}
+  ${SHOWCASE_ASK_CSS}
+  @media (max-width: 1100px) {
+    .mb-showcase-grid-ask { grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 45%); }
+    .mb-showcase-grid-ask .mb-showcase-ask { grid-column: 1 / -1; border-left: none; border-top: 1px solid ${HAIRLINE}; }
+  }
   @media (max-width: 760px) {
-    .mb-showcase-grid { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+    .mb-showcase-grid, .mb-showcase-grid-ask { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+    .mb-showcase-grid-ask { grid-template-rows: auto minmax(0, 1fr) minmax(0, 45%); }
+    .mb-showcase-grid-ask .mb-showcase-ask { grid-column: auto; }
     .mb-showcase-rail { border-right: none; border-bottom: 1px solid ${HAIRLINE}; max-height: 40vh; }
     .mb-showcase-body { padding: 16px; }
   }
