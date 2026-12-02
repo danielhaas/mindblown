@@ -56,9 +56,9 @@ const chapter: ShowcaseChapterView = {
   status: 'published',
   sourceCommit: null,
   stale: null,
+  diveTopics: [],
   createdAt: '2026-11-29T10:00:00Z',
   updatedAt: '2026-11-29T10:00:00Z',
-  diveTopics: [],
   dives: [],
 };
 

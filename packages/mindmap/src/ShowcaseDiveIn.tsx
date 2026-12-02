@@ -31,12 +31,14 @@ import {
   showcaseToolLabel,
   type DiveTopicItem,
   type DiveTopicMark,
+  type ShowcaseChangeRequest,
   type ShowcaseChapterView,
   type ShowcaseDive,
 } from '@mindblown/core';
 import * as api from './api.js';
 import { Markdown } from './Markdown.js';
 import { sourceLabel, sourceTarget } from './showcase.js';
+import { ChangeRequestBadge, ThisIsWrong } from './ShowcaseWrong.js';
 
 const INK = '#1e293b';
 const MUTED = '#64748b';
@@ -86,13 +88,13 @@ export interface ShowcaseDiveInProps {
   onOpenDoc: (path: string, hash: string | null) => void;
   /** Something changed on the server (a dive built, reused, kept): reload the showcase. */
   onChanged: () => void;
-  /** "This is wrong" on the shown dive as a whole (Showcase 8/12). */
-  renderWrong?: (dive: ShowcaseDive) => React.ReactNode;
+  /** Open change tickets on this showcase ("This is wrong", 8/12): a dive's are shown on it. */
+  changeRequests?: ShowcaseChangeRequest[];
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-export function ShowcaseDiveIn({ mapId, chapter, userId, canBuild, aiOn, repo, onOpenDoc, onChanged, renderWrong }: ShowcaseDiveInProps) {
+export function ShowcaseDiveIn({ mapId, chapter, userId, canBuild, aiOn, repo, onOpenDoc, onChanged, changeRequests = [] }: ShowcaseDiveInProps) {
   const [open, setOpen] = useState<Open | null>(null);
   const [input, setInput] = useState('');
   const [keeping, setKeeping] = useState<'idle' | 'sending' | { error: string }>('idle');
@@ -289,7 +291,18 @@ export function ShowcaseDiveIn({ mapId, chapter, userId, canBuild, aiOn, repo, o
               <div className="mb-md" style={{ fontSize: 13.5 }}>
                 <Markdown>{/^#{1,4}\s/.test(shown.body.trim()) ? shown.body : `### ${shown.title}\n\n${shown.body}`}</Markdown>
               </div>
-              {renderWrong?.(shown)}
+              {/* A dive is judged as a whole (Showcase 8/12). */}
+              <ThisIsWrong
+                mapId={mapId}
+                target={{ diveId: shown.id }}
+                quote={shown.body}
+                onFiled={onChanged}
+                badges={changeRequests
+                  .filter((r) => r.diveId === shown.id)
+                  .map((r) => (
+                    <ChangeRequestBadge key={r.id} request={r} />
+                  ))}
+              />
               {shown.sources.length > 0 && (
                 <div style={{ fontSize: 12, color: MUTED, marginTop: 6, lineHeight: 1.7 }}>
                   <span style={{ fontWeight: 600 }}>Sources: </span>

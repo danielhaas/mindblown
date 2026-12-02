@@ -484,19 +484,7 @@ export function ShowcaseView() {
                   repo={repo}
                   onOpenDoc={openDoc}
                   onChanged={() => void load()}
-                  renderWrong={(dive) => (
-                    <ThisIsWrong
-                      mapId={mapId}
-                      target={{ diveId: dive.id }}
-                      quote={dive.body}
-                      onFiled={() => void load()}
-                      badges={(data.changeRequests ?? [])
-                        .filter((r) => r.diveId === dive.id)
-                        .map((r) => (
-                          <ChangeRequestBadge key={r.id} request={r} />
-                        ))}
-                    />
-                  )}
+                  changeRequests={data.changeRequests ?? []}
                 />
               )}
               {myOnChapter.length > 0 && (
