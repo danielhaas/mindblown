@@ -33,7 +33,7 @@ import {
   stepAskNodeId,
   stepParts,
 } from '@mindblown/core';
-import type { Ask, AskAnswerInput, AskRow, AskWritePlan, Node, StepFollowUp } from '@mindblown/core';
+import type { Ask, AskAnswerInput, AskRouteView, AskRow, AskSuggestResult, AskWritePlan, Node, StepFollowUp } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import { SuggestionsList } from './SuggestionsCard.js';
 import * as api from './api.js';
@@ -429,6 +429,9 @@ export function AskCard({
   onResult: (id: string, r: AnswerResult) => void;
 }) {
   const a = row.ask;
+  // Who it is routed to (Onboarding 3/6); a route set here shows at once.
+  const [askRoute, setAskRoute] = useState<AskRouteView | null>(row.route ?? null);
+  useEffect(() => setAskRoute(row.route ?? null), [row.route]);
   const selectNode = useMindmapStore((s) => s.selectNode);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
   const [decision, setDecision] = useState('');
@@ -567,6 +570,7 @@ export function AskCard({
         {a.moot && <Tag color="#64748b">moot — PR {a.unblocks.pr_state}</Tag>}
         {a.stale && <Tag color="#64748b">ticket closed</Tag>}
         {a.needs_version && <Tag color="#b45309">NEEDS-VERSION</Tag>}
+        {askRoute && <Tag color="#7c3aed">{routeText(askRoute)}</Tag>}
       </div>
       <QuestionText ask={a} />
       <div style={{ marginTop: 4, fontSize: 12, color: '#64748b', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
@@ -696,6 +700,7 @@ export function AskCard({
                 Delegate
               </button>
             </span>
+            {askMapId && row.status === 'open' && <RoutePicker mapId={askMapId} askId={a.id} current={askRoute} onRouted={setAskRoute} />}
           </div>
         </div>
       )}
@@ -749,6 +754,128 @@ function DelegatePicker({ mapId, value, onChange, other, onOther }: { mapId: str
         <input value={other} onChange={(e) => onOther(e.target.value)} placeholder="Name" style={{ fontSize: 12, width: 120 }} onKeyDown={(e) => e.stopPropagation()} />
       )}
     </>
+  );
+}
+
+/** "→ Rita Muster" / "→ anyone (who knows …)" — the route tag on a card. */
+export function routeText(r: Pick<AskRouteView, 'anyone' | 'userName' | 'whoKnows' | 'urgent'>): string {
+  return `→ ${r.anyone ? 'anyone on the map' : (r.userName ?? 'a member')}${r.whoKnows ? ` (who knows: ${r.whoKnows})` : ''}${r.urgent ? ' · urgent' : ''}`;
+}
+
+/**
+ * "Who knows?" (Onboarding 3/6): route the ask to a member of its map —
+ * view access included — or open it to anyone there. The suggestions come
+ * from attribution (who reported, proposed or commented in its area); a
+ * click confirms, nothing is routed on its own.
+ */
+export function RoutePicker({ mapId, askId, current, onRouted }: { mapId: string; askId: string; current: AskRouteView | null; onRouted: (r: AskRouteView | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<AskSuggestResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pick, setPick] = useState('');
+  const [whoKnows, setWhoKnows] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open || data) return;
+    let live = true;
+    api
+      .suggestAskAnswerers(mapId, askId)
+      .then((d) => live && setData(d))
+      .catch((e) => live && setError(e instanceof Error ? e.message : 'failed'));
+    return () => {
+      live = false;
+    };
+  }, [open, data, mapId, askId]);
+  async function route(input: { userId?: string; anyone?: boolean }) {
+    setBusy(true);
+    setError(null);
+    try {
+      onRouted(await api.routeAsk(mapId, askId, { ...input, whoKnows: whoKnows.trim() || null }));
+      setOpen(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function clear() {
+    setBusy(true);
+    try {
+      await api.unrouteAsk(mapId, askId);
+      onRouted(null);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!open) {
+    return (
+      <span style={{ display: 'inline-flex', gap: 4 }}>
+        <button data-testid="ask-route" disabled={busy} style={btn('plain', busy)} onClick={() => setOpen(true)}>
+          {current ? 'Route elsewhere…' : 'Who knows?'}
+        </button>
+        {current && (
+          <button data-testid="ask-unroute" disabled={busy} style={btn('plain', busy)} onClick={clear}>
+            Take back
+          </button>
+        )}
+      </span>
+    );
+  }
+  return (
+    <div data-testid="ask-route-panel" style={{ flexBasis: '100%', marginTop: 6, padding: 8, border: '1px solid #ddd6fe', borderRadius: 6, background: '#faf5ff', fontSize: 12 }}>
+      {error && <div style={{ color: '#b91c1c', marginBottom: 4 }}>{error}</div>}
+      {!data && !error && <div style={{ color: '#64748b' }}>Looking for who knows…</div>}
+      {data && (
+        <>
+          {data.suggestions.length > 0 ? (
+            <div style={{ marginBottom: 6 }}>
+              <div style={{ color: '#475569', marginBottom: 2 }}>Might know:</div>
+              {data.suggestions.map((g) => (
+                <div key={g.userId} style={{ display: 'flex', gap: 6, alignItems: 'baseline', marginBottom: 2 }}>
+                  <button disabled={busy} style={btn('plain', busy)} onClick={() => route({ userId: g.userId })}>
+                    Ask {g.name}
+                  </button>
+                  <span style={{ color: '#64748b' }}>
+                    {g.why}
+                    {g.permission === 'view' ? ' · view access' : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div style={{ color: '#64748b', marginBottom: 6 }}>Nobody on the map reported, proposed or commented in its area — pick someone.</div>
+          )}
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select value={pick} onChange={(e) => setPick(e.target.value)} style={{ fontSize: 12, maxWidth: 220 }} aria-label="Route to a member">
+              <option value="">Any member…</option>
+              {data.members.map((m) => (
+                <option key={m.userId} value={m.userId}>
+                  {m.name} ({m.permission})
+                </option>
+              ))}
+            </select>
+            <button disabled={busy || !pick} style={btn('plain', busy || !pick)} onClick={() => route({ userId: pick })}>
+              Ask them
+            </button>
+            <input
+              value={whoKnows}
+              onChange={(e) => setWhoKnows(e.target.value)}
+              onKeyDown={(e) => e.stopPropagation()}
+              placeholder="Who knows… (hint, optional)"
+              style={{ fontSize: 12, width: 200 }}
+            />
+            <button disabled={busy} style={btn('plain', busy)} onClick={() => route({ anyone: true })}>
+              Open to anyone
+            </button>
+            <button style={btn('plain', false)} onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

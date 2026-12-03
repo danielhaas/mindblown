@@ -106,6 +106,20 @@ vi.mock('../../db/slack.js', () => ({
 }));
 vi.mock('../../db/maps.js', () => ({ listMapsForUser: async (u: string) => state.maps[u] ?? [] }));
 vi.mock('../fleets.js', () => ({ listFleetsForUser: async (u: string) => state.fleets[u] ?? [] }));
+/** Onboarding 3/6: asks routed to a person they have not heard about; `notified` records the marks. */
+const routing = vi.hoisted(() => ({
+  pending: {} as Record<string, Array<{ route: { mapId: string; askId: string }; row: unknown; mapName: string }>>,
+  notified: [] as string[],
+}));
+vi.mock('../askRouting.js', () => ({
+  pendingRoutedAsks: async (u: string) => routing.pending[u] ?? [],
+  markRoutedNotified: async (mapId: string, askId: string) => {
+    routing.notified.push(`${mapId}|${askId}`);
+    routing.pending = Object.fromEntries(Object.entries(routing.pending).map(([k, v]) => [k, v.filter((x) => `${x.route.mapId}|${x.route.askId}` !== `${mapId}|${askId}`)]));
+    return true;
+  },
+  wikiUrl: (mapId: string) => `http://app/?map=${mapId}&view=wiki`,
+}));
 vi.mock('../asksInbox.js', () => ({
   fleetInbox: async (u: string, fleetId: string) => ({ items: (state.asks[`${u}|${fleetId}`] ?? []) }),
 }));
@@ -241,6 +255,8 @@ beforeEach(() => {
   showcaseState.pending = [];
   docChangesState.rows = [];
   proposalState.open = {};
+  routing.pending = {};
+  routing.notified = [];
   sendEmail.mockReset();
   sendEmail.mockImplementation(async () => ({ ok: true }));
   state.smtp = true;
@@ -364,6 +380,31 @@ describe('once a day', () => {
     // The next morning it goes again.
     await runDigestMails(new Date(MORNING.getTime() + 24 * 3_600_000), CFG);
     expect(sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it('an ask routed to the person: one "Can you help?" line linking to the wiki, once — never again after that (Onboarding 3/6)', async () => {
+    const routed = { ...ask('r1', 'm1', { question: 'Who set up billing?' }), route: { userId: 'u1' } } as unknown as AskRow;
+    // The fleet inbox lists it too — routed to u1, it goes only as the routed line.
+    state.asks['u1|f1'] = [routed, ask('b', 'm2')];
+    routing.pending.u1 = [{ route: { mapId: 'm1', askId: 'r1' }, row: routed, mapName: 'Alpha' }];
+    await runDigestMails(MORNING, CFG);
+    const mail = (sendEmail.mock.calls[0] as unknown as [{ text: string }])[0];
+    expect(mail.text).toContain('Can you help? Who set up billing?');
+    expect(mail.text).toContain('view=wiki');
+    expect(mail.text.match(/Who set up billing\?/g)).toHaveLength(1);
+    expect(routing.notified).toEqual(['m1|r1']);
+
+    await runDigestMails(new Date(MORNING.getTime() + 24 * 3_600_000), CFG);
+    const next = (sendEmail.mock.calls[1] as unknown as [{ text: string }])[0];
+    expect(next.text).not.toContain('Who set up billing?');
+  });
+
+  it('a routed ask stays untold when the mail fails — the next digest carries it', async () => {
+    const routed = ask('r1', 'm1');
+    routing.pending.u1 = [{ route: { mapId: 'm1', askId: 'r1' }, row: routed, mapName: 'Alpha' }];
+    sendEmail.mockImplementation(async () => ({ ok: false, error: 'smtp down' }));
+    await runDigestMails(MORNING, CFG);
+    expect(routing.notified).toEqual([]);
   });
 
   it('counts approvals with the questions', async () => {

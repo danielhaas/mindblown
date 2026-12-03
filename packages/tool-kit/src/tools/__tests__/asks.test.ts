@@ -4,7 +4,7 @@
  * the "no question" fold, the write report after an answer, the digest.
  */
 import { describe, it, expect } from 'vitest';
-import { listAsksTool, answerAskTool, asksDigestTool, fleetCheckBlockersTool } from '../asks.js';
+import { listAsksTool, answerAskTool, asksDigestTool, fleetCheckBlockersTool, routeAskTool, listMyAsksTool } from '../asks.js';
 import type { ToolBackend, AskListResult, AskAnswerResult } from '../../backend.js';
 import type { Ask, AskRow } from '@mindblown/core';
 
@@ -144,5 +144,79 @@ describe('fleet_check_blockers', () => {
     expect(out).toContain('fix its PR: blocker-a');
     expect(out).toContain('check run: blocker-b');
     expect(out).toContain('FAILED blocker-c: gone');
+  });
+});
+
+describe('route_ask (Onboarding 3/6)', () => {
+  const route = { userId: 'v1', userName: 'Vera Viewer', anyone: false, whoKnows: null, urgent: false, routedBy: 'u1', routedAt: 't', source: 'member' as const, notifiedAt: null };
+
+  it('`to` round-trips to the backend with the hint and urgency; the reply names who it went to', async () => {
+    const calls: unknown[][] = [];
+    const backend = { routeAsk: async (...a: unknown[]) => { calls.push(a); return { ...route, whoKnows: 'billing' }; } } as unknown as ToolBackend;
+    const out = await routeAskTool.handler(backend, { mapId: 'm1', askId: '#12', to: 'vera@example.com', whoKnows: 'billing', urgent: false } as never);
+    expect(calls).toEqual([['m1', '#12', { to: 'vera@example.com', whoKnows: 'billing', urgent: false }]]);
+    expect(out).toContain('#12: routed → Vera Viewer (who knows: billing)');
+    expect(out).toContain('next digest');
+  });
+
+  it('anyone opens it to the map; clear takes it back', async () => {
+    const calls: unknown[][] = [];
+    const backend = {
+      routeAsk: async (...a: unknown[]) => { calls.push(a); return { ...route, userId: null, userName: null, anyone: true }; },
+      unrouteAsk: async () => ({ removed: true }),
+    } as unknown as ToolBackend;
+    expect(await routeAskTool.handler(backend, { mapId: 'm1', askId: 'q', anyone: true } as never)).toContain('→ anyone on the map');
+    expect(calls[0][2]).toEqual({ anyone: true, whoKnows: null });
+    expect(await routeAskTool.handler(backend, { mapId: 'm1', askId: 'q', clear: true } as never)).toContain('route taken back');
+  });
+
+  it('without `to` / `anyone` it routes nothing and lists who might know', async () => {
+    let routed = false;
+    const backend = {
+      routeAsk: async () => { routed = true; return route; },
+      suggestAskAnswerers: async () => ({
+        suggestions: [{ userId: 'v2', name: 'Otto Other', permission: 'view', why: 'reported a related ticket', score: 3 }],
+        members: [{ userId: 'u1', name: 'Dan Haas', permission: 'admin' }, { userId: 'v2', name: 'Otto Other', permission: 'view' }],
+      }),
+    } as unknown as ToolBackend;
+    const out = await routeAskTool.handler(backend, { mapId: 'm1', askId: 'q' } as never);
+    expect(routed).toBe(false);
+    expect(out).toContain('not routed');
+    expect(out).toContain('Otto Other (view, v2): reported a related ticket');
+    expect(out).toContain('Members: Dan Haas (admin), Otto Other (view)');
+  });
+
+  it('both `to` and `anyone` is refused; the schema has every field on the MCP surface', async () => {
+    await expect(routeAskTool.handler({} as ToolBackend, { mapId: 'm1', askId: 'q', to: 'x', anyone: true } as never)).rejects.toThrow(/either/);
+    for (const k of ['mapId', 'askId', 'to', 'anyone', 'whoKnows', 'urgent', 'clear']) expect(routeAskTool.schema).toHaveProperty(k);
+  });
+});
+
+describe('list_my_asks (Onboarding 3/6)', () => {
+  it('renders the asks routed to me and open to anyone, with their context', async () => {
+    const backend = {
+      listAsksForMe: async (mapId: string) => {
+        expect(mapId).toBe('m1');
+        return {
+          items: [
+            { askId: 'q1', mapId: 'm1', question: 'Which account?', title: 'Billing', options: ['EU', 'US'], askedBy: 'fleet', forMe: true, whoKnows: null, urgent: true, since: 't', context: { ticketUrl: 'https://forge/12', ticketLabel: '#12', nodeId: 'n1', nodeTitle: 'Billing', docPath: 'docs/billing.md', proposalId: null, proposalTitle: null } },
+            { askId: 'q2', mapId: 'm1', question: 'CDN?', title: null, options: [], askedBy: null, forMe: false, whoKnows: 'who set up the CDN', urgent: false, since: 't', context: { ticketUrl: null, ticketLabel: null, nodeId: null, nodeTitle: null, docPath: null, proposalId: 'p1', proposalTitle: 'Move to Bunny' } },
+          ],
+        };
+      },
+    } as unknown as ToolBackend;
+    const out = await listMyAsksTool.handler(backend, { mapId: 'm1' } as never);
+    expect(out).toContain('Can you help? 2 open ask(s)');
+    expect(out).toContain('q1 Billing · asked of you · urgent');
+    expect(out).toContain('Options: EU | US');
+    expect(out).toContain('Context: ticket #12 https://forge/12 · node n1 · wiki docs/billing.md');
+    expect(out).toContain('open to anyone — who knows: who set up the CDN');
+    expect(out).toContain('proposal Move to Bunny');
+    expect(out).toContain('answer_ask');
+  });
+
+  it('nothing routed: says so', async () => {
+    const backend = { listAsksForMe: async () => ({ items: [] }) } as unknown as ToolBackend;
+    expect(await listMyAsksTool.handler(backend, { mapId: 'm1' } as never)).toContain('Nothing routed to you');
   });
 });

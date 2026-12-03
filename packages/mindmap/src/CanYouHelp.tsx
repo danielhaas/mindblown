@@ -1,0 +1,187 @@
+/**
+ * "Can you help?" in the wiki sidebar (Onboarding 3/6): the open asks of
+ * this map routed to the signed-in user, plus the ones open to anyone on the
+ * map. Each one shows its context (ticket, wiki page, proposal) and an
+ * answer box; the answer goes through the same route as the Questions card
+ * (`answer_ask` semantics — «Decision (name, date)» on the ticket and node,
+ * where the fleet picks it up), recorded with the person's own name.
+ * Renders nothing when there is nothing to help with.
+ */
+import { useEffect, useState } from 'react';
+import type { AskHelpItem } from '@mindblown/core';
+import * as api from './api.js';
+import { useMindmapStore } from './store.js';
+
+const INK = '#1e293b';
+const MUTED = '#64748b';
+const HAIRLINE = '#e2e8f0';
+const ACCENT = '#4f46e5';
+const HELP = '#7c3aed';
+
+export function CanYouHelp({ mapId, onOpenDoc }: { mapId: string; onOpenDoc: (path: string) => void }) {
+  const asksRev = useMindmapStore((s) => s.asksRev);
+  const [items, setItems] = useState<AskHelpItem[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  /** What an answer did, per ask id — the item leaves the list on the next read. */
+  const [done, setDone] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let live = true;
+    api
+      .fetchAsksForMe(mapId)
+      .then((r) => live && setItems(r.items))
+      // A side panel: a failed read shows nothing rather than an error over the wiki.
+      .catch(() => live && setItems([]));
+    return () => {
+      live = false;
+    };
+  }, [mapId, asksRev]);
+
+  const answered = Object.keys(done);
+  if (items.length === 0 && answered.length === 0) return null;
+  return (
+    <nav aria-label="Can you help?" data-testid="can-you-help" style={{ padding: '6px 0 8px', borderBottom: `1px solid ${HAIRLINE}` }}>
+      <div style={{ padding: '8px 14px 2px', fontSize: 11, fontWeight: 600, color: HELP }}>
+        Can you help?{items.length > 0 ? ` (${items.length})` : ''}
+      </div>
+      {items.map((i) =>
+        done[i.askId] ? null : (
+          <HelpEntry
+            key={i.askId}
+            item={i}
+            mapId={mapId}
+            open={open === i.askId}
+            onToggle={() => setOpen(open === i.askId ? null : i.askId)}
+            onOpenDoc={onOpenDoc}
+            onDone={(msg) => setDone((d) => ({ ...d, [i.askId]: msg }))}
+          />
+        ),
+      )}
+      {answered.map((id) => (
+        <div key={id} role="status" style={{ padding: '4px 14px', fontSize: 12, color: '#047857' }}>
+          {done[id]}
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+function HelpEntry({
+  item: i,
+  mapId,
+  open,
+  onToggle,
+  onOpenDoc,
+  onDone,
+}: {
+  item: AskHelpItem;
+  mapId: string;
+  open: boolean;
+  onToggle: () => void;
+  onOpenDoc: (path: string) => void;
+  onDone: (msg: string) => void;
+}) {
+  const selectNode = useMindmapStore((s) => s.selectNode);
+  const setActiveView = useMindmapStore((s) => s.setActiveView);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const label = i.title?.trim() || i.question.slice(0, 80);
+  const showNode = (id: string) => {
+    selectNode(id);
+    setActiveView('mindmap');
+  };
+
+  async function send() {
+    const decision = text.trim();
+    if (!decision) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.answerAsk(mapId, i.askId, { action: 'answered', decision });
+      onDone(`Thanks — answered${r.ask.answeredBy ? ` as ${r.ask.answeredBy}` : ''}: “${label.slice(0, 50)}”`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not send the answer');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ padding: '2px 14px 4px' }}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '3px 0', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: INK }}
+      >
+        <span style={{ fontSize: 11, color: i.forMe ? HELP : MUTED, fontWeight: 600, marginRight: 6 }}>{i.forMe ? 'For you' : 'Anyone'}</span>
+        {label}
+        {i.urgent && <span style={{ marginLeft: 6, fontSize: 11, color: '#b91c1c' }}>urgent</span>}
+      </button>
+      {open && (
+        <div style={{ fontSize: 12, color: INK, lineHeight: 1.5, padding: '4px 0 6px' }}>
+          <div style={{ color: MUTED }}>{i.askedBy ? `${i.askedBy} asks:` : 'The team asks:'}</div>
+          <div style={{ whiteSpace: 'pre-wrap', margin: '2px 0 4px' }}>{i.question}</div>
+          {!i.forMe && i.whoKnows && <div style={{ color: MUTED }}>Who knows: {i.whoKnows}</div>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '2px 0 6px' }}>
+            {i.context.ticketUrl && (
+              <a href={i.context.ticketUrl} target="_blank" rel="noreferrer" style={{ color: ACCENT }}>
+                Ticket {i.context.ticketLabel ?? ''}
+              </a>
+            )}
+            {!i.context.ticketUrl && i.context.nodeId && (
+              <button type="button" onClick={() => showNode(i.context.nodeId!)} style={linkStyle}>
+                Ticket {i.context.nodeTitle ? `“${i.context.nodeTitle.slice(0, 40)}”` : ''}
+              </button>
+            )}
+            {i.context.docPath && (
+              <button type="button" onClick={() => onOpenDoc(i.context.docPath!)} style={linkStyle}>
+                Page {i.context.docPath}
+              </button>
+            )}
+            {i.context.proposalId && (
+              <button type="button" onClick={() => showNode(i.context.proposalId!)} style={linkStyle}>
+                Proposal {i.context.proposalTitle ? `“${i.context.proposalTitle.slice(0, 40)}”` : ''}
+              </button>
+            )}
+          </div>
+          {i.options.length > 0 && (
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 4 }}>
+              {i.options.map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  onClick={() => setText(o)}
+                  aria-pressed={text === o}
+                  style={{ fontSize: 11, padding: '1px 8px', borderRadius: 10, border: `1px solid ${text === o ? ACCENT : HAIRLINE}`, background: '#fff', color: INK, cursor: 'pointer' }}
+                >
+                  {o}
+                </button>
+              ))}
+            </div>
+          )}
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+            aria-label="Your answer"
+            placeholder="Your answer…"
+            rows={3}
+            style={{ width: '100%', boxSizing: 'border-box', fontSize: 12, padding: 6, border: `1px solid ${HAIRLINE}`, borderRadius: 6, fontFamily: 'inherit' }}
+          />
+          {error && <div style={{ color: '#b91c1c' }}>{error}</div>}
+          <button
+            type="button"
+            disabled={busy || !text.trim()}
+            onClick={send}
+            style={{ marginTop: 4, padding: '4px 12px', fontSize: 12, fontWeight: 600, borderRadius: 6, border: `1px solid ${ACCENT}`, background: ACCENT, color: '#fff', cursor: busy || !text.trim() ? 'default' : 'pointer', opacity: busy || !text.trim() ? 0.6 : 1 }}
+          >
+            {busy ? 'Sending…' : 'Answer'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const linkStyle: React.CSSProperties = { border: 'none', background: 'none', padding: 0, color: ACCENT, cursor: 'pointer', fontSize: 12, fontFamily: 'inherit' };

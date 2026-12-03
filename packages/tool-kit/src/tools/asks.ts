@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { digestAsks, formatAskDigest, isNoQuestion, isVersionOnly, planAskWrites, sortAsks } from '@mindblown/core';
-import type { AskRow } from '@mindblown/core';
+import type { AskHelpItem, AskRouteView, AskRow } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListResult } from '../backend.js';
 
@@ -35,6 +35,12 @@ function projectOf(r: AskRow, names: Map<string, string> | null): string {
   if (!names) return '';
   if (!r.mapId) return '[fleet] ';
   return `[${names.get(r.mapId) ?? r.mapId.slice(0, 8)}] `;
+}
+
+/** "→ Rita Muster" / "→ anyone (who knows: the billing import)" — who an ask is routed to (Onboarding 3/6). */
+export function routeLabel(r: Pick<AskRouteView, 'userId' | 'userName' | 'anyone' | 'whoKnows' | 'urgent'>): string {
+  const who = r.anyone ? 'anyone on the map' : (r.userName ?? r.userId ?? '?');
+  return `→ ${who}${r.whoKnows ? ` (who knows: ${r.whoKnows})` : ''}${r.urgent ? ' · urgent' : ''}`;
 }
 
 export function renderAskList(res: AskListResult, scopeLabel: string): string {
@@ -68,6 +74,7 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
     if (a.moot) bits.push('MOOT');
     if (a.stale) bits.push('STALE (ticket closed)');
     if (r.workerPending) bits.push('worker note pending');
+    if (r.route) bits.push(routeLabel(r.route));
     lines.push(`- ${projectOf(r, names)}${ids(r)} ${title(r).slice(0, 80)} · ${bits.join(' · ')}`);
     lines.push(`  Question (${a.question_author ?? '?'}): ${a.question.slice(0, 400)}`);
     if (a.options.length > 0) lines.push(`  Options: ${a.options.join(' | ')}`);
@@ -146,6 +153,9 @@ export const answerAskTool = defineTool({
     'rest is its note — "Fleet can fix it — rebase on main" on a blocker runs',
     'Fleet can fix it with "rebase on main" as the decision (issue comment,',
     'description). Only text that starts with no option is free text.',
+    'A map member with view access may answer (action answered) an ask routed',
+    'to them or open to anyone (list_my_asks); an answer from anyone but the',
+    'map owner is recorded with their own name, whatever `by` says.',
   ].join('\n'),
   schema: {
     mapId: z.string().optional().describe('The ask\'s map — one of mapId / fleetId'),
@@ -221,7 +231,89 @@ export const asksDigestTool = defineTool({
   },
 });
 
+export const routeAskTool = defineTool({
+  name: 'route_ask',
+  description: [
+    'Route an open ask on a map to the team member who knows (Onboarding 3/6):',
+    '`to` = one member of the map — view access included — by user id, email or',
+    'name; or `anyone: true` to open it to everyone on the map, with `whoKnows`',
+    'as the hint ("someone who ran the billing import"). The person sees it in',
+    'the wiki under "Can you help?" and answers there (answer_ask semantics,',
+    'recorded with their name); they hear about it once — urgent (P0/P1 or',
+    '`urgent`) by mail now, otherwise in their next digest.',
+    'Without `to` / `anyone` nothing is routed: the tool lists who might know',
+    '(who reported the related tickets, proposed or commented there) and every',
+    'member — suggestions are never applied on their own; route only who the',
+    'asker or the owner confirmed. `clear: true` takes the route back.',
+    'Needs edit on the map.',
+  ].join('\n'),
+  schema: {
+    mapId: z.string().describe('The ask\'s map'),
+    askId: z.string().describe('The ask id from list_asks'),
+    to: z.string().trim().min(1).max(320).optional().describe('The member: user id, email or name'),
+    anyone: z.boolean().optional().describe('Open to anyone on the map instead of one person'),
+    whoKnows: z.string().trim().min(1).max(300).optional().describe('"Who knows" hint shown with the ask'),
+    urgent: z.boolean().optional().describe('Tell the person now by mail (default: the ask is P0/P1)'),
+    clear: z.boolean().optional().describe('Take the route back — the ask is the owner\'s again'),
+  },
+  handler: async (backend, { mapId, askId, to, anyone, whoKnows, urgent, clear }) => {
+    if (clear) {
+      const r = await backend.unrouteAsk(mapId, askId);
+      return r.removed ? `${askId}: route taken back — the owner's again` : `${askId} had no route`;
+    }
+    if (to && anyone) throw new Error('Pass either `to` or `anyone`, not both');
+    if (!to && !anyone) {
+      const s = await backend.suggestAskAnswerers(mapId, askId);
+      const lines = [`${askId}: not routed. Confirm one and call route_ask again with \`to\` (or \`anyone: true\`).`];
+      if (s.suggestions.length === 0) lines.push('No suggestion — nobody on the map reported, proposed or commented in its area.');
+      else {
+        lines.push('Who might know:');
+        for (const g of s.suggestions) lines.push(`  - ${g.name} (${g.permission}, ${g.userId}): ${g.why}`);
+      }
+      lines.push(`Members: ${s.members.map((m) => `${m.name} (${m.permission})`).join(', ')}`);
+      return lines.join('\n');
+    }
+    const r = await backend.routeAsk(mapId, askId, { ...(to ? { to } : { anyone: true }), whoKnows: whoKnows ?? null, ...(urgent !== undefined ? { urgent } : {}) });
+    return `${askId}: routed ${routeLabel(r)}${r.notifiedAt ? ' — told by mail' : r.userId ? ' — they hear in their next digest' : ''}`;
+  },
+});
+
+export function renderHelpItems(items: AskHelpItem[]): string {
+  if (items.length === 0) return 'Nothing routed to you on this map — no open ask needs your help.';
+  const lines = [`Can you help? ${items.length} open ask(s):`];
+  for (const i of items) {
+    const bits = [i.forMe ? 'asked of you' : `open to anyone${i.whoKnows ? ` — who knows: ${i.whoKnows}` : ''}`];
+    if (i.urgent) bits.push('urgent');
+    lines.push('', `- ${i.askId} ${i.title ?? ''} · ${bits.join(' · ')}`.replace(/\s+·/, ' ·'));
+    lines.push(`  Question (${i.askedBy ?? 'the team'}): ${i.question.slice(0, 400)}`);
+    if (i.options.length > 0) lines.push(`  Options: ${i.options.join(' | ')}`);
+    const ctx: string[] = [];
+    if (i.context.ticketUrl) ctx.push(`ticket ${i.context.ticketLabel ?? ''} ${i.context.ticketUrl}`.replace('  ', ' '));
+    if (i.context.nodeId) ctx.push(`node ${i.context.nodeId}`);
+    if (i.context.docPath) ctx.push(`wiki ${i.context.docPath}`);
+    if (i.context.proposalId) ctx.push(`proposal ${i.context.proposalTitle ?? i.context.proposalId}`);
+    if (ctx.length) lines.push(`  Context: ${ctx.join(' · ')}`);
+  }
+  lines.push('', 'Answer with answer_ask (mapId, askId, action "answered", decision).');
+  return lines.join('\n');
+}
+
+export const listMyAsksTool = defineTool({
+  name: 'list_my_asks',
+  description: [
+    '"Can you help?" (Onboarding 3/6): the open asks on a map routed to you, plus',
+    'the ones open to anyone on the map — question, options, who asked, and the',
+    'context (ticket, wiki page, proposal). View access is enough; answer one',
+    'with answer_ask (action "answered") — it is recorded with your name and',
+    'written where the fleet picks it up. Read-only.',
+  ].join('\n'),
+  schema: {
+    mapId: z.string().describe('The map'),
+  },
+  handler: async (backend, { mapId }) => renderHelpItems((await backend.listAsksForMe(mapId)).items),
+});
+
 /** Exposed so a caller can preview what an answer would write without writing. */
 export { planAskWrites };
 
-export const asksTools = [listAsksTool, answerAskTool, asksDigestTool, fleetCheckBlockersTool];
+export const asksTools = [listAsksTool, answerAskTool, asksDigestTool, fleetCheckBlockersTool, routeAskTool, listMyAsksTool];

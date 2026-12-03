@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { DecideProposalInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
@@ -61,6 +61,16 @@ export interface AskListOptions {
 }
 
 /** GET /api/maps/:id/asks, /api/fleets/:id/asks */
+/** route_ask: exactly one of userId / to / anyone. */
+export interface AskRouteInput {
+  userId?: string | null;
+  /** A member by user id, email or name (core matchMember). */
+  to?: string;
+  anyone?: boolean;
+  whoKnows?: string | null;
+  urgent?: boolean;
+}
+
 export interface AskListResult {
   items: AskRow[];
   counts: AskCounts;
@@ -771,6 +781,17 @@ export interface ToolBackend {
   answerAskForFleet(fleetId: string, askId: string, input: AskAnswerInput, mapId?: string): Promise<AskAnswerResult>;
   /** "Fleet can fix it" on every blocker row of the fleet's maps the caller may edit. */
   fleetCheckBlockers(fleetId: string, by?: string): Promise<FleetCheckResult>;
+  /**
+   * Onboarding 3/6 — route an open ask on a map to one member (view access
+   * included) or open it to anyone on the map. Edit on the map.
+   */
+  routeAsk(mapId: string, askId: string, input: AskRouteInput): Promise<AskRouteView>;
+  /** Take the route back — the ask is the owner's again. */
+  unrouteAsk(mapId: string, askId: string): Promise<{ removed: boolean }>;
+  /** Who might know (attribution on the ask's area) and every member it can go to. Edit on the map. */
+  suggestAskAnswerers(mapId: string, askId: string): Promise<AskSuggestResult>;
+  /** "Can you help?": the map's open asks routed to the caller or open to anyone. View on the map. */
+  listAsksForMe(mapId: string): Promise<{ items: AskHelpItem[] }>;
 
   // ── Approvals (#494) ────────────────────────────────────────────
   /** Proposed tickets: one map, a fleet's maps, or (neither) every map the caller can view. */
