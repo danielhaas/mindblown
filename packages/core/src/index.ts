@@ -894,3 +894,29 @@ export {
   readerScanReason,
 } from './readerVisibility.js';
 export type { ReaderVisibility } from './readerVisibility.js';
+// Proposals (Contributions 1/5): a reader's change or addition, waiting in the approval gate
+export {
+  PROPOSAL_KINDS,
+  PROPOSAL_DECISIONS,
+  PROPOSAL_TAG,
+  PROPOSALS_PARENT,
+  MAX_PROPOSAL_TITLE,
+  MAX_PROPOSAL_TEXT,
+  MAX_PROPOSAL_COMMENT,
+  MAX_DECLINE_REASON,
+  validateProposeInput,
+  validateDecideInput,
+  validateProposalComment,
+  proposalStage,
+} from './proposals.js';
+export type {
+  ProposalKind,
+  ProposalAnchor,
+  ProposalStage,
+  ProposalSupporter,
+  Proposal,
+  ProposalDetail,
+  ProposeInput,
+  ProposalDecision,
+  DecideProposalInput,
+} from './proposals.js';

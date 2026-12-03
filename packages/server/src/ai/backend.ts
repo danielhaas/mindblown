@@ -49,6 +49,7 @@ import type { AskKey } from '../db/asks.js';
 import { answerAsk as answerAskService } from '../services/asks.js';
 import * as asksInbox from '../services/asksInbox.js';
 import * as approvals from '../services/approvals.js';
+import * as proposals from '../services/proposals.js';
 import { waitingOnHumansForUser } from '../services/waitingOnHumans.js';
 import * as reporterChecks from '../services/reporterCheck.js';
 import * as prMerge from '../services/prMerge.js';
@@ -604,6 +605,29 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       return out;
     },
 
+    // ── Proposals (Contributions 1/5) ─────────────────────────────
+    // The same service the REST routes call. Proposing, commenting and +1
+    // need view (CHAT_BACKEND_VIEW_WRITE_METHODS); deciding edit. Accepting
+    // is refused here as over an API key (#606): the chat model has just
+    // read the proposer's untrusted text and must not let it through.
+    listProposals: (mapId) => proposals.listProposals(mapId),
+    async getProposal(mapId, nodeId) {
+      return orThrow(await proposals.getProposal(mapId, nodeId));
+    },
+    async propose(mapId, input) {
+      return orThrow(await proposals.propose(mapId, userId, input));
+    },
+    async commentOnProposal(mapId, nodeId, text) {
+      return orThrow(await proposals.commentOnProposal(mapId, nodeId, userId, text));
+    },
+    async supportProposal(mapId, nodeId, support) {
+      return orThrow(await proposals.supportProposal(mapId, nodeId, userId, support));
+    },
+    async decideProposal(mapId, nodeId, input) {
+      if (input.decision === 'accept') throw new Error('Accepting a proposal happens on the Approvals page (/?approvals), not in the chat.');
+      return orThrow(await proposals.decideProposal(mapId, nodeId, userId, input)).proposal;
+    },
+
     // ── Waiting on humans ─────────────────────────────────────────
     async waitingOnHumans(fleetId) {
       const fleets = await waitingOnHumansForUser(userId, fleetId);
@@ -778,6 +802,12 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
   return guardChatBackend(backend, userId);
 }
 
+/** A service result, or its refusal thrown — the tool loop hands the message back to the model. */
+function orThrow<T extends object>(out: T | proposals.ProposalError): T {
+  if ('code' in out && 'status' in out && 'message' in out) throw new Error((out as proposals.ProposalError).message);
+  return out as T;
+}
+
 async function requireNodeOnMap(mapId: string, nodeId: string): Promise<void> {
   if ((await nodeDb.getNodeMapId(nodeId)) !== mapId) throw new Error(`Node ${nodeId} not found on map ${mapId}`);
 }
@@ -805,6 +835,18 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'webhookStats',
   'getShowcase',
   'listShowcaseSuggestions',
+  'listProposals',
+  'getProposal',
+]);
+
+/**
+ * Backend methods that write but need only view — what REST asks for the
+ * same action: a reader of the map proposes, comments and +1s (Contributions 1/5).
+ */
+export const CHAT_BACKEND_VIEW_WRITE_METHODS: ReadonlySet<keyof ToolBackend> = new Set<keyof ToolBackend>([
+  'propose',
+  'commentOnProposal',
+  'supportProposal',
 ]);
 
 /** Backend methods that need admin on the map — what REST asks for the same action. */
@@ -899,7 +941,7 @@ export function guardChatBackend(backend: ToolBackend, userId: string): ToolBack
       guarded[name] = member;
       continue;
     }
-    const level = CHAT_BACKEND_ADMIN_METHODS.has(name) ? 'admin' : CHAT_BACKEND_READ_METHODS.has(name) ? 'view' : 'edit';
+    const level = CHAT_BACKEND_ADMIN_METHODS.has(name) ? 'admin' : CHAT_BACKEND_READ_METHODS.has(name) || CHAT_BACKEND_VIEW_WRITE_METHODS.has(name) ? 'view' : 'edit';
     const fn = member as (...args: unknown[]) => unknown;
     guarded[name] = async (...args: unknown[]) => {
       const mapId = args[0];

@@ -205,6 +205,12 @@ function makeRecorder(): Recorder {
     listDocChanges: async () => { throw new Error('not used'); },
     getDocsFill: async () => { throw new Error('not used'); },
     startDocsFill: async () => { throw new Error('not used'); },
+    listProposals: async () => { throw new Error('not used'); },
+    getProposal: async () => { throw new Error('not used'); },
+    propose: async () => { throw new Error('not used'); },
+    commentOnProposal: async () => { throw new Error('not used'); },
+    supportProposal: async () => { throw new Error('not used'); },
+    decideProposal: async () => { throw new Error('not used'); },
   };
   return state;
 }

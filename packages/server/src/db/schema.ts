@@ -1302,3 +1302,32 @@ export const showcaseChangeRequests = pgTable(
   },
   (t) => [index('showcase_change_requests_showcase_idx').on(t.showcaseId), index('showcase_change_requests_map_idx').on(t.mapId)],
 );
+
+// Proposals (Contributions 1/5; core proposals.ts): a proposal is a node in
+// the approval gate's `proposed` state with the proposer as reporter. What
+// the node does not carry sits here, one row per proposal node. Comments are
+// the node's plain comments.
+export const nodeProposals = pgTable(
+  'node_proposals',
+  {
+    nodeId: uuid('node_id').primaryKey().references(() => nodes.id, { onDelete: 'cascade' }),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(), // 'change' | 'addition'
+    anchor: jsonb('anchor'), // { docPath, quote } for a change; null for an addition
+    declineReason: text('decline_reason'),
+    mergedInto: uuid('merged_into').references((): AnyPgColumn => nodes.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('node_proposals_map_idx').on(t.mapId)],
+);
+
+// One +1 per user and proposal.
+export const proposalSupporters = pgTable(
+  'proposal_supporters',
+  {
+    nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.nodeId, t.userId] })],
+);

@@ -1,0 +1,90 @@
+/**
+ * Proposal routes (Contributions 1/5; services/proposals.ts).
+ *
+ *   GET    /api/maps/:id/proposals                   — every proposal on the map        (view)
+ *   GET    /api/maps/:id/proposals/:nodeId           — one, with its comments           (view)
+ *   POST   /api/maps/:id/proposals                   — { kind, title, description?, anchor? } (view)
+ *   POST   /api/maps/:id/proposals/:nodeId/comments  — { text }                         (view)
+ *   POST   /api/maps/:id/proposals/:nodeId/support   — +1                               (view)
+ *   DELETE /api/maps/:id/proposals/:nodeId/support   — take the +1 back                 (view)
+ *   POST   /api/maps/:id/proposals/:nodeId/decide    — { decision, reason?, mergedInto? } (edit)
+ *
+ * View on the map is enough to take part; deciding needs edit. Accepting
+ * lets the proposer's text through to the fleet, so — like approving a
+ * ticket (#606) — it needs a web session: an API key or agent token gets
+ * 403 APPROVAL_NEEDS_SESSION. Merging into a ticket and declining let
+ * nothing run, so an agent with edit may do those.
+ */
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { DecideProposalInput, ProposeInput } from '@mindblown/core';
+import * as nodeDb from '../db/nodes.js';
+import { guardMapRoutes } from '../lib/mapAccess.js';
+import { isAgentRequest } from '../auth.js';
+import { commentOnProposal, decideProposal, getProposal, listProposals, propose, supportProposal, type ProposalError } from '../services/proposals.js';
+
+const VIEW = { config: { mapAccess: 'view' as const } };
+const EDIT = { config: { mapAccess: 'edit' as const } };
+
+type MapParams = { Params: { id: string } };
+type ProposalParams = { Params: { id: string; nodeId: string } };
+
+const fail = (reply: FastifyReply, e: ProposalError) => reply.status(e.status).send({ error: { code: e.code, message: e.message } });
+
+function unauthorized(reply: FastifyReply) {
+  return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+}
+
+export async function proposalRoutes(app: FastifyInstance): Promise<void> {
+  guardMapRoutes(app, { nodeMapId: nodeDb.getNodeMapId });
+
+  app.get<MapParams>('/api/maps/:id/proposals', VIEW, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    return reply.send({ items: await listProposals(req.params.id) });
+  });
+
+  app.get<ProposalParams>('/api/maps/:id/proposals/:nodeId', VIEW, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await getProposal(req.params.id, req.params.nodeId);
+    return 'code' in out ? fail(reply, out) : reply.send(out);
+  });
+
+  app.post<MapParams & { Body: ProposeInput }>('/api/maps/:id/proposals', VIEW, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await propose(req.params.id, req.userId, (req.body ?? {}) as ProposeInput);
+    return 'code' in out ? fail(reply, out) : reply.status(201).send(out);
+  });
+
+  app.post<ProposalParams & { Body: { text?: unknown } }>('/api/maps/:id/proposals/:nodeId/comments', VIEW, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await commentOnProposal(req.params.id, req.params.nodeId, req.userId, (req.body ?? {}).text);
+    return 'code' in out ? fail(reply, out) : reply.status(201).send(out);
+  });
+
+  app.post<ProposalParams>('/api/maps/:id/proposals/:nodeId/support', VIEW, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await supportProposal(req.params.id, req.params.nodeId, req.userId, true);
+    return 'code' in out ? fail(reply, out) : reply.send(out);
+  });
+
+  app.delete<ProposalParams>('/api/maps/:id/proposals/:nodeId/support', VIEW, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await supportProposal(req.params.id, req.params.nodeId, req.userId, false);
+    return 'code' in out ? fail(reply, out) : reply.send(out);
+  });
+
+  app.post<ProposalParams & { Body: DecideProposalInput }>('/api/maps/:id/proposals/:nodeId/decide', EDIT, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const input = (req.body ?? {}) as DecideProposalInput;
+    if (input.decision === 'accept' && isAgentRequest(req)) {
+      return reply.status(403).send({
+        error: { code: 'APPROVAL_NEEDS_SESSION', message: 'Accepting a proposal needs a web session, not an API key — use the Approvals page (/?approvals).' },
+      });
+    }
+    const out = await decideProposal(req.params.id, req.params.nodeId, req.userId, {
+      decision: input.decision,
+      reason: input.reason,
+      mergedInto: input.mergedInto,
+    });
+    return 'code' in out ? fail(reply, out) : reply.send(out.proposal);
+  });
+}
