@@ -139,6 +139,7 @@ export async function proposalRoutes(app: FastifyInstance): Promise<void> {
       decision: input.decision,
       reason: input.reason,
       mergedInto: input.mergedInto,
+      note: input.note,
     });
     return 'code' in out ? fail(reply, out) : reply.send(out.proposal);
   });

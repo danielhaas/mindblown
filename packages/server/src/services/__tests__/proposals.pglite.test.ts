@@ -255,6 +255,53 @@ describe('merging duplicates in the wiki (Contributions 3/5, PGlite)', () => {
   });
 });
 
+describe('contributor follow-through (PGlite)', () => {
+  it('a waiting proposal names its deciders: the owner and editors, never a fleet or a reader', async () => {
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));
+    expect(ok(await getProposal(mapId, p.nodeId)).deciders?.sort()).toEqual(['Eda', 'Owner']);
+    ok(await decideProposal(mapId, p.nodeId, owner, { decision: 'accept' }));
+    expect(ok(await getProposal(mapId, p.nodeId)).deciders).toBeUndefined();
+  });
+
+  it('an accepted proposal shows the ticket it is: where it sits, status, version, sprint, who is on it', async () => {
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));
+    expect(ok(await getProposal(mapId, p.nodeId)).ticket).toBeNull();
+    ok(await decideProposal(mapId, p.nodeId, owner, { decision: 'accept' }));
+    const { createVersion } = await import('../../db/versions.js');
+    const { createCycle } = await import('../../db/cycles.js');
+    const v = await createVersion({ mapId, name: 'V2' });
+    const c = await createCycle(mapId, 'Sprint 4', '2026-12-01', '2026-12-14', v.id);
+    await nodeDb.updateNode(p.nodeId, { status: 'in_progress', versionId: v.id, cycleId: c.id, assigneeIds: [editor] });
+    const t = ok(await getProposal(mapId, p.nodeId)).ticket!;
+    expect(t).toMatchObject({ nodeId: p.nodeId, title: 'Export as PDF', version: 'V2', sprint: 'Sprint 4', assignees: ['Eda'] });
+    expect(t.status).toBeTruthy();
+    // Below the root, outermost first: accepted proposals move into the map's inbox.
+    const parent = await row((await row(p.nodeId)).parentId!);
+    expect(t.path).toEqual([parent.text]);
+  });
+
+  it('merged into a plan node: the target is no proposal, the ticket is the target, the merge note is kept', async () => {
+    const area = await nodeDb.createNode({ mapId, parentId: rootId, text: 'Reports', createdBy: owner });
+    const target = await nodeDb.createNode({ mapId, parentId: area.id, text: 'Export', createdBy: owner });
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'CSV and PDF' }));
+    const out = ok(await decideProposal(mapId, p.nodeId, owner, { decision: 'merge', mergedInto: target.id, note: '  PDF is its own ticket now.  ' }));
+    expect(out.proposal).toMatchObject({ stage: 'merged', mergedInto: { nodeId: target.id, isProposal: false }, mergeNote: 'PDF is its own ticket now.' });
+    const d = ok(await getProposal(mapId, p.nodeId));
+    expect(d.ticket).toMatchObject({ nodeId: target.id, title: 'Export', path: ['Reports'], assignees: [] });
+    expect(d.mergeNote).toBe('PDF is its own ticket now.');
+  });
+
+  it('merged into another proposal: the target is a proposal (opened in the proposal viewer), no ticket yet', async () => {
+    const a = ok(await propose(mapId, editor, { kind: 'addition', title: 'Export as PDF' }));
+    const b = ok(await propose(mapId, reader, { kind: 'addition', title: 'PDF please' }));
+    ok(await decideProposal(mapId, b.nodeId, owner, { decision: 'merge', mergedInto: a.nodeId }));
+    const d = ok(await getProposal(mapId, b.nodeId));
+    expect(d.mergedInto).toMatchObject({ nodeId: a.nodeId, isProposal: true });
+    expect(d.mergeNote).toBeNull();
+    expect(d.ticket).toBeNull();
+  });
+});
+
 describe("the decider's inbox (Contributions 4/5, PGlite)", () => {
   it('lists waiting proposals across maps, apart from the approvals; deciders are the owner and editors', async () => {
     const a = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));

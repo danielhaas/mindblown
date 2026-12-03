@@ -7,7 +7,7 @@
  *                   creator is "Owner" unless a label says otherwise
  *   knows about   — free text each person sets for themselves on the map;
  *                   it also feeds "Who knows?" on an ask (Onboarding 3/6)
- *   contributed   — proposals accepted / shipped (Contributions), wiki
+ *   contributed   — proposals accepted / merged / declined / shipped (Contributions), wiki
  *                   pages credited to them (a shipped proposal's docs
  *                   change), asks answered and decisions made (the
  *                   Decisions page's entries, matched to the person by
@@ -64,8 +64,12 @@ export interface ContributionLink {
 }
 
 export interface Contributions {
-  /** Their proposals taken up: accepted, merged into a ticket, in progress. */
+  /** Their proposals accepted onto the plan (and in progress), not merged. */
   proposalsAccepted: ContributionLink[];
+  /** Their proposals merged into another ticket or proposal (a duplicate), not shipped yet. */
+  proposalsMerged: ContributionLink[];
+  /** Their proposals declined. */
+  proposalsDeclined: ContributionLink[];
   /** Their proposals that shipped. */
   proposalsShipped: ContributionLink[];
   /** Wiki pages changed after their proposal, crediting them. */
@@ -182,21 +186,22 @@ function decisionLink(e: DecisionEntry): ContributionLink {
   };
 }
 
-const TAKEN_UP = new Set<Proposal['stage']>(['accepted', 'merged', 'in_progress']);
-
 /**
  * Everyone's contributions on the map, by user id: their proposals (the
- * proposer is the node's reporter) taken up and shipped, the wiki pages
+ * proposer is the node's reporter) accepted, merged, declined and shipped
+ * — each counted once, where it stands — the wiki pages
  * their shipped proposals changed, and the decisions — answered asks
  * apart from the rest — whose `by` names them.
  */
 export function buildContributions(
   members: readonly Pick<PeopleMember, 'userId' | 'name' | 'answererName'>[],
-  proposals: readonly Pick<Proposal, 'nodeId' | 'title' | 'createdAt' | 'stage' | 'proposer' | 'shipped'>[],
+  proposals: readonly Pick<Proposal, 'nodeId' | 'title' | 'createdAt' | 'stage' | 'proposer' | 'shipped' | 'mergedInto'>[],
   decisions: readonly DecisionEntry[],
 ): Map<string, Contributions> {
   const out = new Map<string, Contributions>();
-  for (const m of members) out.set(m.userId, { proposalsAccepted: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] });
+  for (const m of members) {
+    out.set(m.userId, { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] });
+  }
 
   for (const p of proposals) {
     const c = p.proposer?.kind === 'user' ? out.get(p.proposer.userId) : undefined;
@@ -207,7 +212,11 @@ export function buildContributions(
       if (path && !c.wikiPages.some((w) => w.docPath === path)) {
         c.wikiPages.push({ title: path, at: p.shipped?.at ?? p.createdAt, proposalId: null, docPath: path, nodeId: null, url: null });
       }
-    } else if (TAKEN_UP.has(p.stage)) {
+    } else if (p.stage === 'declined') {
+      c.proposalsDeclined.push(proposalLink(p));
+    } else if (p.mergedInto || p.stage === 'merged') {
+      c.proposalsMerged.push(proposalLink(p));
+    } else if (p.stage === 'accepted' || p.stage === 'in_progress') {
       c.proposalsAccepted.push(proposalLink(p));
     }
   }
@@ -223,11 +232,13 @@ export function buildContributions(
   return out;
 }
 
-/** The counts line: "2 proposals accepted · 1 shipped · 1 wiki page · 3 asks answered · 2 decisions". Empty = nothing yet. */
+/** The counts line: "2 proposals accepted · 1 proposal merged · 1 proposal shipped · 1 wiki page credited · 3 asks answered · 2 decisions". Empty = nothing yet. */
 export function contributionSummary(c: Contributions): string {
   const part = (n: number, one: string, many: string) => (n === 0 ? null : `${n} ${n === 1 ? one : many}`);
   return [
     part(c.proposalsAccepted.length, 'proposal accepted', 'proposals accepted'),
+    part(c.proposalsMerged.length, 'proposal merged', 'proposals merged'),
+    part(c.proposalsDeclined.length, 'proposal declined', 'proposals declined'),
     part(c.proposalsShipped.length, 'proposal shipped', 'proposals shipped'),
     part(c.wikiPages.length, 'wiki page credited', 'wiki pages credited'),
     part(c.asksAnswered.length, 'ask answered', 'asks answered'),

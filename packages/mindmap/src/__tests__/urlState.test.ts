@@ -129,6 +129,27 @@ describe('parseUrlState', () => {
     expect(isNavChange(state({ view: 'wiki' }), state({ view: 'wiki', tour: TOUR_DEFAULT }))).toBe(true);
   });
 
+  it('a proposal, a tour chapter and a dive-in each have a link of their own (shared in chat)', () => {
+    expect(parseUrlState('?map=m1&view=wiki&proposal=p2').proposal).toBe('p2');
+    expect(parseUrlState('?map=m1&view=list&proposal=p2').proposal).toBeNull();
+    const p = state({ map: 'm1', view: 'wiki', proposal: 'p2' });
+    expect(serializeUrlState('', p)).toBe('?map=m1&view=wiki&proposal=p2');
+    expect(parseUrlState(serializeUrlState('', p))).toEqual(p);
+    // Leaving the wiki drops it.
+    expect(serializeUrlState('?map=m1&view=wiki&proposal=p2', state({ map: 'm1', view: 'kanban', proposal: 'p2' }))).toBe('?map=m1&view=kanban');
+
+    const d = state({ map: 'm1', view: 'wiki', tour: 'newcomer', chapter: 'c3', dive: 'd9' });
+    expect(serializeUrlState('', d)).toBe('?map=m1&view=wiki&tour=newcomer&chapter=c3&dive=d9');
+    expect(parseUrlState(serializeUrlState('', d))).toEqual(d);
+    // A chapter only with a tour, a dive only with a chapter.
+    expect(parseUrlState('?view=wiki&chapter=c3').chapter).toBeNull();
+    expect(parseUrlState('?view=wiki&tour=newcomer&dive=d9').dive).toBeNull();
+    expect(serializeUrlState('', state({ map: 'm1', view: 'wiki', chapter: 'c3', dive: 'd9' }))).toBe('?map=m1&view=wiki');
+    // Opening one is navigation: Back returns to the list, the chapter before.
+    expect(isNavChange(state({ view: 'wiki' }), state({ view: 'wiki', proposal: 'p2' }))).toBe(true);
+    expect(isNavChange(state({ view: 'wiki', tour: 'x', chapter: 'c1' }), state({ view: 'wiki', tour: 'x', chapter: 'c2' }))).toBe(true);
+  });
+
   it('treats blank values as absent', () => {
     expect(parseUrlState('?map=&focus=%20')).toEqual(EMPTY_URL_STATE);
   });

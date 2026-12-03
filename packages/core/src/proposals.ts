@@ -69,8 +69,14 @@ export interface Proposal {
   approval: NodeApproval | null;
   /** Set when declined with a reason. */
   declineReason: string | null;
-  /** The ticket it was merged into — `ref` its forge issue ("#42") if it has one; null otherwise. */
-  mergedInto: { nodeId: string; title: string; ref?: string | null } | null;
+  /**
+   * The ticket it was merged into — `ref` its forge issue ("#42") if it has
+   * one; `isProposal` when the target is another proposal (opened in the
+   * proposal viewer) rather than a ticket of the plan. Null when not merged.
+   */
+  mergedInto: { nodeId: string; title: string; ref?: string | null; isProposal?: boolean } | null;
+  /** The decider's note on a merge — what happened to the part that did not fit. Null when none. */
+  mergeNote?: string | null;
   supporters: ProposalSupporter[];
   commentCount: number;
   createdAt: string;
@@ -107,9 +113,31 @@ export interface ProposalShipped {
   wikiPath?: string | null;
 }
 
+/**
+ * Where an accepted proposal sits on the plan (it is the same node), or
+ * the ticket a merged one went into: its place in the tree, status,
+ * version / sprint, who is on it.
+ */
+export interface ProposalTicket {
+  nodeId: string;
+  title: string;
+  /** The titles above it, below the root, outermost first. */
+  path: string[];
+  /** The status as the map's workflow labels it; null = none set. */
+  status: string | null;
+  version: string | null;
+  sprint: string | null;
+  /** The assignees' names. */
+  assignees: string[];
+}
+
 /** One proposal with its comments, oldest first. */
 export interface ProposalDetail extends Proposal {
   comments: NodeComment[];
+  /** Accepted (and on): the ticket it is; merged into a ticket: that ticket. Absent otherwise. */
+  ticket?: ProposalTicket | null;
+  /** Waiting: who may decide — the map's owner and everyone with edit, by name. */
+  deciders?: string[];
 }
 
 /** POST /api/maps/:id/proposals */
@@ -132,6 +160,8 @@ export interface DecideProposalInput {
   reason?: string;
   /** merge: the ticket on the same map it is folded into (required). */
   mergedInto?: string;
+  /** merge: optional — what happens to the part of it the target does not cover. */
+  note?: string;
 }
 
 export const MAX_PROPOSAL_TITLE = 200;
@@ -171,6 +201,10 @@ export function validateDecideInput(input: unknown): string | null {
   if (decision === 'decline' && (typeof reason !== 'string' || !reason.trim())) return 'a decline needs a reason';
   if (decision === 'merge' && (typeof mergedInto !== 'string' || !mergedInto)) return 'a merge needs mergedInto: the ticket it is folded into';
   if (decision !== 'merge' && mergedInto != null) return 'mergedInto goes with decision "merge"';
+  const { note } = input as Record<string, unknown>;
+  if (note != null && typeof note !== 'string') return 'note must be a string';
+  if (typeof note === 'string' && note.length > MAX_DECLINE_REASON) return `note is at most ${MAX_DECLINE_REASON} characters`;
+  if (decision !== 'merge' && typeof note === 'string' && note.trim()) return 'note goes with decision "merge"';
   if (decision === 'spam' && typeof reason === 'string' && reason.trim()) return 'spam takes no reason — nobody sees one';
   return null;
 }
@@ -474,6 +508,25 @@ export function yourInput<T extends Pick<Proposal, 'proposer' | 'supporters' | '
   };
 }
 
+/**
+ * "New since your last visit": the reader's own proposals decided
+ * (accepted, merged, declined — and on from there) after `since`, by the
+ * decision's stamp. Newest decision first.
+ */
+export function decidedSince<T extends Pick<Proposal, 'proposer' | 'stage' | 'approval'>>(items: readonly T[], userId: string, since: string): T[] {
+  const from = Date.parse(since);
+  if (!Number.isFinite(from)) return [];
+  const at = (p: T) => Date.parse(p.approval?.at ?? '') || 0;
+  return items
+    .filter((p) => p.proposer?.kind === 'user' && p.proposer.userId === userId && p.stage !== 'proposed' && at(p) > from)
+    .sort((a, b) => at(b) - at(a));
+}
+
+/** "1 of your ideas was decided", "2 of your ideas were decided". */
+export function decidedSinceLine(n: number): string {
+  return n === 1 ? '1 of your ideas was decided' : `${n} of your ideas were decided`;
+}
+
 /** The wiki link that opens one proposal (`?proposal=` is read by the Wiki tab). */
 export function proposalUrl(base: string, mapId: string, nodeId: string): string {
   return `${base.replace(/\/+$/, '')}/?map=${mapId}&view=wiki&proposal=${nodeId}`;
@@ -495,12 +548,13 @@ export interface ProposalNotice {
  * The proposer's one message on a decision: accepted, merged into #N
  * (their +1 went with it), or declined with the reason.
  */
-export function proposalDecisionNotice(p: Pick<Proposal, 'title' | 'stage' | 'mergedInto' | 'declineReason'>, mapName: string, url: string): ProposalNotice {
+export function proposalDecisionNotice(p: Pick<Proposal, 'title' | 'stage' | 'mergedInto' | 'declineReason'> & { mergeNote?: string | null }, mapName: string, url: string): ProposalNotice {
   const t = `“${p.title}”`;
   if (p.mergedInto) {
+    const note = p.mergeNote?.trim() ? `\n\nWhat about the rest: ${p.mergeNote.trim()}` : '';
     return {
       subject: `${mapName}: your proposal was merged into ${mergedName(p.mergedInto)}`,
-      text: `Your proposal ${t} on ${mapName} duplicates ${mergedName(p.mergedInto)} and was merged into it — you count as its supporter there. You'll hear once it ships.\n\n${url}`,
+      text: `Your proposal ${t} on ${mapName} duplicates ${mergedName(p.mergedInto)} and was merged into it — you count as its supporter there. You'll hear once it ships.${note}\n\n${url}`,
     };
   }
   if (p.stage === 'declined') {

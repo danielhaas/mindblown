@@ -9,7 +9,7 @@ import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
 import { listPeopleTool, setMyPeopleEntryTool } from '../people.js';
 
-const empty = { proposalsAccepted: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
+const empty = { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
 const page: PeoplePage = {
   people: [
     {

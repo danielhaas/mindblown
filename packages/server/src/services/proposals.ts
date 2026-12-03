@@ -49,6 +49,7 @@ import {
   PROPOSALS_PARENT,
   proposalStage,
   proseMirrorToPlainText,
+  resolveStatusDef,
   ticketRef,
   userReporter,
   validateDecideInput,
@@ -66,6 +67,7 @@ import {
   type ProposalShipped,
   type ProposalMergeTarget,
   type ProposalDetail,
+  type ProposalTicket,
   type ProposeInput,
   type ProposalPlusOneInput,
   type ProposalPlusOneResult,
@@ -79,7 +81,10 @@ import * as docChangesDb from '../db/docChanges.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
 import * as permDb from '../db/permissions.js';
+import * as peopleDb from '../db/people.js';
 import * as proposalDb from '../db/proposals.js';
+import * as versionDb from '../db/versions.js';
+import * as cycleDb from '../db/cycles.js';
 import { recordEvent } from '../db/events.js';
 import { approvalForNewNode } from './trustPolicy.js';
 import { mapsInScope, writeStamp } from './approvals.js';
@@ -173,9 +178,10 @@ export async function assembleProposals(mapId: string, rows: proposalDb.Proposal
     ...new Set(rows.flatMap((r) => [...(r.mergedInto ? [r.mergedInto] : []), ...(r.duplicateOf ? [r.duplicateOf] : [])])),
   ];
   const docChangeIds = rows.flatMap((r) => (r.shipDocChangeId ? [r.shipDocChangeId] : []));
-  const [nodeList, targetList, supporters, counts, workflow, docChangeList] = await Promise.all([
+  const [nodeList, targetList, targetProposals, supporters, counts, workflow, docChangeList] = await Promise.all([
     Promise.all(ids.map((id) => nodeDb.getNode(id))),
     Promise.all(targetIds.map((id) => nodeDb.getNode(id))),
+    proposalDb.proposalNodeIds(targetIds),
     proposalDb.listSupporters(ids),
     proposalDb.commentCounts(ids),
     mapDb.getStatusWorkflow(mapId).then((w): StatusDef[] => w ?? []),
@@ -203,7 +209,10 @@ export async function assembleProposals(mapId: string, rows: proposalDb.Proposal
       stage,
       approval: node.approval,
       declineReason: r.declineReason,
-      mergedInto: r.mergedInto ? { nodeId: r.mergedInto, title: target?.text ?? '', ref: target ? (ticketRef(target.externalLinks)?.ref ?? null) : null } : null,
+      mergedInto: r.mergedInto
+        ? { nodeId: r.mergedInto, title: target?.text ?? '', ref: target ? (ticketRef(target.externalLinks)?.ref ?? null) : null, isProposal: targetProposals.has(r.mergedInto) }
+        : null,
+      mergeNote: r.mergedInto ? r.mergeNote : null,
       supporters: supporters
         .filter((s) => s.nodeId === r.nodeId)
         .map((s) => ({ userId: s.userId, userName: s.userName, at: s.createdAt.toISOString() })),
@@ -301,15 +310,59 @@ async function one(mapId: string, row: proposalDb.ProposalRow): Promise<Proposal
   return p;
 }
 
-/** One proposal with its discussion, as `viewerId` may see it (spam: editors and the proposer only). */
+/**
+ * The ticket a decided proposal became on the plan — the proposal node
+ * itself once accepted, the target once merged into a ticket (not into
+ * another proposal): where it sits, status, version, sprint, assignees.
+ */
+async function planTicket(mapId: string, p: Proposal): Promise<ProposalTicket | null> {
+  const ticketId = p.mergedInto ? (p.mergedInto.isProposal ? null : p.mergedInto.nodeId) : p.stage === 'proposed' || p.stage === 'declined' ? null : p.nodeId;
+  if (!ticketId) return null;
+  const data = await mapDb.getMap(mapId);
+  const byId = new Map((data?.nodes ?? []).map((n) => [n.id, n]));
+  const node = byId.get(ticketId);
+  if (!node) return null;
+  const path: string[] = [];
+  const seen = new Set<string>([node.id]);
+  for (let up = node.parentId ? byId.get(node.parentId) : undefined; up && up.parentId !== null && !seen.has(up.id); up = up.parentId ? byId.get(up.parentId) : undefined) {
+    seen.add(up.id);
+    path.unshift(up.text);
+  }
+  const [workflow, version, sprint, assignees] = await Promise.all([
+    mapDb.getStatusWorkflow(mapId).then((w): StatusDef[] => w ?? []),
+    node.versionId ? versionDb.getVersion(node.versionId) : null,
+    node.cycleId ? cycleDb.getCycle(node.cycleId) : null,
+    names(node.assigneeIds ?? []),
+  ]);
+  return {
+    nodeId: node.id,
+    title: node.text,
+    path,
+    status: node.status ? (resolveStatusDef(workflow, node.status)?.name ?? node.status) : null,
+    version: version?.name ?? null,
+    sprint: sprint?.name ?? null,
+    assignees: (node.assigneeIds ?? []).flatMap((id) => (assignees.has(id) ? [assignees.get(id)!] : [])),
+  };
+}
+
+/** Who decides a waiting proposal: the map's owner and everyone with edit, by name (never a fleet). */
+async function deciderNames(mapId: string): Promise<string[]> {
+  return (await peopleDb.listPeople(mapId)).filter((m) => m.owner || m.permission !== 'view').map((m) => m.name);
+}
+
+/** One proposal with its discussion, the ticket it became, and (waiting) who decides — as `viewerId` may see it (spam: editors and the proposer only). */
 export async function getProposal(mapId: string, nodeId: string, viewerId: string | null = null): Promise<ProposalDetail | ProposalError> {
   const row = await proposalOnMap(mapId, nodeId);
   if ('code' in row) return row;
   const assembled = await one(mapId, row);
   const p = assembled ? asSeenBy(assembled, viewerId, await canEditMap(mapId, viewerId)) : null;
   if (!p) return notFound(nodeId);
-  const comments = (await commentDb.listComments(nodeId, { kind: 'comment' })).map(toNodeComment);
-  return { ...p, comments };
+  const [comments, ticket, deciders] = await Promise.all([
+    commentDb.listComments(nodeId, { kind: 'comment' }).then((cs) => cs.map(toNodeComment)),
+    planTicket(mapId, p),
+    p.stage === 'proposed' ? deciderNames(mapId) : undefined,
+  ]);
+  return { ...p, comments, ticket, ...(deciders ? { deciders } : {}) };
 }
 
 async function announceCreated(mapId: string, userId: string, node: CoreNode): Promise<void> {
@@ -619,7 +672,8 @@ export async function decideProposal(mapId: string, nodeId: string, userId: stri
       : input.decision === 'spam'
         ? ((await nodeDb.updateNode(nodeId, { tagsAppend: [PROPOSAL_SPAM_TAG] })) ?? stamped)
         : stamped;
-  await proposalDb.setDecision(nodeId, { declineReason: reason, mergedInto: target?.id ?? null, spamAt: input.decision === 'spam' ? new Date() : null });
+  const mergeNote = input.decision === 'merge' ? input.note?.trim() || null : null;
+  await proposalDb.setDecision(nodeId, { declineReason: reason, mergedInto: target?.id ?? null, mergeNote, spamAt: input.decision === 'spam' ? new Date() : null });
 
   if (target) await carryOver(mapId, node, target);
   // The fan-out of an approval decision (routes/approvals announceApproval): open clients, the Approvals list, Slack channels.
