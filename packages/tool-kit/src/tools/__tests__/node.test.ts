@@ -267,6 +267,13 @@ describe('update_node tool', () => {
     expect(recorder.lastCreate?.fields).toMatchObject({ parked: true });
   });
 
+  it('create_node forwards the caller sessionId (a fleet worker breaking down its own claim keeps it)', async () => {
+    const recorder = makeRecordingBackend();
+    await createNodeTool.handler(recorder.backend, { mapId: 'm1', parentId: 'p1', text: 'Subtask', sessionId: 'h:slot1:fleet-worker' } as never);
+    expect(recorder.lastCreate?.fields).toMatchObject({ sessionId: 'h:slot1:fleet-worker' });
+    expect('sessionId' in createNodeTool.schema).toBe(true);
+  });
+
   it('omits autoProgress from the backend call when not provided', async () => {
     const recorder = makeRecordingBackend();
     await updateNodeTool.handler(recorder.backend, {

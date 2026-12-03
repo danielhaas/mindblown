@@ -257,6 +257,11 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
        * doesn't want the issue-existence ping.
        */
       skipAutoLink?: boolean;
+      /**
+       * The caller's session (as in claim_node). A fleet worker adding a
+       * child under its own claim keeps the claim (nodeDb.createNode).
+       */
+      sessionId?: string;
     };
     const userId = req.userId ?? body.createdBy ?? 'system';
 
@@ -276,7 +281,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
 
     // `skipAutoLink` is not a column on the nodes table — strip it before
     // forwarding to the DB layer.
-    const { skipAutoLink, ...nodeFields } = body;
+    const { skipAutoLink, sessionId, ...nodeFields } = body;
     // Wrong-map guard: a ticket naming the repo another map plans is still
     // created, but held from the fleet and the answer says where it belongs.
     const misfiled = await detectMisfiled(body, req.params.id, req.userId).catch(() => null);
@@ -290,7 +295,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         // The authenticated caller, never the body (#490) — the spread
         // above would otherwise forward a client-supplied reportedBy.
         reportedBy: userReporter(req.userId),
-      });
+      }, undefined, { creatorSession: typeof sessionId === 'string' ? sessionId : null });
     } catch (err) {
       if (err instanceof ParentValidationError) {
         const e = await parentErrorForUser(err, req.userId);

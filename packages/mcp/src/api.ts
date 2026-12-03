@@ -1446,10 +1446,11 @@ export function aiBreakdownAccept(
   mapId: string,
   parentId: string,
   tasks: BreakdownSuggestion[],
+  sessionId?: string,
 ): Promise<{ created: NodeWithComputed[] }> {
   return request<{ created: NodeWithComputed[] }>('/api/ai/breakdown/accept', {
     method: 'POST',
-    body: JSON.stringify({ mapId, parentId, tasks }),
+    body: JSON.stringify({ mapId, parentId, tasks, ...(sessionId ? { sessionId } : {}) }),
   });
 }
 

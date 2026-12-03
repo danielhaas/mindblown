@@ -430,8 +430,11 @@ export async function createNode(
    * instead of the trust policy's. A proposal (Contributions 1/5) is
    * `proposed` whoever filed it; the node proposals are filed under is
    * `approved`, so it never holds its subtree.
+   *
+   * `creatorSession`: the session the creating request names (create_node
+   * sessionId). A fleet worker adding a child under its own claim keeps it.
    */
-  opts: { approval?: NodeApproval } = {},
+  opts: { approval?: NodeApproval; creatorSession?: string | null } = {},
 ): Promise<CoreNode> {
   const handle: DbHandle = txHandle ?? db;
   const now = new Date();
@@ -560,7 +563,9 @@ export async function createNode(
       .where(eq(nodes.id, input.parentId));
   }
 
-  const releasedParent = parent?.claimedBySession != null ? await releaseNewContainer(handle, parent, row.id as string) : null;
+  const releasedParent = parent && releasesOnFirstChild(parent.claimedBySession, opts.creatorSession)
+    ? await releaseNewContainer(handle, parent, row.id as string)
+    : null;
 
   // Triage map-context cache invalidation (#92, #93). A new node may
   // be a depth-1 epic the next triage call should see. Cheap to call
@@ -576,6 +581,20 @@ export async function createNode(
 
 const releasedParents = new WeakMap<CoreNode, CoreNode>();
 
+/** A fleet worker's claim session, e.g. "claudia:slot1:fleet-worker". */
+const FLEET_WORKER_SESSION = /:fleet-worker$/;
+
+/**
+ * Does a new child release its parent's claim? Only a fleet worker's claim,
+ * and only when someone else adds the child: a worker or a person's session
+ * breaking down the ticket it holds (ai_breakdown, create_node under its own
+ * claim) keeps it.
+ */
+function releasesOnFirstChild(claimedBySession: string | null, creatorSession: string | null | undefined): boolean {
+  if (claimedBySession == null || !FLEET_WORKER_SESSION.test(claimedBySession)) return false;
+  return creatorSession !== claimedBySession;
+}
+
 /**
  * The parent createNode released because this node was its first child
  * (`releaseNewContainer`), as it is now — the caller broadcasts it. Null
@@ -586,8 +605,9 @@ export function releasedParentOf(node: CoreNode): CoreNode | null {
 }
 
 /**
- * A claimed leaf that gains its first child becomes a container: its
- * children are the work. The claim goes (the worker sees it gone and stops,
+ * A fleet-claimed leaf that gains its first child from someone other than
+ * the claimer (`releasesOnFirstChild`) becomes a container: its children
+ * are the work. The claim goes (the worker sees it gone and stops,
  * as on a release) and a fleet worker's own blocker note goes with it — on
  * a container it would hold the whole subtree (03.12.2026: the fleet pulled
  * an epic filed a minute before its tickets; its stale blocker parked the
