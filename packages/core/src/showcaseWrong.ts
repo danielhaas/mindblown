@@ -62,6 +62,13 @@ export interface ShowcaseWrongCheck {
   proposedText: string | null;
   /** The repo files the text was checked against. */
   files: string[];
+  /**
+   * A wiki page: the check found the complaint is about ANOTHER block of the
+   * page (e.g. the table above the paragraph the link sat under) — that
+   * block, verbatim as it stands in the file. The report goes there, as a
+   * text fix. Absent / null: the text reported is the one meant.
+   */
+  quote?: string | null;
 }
 
 /** POST …/showcase/wrong — the reader's confirmed case. */
@@ -73,8 +80,14 @@ export interface ShowcaseWrongInput extends ShowcaseWrongCheckInput {
   proposedText?: string;
   /** The files the check read, quoted in the ticket. */
   files?: string[];
-  /** The check's reason, quoted in the ticket. */
+  /** The check's reason, quoted in the ticket (and, for a wiki text fix, in the PR body). */
   reason?: string;
+  /**
+   * The check's verdict the reader saw. A wiki text fix against a "product"
+   * verdict is the reader overriding the check: the PR body says so and it
+   * never merges on its own.
+   */
+  checkVerdict?: ShowcaseWrongCase | null;
 }
 
 /** A ticket "This is wrong" filed against a paragraph, a dive, or a paragraph of a wiki page. */
@@ -153,6 +166,7 @@ export function validateShowcaseWrongInput(input: unknown, confirmed: boolean): 
   }
   if (input.reason !== undefined && (typeof input.reason !== 'string' || input.reason.length > MAX_WANTED)) return `reason is text of at most ${MAX_WANTED} characters`;
   if (input.files !== undefined && (!Array.isArray(input.files) || !input.files.every((f) => typeof f === 'string'))) return 'files is a list of repo paths';
+  if (input.checkVerdict != null && !SHOWCASE_WRONG_CASES.includes(input.checkVerdict as ShowcaseWrongCase)) return `checkVerdict is one of ${SHOWCASE_WRONG_CASES.join(', ')} or null`;
   return null;
 }
 
@@ -164,7 +178,7 @@ export function showcaseWrongTitle(wanted: string): string {
 }
 
 /** The model's answer to the check, or null when it is not the JSON asked for. */
-export function parseShowcaseWrongReply(raw: string): Omit<ShowcaseWrongCheck, 'files'> & { files: string[] } | null {
+export function parseShowcaseWrongReply(raw: string): (Omit<ShowcaseWrongCheck, 'files' | 'quote'> & { files: string[]; anchor: string | null }) | null {
   const start = raw.indexOf('{');
   const end = raw.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
@@ -176,13 +190,93 @@ export function parseShowcaseWrongReply(raw: string): Omit<ShowcaseWrongCheck, '
   }
   if (!isObject(v) || (v.verdict !== 'product' && v.verdict !== 'text')) return null;
   const str = (x: unknown) => (typeof x === 'string' ? x.trim() : '');
+  const reason = str(v.reason);
+  // The headline comes from the verdict, the explanation from the reason: a
+  // reply whose own "does the text match the code" says the opposite of its
+  // verdict contradicts itself — no verdict, the reader picks.
+  const matches = typeof v.textMatchesCode === 'boolean' ? v.textMatchesCode : null;
+  const contradicts = matches !== null && (matches ? v.verdict === 'text' : v.verdict === 'product');
   return {
-    verdict: v.verdict,
-    reason: str(v.reason),
+    verdict: contradicts ? null : v.verdict,
+    reason: contradicts ? `The check contradicted itself, so there is no suggestion — pick the case yourself.${reason ? ` What it said: ${reason}` : ''}` : reason,
     title: str(v.title).slice(0, MAX_TITLE),
     proposedText: str(v.proposedText) || null,
     files: Array.isArray(v.files) ? v.files.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).map((f) => f.trim()) : [],
+    anchor: str(v.anchor) || null,
   };
+}
+
+const FENCE = /^\s{0,3}(```|~~~)/;
+
+/**
+ * The block of a markdown page around `offset`, verbatim, as the Wiki tab
+ * cuts it for "This is wrong": a fenced code block whole, a heading line on
+ * its own, else the run of non-blank lines (a paragraph, a table).
+ */
+export function docBlockAt(text: string, offset: number): string | null {
+  if (offset < 0 || offset >= text.length) return null;
+  const lines = text.split('\n');
+  type Block = { from: number; to: number };
+  const blocks: Block[] = [];
+  let pos = 0;
+  let cur: Block | null = null;
+  let fence: string | null = null;
+  const close = () => {
+    if (cur) blocks.push(cur);
+    cur = null;
+  };
+  for (const line of lines) {
+    const from = pos;
+    const to = pos + line.length;
+    pos = to + 1;
+    const f = FENCE.exec(line);
+    if (fence) {
+      cur!.to = to;
+      if (f && f[1] === fence) {
+        fence = null;
+        close();
+      }
+      continue;
+    }
+    if (f) {
+      close();
+      fence = f[1];
+      cur = { from, to };
+      continue;
+    }
+    if (!line.trim()) {
+      close();
+      continue;
+    }
+    if (/^\s{0,3}#{1,6}\s/.test(line)) {
+      close();
+      blocks.push({ from, to });
+      continue;
+    }
+    if (cur) cur.to = to;
+    else cur = { from, to };
+  }
+  close();
+  const hit = blocks.find((b) => offset >= b.from && offset <= b.to);
+  return hit ? text.slice(hit.from, hit.to) : null;
+}
+
+/**
+ * Where a wiki report belongs. The check may say the complaint is about
+ * another block of the page than the one the link sat under (`anchor`, a
+ * piece of that block as the page has it): the report moves to that whole
+ * block, and it is a text fix — the reader's complaint names text the page
+ * has, just not where they clicked. Null: it stays where it was filed (no
+ * anchor, the same block, or text the page does not hold).
+ */
+export function reanchorWrongReport(pageText: string, quote: string, anchor: string | null): string | null {
+  const a = anchor?.trim();
+  if (!a) return null;
+  const at = pageText.indexOf(a);
+  if (at < 0) return null;
+  const block = docBlockAt(pageText, at);
+  if (!block || block.trim() === quote.trim() || block.includes(quote.trim())) return null;
+  return block;
 }
 
 /** The ticket's description: the text quoted, the reader's words, the AI's reason, the files checked, the showcase (or wiki) link. */

@@ -129,7 +129,15 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
   const [data, setData] = useState<ShowcaseData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [repo, setRepo] = useState<RepoInfo>(null);
-  const [chapterId, setChapterId] = useState<string | null>(null);
+  /** The open chapter is `?chapter=<id>` (store wikiChapter): a link to it opens it. */
+  const chapterId = useMindmapStore((s) => s.wikiChapter);
+  const setWikiChapter = useMindmapStore((s) => s.setWikiChapter);
+  const setWikiDive = useMindmapStore((s) => s.setWikiDive);
+  const setChapterId = (id: string | null) => {
+    setWikiChapter(id);
+    setWikiDive(null);
+  };
+  const chapterMap = useRef(mapId);
   const [audienceId, setAudienceId] = useState<string | null>(null);
   const [read, setRead] = useState<Set<string>>(new Set());
   const [publishing, setPublishing] = useState(false);
@@ -172,7 +180,11 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
     setData(null);
     setError(null);
     setRepo(null);
-    setChapterId(null);
+    // Another map: its tour starts where the tour picks (the first mount keeps a linked chapter).
+    if (chapterMap.current !== mapId) {
+      chapterMap.current = mapId;
+      setChapterId(null);
+    }
     setPublishError(null);
     setAskOn(false);
     setMine([]);

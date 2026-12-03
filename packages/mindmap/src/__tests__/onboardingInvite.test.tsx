@@ -5,7 +5,7 @@
  * tour's last word with its Ask button.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const { fetchMyMapAccess, markWelcomeSeen } = vi.hoisted(() => ({
   fetchMyMapAccess: vi.fn(),
@@ -66,17 +66,20 @@ describe('InviteWelcome', () => {
     });
   });
 
-  it('shows once for an invited person and is dismissed for good', async () => {
+  it('shows once for an invited person — seen as soon as it shows, so day 2 has no "invited you" — and × hides it', async () => {
     fetchMyMapAccess.mockResolvedValue({ permission: 'view', roleLabel: 'Contributor', invitedByName: 'Dan', welcome: true });
     render(<InviteWelcome />);
     expect(await screen.findByText('Welcome, Anna, Dan invited you as Contributor')).toBeTruthy();
     expect(fetchMyMapAccess).toHaveBeenCalledWith('map-1');
+    // Recorded on show, not only on dismiss: the next visit's access says welcome: false.
+    await waitFor(() => expect(markWelcomeSeen).toHaveBeenCalledWith('map-1'));
+    expect(markWelcomeSeen).toHaveBeenCalledTimes(1);
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Dismiss the welcome' }));
     });
-    expect(markWelcomeSeen).toHaveBeenCalledWith('map-1');
     expect(screen.queryByText(/invited you/)).toBeNull();
+    expect(markWelcomeSeen).toHaveBeenCalledTimes(1);
   });
 
   it('stays hidden once seen', async () => {

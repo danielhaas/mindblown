@@ -22,6 +22,7 @@
  * them the published dives still open.
  */
 import { useEffect, useRef, useState } from 'react';
+import { useMindmapStore } from './store.js';
 import {
   diveExampleQuestion,
   diveTopicItems,
@@ -107,6 +108,29 @@ export function ShowcaseDiveIn({ mapId, chapter, userId, canBuild, aiOn, repo, o
   // Leaving: stop a running build. Another chapter gets a fresh box
   // (ShowcaseView keys it by chapter), so nothing is reset here.
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // The open dive is `?dive=<id>` (store wikiDive): a link to it opens it
+  // here; one this reader cannot see (another reader's private dive, a
+  // stale id) opens none. Opening another writes it back.
+  const linkedDive = useMindmapStore((s) => s.wikiDive);
+  const setWikiDive = useMindmapStore((s) => s.setWikiDive);
+  const shownDive = open?.state === 'shown' ? open.dive.id : null;
+  const wroteDive = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (wroteDive.current === undefined) {
+      // Mount: open the linked one if this chapter has it.
+      const item = linkedDive ? items.find((i) => i.dive?.id === linkedDive) : undefined;
+      wroteDive.current = item ? linkedDive : null;
+      if (item?.dive) show(item.title, item.dive);
+      else if (linkedDive) setWikiDive(null);
+      return;
+    }
+    if (shownDive === null || shownDive === wroteDive.current) return;
+    wroteDive.current = shownDive;
+    // A dive's link names its chapter too — the tour may show this one by default.
+    useMindmapStore.setState({ wikiChapter: chapter.id, wikiDive: shownDive });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownDive]);
 
   const show = (title: string, dive: ShowcaseDive, note: string | null = null) => {
     setKeeping('idle');

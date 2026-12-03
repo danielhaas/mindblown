@@ -110,6 +110,8 @@ function setMap(permission: 'view' | 'edit') {
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
     activeView: 'wiki',
+    wikiChapter: null,
+    wikiDive: null,
   });
 }
 

@@ -14,7 +14,7 @@
  * The server already left out what this reader may not see.
  */
 import { useState } from 'react';
-import { searchDecisions, type DecisionEntry } from '@mindblown/core';
+import { searchDecisions, type DecisionEntry, type OpenDecision } from '@mindblown/core';
 
 const INK = '#1e293b';
 const MUTED = '#64748b';
@@ -23,6 +23,7 @@ const HAIRLINE = '#e2e8f0';
 const ACCENT = '#4f46e5';
 const DANGER = '#b91c1c';
 const GOOD = '#15803d';
+const OPEN_COLOR = '#b45309';
 
 const OUTCOME_LABEL: Record<DecisionEntry['outcome'], string> = {
   accepted: 'Accepted',
@@ -109,10 +110,66 @@ export function DecisionRow({ entry: e, links, onPage = false }: { entry: Decisi
   );
 }
 
-/** The Decisions page: newest first, searchable. */
-export function DecisionsPane({ items, onBack, links }: { items: DecisionEntry[] | null; onBack: () => void; links: DecisionLinks }) {
+function formatDue(iso: string): string {
+  const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/** One decision still to make (core openDecisions): owner, due date, the options. */
+function OpenDecisionRow({ d, links }: { d: OpenDecision; links: DecisionLinks }) {
+  return (
+    <li data-testid="open-decision-row" style={{ padding: '10px 0', borderTop: `1px solid ${HAIRLINE}`, fontSize: 13, lineHeight: 1.5, color: INK }}>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 11, fontWeight: 700, color: OPEN_COLOR, textTransform: 'uppercase', letterSpacing: 0.3 }}>Open</span>
+        {links.onOpenNode ? (
+          <button type="button" onClick={() => links.onOpenNode!(d.nodeId)} style={{ ...linkButton, fontSize: 13, color: INK, textAlign: 'left' }}>
+            {d.title}
+          </button>
+        ) : (
+          <strong>{d.title}</strong>
+        )}
+      </div>
+      <div style={{ color: MUTED, fontSize: 12.5 }}>
+        {d.owner ? `Owner: ${d.owner}` : 'No owner yet'}
+        {' · '}
+        {d.due ? `due ${formatDue(d.due)}` : 'no due date'}
+      </div>
+      {d.options.length > 0 && (
+        <div style={{ marginTop: 2 }}>
+          <span style={{ color: MUTED }}>Options: </span>
+          {d.options.join(' · ')}
+        </div>
+      )}
+    </li>
+  );
+}
+
+const matchesOpen = (d: OpenDecision, query: string): boolean => {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = [d.title, d.owner ?? '', ...d.options].join(' ').toLowerCase();
+  return words.every((w) => hay.includes(w));
+};
+
+/**
+ * The Decisions page: the open ones first (PM round, 03.12.2026 — the
+ * brand, legal-entity and pricing decisions were nowhere to find), then
+ * what was decided, newest first. Both searchable.
+ */
+export function DecisionsPane({
+  items,
+  open = [],
+  onBack,
+  links,
+}: {
+  items: DecisionEntry[] | null;
+  /** Decisions still to make (core openDecisions), from the map's tickets. */
+  open?: OpenDecision[];
+  onBack: () => void;
+  links: DecisionLinks;
+}) {
   const [query, setQuery] = useState('');
   const hits = items ? searchDecisions(items, query) : null;
+  const openHits = query.trim() ? open.filter((d) => matchesOpen(d, query)) : open;
   return (
     <section aria-label="Decisions" style={{ maxWidth: 860 }}>
       <button type="button" onClick={onBack} style={{ ...linkButton, marginBottom: 12 }}>
@@ -120,7 +177,7 @@ export function DecisionsPane({ items, onBack, links }: { items: DecisionEntry[]
       </button>
       <h1 style={{ fontSize: 22, margin: '0 0 4px', color: INK }}>Decisions</h1>
       <p style={{ margin: '0 0 10px', fontSize: 13, color: MUTED }}>
-        What was decided on this project, by whom, when and why — from proposals, answered questions and doc changes taken back. Newest first.
+        What is still to decide on this project, and what was decided — by whom, when and why — from proposals, answered questions and doc changes taken back. Newest first.
       </p>
       <input
         type="search"
@@ -130,6 +187,23 @@ export function DecisionsPane({ items, onBack, links }: { items: DecisionEntry[]
         aria-label="Search the decisions"
         style={{ width: '100%', maxWidth: 420, padding: '6px 10px', fontSize: 13, border: `1px solid ${HAIRLINE}`, borderRadius: 6, marginBottom: 6 }}
       />
+      <section aria-label="Open decisions" style={{ marginBottom: 14 }}>
+        <h2 style={{ fontSize: 14, margin: '8px 0 2px', color: INK }}>
+          Open decisions{open.length > 0 ? ` (${open.length})` : ''}
+        </h2>
+        {openHits.length === 0 ? (
+          <div style={{ color: MUTED, fontSize: 13, padding: '4px 0 8px' }}>
+            {open.length > 0 ? 'Nothing open matches.' : 'Nothing open — no ticket titled “Decide …” or tagged decision.'}
+          </div>
+        ) : (
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {openHits.map((d) => (
+              <OpenDecisionRow key={d.nodeId} d={d} links={links} />
+            ))}
+          </ul>
+        )}
+      </section>
+      <h2 style={{ fontSize: 14, margin: '8px 0 2px', color: INK }}>Decided</h2>
       {!hits ? (
         <div style={{ color: MUTED, fontSize: 13 }}>Loading…</div>
       ) : hits.length === 0 ? (

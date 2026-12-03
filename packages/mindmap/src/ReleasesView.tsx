@@ -136,6 +136,8 @@ function fieldsFromVersion(v: Version): FormFields {
 export function ReleasesView() {
   const currentMapId = useMindmapStore((s) => s.currentMapId);
   const versions = useMindmapStore((s) => s.versions);
+  // View access cannot make a version: no "click + New version" for them (PM round, 03.12.2026).
+  const viewOnly = useMindmapStore((s) => s.mapAccess?.mapId === s.currentMapId && s.mapAccess?.permission === 'view');
   // Which lane the Leidang fleet is fenced to right now (dispatchGate
   // `version:<id>`). Shown on the row so re-dating or closing a version
   // that is being dispatched is a visible act (Jenna, design review).
@@ -453,10 +455,14 @@ export function ReleasesView() {
       )}
 
       {displayVersions.length === 0 ? (
-        <EmptyState
-          title="No versions yet"
-          message={'Click "+ New version" above to create one.'}
-        />
+        viewOnly ? (
+          <EmptyState title="No release planned yet" message="When a release is planned, its date and progress show here." />
+        ) : (
+          <EmptyState
+            title="No versions yet"
+            message={'Click "+ New version" above to create one.'}
+          />
+        )
       ) : (
         <div style={{ overflow: 'auto', flex: 1 }}>
           <table style={tableStyle}>

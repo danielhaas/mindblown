@@ -35,6 +35,8 @@ vi.mock('../repoDocs.js', () => ({
     owner: 'o',
     repo: 'navy',
     branch: 'main',
+    // The branch head the sweep checks against (showcaseFreshness headCommit).
+    forge: { requestJson: async () => ({ commit: { sha: 'head1234567890' } }) },
     files: new Map([...Object.keys(repo.docs), ...repo.code].map((p) => [p, { path: p, sha: `sha-${p}`, size: 10 }])),
   })),
   webUrl: vi.fn((_snap: unknown, path?: string) => `https://github.com/o/navy/blob/main/${path ?? ''}`),
@@ -144,6 +146,9 @@ describe('doc-drift sweep', () => {
     expect(byPath['README.md'].outcome).toBe('stale');
     expect(byPath['README.md'].contradictions).toHaveLength(2);
     expect(byPath['docs/setup.md'].outcome).toBe('clean');
+    // Each page records the commit it was checked against — the wiki shows it per page (stored and read back).
+    expect(byPath['docs/setup.md'].commit).toBe('head1234567890');
+    expect(byPath['README.md'].commit).toBe('head1234567890');
     // Evidence that is not a file of the repo: the finding is dropped.
     expect(byPath['docs/guess.md'].outcome).toBe('clean');
     expect(run!.tokensUsed).toBeGreaterThan(0);

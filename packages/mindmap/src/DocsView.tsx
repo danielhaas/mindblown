@@ -36,7 +36,7 @@
  * an admin gets "Draft a tour", which opens the tour and builds the quick
  * version there (Showcase 13). A chapter's `docs/` sources open here.
  *
- * "This is wrong" (Wiki 4/5) sits under every paragraph of the page read
+ * "This is wrong" (Wiki 4/5) sits under every paragraph, table and code block of the page read
  * (not the editor's preview), as on a showcase chapter: the target is the
  * paragraph's source text, cut from the page by its position. Open change
  * tickets on a paragraph show as "Change requested · #N" until done.
@@ -62,7 +62,8 @@
  * Freshness (Wiki 5/5): the doc-drift sweep's stored runs say which pages
  * contradict the code (core wikiFreshness.ts) — a flagged page shows "May
  * be out of date" with the reason and its ticket, and a dot in the sidebar;
- * a clean one "Checked against the code <date>" at its foot.
+ * a clean one "Checked against the code <date> at <commit>" at its foot, a
+ * page no run checked yet "Never checked against the code".
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -74,10 +75,13 @@ import {
   buildWiki,
   searchWiki,
   wikiFreshness,
+  wikiCheckedLine,
   wikiReadsText,
   paragraphProposals,
   isWaitingProposal,
   pageDecisions,
+  openDecisions,
+  buildIsDonePredicate,
   type DecisionEntry,
   type DocDriftRun,
   type Proposal,
@@ -95,7 +99,7 @@ import {
   restoreLineEndings,
   siblingWebUrl,
 } from './docs.js';
-import { MARKDOWN_CSS, Markdown } from './Markdown.js';
+import { MARKDOWN_CSS, Markdown, MarkdownPre } from './Markdown.js';
 import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 import { ShowcaseView } from './ShowcaseView.js';
@@ -109,7 +113,7 @@ import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { DocChangesSection } from './ShowcaseReview.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
-import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, type ProposalsPaneState } from './WikiProposals.js';
+import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, useDecidedSinceLastVisit, type ProposalsPaneState } from './WikiProposals.js';
 import { CanYouHelp } from './CanYouHelp.js';
 import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
 import { PeoplePane } from './WikiPeople.js';
@@ -226,21 +230,6 @@ function startProposal(mapId: string, input: Parameters<typeof api.proposeRepoDo
   return p;
 }
 
-/**
- * `?proposal=<nodeId>` — the link the proposer's message and the wiki's
- * credit line carry (Contributions 5/5): opens that proposal once, then
- * leaves the URL, so it does not follow the reader to another map.
- */
-function takeLinkedProposal(): ProposalsPaneState | null {
-  if (typeof window === 'undefined') return null;
-  const url = new URL(window.location.href);
-  const nodeId = url.searchParams.get('proposal')?.trim();
-  if (!nodeId) return null;
-  url.searchParams.delete('proposal');
-  window.history.replaceState(window.history.state, '', url.toString());
-  return { nodeId, paragraph: null };
-}
-
 export function DocsView() {
   const mapId = useMindmapStore((s) => s.currentMapId);
   // The server decides in the end (the propose route needs edit).
@@ -252,8 +241,28 @@ export function DocsView() {
   const [showChanges, setShowChanges] = useState(false);
   /** The main pane shows "What readers may see" (admins, Team onboarding 2/6). */
   const [showVisibility, setShowVisibility] = useState(false);
-  /** The main pane shows the proposals (Contributions 3/5): the list, one paragraph's, or one. */
-  const [proposalPane, setProposalPane] = useState<ProposalsPaneState | null>(null);
+  /**
+   * The main pane shows the proposals (Contributions 3/5): the list, one
+   * paragraph's, or one. The open one is `?proposal=<nodeId>` (store
+   * wikiProposal, urlState.ts) — the link the proposer's message, the
+   * credit line and a reader sharing it in chat carry.
+   */
+  const linkedProposal = useMindmapStore((s) => s.wikiProposal);
+  const setWikiProposal = useMindmapStore((s) => s.setWikiProposal);
+  const [proposalPane, setProposalPane] = useState<ProposalsPaneState | null>(() => (linkedProposal ? { nodeId: linkedProposal, paragraph: null } : null));
+  /** The proposal this view last wrote to the store — a different one came from outside (Back, a link). */
+  const wroteProposal = useRef<string | null>(linkedProposal);
+  useEffect(() => {
+    if (linkedProposal === wroteProposal.current) return;
+    wroteProposal.current = linkedProposal;
+    setProposalPane((cur) => (linkedProposal ? { nodeId: linkedProposal, paragraph: null } : cur?.nodeId ? null : cur));
+  }, [linkedProposal]);
+  const openProposalId = proposalPane?.nodeId ?? null;
+  useEffect(() => {
+    if (openProposalId === wroteProposal.current) return;
+    wroteProposal.current = openProposalId;
+    setWikiProposal(openProposalId);
+  }, [openProposalId, setWikiProposal]);
   /** The main pane shows the Decisions page (Onboarding 4/6). */
   const [showDecisions, setShowDecisions] = useState(false);
   /** The main pane shows the People page (Onboarding 6/6). */
@@ -276,6 +285,7 @@ export function DocsView() {
   const [driftRuns, setDriftRuns] = useState<DocDriftRun[]>([]);
   const nodes = useMindmapStore((s) => s.nodes);
   const selectNode = useMindmapStore((s) => s.selectNode);
+  const setActiveView = useMindmapStore((s) => s.setActiveView);
   /** Texts of the wiki pages (titles, home, search), by blob sha. */
   const [texts, setTexts] = useState<PageTexts>(new Map());
   /** The first full read of the texts is in — the home page can be picked. */
@@ -730,15 +740,22 @@ export function DocsView() {
     const next = await api.listMapProposals(mapId).catch(() => null);
     if (next && mapRef.current === mapId) setProposals(next.items);
   }, [mapId]);
+  const proposalsMap = useRef(mapId);
   useEffect(() => {
     setProposals(null);
-    setProposalPane(takeLinkedProposal());
+    // Another map: its own proposals (the first mount keeps a linked one open).
+    if (proposalsMap.current !== mapId) {
+      proposalsMap.current = mapId;
+      setProposalPane(null);
+    }
     void loadProposals();
     const onPush = () => void loadProposals();
     window.addEventListener('ws:proposals', onPush);
     return () => window.removeEventListener('ws:proposals', onPush);
   }, [loadProposals]);
   const userId = useMindmapStore((s) => s.user?.id ?? null);
+  // "New since your last visit": this reader's proposals decided since they last opened the wiki.
+  const freshDecided = useDecidedSinceLastVisit(mapId, proposals, userId);
   // Decisions (Onboarding 4/6): the sidebar page and "Decisions about this page".
   const [decisions, setDecisions] = useState<DecisionEntry[] | null>(null);
   const loadDecisions = useCallback(async () => {
@@ -759,6 +776,24 @@ export function DocsView() {
       window.removeEventListener('ws:docs', onPush);
     };
   }, [loadDecisions]);
+  // Decisions still to make (PM round, 03.12.2026): read off the map's tickets, owners by name.
+  const workflow = useMindmapStore((s) => s.currentMap?.statusWorkflow);
+  const computed = useMindmapStore((s) => s.computed);
+  const members = useMindmapStore((s) => (s.membersMapId === mapId ? s.members : null));
+  const loadMembers = useMindmapStore((s) => s.loadMembers);
+  useEffect(() => {
+    if (showDecisions && mapId) void loadMembers();
+  }, [showDecisions, mapId, loadMembers]);
+  const openDecisionList = useMemo(() => {
+    if (!showDecisions) return [];
+    const isDone = buildIsDonePredicate(workflow ?? []);
+    const nameOf = (id: string) => members?.find((m) => m.userId === id)?.name ?? null;
+    return openDecisions(
+      Object.values(nodes),
+      (n) => isDone(n.status) || (computed.get(n.id)?.computedProgress ?? 0) >= 100,
+      nameOf,
+    );
+  }, [showDecisions, nodes, workflow, computed, members]);
   const decisionLinks: DecisionLinks = {
     onOpenProposal: (nodeId) => {
       if (edit && !leaveEdit()) return;
@@ -772,6 +807,12 @@ export function DocsView() {
     },
     onOpenDoc: (path) => void openFromAsk(path, null),
     onOpenNode: (nodeId) => selectNode(nodeId),
+  };
+  /** A ticket of the plan (an accepted proposal, a merge target): the map, with it selected — `?view=mindmap&node=`. */
+  const openTicketOnMap = (nodeId: string) => {
+    if (edit && !leaveEdit()) return;
+    selectNode(nodeId);
+    setActiveView('mindmap');
   };
   /** A paragraph's marker: one proposal opens straight away, more open as a list. */
   const openParagraphProposals = (paragraph: { docPath: string; quote: string }, ids: string[]) => {
@@ -991,6 +1032,7 @@ export function DocsView() {
     <YourInput
       proposals={proposals}
       userId={userId}
+      fresh={freshDecided}
       onOpen={(nodeId) => {
         if (edit && !leaveEdit()) return;
         setWikiTour(null);
@@ -1021,54 +1063,70 @@ export function DocsView() {
       />
     </div>
   );
-  // The page read (not the editor's preview): "This is wrong" under every paragraph.
-  const readComponents = useMemo<Components>(
-    () => ({
+  // The page read (not the editor's preview): "This is wrong" under every
+  // paragraph, table and code block — a table cell or a code line is reported
+  // on its own block, never on the paragraph after it.
+  const readComponents = useMemo<Components>(() => {
+    const wrongRow = (node: { position?: { start: { offset?: number }; end: { offset?: number } } } | undefined) => {
+      const { doc, mapId, changeRequests, waitingChanges, proposals, noAi, onFiled } = live.current;
+      const openDoc = (path: string) => live.current.openDoc(path);
+      const start = node?.position?.start.offset;
+      const end = node?.position?.end.offset;
+      const quote = doc && start != null && end != null ? doc.text.slice(start, end) : '';
+      if (!doc || !mapId || !quote.trim()) return null;
+      const proposed = paragraphProposals(proposals, doc.path, quote);
+      return (
+        <ThisIsWrong
+          mapId={mapId}
+          target={{ docPath: doc.path, quote }}
+          quote={quote}
+          noAi={noAi}
+          onFiled={onFiled}
+          extra={<SuggestChangeLink mapId={mapId} anchor={{ docPath: doc.path, quote }} noAi={noAi} onOpenDoc={openDoc} />}
+          badges={
+            <>
+              {changeRequests
+                .filter((r) => r.docPath === doc.path && r.quote === quote)
+                .map((r) => (
+                  <ChangeRequestBadge key={r.id} request={r} />
+                ))}
+              {[...new Map(waitingChanges.filter((c) => c.path === doc.path && c.quote?.trim() === quote.trim()).map((c) => [c.pr.number, c.pr])).values()].map((pr) => (
+                <WaitingFixBadge key={pr.number} pr={pr} />
+              ))}
+              {proposed.length > 0 && (
+                <ProposalMarker
+                  count={proposed.length}
+                  onOpen={() => live.current.openProposals({ docPath: doc.path, quote }, proposed.map((x) => x.nodeId))}
+                />
+              )}
+            </>
+          }
+        />
+      );
+    };
+    return {
       ...components,
-      p: ({ node, children, ...props }) => {
-        const { doc, mapId, changeRequests, waitingChanges, proposals, noAi, onFiled } = live.current;
-        const openDoc = (path: string) => live.current.openDoc(path);
-        const start = node?.position?.start.offset;
-        const end = node?.position?.end.offset;
-        const quote = doc && start != null && end != null ? doc.text.slice(start, end) : '';
-        const proposed = doc && quote.trim() ? paragraphProposals(proposals, doc.path, quote) : [];
-        return (
-          <>
-            <p {...props}>{children}</p>
-            {doc && mapId && quote.trim() && (
-              <ThisIsWrong
-                mapId={mapId}
-                target={{ docPath: doc.path, quote }}
-                quote={quote}
-                noAi={noAi}
-                onFiled={onFiled}
-                extra={<SuggestChangeLink mapId={mapId} anchor={{ docPath: doc.path, quote }} noAi={noAi} onOpenDoc={openDoc} />}
-                badges={
-                  <>
-                    {changeRequests
-                      .filter((r) => r.docPath === doc.path && r.quote === quote)
-                      .map((r) => (
-                        <ChangeRequestBadge key={r.id} request={r} />
-                      ))}
-                    {[...new Map(waitingChanges.filter((c) => c.path === doc.path && c.quote?.trim() === quote.trim()).map((c) => [c.pr.number, c.pr])).values()].map((pr) => (
-                      <WaitingFixBadge key={pr.number} pr={pr} />
-                    ))}
-                    {proposed.length > 0 && (
-                      <ProposalMarker
-                        count={proposed.length}
-                        onOpen={() => live.current.openProposals({ docPath: doc.path, quote }, proposed.map((x) => x.nodeId))}
-                      />
-                    )}
-                  </>
-                }
-              />
-            )}
-          </>
-        );
-      },
-    }),
-    [components],
-  );
+      p: ({ node, children, ...props }) => (
+        <>
+          <p {...props}>{children}</p>
+          {wrongRow(node)}
+        </>
+      ),
+      table: ({ node, children, ...props }) => (
+        <>
+          <table {...props}>{children}</table>
+          {wrongRow(node)}
+        </>
+      ),
+      // A code block (a Mermaid one draws as a diagram) — then its own link.
+      pre: (props) => (
+        <>
+          <MarkdownPre {...props} />
+          {wrongRow(props.node)}
+        </>
+      ),
+    };
+  }, [components]);
 
   if (listError) {
     const noRepo = listError.code === 'NO_REPO';
@@ -1277,7 +1335,7 @@ export function DocsView() {
           {showPeople && mapId ? (
             <PeoplePane mapId={mapId} onBack={() => setShowPeople(false)} links={decisionLinks} />
           ) : showDecisions && mapId ? (
-            <DecisionsPane items={decisions} onBack={() => setShowDecisions(false)} links={decisionLinks} />
+            <DecisionsPane items={decisions} open={openDecisionList} onBack={() => setShowDecisions(false)} links={decisionLinks} />
           ) : proposalPane && mapId ? (
             <ProposalsPane
               mapId={mapId}
@@ -1288,6 +1346,7 @@ export function DocsView() {
               onState={setProposalPane}
               onBack={() => setProposalPane(null)}
               onOpenDoc={(path) => void openFromAsk(path, null)}
+              onOpenNode={openTicketOnMap}
               onChanged={() => void loadProposals()}
             />
           ) : showVisibility && mapId ? (
@@ -1371,7 +1430,7 @@ export function DocsView() {
                       Open the ticket
                     </button>
                   )}
-                  <span style={{ fontSize: 12, color: MUTED }}>Checked against the code {formatDay(fresh.checkedAt)}</span>
+                  <span style={{ fontSize: 12, color: MUTED }}>{wikiCheckedLine(fresh, formatDay)}</span>
                 </div>
               )}
               <div style={docHeaderStyle}>
@@ -1492,13 +1551,7 @@ export function DocsView() {
                     </Markdown>
                   </article>
                   <PageDecisions items={pageDecisions(decisions ?? [], doc.path)} links={decisionLinks} />
-                  {fresh && fresh.status !== 'flagged' && (
-                    <footer style={docFooterStyle}>
-                      {fresh.status === 'checked'
-                        ? `Checked against the code ${formatDay(fresh.checkedAt)}`
-                        : `Edited since the doc-drift check of ${formatDay(fresh.checkedAt)} — the next check looks at the new text`}
-                    </footer>
-                  )}
+                  {fresh?.status !== 'flagged' && <footer style={docFooterStyle}>{wikiCheckedLine(fresh, formatDay)}</footer>}
                 </>
               )}
             </>

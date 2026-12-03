@@ -95,6 +95,10 @@ describe('"This is wrong" on the Wiki tab', () => {
       wanted: 'Nodes have estimates.',
       case: 'text',
       proposedText: 'A node is a task with an estimate.',
+      // The PR body names what the check read and why.
+      files: ['src/node.ts'],
+      reason: 'Node has an estimate.',
+      checkVerdict: 'text',
     });
     expect(screen.getByRole('link', { name: 'PR #3' })).toHaveProperty('href', 'https://f/o/r/pull/3');
     // Filed: the badges are read again.
@@ -153,6 +157,68 @@ describe('"This is wrong" on the Wiki tab', () => {
       wanted: 'Nodes have estimates.',
       case: 'product',
       files: [],
+    });
+  });
+
+  it('a table and a code block get their own link; a report the check moves to the table goes there, as a text fix', async () => {
+    const TABLE = '| Column | Values |\n| --- | --- |\n| boat_rows | 4–10 |';
+    const CODE = '```sh\npnpm dev\n```';
+    const ENUMS = 'Status is an enum.';
+    const page = `# Data model\n\n${TABLE}\n\n${CODE}\n\n## Enums\n\n${ENUMS}\n`;
+    api.readRepoDoc.mockResolvedValue({ path: PAGE, sha: 'sha-g', size: 10, text: page, utf8: true, webUrl: `https://f/o/r/blob/main/${PAGE}` });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Enums' });
+    const links = screen.getAllByRole('button', { name: 'This is wrong' });
+    // The table, the code block, the paragraph.
+    expect(links).toHaveLength(3);
+    expect(links[0].closest('.mb-wrong-row')?.previousElementSibling?.tagName).toBe('TABLE');
+    expect(links[1].closest('.mb-wrong-row')?.previousElementSibling?.tagName).toBe('PRE');
+
+    // Filed under the paragraph, but about the table: the check moves it.
+    api.checkShowcaseWrong.mockResolvedValue({
+      verdict: 'text',
+      reason: 'This is about another part of the page, not the paragraph the link sat under — the report moves there.',
+      title: 'Fix',
+      proposedText: null,
+      files: ['src/rows.ts'],
+      quote: TABLE,
+    });
+    api.reportShowcaseWrong.mockResolvedValue({ case: 'text', docChange: { id: 'd1', status: 'waiting', reasons: [], pr: { number: 4, url: 'https://f/o/r/pull/4' } } });
+    fireEvent.click(links[2]);
+    fireEvent.change(screen.getByPlaceholderText('Say what you expected instead.'), { target: { value: 'boat_rows is 5, 6 or 10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check against the code' }));
+    const about = await screen.findByLabelText('The part this is about');
+    expect(about.textContent).toBe(TABLE);
+    // The new wording starts from the table, not the paragraph.
+    expect((screen.getByRole('textbox', { name: 'New wording' }) as HTMLTextAreaElement).value).toBe(TABLE);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix the docs' }));
+    await screen.findByText(/Proposed as a pull request/);
+    expect(api.reportShowcaseWrong).toHaveBeenCalledWith('m1', expect.objectContaining({ docPath: PAGE, quote: TABLE, case: 'text', proposedText: TABLE }));
+  });
+
+  it('"Only the text" against "matches the code": allowed, the reader is told it waits for a person, and the report carries the verdict', async () => {
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Glossary' });
+    api.checkShowcaseWrong.mockResolvedValue({ verdict: 'product', reason: 'The text matches the code.', title: 'Add estimates', proposedText: null, files: ['src/node.ts'] });
+    api.reportShowcaseWrong.mockResolvedValue({ case: 'text', docChange: { id: 'd1', status: 'waiting', reasons: ['the reader overrode the check, which found the text matches the code — a person decides'], pr: { number: 5, url: 'u' } } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'This is wrong' })[0]);
+    fireEvent.change(screen.getByPlaceholderText('Say what you expected instead.'), { target: { value: 'Nodes have estimates.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check against the code' }));
+    await screen.findByText('The text matches the code — what you want is a change to the product.');
+    fireEvent.click(screen.getByRole('radio', { name: /Only the text/ }));
+    expect(screen.getByRole('note').textContent).toMatch(/You disagree with the check.*never merges on its own/);
+    fireEvent.change(screen.getByRole('textbox', { name: 'New wording' }), { target: { value: 'A node may have an estimate.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Fix the docs' }));
+    await screen.findByText(/the reader overrode the check/);
+    expect(api.reportShowcaseWrong).toHaveBeenCalledWith('m1', {
+      docPath: PAGE,
+      quote: PARA,
+      wanted: 'Nodes have estimates.',
+      case: 'text',
+      proposedText: 'A node may have an estimate.',
+      files: ['src/node.ts'],
+      reason: 'The text matches the code.',
+      checkVerdict: 'product',
     });
   });
 });

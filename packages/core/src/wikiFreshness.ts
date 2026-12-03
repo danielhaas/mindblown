@@ -10,14 +10,17 @@
  *   edited   the page was flagged, but its text changed since that check
  *            (a new blob sha) — not flagged until the next run says so
  *
- * A page the sweep never checked (or only skipped / failed on) is absent.
+ * A page the sweep never checked (or only skipped / failed on) is absent:
+ * the Wiki tab says "Never checked against the code" there. `commit` is the
+ * default branch's commit the check read (null for runs from before it was
+ * recorded, or when the forge did not say).
  */
 import type { DocDriftDocResult, DocDriftRun } from './docDrift.js';
 
 export type WikiFreshness =
-  | { status: 'flagged'; checkedAt: string; reason: string; nodeId: string | null }
-  | { status: 'checked'; checkedAt: string }
-  | { status: 'edited'; checkedAt: string };
+  | { status: 'flagged'; checkedAt: string; commit: string | null; reason: string; nodeId: string | null }
+  | { status: 'checked'; checkedAt: string; commit: string | null }
+  | { status: 'edited'; checkedAt: string; commit: string | null };
 
 const clip = (s: string, n: number) => {
   const t = s.replace(/\s+/g, ' ').trim();
@@ -70,7 +73,7 @@ export function wikiFreshness(
     const last = results.find((x) => x.r.outcome === 'clean' || x.r.outcome === 'stale' || x.r.outcome === 'open');
     if (!last) continue;
     if (last.r.outcome === 'clean') {
-      out.set(page.path, { status: 'checked', checkedAt: last.ranAt });
+      out.set(page.path, { status: 'checked', checkedAt: last.ranAt, commit: last.r.commit ?? null });
       continue;
     }
     // `open` was not checked again: the finding is the run that filed the ticket.
@@ -81,16 +84,24 @@ export function wikiFreshness(
           results.find((x) => x.r.outcome === 'stale');
     if (!finding) continue;
     if (finding.r.sha && finding.r.sha !== page.sha) {
-      out.set(page.path, { status: 'edited', checkedAt: finding.ranAt });
+      out.set(page.path, { status: 'edited', checkedAt: finding.ranAt, commit: finding.r.commit ?? null });
       continue;
     }
     const nodeId = last.r.nodeId ?? finding.r.nodeId;
     out.set(page.path, {
       status: 'flagged',
       checkedAt: finding.ranAt,
+      commit: finding.r.commit ?? null,
       reason: wikiDriftReason(page.path, finding.r, nodeId ? ticketTitle(nodeId) : null),
       nodeId,
     });
   }
   return out;
+}
+
+/** "Checked against the code 3 Dec 2026 at a1b2c3d" — the page's foot; "Never checked against the code" for a page with no check. */
+export function wikiCheckedLine(f: WikiFreshness | undefined, formatDay: (iso: string) => string): string {
+  if (!f) return 'Never checked against the code';
+  const at = `${formatDay(f.checkedAt)}${f.commit ? ` at ${f.commit.slice(0, 7)}` : ''}`;
+  return f.status === 'edited' ? `Edited since the doc-drift check of ${at} — the next check looks at the new text` : `Checked against the code ${at}`;
 }

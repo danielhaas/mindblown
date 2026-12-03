@@ -78,6 +78,12 @@ describe('validateDecideInput', () => {
     expect(validateDecideInput({ decision: 'accept', mergedInto: 'n2' })).toMatch(/goes with/);
     expect(validateDecideInput({ decision: 'approve' })).toMatch(/decision/);
   });
+
+  it('a merge takes an optional note; other decisions do not', () => {
+    expect(validateDecideInput({ decision: 'merge', mergedInto: 'n2', note: 'The CSV part is #43' })).toBeNull();
+    expect(validateDecideInput({ decision: 'merge', mergedInto: 'n2', note: 7 })).toMatch(/note/);
+    expect(validateDecideInput({ decision: 'accept', note: 'x' })).toMatch(/goes with/);
+  });
 });
 
 describe('validateProposalComment', () => {
@@ -188,6 +194,8 @@ describe('closing the loop (Contributions 5/5)', () => {
     expect(proposalDecisionNotice({ ...base, stage: 'accepted' }, 'Navy', 'U').subject).toBe('Navy: your proposal was accepted');
     expect(proposalDecisionNotice({ ...base, stage: 'declined', declineReason: 'Out of scope' }, 'Navy', 'U').text).toContain('was declined: Out of scope');
     expect(proposalDecisionNotice({ ...base, stage: 'merged', mergedInto: { nodeId: 't', title: 'X', ref: '#42' } }, 'Navy', 'U').subject).toBe('Navy: your proposal was merged into #42');
+    const withNote = proposalDecisionNotice({ ...base, stage: 'merged', mergedInto: { nodeId: 't', title: 'X', ref: '#42' }, mergeNote: 'The CSV part is #43' }, 'Navy', 'U');
+    expect(withNote.text).toContain('What about the rest: The CSV part is #43');
     const shipped = proposalShippedNotice({ title: 'Call it a goal', shipped: { at: null, changes: [{ label: 'Pull request #7', url: 'https://f/pr/7' }] } }, 'Navy', 'U', 'supporter');
     expect(shipped.subject).toBe('Navy: a proposal you +1’d shipped');
     expect(shipped.text).toContain('- Pull request #7: https://f/pr/7');

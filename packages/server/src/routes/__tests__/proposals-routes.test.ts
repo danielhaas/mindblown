@@ -139,11 +139,11 @@ describe('proposal routes', () => {
     const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/p1/decide`, payload: { decision: 'accept' } });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ...proposal, stage: 'accepted' });
-    await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/p1/decide`, payload: { decision: 'merge', mergedInto: 'n9' } });
+    await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/p1/decide`, payload: { decision: 'merge', mergedInto: 'n9', note: 'XML stays out' } });
     await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/p1/decide`, payload: { decision: 'decline', reason: 'Out of scope' } });
     expect(svc.decide.mock.calls).toEqual([
       [MAP, 'p1', 'u1', { decision: 'accept', reason: undefined, mergedInto: undefined }],
-      [MAP, 'p1', 'u1', { decision: 'merge', reason: undefined, mergedInto: 'n9' }],
+      [MAP, 'p1', 'u1', { decision: 'merge', reason: undefined, mergedInto: 'n9', note: 'XML stays out' }],
       [MAP, 'p1', 'u1', { decision: 'decline', reason: 'Out of scope', mergedInto: undefined }],
     ]);
   });

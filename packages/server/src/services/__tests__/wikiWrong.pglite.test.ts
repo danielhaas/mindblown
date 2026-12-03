@@ -155,18 +155,18 @@ describe('"This is wrong" on a wiki paragraph (PGlite, stubbed models, in-memory
     });
     const check = await checkWrong(mapId, reader, { docPath: PAGE, quote: PARA, wanted: 'Nodes do have estimates.' }, { provider, io });
     expect(check).toMatchObject({ verdict: 'text', proposedText: 'A node is a task. Its estimate is in hours.', files: ['src/node.ts'] });
-    // The model got the paragraph (only it), the page, and the reader's words.
+    // The model got the paragraph, then the whole page (the reader may mean another part of it), and the reader's words.
     const msg = turns[0].messages[0].content;
-    expect(msg).toContain(PARA);
-    expect(msg).not.toContain('A map holds nodes.');
+    expect(msg.indexOf(PARA)).toBeLessThan(msg.indexOf('<page>'));
     expect(msg).toContain(`It is a page of the docs, ${PAGE}`);
+    expect(msg).toContain(`<page>\n${GLOSSARY}\n</page>`);
     expect(msg).toContain('Nodes do have estimates.');
 
     const checker = stubModel({ verdict: 'pass', reasons: [] });
     const out = await reportWrong(
       mapId,
       reader,
-      { docPath: PAGE, quote: PARA, wanted: 'Nodes do have estimates.', case: 'text', proposedText: check.proposedText!, files: check.files },
+      { docPath: PAGE, quote: PARA, wanted: 'Nodes do have estimates.', case: 'text', proposedText: check.proposedText!, files: check.files, reason: check.reason, checkVerdict: check.verdict },
       { checker: checker.provider, io },
     );
     if (out.case !== 'text' || !('docChange' in out)) throw new Error('expected a docs change');
@@ -186,6 +186,9 @@ describe('"This is wrong" on a wiki paragraph (PGlite, stubbed models, in-memory
     expect(repo.main().get(PAGE)).toBe(GLOSSARY.replace(PARA, 'A node is a task. Its estimate is in hours.'));
     expect(repo.prs[0].title).toBe('docs: fix "Node" in docs/glossary.md');
     expect(repo.prs[0].body).toContain('after Rita marked this paragraph as wrong');
+    expect(repo.prs[0].body).toContain('found the text misdescribes it (“Node has an estimate field.”)');
+    // The files the check read are the PR's sources.
+    expect(repo.prs[0].body).toContain('Sources: `src/node.ts`');
     // The checker saw the new paragraph and its sources, never the reader's words.
     expect(checker.turns[0].messages[0].content).toContain('A node is a task. Its estimate is in hours.');
     expect(checker.turns[0].messages[0].content).not.toContain('Nodes do have estimates.');
@@ -213,6 +216,69 @@ describe('"This is wrong" on a wiki paragraph (PGlite, stubbed models, in-memory
     expect(repo.forge.mergePullRequest).not.toHaveBeenCalled();
     expect(repo.main().get(PAGE)).toBe(GLOSSARY);
     expect(repo.prs[0].body).toContain('**Waits for a person**');
+  });
+
+  it('"Only the text" against a "matches the code" verdict: allowed, the PR says the reader disagreed, and it never merges on its own', async () => {
+    const checker = stubModel({ verdict: 'pass', reasons: [] });
+    const out = await reportWrong(
+      mapId,
+      reader,
+      {
+        docPath: PAGE,
+        quote: PARA,
+        wanted: 'Say that a node may carry an estimate.',
+        case: 'text',
+        proposedText: 'A node is a task. It may carry an estimate.',
+        files: ['./src/node.ts:3'],
+        reason: 'The text matches the code.',
+        checkVerdict: 'product',
+      },
+      { checker: checker.provider, io },
+    );
+    if (!('docChange' in out)) throw new Error('expected a docs change');
+    expect(out.docChange).toMatchObject({ status: 'waiting', sources: ['src/node.ts'] });
+    expect(out.docChange.reasons).toContain('the reader overrode the check, which found the text matches the code — a person decides');
+    expect(repo.forge.mergePullRequest).not.toHaveBeenCalled();
+    const body = repo.prs[0].body;
+    expect(body).toContain('the reader disagreed with the check');
+    expect(body).toContain('(“The text matches the code.”)');
+    expect(body).not.toContain('found the text misdescribes it');
+    expect(body).toContain('Sources: `src/node.ts`');
+  });
+
+  it('a report on a table filed under the paragraph after it: the check moves it to the table, a text fix of the table', async () => {
+    const TABLE = '| Column | Values |\n| --- | --- |\n| boat_rows | 4–10 |';
+    const ENUMS = 'Status is an enum of open and closed.';
+    const MODEL = `# Data model\n\n${TABLE}\n\n## Enums\n\n${ENUMS}\n`;
+    repo = memoryForge({ 'docs/data-model.md': MODEL, 'src/rows.ts': 'export const BOAT_ROWS = [5, 6, 10];' });
+    forgeState.ctx = { forge: repo.forge, owner: 'o', repo: 'r', token: 't' };
+    _resetRepoDocsCacheForTests();
+    const fixed = '| Column | Values |\n| --- | --- |\n| boat_rows | 5, 6 or 10 |';
+    const { provider } = stubModel({
+      reason: 'The API accepts only 5, 6 or 10 boat rows (src/rows.ts); the table says 4–10.',
+      textMatchesCode: true,
+      verdict: 'product',
+      anchor: '| boat_rows | 4–10 |',
+      title: 'Docs: boat_rows is 5, 6 or 10',
+      proposedText: fixed,
+      files: ['src/rows.ts'],
+    });
+    const check = await checkWrong(mapId, reader, { docPath: 'docs/data-model.md', quote: ENUMS, wanted: 'boat_rows is 5, 6 or 10, not 4–10' }, { provider, io });
+    expect(check).toMatchObject({ verdict: 'text', quote: TABLE, proposedText: fixed });
+    expect(check.reason).toMatch(/^This is about another part of the page/);
+
+    const checker = stubModel({ verdict: 'pass', reasons: [] });
+    const out = await reportWrong(
+      mapId,
+      reader,
+      { docPath: 'docs/data-model.md', quote: check.quote!, wanted: 'boat_rows is 5, 6 or 10, not 4–10', case: 'text', proposedText: fixed, files: check.files, reason: check.reason, checkVerdict: check.verdict },
+      { checker: checker.provider, io },
+    );
+    if (!('docChange' in out)) throw new Error('expected a docs change');
+    expect(out.docChange).toMatchObject({ replaced: TABLE, section: fixed, heading: 'Data model' });
+    // The table is fixed; the Enums paragraph and no ticket.
+    expect(repo.main().get('docs/data-model.md')).toBe(MODEL.replace(TABLE, fixed));
+    expect((await db.select().from(nodes)).map((n) => n.text)).toEqual(['Navy']);
   });
 
   it('product: a ticket reported by the reader, badged on that paragraph for every reader until done, then gone', async () => {

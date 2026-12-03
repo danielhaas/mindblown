@@ -123,6 +123,8 @@ function setMap(permission: 'view' | 'edit') {
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
     activeView: 'wiki',
+    wikiChapter: null,
+    wikiDive: null,
   });
 }
 
@@ -150,6 +152,27 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('Dive in more', () => {
+  it('a dive-in has a link of its own: opening one writes ?dive= (with its chapter); a link to it opens it', async () => {
+    const box = await diveBox();
+    fireEvent.click(topic(box, /Who gets a push/));
+    await box.findByText('Every subscriber.');
+    await waitFor(() => expect(useMindmapStore.getState()).toMatchObject({ wikiChapter: 'c0', wikiDive: 'pub' }));
+    cleanup();
+    m.markShowcaseDiveOpened.mockClear();
+    // The shared link: the same chapter and dive open straight away.
+    useMindmapStore.setState({ wikiChapter: 'c0', wikiDive: 'pub' });
+    const again = await diveBox();
+    expect(await again.findByText('Every subscriber.')).toBeTruthy();
+  });
+
+  it('a link to a dive this reader cannot see opens none and leaves the link', async () => {
+    useMindmapStore.setState({ wikiChapter: 'c0', wikiDive: 'someone-elses-private' });
+    const box = await diveBox();
+    expect(topic(box, /Who gets a push/)).toBeTruthy();
+    await waitFor(() => expect(useMindmapStore.getState().wikiDive).toBeNull());
+    expect(box.queryByText('Every subscriber.')).toBeNull();
+  });
+
   it('lists the topics: a published one opens at once and counts, a suggested one is New; an example question', async () => {
     m.aiConfig.mockResolvedValue({ capabilities: { chat: true } });
     const box = await diveBox();
