@@ -899,7 +899,13 @@ export interface RepoDocsList {
   /** The branch tree's sha: unchanged = no file changed. */
   treeSha: string;
   /** Sorted by path. `sha` is the blob's — it changes exactly when the file does. */
-  docs: { path: string; sha: string; size: number }[];
+  docs: {
+    path: string;
+    sha: string;
+    size: number;
+    /** Shown to editors only: readers of the map don't see this doc, and why (core readerVisibility). Readers get no such doc in the list. */
+    readerHidden?: string;
+  }[];
   /** The forge cut a very large tree short; `docs` is incomplete. */
   truncated: boolean;
 }

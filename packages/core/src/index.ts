@@ -854,6 +854,8 @@ export {
   docChangeLabel,
 } from './askDocs.js';
 export type { DocChange, DocChangeCheck, DocChangeInput, DocChangeStatus, DocWriteDraft, DocScanFinding, DocChangeMergeInput } from './askDocs.js';
+// What a reader may see of the repo (Team onboarding 2/6; server services/repoDocs.ts, repoCode.ts)
+export { READER_HIDDEN_DIRS, readerHiddenPathReason, readerHiddenReason } from './readerVisibility.js';
 // Fill the docs (Showcase 16; server services/docsFill.ts)
 export {
   DOCS_FILL_TAG,

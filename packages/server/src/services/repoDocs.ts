@@ -14,7 +14,9 @@
 import { and, eq, sql } from 'drizzle-orm';
 import { ForgeApiError, getRepoDefaultBranch, type ForgeClient, type RepoTreeFile } from '@mindblown/integrations';
 import type { ProposeDocEditInput, ProposeDocEditResult, RepoDocsList, RepoDocText } from '@mindblown/tool-kit';
+import { readerHiddenPathReason, readerHiddenReason } from '@mindblown/core';
 import { db } from '../db/connection.js';
+import * as permDb from '../db/permissions.js';
 import { maps, users } from '../db/schema.js';
 import { getForgeContextForMap } from '../lib/githubContext.js';
 import { broadcast } from '../ws.js';
@@ -75,6 +77,7 @@ let blobBytes = 0;
 export function _resetRepoDocsCacheForTests(): void {
   trees.clear();
   branches.clear();
+  verdicts.clear();
   blobs.clear();
   blobsInFlight.clear();
   blobBytes = 0;
@@ -216,6 +219,55 @@ export async function blob(snap: Snapshot, file: RepoTreeFile): Promise<Uint8Arr
   return read;
 }
 
+/**
+ * Who reads (Team onboarding 2/6, core readerVisibility): a `reader` —
+ * view on the map, no edit — does not see operational files or text
+ * holding a secret; an `editor` sees everything, each doc a reader
+ * doesn't see marked with why. Internal callers (the sweeps, the AI
+ * that writes docs) pass none and see the repo as it is.
+ */
+export type DocAudience = 'reader' | 'editor';
+
+export async function docAudience(mapId: string, userId: string | undefined): Promise<DocAudience> {
+  if (!userId) return 'reader';
+  return permDb.hasPermission(await permDb.getPermission(mapId, userId), 'edit') ? 'editor' : 'reader';
+}
+
+/** The text verdict per blob sha — a blob never changes, so neither does its verdict. */
+const verdicts = new Map<string, string | null>();
+const VERDICTS_MAX = 20_000;
+
+/**
+ * Why readers don't see this file, or null. `text` given = judged on it
+ * (the caller has read it); otherwise read here (cached by sha) when the
+ * path alone lets it through. A file that cannot be read is kept from
+ * readers — unchecked is not safe.
+ */
+export async function readerHidden(snap: Snapshot, file: RepoTreeFile, text?: string): Promise<string | null> {
+  const byPath = readerHiddenPathReason(file.path);
+  if (byPath) return byPath;
+  const cached = verdicts.get(file.sha);
+  if (cached !== undefined) return cached;
+  let verdict: string | null;
+  if (text !== undefined) {
+    verdict = readerHiddenReason(file.path, text);
+  } else if (file.size > DOC_MAX_BYTES) {
+    // Nobody can open it here (413); the AI tools read at most FILE_MAX_BYTES, below this.
+    return null;
+  } else {
+    try {
+      verdict = readerHiddenReason(file.path, new TextDecoder().decode(await blob(snap, file)));
+    } catch {
+      return 'it could not be checked for secrets';
+    }
+  }
+  if (verdicts.size >= VERDICTS_MAX) verdicts.clear();
+  verdicts.set(file.sha, verdict);
+  return verdict;
+}
+
+const SCAN_CONCURRENCY = 8;
+
 export function webUrl(snap: Snapshot, path?: string): string {
   const repoUrl = `${snap.forge.endpoint.webBaseUrl}/${snap.owner}/${snap.repo}`;
   if (path === undefined) return repoUrl;
@@ -226,12 +278,20 @@ export function webUrl(snap: Snapshot, path?: string): string {
     : `${repoUrl}/blob/${branch}/${encoded}`;
 }
 
-export async function listRepoDocs(mapId: string): Promise<RepoDocsList> {
+export async function listRepoDocs(mapId: string, audience?: DocAudience): Promise<RepoDocsList> {
   const snap = await snapshot(mapId);
-  const docs = [...snap.files.values()]
-    .filter((f) => DOC_PATH.test(f.path))
-    .sort((a, b) => a.path.localeCompare(b.path))
-    .map(({ path, sha, size }) => ({ path, sha, size }));
+  const files = [...snap.files.values()].filter((f) => DOC_PATH.test(f.path)).sort((a, b) => a.path.localeCompare(b.path));
+  let docs: RepoDocsList['docs'] = files.map(({ path, sha, size }) => ({ path, sha, size }));
+  if (audience) {
+    const reasons: Array<string | null> = [];
+    for (let i = 0; i < files.length; i += SCAN_CONCURRENCY) {
+      reasons.push(...(await Promise.all(files.slice(i, i + SCAN_CONCURRENCY).map((f) => readerHidden(snap, f)))));
+    }
+    docs =
+      audience === 'reader'
+        ? docs.filter((_, i) => reasons[i] === null)
+        : docs.map((d, i) => (reasons[i] === null ? d : { ...d, readerHidden: reasons[i]! }));
+  }
   return {
     repo: { owner: snap.owner, name: snap.repo, branch: snap.branch, webUrl: webUrl(snap), fileWebUrlBase: webUrl(snap, '') },
     treeSha: snap.treeSha,
@@ -241,10 +301,14 @@ export async function listRepoDocs(mapId: string): Promise<RepoDocsList> {
 }
 
 /** Only a path the current tree lists as a doc is read — never an arbitrary blob of the repo. */
-export async function readRepoDoc(mapId: string, path: string): Promise<RepoDocText> {
+export async function readRepoDoc(mapId: string, path: string, audience?: DocAudience): Promise<RepoDocText> {
   const snap = await snapshot(mapId);
   const file = DOC_PATH.test(path) ? snap.files.get(path) : undefined;
   if (!file) throw new RepoDocsError(404, 'NOT_FOUND', `No document '${path}' on ${snap.branch}`);
+  // A doc a reader doesn't see is, to them, a doc that isn't there.
+  if (audience === 'reader' && (await readerHidden(snap, file))) {
+    throw new RepoDocsError(404, 'NOT_FOUND', `No document '${path}' on ${snap.branch}`);
+  }
   if (file.size > DOC_MAX_BYTES) throw new RepoDocsError(413, 'TOO_LARGE', `'${path}' is larger than ${DOC_MAX_BYTES / 1024 / 1024} MB`);
   const bytes = await blob(snap, file);
   let text: string;
@@ -399,10 +463,11 @@ function forgeWriteError(err: unknown, repo: string): RepoDocsError {
 }
 
 /** An image a doc embeds by a relative path. */
-export async function readRepoImage(mapId: string, path: string): Promise<{ bytes: Uint8Array; contentType: string; sha: string }> {
+export async function readRepoImage(mapId: string, path: string, audience?: DocAudience): Promise<{ bytes: Uint8Array; contentType: string; sha: string }> {
   const contentType = imageType(path);
   const snap = await snapshot(mapId);
-  const file = contentType ? snap.files.get(path) : undefined;
+  // An image is judged by its path: a diagram under deploy/ is hosting detail too.
+  const file = contentType && !(audience === 'reader' && readerHiddenPathReason(path)) ? snap.files.get(path) : undefined;
   if (!contentType || !file) throw new RepoDocsError(404, 'NOT_FOUND', `No image '${path}' on ${snap.branch}`);
   if (file.size > IMAGE_MAX_BYTES) throw new RepoDocsError(413, 'TOO_LARGE', `'${path}' is larger than ${IMAGE_MAX_BYTES / 1024 / 1024} MB`);
   return { bytes: await blob(snap, file), contentType, sha: file.sha };

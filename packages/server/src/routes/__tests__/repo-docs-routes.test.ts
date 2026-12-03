@@ -33,6 +33,7 @@ vi.mock('../../services/repoDocs.js', () => {
     }
   }
   return {
+    docAudience: async () => (mocks.permission && RANK[mocks.permission] >= RANK.edit ? 'editor' : 'reader'),
     listRepoDocs: mocks.listRepoDocs,
     readRepoDoc: mocks.readRepoDoc,
     readRepoImage: mocks.readRepoImage,
@@ -85,7 +86,7 @@ describe('GET /api/maps/:id/repo/file and /repo/search (MCP read_repo_file / sea
     const res = await (await buildApp()).inject({ method: 'GET', url: '/api/maps/m1/repo/file?path=src%2Fa.ts&offset=10&limit=50' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ path: 'src/a.ts', text: 'x' });
-    expect(mocks.readRepoFile).toHaveBeenCalledWith('m1', 'src/a.ts', { offset: 10, limit: 50 }, 'remote');
+    expect(mocks.readRepoFile).toHaveBeenCalledWith('m1', 'src/a.ts', { offset: 10, limit: 50 }, 'remote', 'reader');
   });
 
   it('no path, or a bad offset / limit, is a 400 before the service', async () => {
@@ -102,7 +103,7 @@ describe('GET /api/maps/:id/repo/file and /repo/search (MCP read_repo_file / sea
     mocks.searchRepo.mockResolvedValue({ matches: [] });
     const res = await (await buildApp()).inject({ method: 'GET', url: '/api/maps/m1/repo/search?q=sendPush&pathGlob=src%2F**' });
     expect(res.statusCode).toBe(200);
-    expect(mocks.searchRepo).toHaveBeenCalledWith('m1', 'sendPush', 'src/**', 'remote');
+    expect(mocks.searchRepo).toHaveBeenCalledWith('m1', 'sendPush', 'src/**', 'remote', 'reader');
   });
 
   it('no view on the map → 403, nothing read', async () => {
@@ -180,7 +181,19 @@ describe('GET /api/maps/:id/docs', () => {
     const res = await (await buildApp()).inject({ method: 'GET', url: '/api/maps/m1/docs' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual(list);
-    expect(mocks.listRepoDocs).toHaveBeenCalledWith('m1');
+    expect(mocks.listRepoDocs).toHaveBeenCalledWith('m1', 'reader');
+  });
+
+  it('asks for the reader list for view only, the marked editor list for edit (Team onboarding 2/6)', async () => {
+    mocks.listRepoDocs.mockResolvedValue({ docs: [] });
+    const app = await buildApp();
+    await app.inject({ method: 'GET', url: '/api/maps/m1/docs' });
+    mocks.permission = 'edit';
+    await app.inject({ method: 'GET', url: '/api/maps/m1/docs' });
+    expect(mocks.listRepoDocs.mock.calls).toEqual([
+      ['m1', 'reader'],
+      ['m1', 'editor'],
+    ]);
   });
 
   it('refuses a user without view on the map, before any forge read', async () => {
@@ -209,7 +222,7 @@ describe('GET /api/maps/:id/docs/file', () => {
     mocks.readRepoDoc.mockResolvedValue({ path: 'docs/a b.md', sha: 's', size: 1, text: '#', webUrl: 'w' });
     const res = await (await buildApp()).inject({ method: 'GET', url: '/api/maps/m1/docs/file?path=docs%2Fa%20b.md' });
     expect(res.statusCode).toBe(200);
-    expect(mocks.readRepoDoc).toHaveBeenCalledWith('m1', 'docs/a b.md');
+    expect(mocks.readRepoDoc).toHaveBeenCalledWith('m1', 'docs/a b.md', 'reader');
   });
 
   it('passes the service status through (too large → 413, forge down → 502)', async () => {
@@ -231,7 +244,7 @@ describe('GET /api/maps/:id/docs/image', () => {
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers.etag).toBe('"abc"');
     expect(res.body).toBe('<svg>');
-    expect(mocks.readRepoImage).toHaveBeenCalledWith('m1', 'docs/x.svg');
+    expect(mocks.readRepoImage).toHaveBeenCalledWith('m1', 'docs/x.svg', 'reader');
     // Revalidated on every use — a changed image must not hide behind a cache.
     expect(res.headers['cache-control']).toBe('private, no-cache');
   });

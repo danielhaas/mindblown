@@ -63,7 +63,7 @@ import { readAttachmentText } from '../lib/attachmentText.js';
 import { checkMapAccess } from '../lib/mapAccess.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap as moveNodeToMapService } from '../services/moveToMap.js';
-import { listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc } from '../services/repoDocs.js';
+import { docAudience, listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc } from '../services/repoDocs.js';
 import { readRepoFile, searchRepo } from '../services/repoCode.js';
 import * as docDriftRunsDb from '../db/docDriftRuns.js';
 import { docDriftRunning, startDocDriftRun } from '../services/docDrift.js';
@@ -730,13 +730,14 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
         ? { ...res, attachmentId }
         : { ...res, attachmentId, url: attachment.url };
     },
-    listRepoDocs: (mapId) => listRepoDocs(mapId),
-    readRepoDoc: (mapId, path) => readRepoDoc(mapId, path),
+    // A reader of the map gets what the Wiki tab shows them (Team onboarding 2/6).
+    listRepoDocs: async (mapId) => listRepoDocs(mapId, await docAudience(mapId, userId)),
+    readRepoDoc: async (mapId, path) => readRepoDoc(mapId, path, await docAudience(mapId, userId)),
     // Not a read: the chat guard asks edit on the map.
     proposeRepoDocEdit: async (mapId, input) => proposeRepoDocEdit(mapId, input, await proposerName(userId)),
     // Repo code: the map's AI policy is checked in the service, against the provider this chat runs on.
-    readRepoFile: (mapId, path, readOpts) => readRepoFile(mapId, path, readOpts ?? {}, aiConsumer),
-    searchRepo: (mapId, query, pathGlob) => searchRepo(mapId, query, pathGlob, aiConsumer),
+    readRepoFile: async (mapId, path, readOpts) => readRepoFile(mapId, path, readOpts ?? {}, aiConsumer, await docAudience(mapId, userId)),
+    searchRepo: async (mapId, query, pathGlob) => searchRepo(mapId, query, pathGlob, aiConsumer, await docAudience(mapId, userId)),
     // Doc-drift sweep: the runs (read); a run now is a write (edit), as over REST.
     listDocDriftRuns: async (mapId, limit) => ({ runs: await docDriftRunsDb.listRuns(mapId, limit ?? 5), running: docDriftRunning(mapId) }),
     runDocDriftNow: async (mapId) => {

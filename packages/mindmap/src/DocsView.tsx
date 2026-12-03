@@ -818,6 +818,9 @@ export function DocsView() {
     : null;
   const otherOpen = structure.other.some((p) => p.path === selected);
   const fresh = doc && doc.path === selected ? freshness.get(doc.path) : undefined;
+  // Editors only — a reader's list never holds these docs (Team onboarding 2/6).
+  const readerHidden = new Map(list.docs.filter((d) => d.readerHidden).map((d) => [d.path, d.readerHidden!]));
+  const hiddenHere = doc && doc.path === selected ? readerHidden.get(doc.path) : undefined;
   const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
     <button
       key={p.path}
@@ -837,6 +840,11 @@ export function DocsView() {
         <span className="mb-docs-drift-dot" role="img" aria-label="May be out of date" title="May be out of date — the doc-drift sweep found it contradicts the code" />
       )}
       {p.title}
+      {readerHidden.has(p.path) && (
+        <span role="img" aria-label="Readers don't see this" title={`Readers don't see this: ${readerHidden.get(p.path)}`} style={{ marginLeft: 6, color: FAINT, fontSize: 11 }}>
+          editors only
+        </span>
+      )}
       {extra}
     </button>
   );
@@ -969,6 +977,13 @@ export function DocsView() {
                   <button type="button" aria-label="Dismiss" onClick={() => setProposed(null)} style={linkButtonStyle}>
                     ×
                   </button>
+                </div>
+              )}
+              {hiddenHere && (
+                <div role="note" aria-label="Readers don't see this" style={{ ...bannerStyle, background: '#f8fafc', borderColor: HAIRLINE }}>
+                  <span>
+                    <strong>Readers don't see this page:</strong> {hiddenHere}. People with view access only get the rest of the wiki.
+                  </span>
                 </div>
               )}
               {fresh?.status === 'flagged' && (

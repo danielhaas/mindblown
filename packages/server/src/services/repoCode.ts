@@ -10,12 +10,18 @@
  * What comes out is map content: every call passes the map's AI policy
  * first (`assertMapContentMayReach`) — `none` refuses, `local` refuses any
  * consumer but the local model.
+ *
+ * A reader of the map (view, no edit — `audience: 'reader'`) gets what the
+ * Wiki tab shows them: no file under an operations folder, none whose text
+ * holds a secret or an internal host (services/repoDocs `readerHidden`).
+ * To them such a file is not there.
  */
 
 import type { ReadRepoFileOptions, RepoFilePage, RepoSearchMatch, RepoSearchResult } from '@mindblown/tool-kit';
 import type { RepoTreeFile } from '@mindblown/integrations';
 import { assertMapContentMayReach, type AiConsumer } from '../ai/policy.js';
-import { blob, RepoDocsError, snapshot, webUrl, type Snapshot } from './repoDocs.js';
+import { readerHiddenPathReason } from '@mindblown/core';
+import { blob, readerHidden, RepoDocsError, snapshot, webUrl, type DocAudience, type Snapshot } from './repoDocs.js';
 
 /** Larger files are refused outright — generated bundles, data dumps. */
 export const FILE_MAX_BYTES = 1024 * 1024;
@@ -111,6 +117,7 @@ export async function readRepoFile(
   rawPath: string,
   opts: ReadRepoFileOptions,
   consumer: AiConsumer,
+  audience?: DocAudience,
 ): Promise<RepoFilePage> {
   await assertMapContentMayReach(mapId, consumer);
   const path = checkRepoPath(rawPath);
@@ -118,8 +125,11 @@ export async function readRepoFile(
   const file = snap.files.get(path);
   if (!file) throw new RepoDocsError(404, 'NOT_FOUND', `No file '${path}' in ${snap.owner}/${snap.repo} on ${snap.branch}`);
   if (file.size > FILE_MAX_BYTES) throw new RepoDocsError(413, 'TOO_LARGE', `'${path}' is larger than ${FILE_MAX_BYTES / 1024 / 1024} MB`);
+  const notThere = () => new RepoDocsError(404, 'NOT_FOUND', `No file '${path}' in ${snap.owner}/${snap.repo} on ${snap.branch}`);
+  if (audience === 'reader' && readerHiddenPathReason(path)) throw notThere();
   const text = textOf(await blob(snap, file));
   if (text === null) throw new RepoDocsError(415, 'BINARY', `'${path}' is a binary file — only text files can be read`);
+  if (audience === 'reader' && (await readerHidden(snap, file, text))) throw notThere();
 
   const lines = splitLines(text);
   const startLine = Math.max(1, Math.floor(opts.offset ?? 1));
@@ -171,6 +181,7 @@ export async function searchRepo(
   rawQuery: string,
   pathGlob: string | undefined,
   consumer: AiConsumer,
+  audience?: DocAudience,
 ): Promise<RepoSearchResult> {
   await assertMapContentMayReach(mapId, consumer);
   const query = rawQuery.trim();
@@ -180,14 +191,16 @@ export async function searchRepo(
   const glob = pathGlob?.trim() || null;
   const snap = await snapshot(mapId);
 
-  const key = `${snap.forge.endpoint.apiBaseUrl}/${snap.owner}/${snap.repo}@${snap.treeSha}|${glob ?? ''}|${query.toLowerCase()}`.toLowerCase();
+  const key = `${snap.forge.endpoint.apiBaseUrl}/${snap.owner}/${snap.repo}@${snap.treeSha}|${audience === 'reader' ? 'reader' : ''}|${glob ?? ''}|${query.toLowerCase()}`.toLowerCase();
   const now = Date.now();
   for (const [k, v] of searches) if (now - v.at >= SEARCH_TTL_MS) searches.delete(k);
   const hit = searches.get(key);
   if (hit) return hit.result;
 
   const matchesGlob = pathMatcher(glob ?? undefined);
-  const inScope = (f: RepoTreeFile) => matchesGlob(f.path) && !BINARY_EXT.test(f.path) && f.size <= SEARCH_FILE_MAX_BYTES;
+  const reader = audience === 'reader';
+  const inScope = (f: RepoTreeFile) =>
+    matchesGlob(f.path) && !BINARY_EXT.test(f.path) && f.size <= SEARCH_FILE_MAX_BYTES && !(reader && readerHiddenPathReason(f.path));
   const fromForge = await forgeCandidates(snap, query, inScope);
   const candidates = fromForge ?? [...snap.files.values()].filter(inScope).sort((a, b) => a.path.localeCompare(b.path));
 
@@ -213,6 +226,7 @@ export async function searchRepo(
         const text = textOf(await blob(snap, f));
         if (text === null) return [];
         if (!text.toLowerCase().includes(needle)) return [];
+        if (reader && (await readerHidden(snap, f, text))) return [];
         const hits: RepoSearchMatch[] = [];
         splitLines(text).forEach((line, i) => {
           if (line.toLowerCase().includes(needle)) hits.push({ path: f.path, line: i + 1, text: line.trim().slice(0, MATCH_TEXT_MAX) });

@@ -15,14 +15,14 @@ const DOC_MAX_CHARS = 200_000;
 export const listDocsTool = defineTool({
   name: 'list_docs',
   description:
-    "List the markdown documents (*.md, *.markdown) on the default branch of the map's connected GitHub/Gitea repo — the same files the Wiki tab shows. Read one with read_doc. Fails when the map has no repo connected.",
+    "List the markdown documents (*.md, *.markdown) on the default branch of the map's connected GitHub/Gitea repo — the same files the Wiki tab shows. A reader of the map (view, no edit) gets no operational docs (deploy/, infra/ …) and none holding a secret or an internal host; an editor sees those marked. Read one with read_doc. Fails when the map has no repo connected.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },
   handler: async (backend, args) => {
     const res = await backend.listRepoDocs(args.mapId);
     const head = `${res.docs.length} doc${res.docs.length === 1 ? '' : 's'} in ${res.repo.owner}/${res.repo.name} @ ${res.repo.branch}`;
-    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})`);
+    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})${d.readerHidden ? ` — readers don't see it: ${d.readerHidden}` : ''}`);
     const note = res.truncated ? '\n\nNOTE: the repo tree is too large for one listing — some docs are missing.' : '';
     return `${head}\n\n${lines.join('\n')}${note}`;
   },

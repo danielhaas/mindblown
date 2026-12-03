@@ -3145,7 +3145,8 @@ export interface RepoDocsList {
   /** `fileWebUrlBase` + an encoded repo path = that file on the branch, on the forge. */
   repo: { owner: string; name: string; branch: string; webUrl: string; fileWebUrlBase: string };
   treeSha: string;
-  docs: { path: string; sha: string; size: number }[];
+  /** `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc. */
+  docs: { path: string; sha: string; size: number; readerHidden?: string }[];
   truncated: boolean;
 }
 
