@@ -991,6 +991,32 @@ export {
   DECISION_MATCH_THRESHOLD,
 } from './decisions.js';
 export type { DecisionSource, DecisionOutcome, DecisionEntry, DecisionList, DecisionLine, DecisionNode, AnsweredAsk, RevertedDocChange } from './decisions.js';
+export {
+  WEEKLY_WINDOW_DAYS,
+  WEEKLY_SECTION_MAX,
+  WEEKLY_TOP_PROPOSALS,
+  WEEKLY_DEFAULT_WEEKDAY,
+  WEEKDAY_NAMES,
+  isWeekday,
+  weekWindow,
+  shippedThisWeek,
+  plainTitle,
+  buildWeeklyDigest,
+  weeklySubject,
+  weeklyText,
+} from './weeklyDigest.js';
+export type {
+  WeeklySectionKey,
+  WeeklyLine,
+  WeeklySection,
+  WeeklyDigest,
+  WeeklyNode,
+  WeeklyDocChange,
+  WeeklyProposal,
+  WeeklyDecision,
+  WeeklyAsk,
+  WeeklyInput,
+} from './weeklyDigest.js';
 
 // People page (Onboarding 6/6)
 export {

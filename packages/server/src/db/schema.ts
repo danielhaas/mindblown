@@ -233,6 +233,11 @@ export const maps = pgTable('maps', {
   // ReaderVisibility | null (Onboarding 2/6, core readerVisibility.ts) — repo
   // files hidden from users below edit. NULL = the defaults.
   readerVisibility: jsonb('reader_visibility'),
+  // The weekly "what changed" message to every member (Onboarding 5/6,
+  // services/weeklyDigest.ts): on unless the owner switched it off, sent on
+  // `weekly_digest_day` (0 = Sunday … 6 = Saturday; NULL = Friday).
+  weeklyDigest: boolean('weekly_digest').notNull().default(true),
+  weeklyDigestDay: integer('weekly_digest_day'),
 });
 
 // ── Fleets (#477) ──────────────────────────────────────────────────
@@ -921,6 +926,23 @@ export const digestMails = pgTable('digest_mails', {
   failedOn: date('failed_on', { mode: 'string' }),
   failures: integer('failures').notNull().default(0),
 });
+
+// ── Weekly "what changed" (Onboarding 5/6) ─────────────────────────
+// One row per (person, map): the person's opt-out for that map, the local
+// day of the last weekly round, and failed sends that day (retried like
+// digest_mails). No row = on, never sent.
+export const weeklyDigests = pgTable(
+  'weekly_digests',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    enabled: boolean('enabled').notNull().default(true),
+    lastSentOn: date('last_sent_on', { mode: 'string' }),
+    failedOn: date('failed_on', { mode: 'string' }),
+    failures: integer('failures').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.mapId] })],
+);
 
 // ── Slack DMs (#690) ────────────────────────────────────────────────
 // slack_links: a person's Slack account. A code DM'd to that account

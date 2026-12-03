@@ -18,6 +18,7 @@ import { useMindmapStore } from './store.js';
 import { RegistrationPolicyPanel } from './RegistrationPolicyPanel.js';
 import { ChangePasswordPanel } from './ChangePasswordPanel.js';
 import { DigestMailPanel } from './DigestMailPanel.js';
+import { MapWeeklyPanel } from './MapWeeklyPanel.js';
 import { SlackPanel } from './SlackPanel.js';
 import { LeavePanel } from './LeavePanel.js';
 import { AdminPasswordResetPanel } from './AdminPasswordResetPanel.js';
@@ -44,6 +45,7 @@ const ANCHOR_LABELS: Record<SettingsAnchor, string> = {
   'deploy-probe': 'Deploy probe',
   'slack-channels': 'Slack channels',
   'ai-policy': 'AI policy for this map',
+  'weekly-mail': 'Weekly “what changed”',
   slack: 'Slack',
   'daily-mail': 'Daily mail',
 };
@@ -605,6 +607,9 @@ export function WorkspaceSettings({
 
           {/* How the map's project is deployed — merged, not live */}
           {mapReady && section('deploy-probe', <MapDeployProbePanel />)}
+
+          {/* The weekly "what changed" message (Onboarding 5/6) — admins switch it and preview members' */}
+          {mapReady && section('weekly-mail', <MapWeeklyPanel />)}
 
           {/* Slack channels (#698) — map admins, hidden without a Slack bot token */}
           {mapReady && section('slack-channels', <MapSlackPanel />)}

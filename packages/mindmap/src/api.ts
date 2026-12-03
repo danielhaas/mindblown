@@ -386,6 +386,58 @@ export function setDigestMail(enabled: boolean): Promise<{ enabled: boolean }> {
   });
 }
 
+/** The weekly "what changed" message (Onboarding 5/6). */
+export interface MyWeeklyMap {
+  mapId: string;
+  mapName: string;
+  mapEnabled: boolean;
+  weekday: number;
+  enabled: boolean;
+}
+
+export function getMyWeekly(): Promise<{ maps: MyWeeklyMap[] }> {
+  return request<{ maps: MyWeeklyMap[] }>('/api/me/weekly-digest');
+}
+
+export function setMyWeekly(mapId: string, enabled: boolean): Promise<{ mapId: string; enabled: boolean }> {
+  return request<{ mapId: string; enabled: boolean }>(`/api/me/weekly-digest/${mapId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export interface MapWeekly {
+  enabled: boolean;
+  weekday: number;
+  canManage?: boolean;
+  members?: Array<{ userId: string; name: string; permission: 'view' | 'edit' | 'admin'; optedOut: boolean }>;
+}
+
+export function getMapWeekly(mapId: string): Promise<MapWeekly> {
+  return request<MapWeekly>(`/api/maps/${mapId}/weekly-digest`);
+}
+
+export function setMapWeekly(mapId: string, patch: { enabled?: boolean; weekday?: number }): Promise<MapWeekly> {
+  return request<MapWeekly>(`/api/maps/${mapId}/weekly-digest`, { method: 'PUT', body: JSON.stringify(patch) });
+}
+
+export interface WeeklyPreview {
+  userId: string;
+  mapEnabled: boolean;
+  weekday: number;
+  optedOut: boolean;
+  channel: 'slack' | 'mail' | null;
+  wouldSend: boolean;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+export function previewMapWeekly(mapId: string, userId?: string): Promise<WeeklyPreview> {
+  const q = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+  return request<WeeklyPreview>(`/api/maps/${mapId}/weekly-digest/preview${q}`);
+}
+
 /** Slack DMs (#690): the signed-in person's link and muted maps. */
 export function getSlackSettings(): Promise<SlackSettings> {
   return request<SlackSettings>('/api/me/slack');

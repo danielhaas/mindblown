@@ -114,10 +114,11 @@ export async function collectDecisions(mapId: string): Promise<DecisionEntry[]> 
 /**
  * The decisions `viewer` may see (null = not signed in: a reader). For a
  * reader, a page counts as hidden by the same gate the wiki uses — path
- * rules, and the scan of its text when the repo can be read.
+ * rules, and the scan of its text when the repo can be read. `collected`:
+ * collectDecisions(mapId) read once for several viewers (the weekly message).
  */
-export async function listDecisions(mapId: string, viewer: string | null): Promise<DecisionEntry[]> {
-  const all = await collectDecisions(mapId);
+export async function listDecisions(mapId: string, viewer: string | null, collected?: DecisionEntry[]): Promise<DecisionEntry[]> {
+  const all = collected ?? (await collectDecisions(mapId));
   const reader = viewer ? await isReader(mapId, viewer) : true;
   if (!reader) return all;
   const paths = [...new Set(all.flatMap((e) => (e.docPath ? [e.docPath] : [])))];
