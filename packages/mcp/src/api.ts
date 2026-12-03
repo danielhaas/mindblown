@@ -1845,6 +1845,7 @@ export interface ReadyNodesResultApi {
   awaitingApproval: Array<{ id: string; text: string; approval: 'proposed' | 'rejected'; heldBy: { id: string; text: string } | null }>;
   needsBrief?: Array<{ id: string; text: string; reason: string }>;
   outsideGate?: Array<{ id: string; text: string; reason: string; missedGate: string[] }>;
+  justFiled?: Array<{ id: string; text: string; pullableInSeconds: number }>;
 }
 
 export interface ClaimNodeResultApi {

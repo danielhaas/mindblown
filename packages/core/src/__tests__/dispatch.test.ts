@@ -16,6 +16,8 @@ import {
   matchesDispatchGate,
   missedGateEntries,
   pullableNodes,
+  JUST_FILED_GRACE_MS,
+  justFiledWaitMs,
   dispatchQueueSnapshot,
   hasBrief,
   TITLE_BRIEF_MIN_WORDS,
@@ -198,6 +200,41 @@ describe('pullableNodes', () => {
     expect(pullable.map((x) => x.id).sort()).toEqual(['c1', 'c2']);
     // A child missing from the list (deleted) does not keep its parent a container.
     expect(pullableNodes([root, phase], WORKFLOW).pullable.map((x) => x.id)).toEqual(['phase']);
+  });
+
+  it('holds a leaf filed less than 2 minutes ago, then lets it go (03.12.2026)', () => {
+    const filed = '2026-12-03T01:17:00.000Z';
+    const fresh = n({ id: 'fresh', createdAt: filed });
+    const at = (iso: string) => pullableNodes([root, fresh, leaf], WORKFLOW, new Date(iso));
+
+    const early = at('2026-12-03T01:18:00.000Z');
+    expect(early.pullable.map((x) => x.id)).toEqual(['leaf']);
+    expect(early.justFiled.map((x) => x.id)).toEqual(['fresh']);
+    expect(justFiledWaitMs(fresh, new Date('2026-12-03T01:18:00.000Z'))).toBe(60_000);
+
+    const late = at(new Date(Date.parse(filed) + JUST_FILED_GRACE_MS).toISOString());
+    expect(late.pullable.map((x) => x.id).sort()).toEqual(['fresh', 'leaf']);
+    expect(late.justFiled).toEqual([]);
+    expect(JUST_FILED_GRACE_MS).toBe(120_000);
+  });
+
+  it('counts only the leaf’s own createdAt — an old parent with a new child is a container, the child waits', () => {
+    const now = new Date('2026-12-03T01:18:00.000Z');
+    const epic2 = n({ id: 'epic2', createdAt: '2026-11-01T00:00:00.000Z' });
+    const kid = n({ id: 'kid', parentId: 'epic2', createdAt: '2026-12-03T01:17:30.000Z' });
+    const out = pullableNodes([root, epic2, kid], WORKFLOW, now);
+    expect(out.pullable).toEqual([]);
+    expect(out.justFiled.map((x) => x.id)).toEqual(['kid']);
+    // An old leaf stays pullable however recent its siblings are.
+    expect(pullableNodes([root, epic2], WORKFLOW, now).pullable.map((x) => x.id)).toEqual(['epic2']);
+  });
+
+  it('a just-filed leaf is not in the Dispatch card’s grantable set', () => {
+    const now = new Date('2026-12-03T01:18:00.000Z');
+    const fresh = n({ id: 'fresh', createdAt: '2026-12-03T01:17:00.000Z' });
+    const snap = dispatchQueueSnapshot([root, fresh], { workflow: WORKFLOW, cap: 3, gate: [], now });
+    expect(snap.inGate).toBe(0);
+    expect(snap.state).toBe('empty');
   });
 });
 

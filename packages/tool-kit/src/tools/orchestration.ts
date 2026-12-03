@@ -47,8 +47,11 @@ export const readyNodesTool = defineTool({
     '  - It has a brief: a non-empty description, a linked forge issue/PR, or a title of at',
     '    least 10 words. Briefless leaves are listed apart under "Needs a brief" — the pull',
     '    refuses them (and tags them needs-brief)',
+    '  - It was filed at least 2 minutes ago, so whoever files a ticket set can add the',
+    '    children and dependencies before the fleet pulls. Younger leaves are listed apart',
+    '    under "Just filed", with the seconds left',
     '',
-    'The "Awaiting approval", "Outside the dispatch gate" and "Needs a brief" sections are',
+    'The "Awaiting approval", "Outside the dispatch gate", "Needs a brief" and "Just filed" sections are',
     'map-wide (not limited by sprint or scopeFilter) and not counted in the total.',
     '',
     'Scoped to the map\'s ACTIVE sprint by default (the node or an ancestor carries it);',
@@ -106,6 +109,11 @@ export const readyNodesTool = defineTool({
     section(
       `Needs a brief (${briefless.length}) — the fleet refuses these until they get a description, a linked issue, or a longer title:`,
       briefless.map((b) => `  - ${b.id} "${b.text}" — ${b.reason}`),
+    );
+    const fresh = result.justFiled ?? [];
+    section(
+      `Just filed (${fresh.length}) — the fleet waits 2 minutes after filing, so children and dependencies can be added first:`,
+      fresh.map((f) => `  - ${f.id} "${f.text}" — Just filed: pullable in ${f.pullableInSeconds}s`),
     );
 
     if (result.ready.length === 0) {

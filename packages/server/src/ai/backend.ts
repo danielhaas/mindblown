@@ -390,6 +390,10 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
         reportedBy: { kind: 'user', userId },
       });
       broadcast(mapId, { type: 'node:created', node });
+      const releasedParent = nodeDb.releasedParentOf(node);
+      if (releasedParent) {
+        broadcast(mapId, { type: 'node:updated', nodeId: releasedParent.id, fields: ['claimedBySession', 'claimedAt', 'blockedReason', 'tags'], node: releasedParent });
+      }
       scheduleEmbedNode(node.id);
       const out = toNodeWithComputed(node, undefined);
       const versionDefault = nodeDb.versionDefaultOf(node);

@@ -162,6 +162,8 @@ export {
   matchesDispatchGate,
   missedGateEntries,
   pullableNodes,
+  JUST_FILED_GRACE_MS,
+  justFiledWaitMs,
   dispatchQueueSnapshot,
   dispatchSkipTag,
   isDispatchSkipTag,

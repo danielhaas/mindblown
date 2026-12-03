@@ -4,6 +4,7 @@ import { linksAnyExternalId } from './externalLinkFilter.js';
 import { db } from './connection.js';
 import { nodes, maps, versions, changeEvents, mediaOwners, reporterChecks } from './schema.js';
 import { dbNodeToCore } from './helpers.js';
+import { recordClaimTransition, recordFieldChanges } from './events.js';
 import { defaultVersionForNewLeaf, hasCycle, resolveStatusDef, isForgeLink, isPrematureCloseLink, BLOCKED_TAG, WORKER_WAIT_NOTE } from '@mindblown/core';
 import type { Node as CoreNode, BlockerInfo, Dependency, DependencyType, ExternalLink, LinkedPrState, NodeApproval, NodeReporter, Priority, CustomFieldValue, NodeMap, StatusDef } from '@mindblown/core';
 import { invalidateMapContext } from '../sync/mapContext.js';
@@ -559,6 +560,8 @@ export async function createNode(
       .where(eq(nodes.id, input.parentId));
   }
 
+  const releasedParent = parent?.claimedBySession != null ? await releaseNewContainer(handle, parent, row.id as string) : null;
+
   // Triage map-context cache invalidation (#92, #93). A new node may
   // be a depth-1 epic the next triage call should see. Cheap to call
   // unconditionally — the cache key is mapId, so a wasted invalidation
@@ -567,7 +570,52 @@ export async function createNode(
 
   const created = dbNodeToCore(row as unknown as Record<string, unknown>);
   if (versionDefault) versionDefaults.set(created, versionDefault);
+  if (releasedParent) releasedParents.set(created, releasedParent);
   return created;
+}
+
+const releasedParents = new WeakMap<CoreNode, CoreNode>();
+
+/**
+ * The parent createNode released because this node was its first child
+ * (`releaseNewContainer`), as it is now — the caller broadcasts it. Null
+ * when the parent was not a claimed leaf.
+ */
+export function releasedParentOf(node: CoreNode): CoreNode | null {
+  return releasedParents.get(node) ?? null;
+}
+
+/**
+ * A claimed leaf that gains its first child becomes a container: its
+ * children are the work. The claim goes (the worker sees it gone and stops,
+ * as on a release) and a fleet worker's own blocker note goes with it — on
+ * a container it would hold the whole subtree (03.12.2026: the fleet pulled
+ * an epic filed a minute before its tickets; its stale blocker parked the
+ * fleet for 1.5 h). A blocker a person wrote stays. Claim trail: released,
+ * "became a container".
+ */
+async function releaseNewContainer(
+  handle: DbHandle,
+  parentRow: typeof nodes.$inferSelect,
+  childId: string,
+): Promise<CoreNode | null> {
+  const [sibling] = await handle
+    .select({ id: nodes.id })
+    .from(nodes)
+    .where(and(eq(nodes.parentId, parentRow.id), ne(nodes.id, childId), notDeleted))
+    .limit(1);
+  if (sibling) return null;
+  const before = dbNodeToCore(parentRow as unknown as Record<string, unknown>);
+  const patch: UpdateNodeInput = { claimedBySession: null, claimedAt: null };
+  if (isWorkerNote(before.blockedReason)) {
+    patch.blockedReason = null;
+    if (before.tags.includes(BLOCKED_TAG)) patch.tags = before.tags.filter((t) => t !== BLOCKED_TAG);
+  }
+  const updated = await updateNode(before.id, patch, undefined, handle);
+  if (!updated) return null;
+  await recordFieldChanges(updated.mapId, updated.id, null, before, updated).catch(() => {});
+  await recordClaimTransition(updated.mapId, updated.id, null, before, updated, { reason: 'container' }).catch(() => {});
+  return updated;
 }
 
 // ── Get ────────────────────────────────────────────────────────────

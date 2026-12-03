@@ -316,6 +316,11 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
 
     // Broadcast to connected clients
     broadcast(req.params.id, { type: 'node:created', node });
+    // Its parent was a claimed leaf: the claim went (nodeDb.releasedParentOf).
+    const releasedParent = nodeDb.releasedParentOf(node);
+    if (releasedParent) {
+      broadcast(req.params.id, { type: 'node:updated', nodeId: releasedParent.id, fields: ['claimedBySession', 'claimedAt', 'blockedReason', 'tags'], node: releasedParent });
+    }
 
     // Schedule a background embedding for semantic search
     scheduleEmbedNode(node.id);

@@ -339,13 +339,22 @@ export function missedGateEntries(node: Node, gate: string[], nodeMap: NodeMap):
  * flag a blocker on it, which held its whole subtree and emptied the queue.
  * "Has children" is read from `parentId` of the nodes passed in, so a
  * deleted child (not in the list) does not keep its parent a container.
+ *
+ * A leaf filed less than JUST_FILED_GRACE_MS ago is not pullable yet: it
+ * is returned in `justFiled` instead (03.12.2026 — the fleet pulled an epic
+ * and its tickets in the minute between create_node and the children and
+ * dependencies that followed). Only the leaf's own `createdAt` counts.
  */
-export function pullableNodes(nodes: Node[], workflow: StatusDef[]): { pullable: Node[]; nodeMap: NodeMap } {
+export function pullableNodes(
+  nodes: Node[],
+  workflow: StatusDef[],
+  now: Date = new Date(),
+): { pullable: Node[]; nodeMap: NodeMap; justFiled: Node[] } {
   const isDone = buildIsDonePredicate(workflow);
   const todoIds = buildTodoIds(workflow);
   const nodeMap: NodeMap = new Map(nodes.map((n) => [n.id, n]));
   const hasChild = new Set(nodes.map((n) => n.parentId).filter((p): p is string => p !== null));
-  const pullable = nodes.filter(
+  const open = nodes.filter(
     (n) =>
       n.parentId !== null &&
       !hasChild.has(n.id) &&
@@ -353,7 +362,23 @@ export function pullableNodes(nodes: Node[], workflow: StatusDef[]): { pullable:
       n.claimedBySession === null &&
       isReady(n, nodeMap, isDone),
   );
-  return { pullable, nodeMap };
+  const pullable = open.filter((n) => justFiledWaitMs(n, now) === 0);
+  const justFiled = open.filter((n) => justFiledWaitMs(n, now) > 0);
+  return { pullable, nodeMap, justFiled };
+}
+
+/**
+ * How long a just-filed leaf stays out of the pull: whoever files a ticket
+ * set gets this long to add the children and dependencies before the fleet
+ * can take any of it. A constant on purpose — no per-map knob.
+ */
+export const JUST_FILED_GRACE_MS = 2 * 60_000;
+
+/** Milliseconds until a node is past the just-filed grace; 0 = past it (or no readable `createdAt`). */
+export function justFiledWaitMs(node: Pick<Node, 'createdAt'>, now: Date = new Date()): number {
+  const created = Date.parse(node.createdAt ?? '');
+  if (!Number.isFinite(created)) return 0;
+  return Math.max(0, created + JUST_FILED_GRACE_MS - now.getTime());
 }
 
 /**
@@ -646,12 +671,12 @@ export interface MilestoneFence {
  */
 export function milestoneFence(
   nodes: Node[],
-  opts: { workflow: StatusDef[]; gate: string[]; phases?: readonly PhaseDef[] | null },
+  opts: { workflow: StatusDef[]; gate: string[]; phases?: readonly PhaseDef[] | null; now?: Date },
   milestoneOf: (nodeId: string) => MilestoneRef | null = milestoneOrder(nodes, opts.phases),
 ): MilestoneFence {
   const none: MilestoneFence = { current: null, waits: () => false };
   if (!hasMilestoneGate(opts.gate)) return none;
-  const { pullable, nodeMap } = pullableNodes(nodes, opts.workflow);
+  const { pullable, nodeMap } = pullableNodes(nodes, opts.workflow, opts.now);
   const isDone = buildIsDonePredicate(opts.workflow);
   const ancestors = { nodeMap, isDone };
   const hasChild = new Set(nodes.map((n) => n.parentId).filter((p): p is string => p !== null));
@@ -737,11 +762,11 @@ export interface DispatchQueueSnapshot {
  */
 export function dispatchQueueSnapshot(
   nodes: Node[],
-  opts: { workflow: StatusDef[]; cap: number; gate: string[]; phases?: readonly PhaseDef[] | null },
+  opts: { workflow: StatusDef[]; cap: number; gate: string[]; phases?: readonly PhaseDef[] | null; now?: Date },
 ): DispatchQueueSnapshot {
   const cap = Math.max(0, Math.floor(opts.cap));
   const activeClaims = nodes.filter(holdsCapSlot).length;
-  const { pullable, nodeMap } = pullableNodes(nodes, opts.workflow);
+  const { pullable, nodeMap } = pullableNodes(nodes, opts.workflow, opts.now);
   const gatedAll = pullable.filter((n) => matchesDispatchGate(n, opts.gate, nodeMap));
   // Tickets held for a person (#266, blockers) are inside the gate but never granted.
   const ancestors = { nodeMap, isDone: buildIsDonePredicate(opts.workflow) };
