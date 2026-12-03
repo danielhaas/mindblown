@@ -16,7 +16,7 @@ vi.mock('../slackChannel.js', () => ({ slackChannelDecided: vi.fn(async () => {}
 const sendPush = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('../../lib/pushover.js', () => ({ pushoverConfigured: () => true, sendPush }));
 
-import { PROPOSAL_TAG, PROPOSALS_PARENT } from '@mindblown/core';
+import { JUST_FILED_GRACE_MS, PROPOSAL_TAG, PROPOSALS_PARENT } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { mapPermissions, maps, nodes, users, workspaces } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
@@ -45,6 +45,8 @@ let otherMap: string;
 let rootId: string;
 
 const anchor = { docPath: 'docs/glossary.md', quote: 'A node is a task.' };
+/** ready_nodes read past the just-filed grace, so a ticket filed in the test is listed. */
+const readyLater = (id: string) => readyNodes(id, { sprint: 'all', now: new Date(Date.now() + JUST_FILED_GRACE_MS) });
 
 beforeEach(async () => {
   await truncateAll(db);
@@ -148,14 +150,14 @@ describe('proposals (PGlite)', () => {
 
   it('accept: an approved ticket the pull queue offers — while proposed it waits under "Awaiting approval"', async () => {
     const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export the map as PDF', description: 'One page per branch.' }));
-    let ready = await readyNodes(mapId, { sprint: 'all' });
+    let ready = await readyLater(mapId);
     expect(ready.ready.map((n) => n.id)).not.toContain(p.nodeId);
     expect(ready.awaitingApproval.map((n) => n.id)).toContain(p.nodeId);
 
     const out = ok(await decideProposal(mapId, p.nodeId, editor, { decision: 'accept' }));
     expect(out.proposal.stage).toBe('accepted');
     expect(out.node.approval).toMatchObject({ state: 'approved', by: editor });
-    ready = await readyNodes(mapId, { sprint: 'all' });
+    ready = await readyLater(mapId);
     expect(ready.ready.map((n) => n.id)).toContain(p.nodeId);
     expect(ready.awaitingApproval.map((n) => n.id)).not.toContain(p.nodeId);
     expect(broadcast).toHaveBeenCalledWith(mapId, expect.objectContaining({ type: 'node:updated', nodeId: p.nodeId, fields: ['approval'] }));
@@ -174,7 +176,7 @@ describe('proposals (PGlite)', () => {
     const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export the map as PDF', description: 'One page per branch.' }));
     const out = ok(await decideProposal(mapId, p.nodeId, owner, { decision: 'decline', reason: '  Print to PDF does it.  ' }));
     expect(out.proposal).toMatchObject({ stage: 'declined', declineReason: 'Print to PDF does it.', mergedInto: null });
-    const ready = await readyNodes(mapId, { sprint: 'all' });
+    const ready = await readyLater(mapId);
     expect(ready.ready.map((n) => n.id)).not.toContain(p.nodeId);
   });
 
@@ -298,7 +300,7 @@ describe("the decider's inbox (Contributions 4/5, PGlite)", () => {
     expect(inbox.parentId).toBe(rootId);
     expect(broadcast).toHaveBeenCalledWith(mapId, expect.objectContaining({ type: 'node:moved', nodeId: p.nodeId, newParentId: map.githubInboxNodeId }));
     // Normal work the fleet can pick up — the inbox does not hold it back.
-    const ready = await readyNodes(mapId, { sprint: 'all' });
+    const ready = await readyLater(mapId);
     // The emptied "Proposals" container is no work for the fleet.
     expect(ready.ready.map((n) => n.id)).not.toContain(proposalsParent);
     expect(ready.ready.map((n) => n.id)).toContain(p.nodeId);

@@ -420,7 +420,10 @@ Node to break down: "${targetNode.text}"`;
       mapId: string;
       parentId: string;
       tasks: BreakdownSuggestion[];
+      /** The caller's session (as in claim_node): breaking down its own fleet claim keeps it. */
+      sessionId?: string;
     };
+    const creatorSession = typeof body.sessionId === 'string' ? body.sessionId : null;
 
     if (!body.mapId || !body.parentId || !Array.isArray(body.tasks) || body.tasks.length === 0) {
       return reply.status(400).send({
@@ -448,9 +451,13 @@ Node to break down: "${targetNode.text}"`;
           effortEstimate: hasChildren ? undefined : (item.estimate ?? undefined),
           // A category gets no version — its leaves get the gate default.
           ...(hasChildren ? { versionId: null } : {}),
-        });
+        }, undefined, { creatorSession });
         created.push(node);
         broadcast(body.mapId, { type: 'node:created', node });
+        const releasedParent = nodeDb.releasedParentOf(node);
+        if (releasedParent) {
+          broadcast(body.mapId, { type: 'node:updated', nodeId: releasedParent.id, fields: ['claimedBySession', 'claimedAt', 'blockedReason', 'tags'], node: releasedParent });
+        }
         scheduleEmbedNode(node.id);
         if (hasChildren) await createBranch(node.id, item.children!);
       }

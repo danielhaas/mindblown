@@ -13,9 +13,9 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { DecideProposalInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility } from '@mindblown/core';
-import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
+import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
 /**
@@ -1446,10 +1446,11 @@ export function aiBreakdownAccept(
   mapId: string,
   parentId: string,
   tasks: BreakdownSuggestion[],
+  sessionId?: string,
 ): Promise<{ created: NodeWithComputed[] }> {
   return request<{ created: NodeWithComputed[] }>('/api/ai/breakdown/accept', {
     method: 'POST',
-    body: JSON.stringify({ mapId, parentId, tasks }),
+    body: JSON.stringify({ mapId, parentId, tasks, ...(sessionId ? { sessionId } : {}) }),
   });
 }
 
@@ -1845,6 +1846,7 @@ export interface ReadyNodesResultApi {
   awaitingApproval: Array<{ id: string; text: string; approval: 'proposed' | 'rejected'; heldBy: { id: string; text: string } | null }>;
   needsBrief?: Array<{ id: string; text: string; reason: string }>;
   outsideGate?: Array<{ id: string; text: string; reason: string; missedGate: string[] }>;
+  justFiled?: Array<{ id: string; text: string; pullableInSeconds: number }>;
 }
 
 export interface ClaimNodeResultApi {
@@ -2020,6 +2022,25 @@ export function answerAskForFleet(fleetId: string, askId: string, input: AskAnsw
     method: 'POST',
     body: JSON.stringify(input),
   });
+}
+
+/** route_ask (Onboarding 3/6): to one member, or open to anyone on the map. */
+export async function routeAsk(mapId: string, askId: string, input: AskRouteInput): Promise<AskRouteView> {
+  const r = await request<{ route: AskRouteView }>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/route`, { method: 'PUT', body: JSON.stringify(input) });
+  return r.route;
+}
+
+export function unrouteAsk(mapId: string, askId: string): Promise<{ removed: boolean }> {
+  return request<{ removed: boolean }>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/route`, { method: 'DELETE' });
+}
+
+export function suggestAskAnswerers(mapId: string, askId: string): Promise<AskSuggestResult> {
+  return request<AskSuggestResult>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/suggest`);
+}
+
+/** "Can you help?" — the map's open asks routed to the key's user or open to anyone. */
+export function listAsksForMe(mapId: string): Promise<{ items: AskHelpItem[] }> {
+  return request<{ items: AskHelpItem[] }>(`/api/maps/${mapId}/asks/for-me`);
 }
 
 /** fleet_check_blockers: every blocker row of the fleet → "Fleet can fix it". */

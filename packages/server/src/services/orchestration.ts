@@ -43,6 +43,7 @@ import {
   GATE_MILESTONE_CURRENT,
   TITLE_BRIEF_MIN_WORDS,
   pullableNodes,
+  justFiledWaitMs,
   gatedOutReady,
   dispatchHold,
   approvalHold,
@@ -130,8 +131,9 @@ export async function readyNodes(
    * a map without an active sprint falls back to the whole map and says so.
    * 'all' = no sprint filter. Any other value = that sprint's id.
    */
-  opts: { limit?: number; scopeFilter?: string[]; sprint?: string } = {},
+  opts: { limit?: number; scopeFilter?: string[]; sprint?: string; now?: Date } = {},
 ): Promise<ReadyNodesResult> {
+  const now = opts.now ?? new Date();
   const limit = Math.min(100, Math.max(1, opts.limit ?? 10));
   const scopeFilter = opts.scopeFilter ?? null;
 
@@ -152,8 +154,15 @@ export async function readyNodes(
 
   // The pull queue's own predicate (core/dispatch.ts, as selectPullCandidates
   // and dispatchQueueSnapshot): non-root todo LEAVES (#323), unclaimed,
-  // predecessors done.
-  const { pullable: open, nodeMap } = pullableNodes(allNodes, workflow);
+  // predecessors done, not just filed.
+  const { pullable: open, nodeMap, justFiled: fresh } = pullableNodes(allNodes, workflow, now);
+  // Filed less than JUST_FILED_GRACE_MS ago: the filer may still add
+  // children and dependencies — listed apart with the time left.
+  const justFiled = devQueueOrder(fresh).map((n) => ({
+    id: n.id,
+    text: n.text,
+    pullableInSeconds: Math.ceil(justFiledWaitMs(n, now) / 1000),
+  }));
   // Tickets held for a person (#266 skip tag, a manual blocker, parked, an
   // epic leaf, or no approval yet (#492) — on the ticket or an open
   // ancestor) are not dev work for anyone pulling from a queue.
@@ -199,7 +208,7 @@ export async function readyNodes(
   // listed outside the gate with the milestone it waits for.
   const phases = (mapRow.phases as PhaseDef[] | null) ?? [];
   const milestoneOf = milestoneOrder(allNodes, phases);
-  const fence = milestoneFence(allNodes, { workflow, gate, phases }, milestoneOf);
+  const fence = milestoneFence(allNodes, { workflow, gate, phases, now }, milestoneOf);
   for (const n of devQueueOrder(inGate.filter((x) => hasBrief(x) && fence.waits(x.id)))) {
     const reason = `gate wants the current milestone "${fence.current!.name}" — this leaf is in "${milestoneOf(n.id)!.name}"`;
     outsideGate.push({ id: n.id, text: n.text, reason, missedGate: [GATE_MILESTONE_CURRENT] });
@@ -284,6 +293,7 @@ export async function readyNodes(
     awaitingApproval,
     needsBrief,
     outsideGate,
+    justFiled,
   };
 }
 
@@ -701,6 +711,8 @@ export function selectPullCandidates(
     fleetFull?: boolean;
     /** The map's phases — the milestones of the `milestone` key and gate (#675). */
     phases?: PhaseDef[] | null;
+    /** The clock of the just-filed grace (core JUST_FILED_GRACE_MS). Default now. */
+    now?: Date;
   },
 ): PullDecision {
   const active = allNodes.filter(holdsCapSlot).length;
@@ -710,8 +722,8 @@ export function selectPullCandidates(
   if (opts.fleetFull) return { active, cap, reason: 'fleet_cap', ranked: [], skipped: [], humanOnly: [] };
 
   // Same pullable set the cockpit's Dispatch card renders (core/dispatch.ts):
-  // non-root, todo-or-null status, unclaimed, predecessors done.
-  const { pullable: ready, nodeMap } = pullableNodes(allNodes, opts.workflow);
+  // non-root, todo-or-null status, unclaimed, predecessors done, not just filed.
+  const { pullable: ready, nodeMap } = pullableNodes(allNodes, opts.workflow, opts.now);
   const gatedAll = ready.filter((n) => matchesDispatchGate(n, opts.gate, nodeMap));
   // Held for a person (#266 skip tag, or a manual blocker — on the ticket or
   // an open ancestor): never granted,

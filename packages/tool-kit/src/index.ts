@@ -17,6 +17,7 @@ export type {
   // Asks inbox (/leidang-asks)
   AskListOptions,
   AskListResult,
+  AskRouteInput,
   AskAnswerResult,
   FleetCheckResult,
   // Approvals (#494)

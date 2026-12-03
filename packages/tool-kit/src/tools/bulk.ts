@@ -121,8 +121,12 @@ export const bulkCreateNodesTool = defineTool({
         }),
       )
       .describe('Array of node definitions to create, processed in order'),
+    sessionId: z
+      .string()
+      .optional()
+      .describe("Your session ID, as in claim_node. Pass it when you add children under a ticket you hold: a fleet worker's claim on a leaf is released when someone else gives it its first child (it became a container), but not when the claimer does."),
   },
-  handler: async (backend, { mapId, nodes }) => {
+  handler: async (backend, { mapId, nodes, sessionId }) => {
     const tempIdMap = new Map<string, string>();
     const results: string[] = [];
     let created = 0;
@@ -135,6 +139,7 @@ export const bulkCreateNodesTool = defineTool({
         for (const [k, v] of Object.entries(fields)) {
           if (v !== undefined) cleanFields[k] = v;
         }
+        if (sessionId !== undefined) cleanFields.sessionId = sessionId;
         const node = await backend.createNode(mapId, resolvedParentId, text, cleanFields);
         created++;
         if (tempId) tempIdMap.set(tempId, node.id);

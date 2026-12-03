@@ -22,7 +22,10 @@
  * And, to a map's deciders (owner or edit), one line for the proposals
  * waiting there (Contributions 4/5): "3 new proposals on Navy, 1 with 4
  * supporters" — a proposal never pings on its own, this line is its
- * notification. Nothing open and no hygiene line, no mail.
+ * notification. And, to a person an ask was routed to (Onboarding 3/6,
+ * services/askRouting.ts), one "Can you help?" line per routed ask they
+ * have not heard about — once; the ask is not listed again after that.
+ * Nothing open and no hygiene line, no mail.
  * Fleet service users get none; a person can switch it off
  * (routes/digestMail.ts).
  *
@@ -57,6 +60,7 @@ import { checkMapAccess } from '../lib/mapAccess.js';
 import { listPendingApprovals } from './approvals.js';
 import { listOpenProposals } from './proposals.js';
 import { fleetInbox } from './asksInbox.js';
+import { markRoutedNotified, pendingRoutedAsks, wikiUrl } from './askRouting.js';
 import { listFleetsForUser } from './fleets.js';
 import { latestProbeResult, overThreshold } from './deployProbe.js';
 import type { DeployDrift } from './deployDrift.js';
@@ -97,6 +101,8 @@ export interface DigestItem {
   /** Waiting since (ISO); null = unknown. */
   since: string | null;
   url: string;
+  /** An ask routed to this person (Onboarding 3/6): marked told once the digest went out. */
+  routed?: { mapId: string; askId: string };
 }
 
 const fleetTab = (mapId: string) => `${FRONTEND_URL}/?map=${mapId}&view=fleet`;
@@ -122,6 +128,25 @@ export function askItems(rows: AskRow[], maps: Map<string, string>, fleet: { id:
     });
   }
   return out;
+}
+
+/**
+ * Asks routed to this person they have not heard about (Onboarding 3/6):
+ * one line each, "Can you help?", linking to the wiki where they answer.
+ * After the digest goes out they are marked told — never in a digest again.
+ */
+export function routedItems(list: Array<{ row: AskRow; mapName: string; route: { mapId: string; askId: string } }>, maps: Map<string, string>): DigestItem[] {
+  return list
+    .filter((x) => maps.has(x.route.mapId) && x.row.status === 'open')
+    .map((x) => ({
+      groupId: x.route.mapId,
+      groupName: maps.get(x.route.mapId)!,
+      question: `Can you help? ${x.row.ask.question}`,
+      title: x.row.ask.title ?? x.row.ask.unblocks.node_title,
+      since: x.row.firstSeenAt ?? null,
+      url: wikiUrl(x.route.mapId),
+      routed: { mapId: x.route.mapId, askId: x.route.askId },
+    }));
 }
 
 /** Tickets waiting for approval on a live map in `maps`. */
@@ -577,8 +602,11 @@ export async function openItemsForUser(
   for (const fleet of await listFleetsForUser(userId)) {
     const inbox = await fleetInbox(userId, fleet.id, { status: 'open' });
     if ('status' in inbox) continue;
-    items.push(...askItems(inbox.items, live, fleet));
+    // An ask routed to this person reaches them once, through routedItems — not again every day.
+    items.push(...askItems(inbox.items.filter((r) => r.route?.userId !== userId), live, fleet));
   }
+  // Best effort: a failed read leaves them for the next digest.
+  items.push(...routedItems(await pendingRoutedAsks(userId).catch(() => []), live));
   const approvals = await listPendingApprovals(userId, {});
   if (!('status' in approvals)) items.push(...approvalItems(approvals.items, live));
   // Best effort like the suggestions: a failed read leaves the proposals out, not the mail.
@@ -720,9 +748,14 @@ export async function runDigestMails(now: Date = new Date(), cfg: DigestConfig =
       out.errors.push(`user ${userId}: ${err instanceof Error ? err.message : String(err)}`);
       continue;
     }
+    const delivered = out.sent + out.slackSent;
     const mailTaken = p.mail ? await mailDigest(p.mail, day, items, hygiene, now, out) : false;
     const slackTaken = p.slack ? await slackDigest(p.slack, day, items, hygiene, now, out) : false;
     if (mailTaken || slackTaken) out.checked++;
+    // Their one message about each routed ask went out (Onboarding 3/6).
+    if (out.sent + out.slackSent > delivered) {
+      for (const i of items) if (i.routed) await markRoutedNotified(i.routed.mapId, i.routed.askId).catch(() => false);
+    }
   }
   return out;
 }

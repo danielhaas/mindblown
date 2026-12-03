@@ -25,6 +25,10 @@ export const createNodeTool = defineTool({
   schema: {
     mapId: z.string().describe('The map ID'),
     parentId: z.string().describe('Parent node ID to create under'),
+    sessionId: z
+      .string()
+      .optional()
+      .describe("Your session ID, as in claim_node. Pass it when you add children under a ticket you hold: a fleet worker's claim on a leaf is released when someone else gives it its first child (it became a container), but not when the claimer does."),
     text: z.string().describe('Node title/label'),
     description: z.string().optional().describe('Rich text description'),
     effortEstimate: z.number().optional().describe('Effort estimate (leaf nodes only)'),

@@ -98,6 +98,7 @@ import { DocChangesSection } from './ShowcaseReview.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
 import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, type ProposalsPaneState } from './WikiProposals.js';
+import { CanYouHelp } from './CanYouHelp.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -829,6 +830,8 @@ export function DocsView() {
       </button>
     </nav>
   );
+  // "Can you help?" (Onboarding 3/6): open asks routed to this user or to anyone; renders nothing when none.
+  const helpSection = mapId && <CanYouHelp key={mapId} mapId={mapId} onOpenDoc={select} />;
   const tourPane = tour !== null && (
     <div className="mb-docs-tour">
       <ShowcaseView
@@ -901,7 +904,10 @@ export function DocsView() {
       <div style={containerStyle}>
         <style>{docsCss}</style>
         <div className="mb-docs-grid">
-          <aside className="mb-docs-rail">{toursSection}</aside>
+          <aside className="mb-docs-rail">
+            {helpSection}
+            {toursSection}
+          </aside>
           {tourPane || <main className="mb-docs-body">{why}</main>}
         </div>
       </div>
@@ -1005,6 +1011,7 @@ export function DocsView() {
               </button>
             )}
           </div>
+          {helpSection}
           {toursSection}
           {proposalsSection}
           <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>

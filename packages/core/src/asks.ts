@@ -13,6 +13,8 @@
  * is English here; the Python twin still prints German.)
  */
 
+import type { AskRouteView } from './askRouting.js';
+
 export const ASK_ANSWERERS = ['Dan', 'Rita', 'Susi', 'Dana', 'Thomas', 'Kunde'] as const;
 export type AskAnswerer = (typeof ASK_ANSWERERS)[number];
 
@@ -67,6 +69,18 @@ export interface Ask {
   moot: boolean;
   stale?: boolean;
   ticket_state?: string;
+  /**
+   * Who the asker (a person, the fleet, a sweep) wants the answer from
+   * (Onboarding 3/6): a map member's email, user id or name. The push
+   * routes the ask to them when that resolves to a member of the map.
+   */
+  ask_to?: string;
+  /** "Who knows" hint — the ask is open to anyone on the map who can answer it, e.g. "someone who ran the billing import". */
+  who_knows?: string;
+  /** Context: the wiki page the question is about (repo path). */
+  doc_path?: string;
+  /** Context: the proposal the question is about (its node id). */
+  proposal_id?: string;
 }
 
 export interface AskDocumentMeta {
@@ -133,6 +147,8 @@ export interface AskRow {
   answeredBy: string | null;
   answeredAt: string | null;
   writes: AskWrite[];
+  /** Who the ask is routed to (Onboarding 3/6); absent = nobody named, the owner's. */
+  route?: AskRouteView | null;
   /**
    * True when a PROMPT-BLOCKED worker still has to get this answer: the
    * note into the ops pane stays claudia-side (tmux), the next tick reads
@@ -195,7 +211,16 @@ export function parseAsk(raw: unknown): Ask | null {
     ...(o.stale === true ? { stale: true } : {}),
     ...(typeof o.ticket_state === 'string' ? { ticket_state: o.ticket_state } : {}),
     ...(typeof o.map_id === 'string' && o.map_id !== '' ? { map_id: o.map_id } : {}),
+    ...optText('ask_to', o.ask_to, 320),
+    ...optText('who_knows', o.who_knows, 300),
+    ...optText('doc_path', o.doc_path, 500),
+    ...optText('proposal_id', o.proposal_id, 100),
   };
+}
+
+function optText<K extends string>(key: K, v: unknown, max: number): { [P in K]?: string } {
+  if (typeof v !== 'string' || !v.trim()) return {};
+  return { [key]: v.trim().slice(0, max) } as { [P in K]?: string };
 }
 
 /** The whole push. Items that fail the shape check are dropped, not the document. */

@@ -20,8 +20,9 @@ export type ClaimVia = 'pull' | 'claim';
  *   stale_sweep — the stale-claim sweeper cleared it
  *   transfer    — another session claimed over it (claim_node soft-warn path)
  *   blocked     — the holder parked the node as blocked and dropped the claim
+ *   container   — the claimed leaf got its first child: its children are the work now
  */
-export type ReleaseReason = 'release' | 'done' | 'stale_sweep' | 'transfer' | 'blocked';
+export type ReleaseReason = 'release' | 'done' | 'stale_sweep' | 'transfer' | 'blocked' | 'container';
 
 export interface ParsedSession {
   host: string | null;
@@ -154,6 +155,7 @@ const RELEASE_LABEL: Record<ReleaseReason, string> = {
   stale_sweep: 'stale claim swept',
   transfer: 'claim taken over',
   blocked: 'blocked',
+  container: 'became a container',
 };
 
 function asClaimed(v: unknown): ClaimedEvent | null {

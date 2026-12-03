@@ -21,6 +21,9 @@ import type {
   AskDocumentMeta,
   AskAnswerInput,
   AskWritePlan,
+  AskRouteView,
+  AskSuggestResult,
+  AskHelpItem,
   AskStatus,
   FleetJournal,
   FleetWithMaps,
@@ -1529,6 +1532,30 @@ export function answerAsk(mapId: string, askId: string, input: AskAnswerInput): 
     method: 'POST',
     body: JSON.stringify(input),
   });
+}
+
+/** Onboarding 3/6 — route an ask: `{ userId }` or `{ anyone: true }`, with a "who knows" hint. */
+export async function routeAsk(
+  mapId: string,
+  askId: string,
+  input: { userId?: string; anyone?: boolean; whoKnows?: string | null; urgent?: boolean },
+): Promise<AskRouteView> {
+  const r = await request<{ route: AskRouteView }>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/route`, { method: 'PUT', body: JSON.stringify(input) });
+  return r.route;
+}
+
+export function unrouteAsk(mapId: string, askId: string): Promise<{ removed: boolean }> {
+  return request<{ removed: boolean }>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/route`, { method: 'DELETE' });
+}
+
+/** Who might know (attribution) and every member the ask can go to. */
+export function suggestAskAnswerers(mapId: string, askId: string): Promise<AskSuggestResult> {
+  return request<AskSuggestResult>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/suggest`);
+}
+
+/** "Can you help?" in the wiki: the map's open asks routed to me or open to anyone. */
+export function fetchAsksForMe(mapId: string): Promise<{ items: AskHelpItem[] }> {
+  return request<{ items: AskHelpItem[] }>(`/api/maps/${mapId}/asks/for-me`);
 }
 
 /** Answer through the fleet (#480) — `askMapId` picks the row ('' = fleet-level). */

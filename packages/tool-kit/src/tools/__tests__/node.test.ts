@@ -128,6 +128,10 @@ function makeRecordingBackend(): {
     listAsksForFleet: async () => { throw new Error('not implemented'); },
     answerAskForFleet: async () => { throw new Error('not implemented'); },
     fleetCheckBlockers: async () => { throw new Error('not implemented'); },
+    routeAsk: async () => { throw new Error('not implemented'); },
+    unrouteAsk: async () => { throw new Error('not implemented'); },
+    suggestAskAnswerers: async () => { throw new Error('not implemented'); },
+    listAsksForMe: async () => { throw new Error('not implemented'); },
     listPendingApprovals: async () => { throw new Error('not implemented'); },
     listReporterChecks: async () => { throw new Error('not used'); },
     waitingOnHumans: async () => { throw new Error('not used'); },
@@ -265,6 +269,13 @@ describe('update_node tool', () => {
     const recorder = makeRecordingBackend();
     await createNodeTool.handler(recorder.backend, { mapId: 'm1', parentId: 'p1', text: 'Later idea', parked: true } as never);
     expect(recorder.lastCreate?.fields).toMatchObject({ parked: true });
+  });
+
+  it('create_node forwards the caller sessionId (a fleet worker breaking down its own claim keeps it)', async () => {
+    const recorder = makeRecordingBackend();
+    await createNodeTool.handler(recorder.backend, { mapId: 'm1', parentId: 'p1', text: 'Subtask', sessionId: 'h:slot1:fleet-worker' } as never);
+    expect(recorder.lastCreate?.fields).toMatchObject({ sessionId: 'h:slot1:fleet-worker' });
+    expect('sessionId' in createNodeTool.schema).toBe(true);
   });
 
   it('omits autoProgress from the backend call when not provided', async () => {

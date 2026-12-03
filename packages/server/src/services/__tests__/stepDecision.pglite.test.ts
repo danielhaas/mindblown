@@ -41,6 +41,8 @@ async function seed() {
       parentId: root.id,
       text: 'Decision: allow the import on prod?',
       createdBy: user.id,
+      // Past the just-filed grace (core JUST_FILED_GRACE_MS).
+      createdAt: new Date('2026-01-01T00:00:00Z'),
       tags: ['needs-human', 'blocked'],
       status: 'todo',
       blockedReason: 'needs a decision',

@@ -24,6 +24,8 @@ import { derivedAskRows } from '../derivedAsks.js';
 import { answerAsk } from '../asks.js';
 
 const HOUR = 3_600_000;
+/** Past the just-filed grace (core JUST_FILED_GRACE_MS), so the pull sees the leaf. */
+const FILED_LONG_AGO = new Date('2026-01-01T00:00:00Z');
 const link = (n: number, pr = false) => [
   { provider: 'github', externalId: `o/r#${n}`, url: `https://github.com/o/r/${pr ? 'pull' : 'issues'}/${n}`, syncEnabled: false, lastSyncedAt: null, isPullRequest: pr },
 ];
@@ -35,7 +37,7 @@ async function seed() {
   const [map] = await db.insert(maps).values({ workspaceId: ws.id, name: 'M', createdBy: user.id, maxActiveClaims: 2 }).returning();
   const [root] = await db.insert(nodes).values({ mapId: map.id, text: 'root', createdBy: user.id }).returning();
   const leaf = async (text: string, extra: Partial<typeof nodes.$inferInsert> = {}) =>
-    (await db.insert(nodes).values({ mapId: map.id, parentId: root.id, text, createdBy: user.id, status: 'todo', approval: { state: 'approved' }, ...extra }).returning())[0];
+    (await db.insert(nodes).values({ mapId: map.id, parentId: root.id, text, createdBy: user.id, status: 'todo', approval: { state: 'approved' }, createdAt: FILED_LONG_AGO, ...extra }).returning())[0];
   const ticket = await leaf('Ship the payment page', { description: 'Build it.' });
   const api = await leaf('Merge the API PR', { externalLinks: link(62, true) });
   const done = await leaf('Old migration', { externalLinks: link(7), status: 'done', percentComplete: 100 });

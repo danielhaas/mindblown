@@ -2121,5 +2121,22 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   // Onboarding 2/6: repo files hidden from readers (core readerVisibility). NULL = the defaults.
   await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS reader_visibility JSONB`);
 
+  // Onboarding 3/6: asks routed to the team member who knows.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ask_routes (
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      ask_id TEXT NOT NULL,
+      user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+      who_knows TEXT,
+      urgent BOOLEAN NOT NULL DEFAULT false,
+      source TEXT NOT NULL,
+      routed_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      routed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      notified_at TIMESTAMPTZ,
+      PRIMARY KEY (map_id, ask_id)
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS ask_routes_user_idx ON ask_routes (user_id)`);
+
   console.log('[db] Migrations complete.');
 }
