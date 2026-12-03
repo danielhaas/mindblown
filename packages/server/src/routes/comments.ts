@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import * as commentDb from '../db/comments.js';
 import * as nodeDb from '../db/nodes.js';
+import * as permDb from '../db/permissions.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { broadcast } from '../ws.js';
 import { ackFleetNote, isCommentError, listCommentsForAgent, parseCommentFilter, parseCommentKind, type CommentError } from '../services/comments.js';
@@ -63,7 +64,10 @@ export async function commentRoutes(app: FastifyInstance): Promise<void> {
       const list = req.actor === 'person'
         ? await commentDb.listComments(req.params.nodeId, filter)
         : await listCommentsForAgent(req.params.mapId, req.params.nodeId, filter);
-      return reply.send(list);
+      // The author's email only to map admins and to the author themselves.
+      const callerPerm = req.userId ? await permDb.getPermission(req.params.mapId, req.userId) : null;
+      return reply.send(list.map(({ userEmail, ...c }) =>
+        permDb.maySeeEmail(callerPerm, req.userId, c.userId) ? { ...c, userEmail } : c));
     },
   );
 

@@ -744,8 +744,8 @@ function DelegatePicker({ mapId, value, onChange, other, onOther }: { mapId: str
       <select value={value} onChange={(e) => onChange(e.target.value)} style={{ fontSize: 12, maxWidth: 220 }} data-testid="ask-delegate-to">
         <option value="">Delegate to…</option>
         {members.map((m) => (
-          <option key={m.userId} value={m.name || m.email} title={m.email}>
-            {m.name ? `${m.name} — ${m.email}` : m.email}
+          <option key={m.userId} value={m.name || m.email || m.userId} title={m.email}>
+            {m.name && m.email ? `${m.name} — ${m.email}` : m.name || m.email || m.userId}
           </option>
         ))}
         <option value={OTHER}>Someone else…</option>

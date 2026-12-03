@@ -73,6 +73,15 @@ describe('notes to the agent', () => {
     expect(renderComment({ id: 'c1', nodeId: 'n', userId: 'u', userName: null, text: 'x', kind: 'comment', deliveredAt: null, createdAt: '2026-11-19T10:00:00Z', updatedAt: '2026-11-19T10:00:00Z' })).toBe('[c1] 2026-11-19 10:00 u: x');
   });
 
+  it('never prints an author email, even when the HTTP row carries one (an admin caller)', async () => {
+    const { backend, rows } = memoryBackend();
+    await backend.addComment('m1', 'n1', { text: 'hello' });
+    Object.assign(rows[0], { userEmail: 'dan@example.com' });
+    const all = await listNotesToAgentTool.handler(backend, { mapId: 'm1', nodeId: 'n1', kind: 'all' });
+    expect(all).toContain('Dan: hello');
+    expect(all).not.toContain('dan@example.com');
+  });
+
   it('is in allTools', () => {
     const names = allTools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(['add_note_to_agent', 'list_notes_to_agent', 'ack_note_to_agent']));
