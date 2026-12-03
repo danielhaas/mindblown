@@ -46,6 +46,7 @@ export function ThisIsWrong({
   badges,
   noAi = false,
   onFiled,
+  extra,
 }: {
   mapId: string;
   target: ShowcaseWrongTarget;
@@ -56,6 +57,8 @@ export function ThisIsWrong({
   noAi?: boolean;
   /** A ticket or a suggestion was filed: reload the showcase (the badge, "Your suggestions"). */
   onFiled: () => void;
+  /** More links on the row, after "This is wrong" (a wiki paragraph's "Suggest a change", Contributions 2/5). */
+  extra?: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>({ kind: 'write' });
@@ -77,10 +80,11 @@ export function ThisIsWrong({
     <div className="mb-wrong-row">
       {badges}
       {!open && (
-        <button type="button" className="mb-wrong-link" onClick={() => setOpen(true)}>
+        <button type="button" className="mb-wrong-link" onClick={() => setOpen(true)} title="The text doesn’t match the product">
           This is wrong
         </button>
       )}
+      {extra}
     </div>
   );
   if (!open) return row;

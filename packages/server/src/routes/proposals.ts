@@ -5,6 +5,8 @@
  *   GET    /api/maps/:id/proposals                   — every proposal on the map        (view)
  *   GET    /api/maps/:id/proposals/:nodeId           — one, with its comments           (view)
  *   POST   /api/maps/:id/proposals                   — { kind, title, description?, anchor? } (view)
+ *   POST   /api/maps/:id/proposals/draft             — { kind, text, anchor?, answers? } → AI draft + what exists (view)
+ *   POST   /api/maps/:id/proposals/plus-one          — { nodeId, comment? } +1 an open ticket or proposal (view)
  *   POST   /api/maps/:id/proposals/:nodeId/comments  — { text }                         (view)
  *   POST   /api/maps/:id/proposals/:nodeId/support   — +1                               (view)
  *   DELETE /api/maps/:id/proposals/:nodeId/support   — take the +1 back                 (view)
@@ -18,7 +20,8 @@
  * nothing run, so an agent with edit may do those.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { DecideProposalInput, ProposeInput } from '@mindblown/core';
+import type { DecideProposalInput, ProposalDraftInput, ProposalPlusOneInput, ProposeInput } from '@mindblown/core';
+import { draftProposal } from '../services/proposalIntake.js';
 import * as nodeDb from '../db/nodes.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { isAgentRequest } from '../auth.js';
@@ -29,6 +32,7 @@ import {
   listOpenProposals,
   listProposals,
   mergeTargets,
+  plusOne,
   propose,
   supportProposal,
   type ProposalError,
@@ -76,6 +80,20 @@ export async function proposalRoutes(app: FastifyInstance): Promise<void> {
     if (!req.userId) return unauthorized(reply);
     const out = await propose(req.params.id, req.userId, (req.body ?? {}) as ProposeInput);
     return 'code' in out ? fail(reply, out) : reply.status(201).send(out);
+  });
+
+  // "Suggest a change" / "Suggest an idea" (Contributions 2/5): the AI step — nothing is written.
+  app.post<MapParams & { Body: ProposalDraftInput }>('/api/maps/:id/proposals/draft', VIEW, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await draftProposal(req.params.id, req.userId, (req.body ?? {}) as ProposalDraftInput);
+    return 'code' in out ? fail(reply, out) : reply.send(out);
+  });
+
+  // "+1 instead": back an existing open ticket or proposal rather than file a duplicate.
+  app.post<MapParams & { Body: ProposalPlusOneInput }>('/api/maps/:id/proposals/plus-one', VIEW, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await plusOne(req.params.id, req.userId, (req.body ?? {}) as ProposalPlusOneInput);
+    return 'code' in out ? fail(reply, out) : reply.send(out);
   });
 
   app.post<ProposalParams & { Body: { text?: unknown } }>('/api/maps/:id/proposals/:nodeId/comments', VIEW, async (req, reply) => {

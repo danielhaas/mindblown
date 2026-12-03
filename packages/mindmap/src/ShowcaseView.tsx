@@ -99,11 +99,13 @@ export interface ShowcaseViewProps {
   pageTitle?: (path: string) => string | null;
   /** Every load of the showcase, so the wiki's Tours list follows a publish or a quick build. */
   onLoaded?: (data: ShowcaseData) => void;
+  /** Shown under every chapter: the wiki's "Suggest an idea" (Contributions 2/5). */
+  chapterFooter?: React.ReactNode;
 }
 
 const noTitle = () => null;
 
-export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTitle = noTitle, onLoaded }: ShowcaseViewProps = {}) {
+export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTitle = noTitle, onLoaded, chapterFooter }: ShowcaseViewProps = {}) {
   const mapId = useMindmapStore((s) => s.currentMapId);
   const members = useMindmapStore((s) => s.members);
   const user = useMindmapStore((s) => s.user);
@@ -519,6 +521,7 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
                   </div>
                 </section>
               )}
+              {chapterFooter && <div style={{ margin: '14px 0 0' }}>{chapterFooter}</div>}
               {sources.wiki.length > 0 && mapId && (
                 <p style={{ fontSize: 13, color: MUTED, margin: '18px 0 0', lineHeight: 1.7 }} aria-label="Read more in the wiki">
                   <span style={{ fontWeight: 600 }}>Read more in the wiki: </span>

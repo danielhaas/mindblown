@@ -32,6 +32,11 @@ import type {
   ProposalMergeTarget,
   DecideProposalInput,
   Proposal,
+  ProposeInput,
+  ProposalDraftInput,
+  ProposalDraftResult,
+  ProposalPlusOneInput,
+  ProposalPlusOneResult,
   ReporterCheckList,
   DeployedResult,
   ApproveInput,
@@ -1584,6 +1589,23 @@ export function fetchProposalMergeTargets(mapId: string, nodeId: string): Promis
 /** Accept, merge into a ticket, or decline with a reason (required). */
 export function decideProposal(mapId: string, nodeId: string, input: DecideProposalInput): Promise<Proposal> {
   return request<Proposal>(`/api/maps/${mapId}/proposals/${nodeId}/decide`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+// ── Suggest a change / an idea (Contributions 2/5) ───────────────
+
+/** The AI step: a sharpened proposal, at most two questions, and what already exists. Writes nothing. */
+export function draftProposal(mapId: string, input: ProposalDraftInput): Promise<ProposalDraftResult> {
+  return request<ProposalDraftResult>(`/api/maps/${mapId}/proposals/draft`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** File the proposal as the reader edited it (view). */
+export function proposeOnMap(mapId: string, input: ProposeInput): Promise<Proposal> {
+  return request<Proposal>(`/api/maps/${mapId}/proposals`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** "+1 instead": back an open ticket or proposal, with an optional comment (proposals only). */
+export function plusOneProposal(mapId: string, input: ProposalPlusOneInput): Promise<ProposalPlusOneResult> {
+  return request<ProposalPlusOneResult>(`/api/maps/${mapId}/proposals/plus-one`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 // ── The reporter's check ─────────────────────────────────────────
