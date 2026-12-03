@@ -149,6 +149,15 @@ export function hasPermission(actual: PermissionLevel | null, required: Permissi
   return levels[actual] >= levels[required];
 }
 
+/**
+ * Whether a caller may see another user's email address on this map: map
+ * admins see everyone's, everyone else only their own. Names are fine for
+ * any member; emails are not (outsiders get view access).
+ */
+export function maySeeEmail(callerPerm: PermissionLevel | null, callerId: string | undefined, subjectId: string): boolean {
+  return hasPermission(callerPerm, 'admin') || (!!callerId && callerId === subjectId);
+}
+
 // ── Pending Invites ──────────────────────────────────────────────
 
 export async function createPendingInvite(

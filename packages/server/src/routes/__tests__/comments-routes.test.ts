@@ -125,6 +125,27 @@ describe('GET comments — ?kind&since', () => {
     expect(res.json()).toEqual([expect.objectContaining({ id: 'c-1', kind: 'fleet-note', createdAt: '2026-11-19T10:00:00.000Z' })]);
   });
 
+  it("shows an author's email only to map admins and to the author", async () => {
+    mocks.listComments.mockResolvedValue([
+      row({ id: 'c-own', userId: 'user-1', userName: 'Me', userEmail: 'me@example.com' }),
+      row({ id: 'c-other', userId: 'user-2', userName: 'Ann', userEmail: 'ann@example.com' }),
+    ]);
+    const app = await buildApp();
+    const read = async () =>
+      (await app.inject({ method: 'GET', url: BASE, headers: { 'x-actor': 'person' } })).json() as Array<{ id: string; userEmail?: string }>;
+
+    mocks.permission = 'view';
+    const asViewer = await read();
+    expect(asViewer.find((c) => c.id === 'c-own')?.userEmail).toBe('me@example.com');
+    expect(asViewer.find((c) => c.id === 'c-other')).not.toHaveProperty('userEmail');
+
+    mocks.permission = 'edit';
+    expect((await read()).find((c) => c.id === 'c-other')).not.toHaveProperty('userEmail');
+
+    mocks.permission = 'admin';
+    expect((await read()).find((c) => c.id === 'c-other')?.userEmail).toBe('ann@example.com');
+  });
+
   it.each([['kind=bogus'], ['since=yesterday']])('refuses %s', async (q) => {
     const app = await buildApp();
     const res = await app.inject({ method: 'GET', url: `${BASE}?${q}` });
