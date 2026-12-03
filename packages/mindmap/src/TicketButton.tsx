@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { submitFeedbackTicket } from './api.js';
 
 /**
- * The floating "Report an issue" bubble, bottom right. Hidden on the
- * Showcase tab: there the Ask panel is the chat, and its input row sits in
- * the same corner — the bubble would cover the panel's "Ask" button.
+ * The floating "Report an issue" bubble, bottom right. Hidden while a tour
+ * is open in the Wiki (`view` 'tour', App.tsx): there the Ask panel is the
+ * chat, and its input row sits in the same corner — the bubble would cover
+ * the panel's "Ask" button.
  */
 export function TicketButton({ view }: { view?: string } = {}) {
-  if (view === 'showcase') return null;
+  if (view === 'tour') return null;
   return <TicketButtonInner />;
 }
 

@@ -67,6 +67,7 @@ function readStoreUrlState(): UrlState {
     reqVersion: s.reqVersionFilter,
     reqVersionMode: s.reqVersionMode === 'exact' ? 'exact' : null,
     page: s.activeView === 'wiki' ? s.wikiPage : null,
+    tour: s.activeView === 'wiki' ? s.wikiTour : null,
   };
 }
 
@@ -81,6 +82,7 @@ function applyToStore(state: UrlState): void {
   // even when the role hides that tab (shared links must keep working).
   s.setActiveView(resolveView(state.view, s.viewRole));
   s.setWikiPage(state.page);
+  s.setWikiTour(state.tour);
   s.setMaxDepth(resolveDepth(state.depth));
   s.setActiveVersionFilter(state.version);
   s.setActiveCycleFilter(state.sprint);

@@ -1,0 +1,174 @@
+/**
+ * Proposals (Contributions 1/5): input from a reader of the map — "we
+ * need to do this differently" (a change, anchored to a wiki paragraph)
+ * or "we also need this" (an addition).
+ *
+ * A proposal is a node in the approval gate's `proposed` state (#492)
+ * with the proposer as reporter: it shows on the Approvals page, sends
+ * the approval notifications, and the fleet never runs it until someone
+ * decides. The extra data — kind, anchor, a decline reason, the ticket it
+ * was merged into, supporters (+1) — sits beside the node; comments are
+ * the node's plain comments.
+ *
+ * The stage the proposer sees is derived, never stored: from the
+ * approval stamp and the node's (or the merge target's) status.
+ */
+import type { NodeApproval, NodeComment, NodeReporter, StatusDef } from './types.js';
+import { resolveStatusDef } from './statusWorkflow.js';
+
+export type ProposalKind = 'change' | 'addition';
+export const PROPOSAL_KINDS: readonly ProposalKind[] = ['change', 'addition'];
+
+/**
+ * Where a change proposal points: a wiki page (a markdown file of the
+ * repo) and the paragraph as it stands in the file, verbatim — the
+ * `{ docPath, quote }` target Wiki 4/5's "This is wrong" uses.
+ */
+export interface ProposalAnchor {
+  docPath: string;
+  quote: string;
+}
+
+/** Tag on proposal nodes and on the node they are filed under. */
+export const PROPOSAL_TAG = 'proposal';
+/** The node under the root proposals are filed under (made on first use). */
+export const PROPOSALS_PARENT = 'Proposals';
+
+/**
+ * proposed → accepted / merged (into #N) / declined → in_progress → done.
+ * Accepted and merged move on with the status of the node (merged: the
+ * target's) — in_progress once work starts, done once it shipped.
+ */
+export type ProposalStage = 'proposed' | 'accepted' | 'merged' | 'declined' | 'in_progress' | 'done';
+
+export interface ProposalSupporter {
+  userId: string;
+  userName: string | null;
+  at: string;
+}
+
+export interface Proposal {
+  nodeId: string;
+  mapId: string;
+  title: string;
+  /** Plain text ('' when there is none). */
+  description: string;
+  kind: ProposalKind;
+  /** A change's wiki paragraph; null for an addition. */
+  anchor: ProposalAnchor | null;
+  /** The node's reporter — the person who proposed it. */
+  proposer: NodeReporter | null;
+  proposerName: string | null;
+  stage: ProposalStage;
+  approval: NodeApproval | null;
+  /** Set when declined with a reason. */
+  declineReason: string | null;
+  /** The ticket it was merged into; null otherwise. */
+  mergedInto: { nodeId: string; title: string } | null;
+  supporters: ProposalSupporter[];
+  commentCount: number;
+  createdAt: string;
+}
+
+/** One proposal with its comments, oldest first. */
+export interface ProposalDetail extends Proposal {
+  comments: NodeComment[];
+}
+
+/** POST /api/maps/:id/proposals */
+export interface ProposeInput {
+  kind: ProposalKind;
+  title: string;
+  description?: string;
+  /** Required for a change, absent for an addition. */
+  anchor?: ProposalAnchor | null;
+}
+
+export type ProposalDecision = 'accept' | 'merge' | 'decline';
+export const PROPOSAL_DECISIONS: readonly ProposalDecision[] = ['accept', 'merge', 'decline'];
+
+/** POST /api/maps/:id/proposals/:nodeId/decide */
+export interface DecideProposalInput {
+  decision: ProposalDecision;
+  /** decline: why (required). */
+  reason?: string;
+  /** merge: the ticket on the same map it is folded into (required). */
+  mergedInto?: string;
+}
+
+export const MAX_PROPOSAL_TITLE = 200;
+export const MAX_PROPOSAL_TEXT = 20_000;
+export const MAX_PROPOSAL_COMMENT = 5_000;
+export const MAX_DECLINE_REASON = 2_000;
+const MAX_DOC_PATH = 500;
+
+/** Why a propose body is refused; null = fine. */
+export function validateProposeInput(input: unknown): string | null {
+  if (!input || typeof input !== 'object') return 'body must be an object';
+  const { kind, title, description, anchor } = input as Record<string, unknown>;
+  if (!PROPOSAL_KINDS.includes(kind as ProposalKind)) return 'kind must be "change" or "addition"';
+  if (typeof title !== 'string' || !title.trim()) return 'title is required';
+  if (title.length > MAX_PROPOSAL_TITLE) return `title is at most ${MAX_PROPOSAL_TITLE} characters`;
+  if (description != null && typeof description !== 'string') return 'description must be a string';
+  if (typeof description === 'string' && description.length > MAX_PROPOSAL_TEXT) return `description is at most ${MAX_PROPOSAL_TEXT} characters`;
+  if (kind === 'addition') {
+    if (anchor != null) return 'an addition has no anchor — only a change points at a wiki paragraph';
+    return null;
+  }
+  if (!anchor || typeof anchor !== 'object') return 'a change needs an anchor: { docPath, quote }';
+  const { docPath, quote } = anchor as Record<string, unknown>;
+  if (typeof docPath !== 'string' || !docPath.trim() || docPath.length > MAX_DOC_PATH) return 'anchor.docPath is a repo path';
+  if (typeof quote !== 'string' || !quote.trim()) return 'anchor.quote is the paragraph the change is about';
+  if (quote.length > MAX_PROPOSAL_TEXT) return `anchor.quote is at most ${MAX_PROPOSAL_TEXT} characters`;
+  return null;
+}
+
+/** Why a decide body is refused; null = fine. */
+export function validateDecideInput(input: unknown): string | null {
+  if (!input || typeof input !== 'object') return 'body must be an object';
+  const { decision, reason, mergedInto } = input as Record<string, unknown>;
+  if (!PROPOSAL_DECISIONS.includes(decision as ProposalDecision)) return 'decision must be "accept", "merge" or "decline"';
+  if (reason != null && typeof reason !== 'string') return 'reason must be a string';
+  if (typeof reason === 'string' && reason.length > MAX_DECLINE_REASON) return `reason is at most ${MAX_DECLINE_REASON} characters`;
+  if (decision === 'decline' && (typeof reason !== 'string' || !reason.trim())) return 'a decline needs a reason';
+  if (decision === 'merge' && (typeof mergedInto !== 'string' || !mergedInto)) return 'a merge needs mergedInto: the ticket it is folded into';
+  if (decision !== 'merge' && mergedInto != null) return 'mergedInto goes with decision "merge"';
+  return null;
+}
+
+/** Why a comment is refused; null = fine. Plain text, links stay as written. */
+export function validateProposalComment(text: unknown): string | null {
+  if (typeof text !== 'string' || !text.trim()) return 'text is required';
+  if (text.length > MAX_PROPOSAL_COMMENT) return `a comment is at most ${MAX_PROPOSAL_COMMENT} characters`;
+  return null;
+}
+
+type Progress = 'todo' | 'in_progress' | 'done';
+
+function progressOf(status: string | null, workflow: StatusDef[]): Progress {
+  const category = resolveStatusDef(workflow, status)?.category;
+  if (category === 'done' || status === 'done') return 'done';
+  if (category === 'in_progress' || status === 'in_progress') return 'in_progress';
+  return 'todo';
+}
+
+/**
+ * The stage the proposer sees. `target` is the merge target (null when
+ * not merged, or when it is gone — then the proposal stays "merged").
+ */
+export function proposalStage(
+  node: { approval: NodeApproval | null; status: string | null },
+  mergedInto: string | null,
+  target: { status: string | null } | null,
+  workflow: StatusDef[],
+): ProposalStage {
+  const state = node.approval?.state ?? 'proposed';
+  if (state === 'proposed') return 'proposed';
+  if (state === 'rejected') {
+    if (!mergedInto) return 'declined';
+    const p = target ? progressOf(target.status, workflow) : 'todo';
+    return p === 'todo' ? 'merged' : p;
+  }
+  const p = progressOf(node.status, workflow);
+  return p === 'todo' ? 'accepted' : p;
+}

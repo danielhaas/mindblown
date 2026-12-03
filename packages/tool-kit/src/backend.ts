@@ -9,6 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
+import type { DecideProposalInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
@@ -774,6 +775,20 @@ export interface ToolBackend {
   // ── Approvals (#494) ────────────────────────────────────────────
   /** Proposed tickets: one map, a fleet's maps, or (neither) every map the caller can view. */
   listPendingApprovals(scope: { mapId?: string; fleetId?: string }): Promise<PendingApprovalList>;
+
+  // ── Proposals (Contributions 1/5) ───────────────────────────────
+  /** Every proposal on the map, oldest first (view on the map). */
+  listProposals(mapId: string): Promise<Proposal[]>;
+  /** One proposal with its comments (view on the map). */
+  getProposal(mapId: string, nodeId: string): Promise<ProposalDetail>;
+  /** File a proposal: a proposed node reported by the caller (view on the map). */
+  propose(mapId: string, input: ProposeInput): Promise<Proposal>;
+  /** A plain-text comment on a proposal (view on the map). */
+  commentOnProposal(mapId: string, nodeId: string, text: string): Promise<NodeComment>;
+  /** +1 a proposal, or (false) take the +1 back — one per user (view on the map). */
+  supportProposal(mapId: string, nodeId: string, support: boolean): Promise<Proposal>;
+  /** Accept, merge into a ticket, or decline with a reason (edit on the map; accept needs a web session). */
+  decideProposal(mapId: string, nodeId: string, input: DecideProposalInput): Promise<Proposal>;
 
   // ── Waiting on humans ───────────────────────────────────────────
   /** Is the fleet idle, and what waits on whom — one fleet, or (none) every fleet the caller can see. */

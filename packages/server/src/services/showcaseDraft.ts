@@ -109,6 +109,7 @@ export function showcaseDraftBrief(ctx: {
     '- **The code is the truth.** Docs, READMEs and comments can be stale: check every claim against the code, and where a doc disagrees, write what the code does and add an open question.',
     '- Only what is in the repository. No guesses about plans, users or numbers the code does not show.',
     '- Short: a chapter reads in 2–4 minutes. Plain words; explain a term the first time it appears.',
+    '- **Link the wiki, do not repeat it.** The repo\'s `docs/` pages are the map\'s wiki, and the showcase is read as a tour through it: every `docs/` page in a chapter\'s `docs:` group shows as a "Read more in the wiki" link. Where a docs page already explains something, say in a sentence or two what it is and link the page — do not retell it.',
     `- Change only \`${path}\` — no code, no other docs.`,
     '',
     `Done when: \`${path}\` follows the shape above (title and audience line, 5–7 chapters each with an example, a \`Where this lives:\` line and 3 dive-in topics, one Mermaid diagram, live-block markers for status, open questions at the end), every example and path is real, and the PR is open.`,

@@ -11,8 +11,6 @@ export const VIEW_TABS: { id: ActiveView; label: string; enabled: boolean }[] = 
   // the PM's Monday cockpit. Listed first so they lead when their role is on.
   { id: 'digest', label: 'Overview', enabled: true },
   { id: 'cockpit', label: 'Today', enabled: true },
-  // The map's guided read-through of what was built — every map, every lens (roles.ts).
-  { id: 'showcase', label: 'Showcase', enabled: true },
   // The Leidang operator surface (Dispatch + Fleet cards). Own tab so
   // nobody has to know it hides inside Today (it used to, and nobody found it).
   // Also holds Questions (/leidang-asks in the browser), answered there
@@ -31,6 +29,7 @@ export const VIEW_TABS: { id: ActiveView; label: string; enabled: boolean }[] = 
   // a place to drop what belongs to the map rather than to one node.
   { id: 'files', label: 'Files', enabled: true },
   // The repo's docs/ as a wiki, plus its other markdown — read in place (#550, epic 99c56387).
+  // Also the map's tour (the showcase, Wiki 3/5) — so every lens shows it (roles.ts).
   { id: 'wiki', label: 'Wiki', enabled: true },
   { id: 'list', label: 'List', enabled: true },
   { id: 'calendar', label: 'Calendar', enabled: true },

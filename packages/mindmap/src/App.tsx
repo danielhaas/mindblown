@@ -22,7 +22,6 @@ import { RequirementsView } from './RequirementsView.js';
 import { GuideView } from './GuideView.js';
 import { FilesView } from './FilesView.js';
 import { DocsView } from './DocsView.js';
-import { ShowcaseView } from './ShowcaseView.js';
 import { InviteWelcome } from './InviteWelcome.js';
 import { ImportExport } from './ImportExport.js';
 import { AuthScreen } from './AuthScreen.js';
@@ -1556,7 +1555,8 @@ export function App() {
   const isMapAdmin = useIsMapAdmin();
   const showcasePending = useMindmapStore((s) => s.showcasePending);
   const setShowcasePending = useMindmapStore((s) => s.setShowcasePending);
-  // The badge on the Showcase tab: suggestions waiting on this map's admins. Refreshed on map and tab changes.
+  const wikiTourOpen = useMindmapStore((s) => s.wikiTour !== null);
+  // The badge on the Wiki tab (its tour, Wiki 3/5): suggestions waiting on this map's admins. Refreshed on map and tab changes.
   useEffect(() => {
     setShowcasePending(0);
     if (!currentMapId || !isMapAdmin) return;
@@ -1912,7 +1912,7 @@ export function App() {
             role={viewRole}
             isMapAdmin={isMapAdmin}
             onChange={setActiveView}
-            badges={isMapAdmin ? { showcase: showcasePending } : undefined}
+            badges={isMapAdmin ? { wiki: showcasePending } : undefined}
           />
         </div>
 
@@ -2399,7 +2399,6 @@ export function App() {
           {activeView === 'files' && <FilesView />}
           {/* The one-line welcome on an invited person's first visit sits above the wiki and its tour (Onboarding 1/6). */}
           {activeView === 'wiki' && (<div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}><InviteWelcome /><div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}><DocsView /></div></div>)}
-          {activeView === 'showcase' && (<div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}><InviteWelcome /><div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}><ShowcaseView /></div></div>)}
           {activeView === 'setup' && <SetupView onOpenSettings={openSettingsAt} />}
           {activeView === 'list' && (<div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}><PaceStrip /><div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}><ListView /></div></div>)}
           {activeView === 'calendar' && <CalendarView />}
@@ -2572,7 +2571,7 @@ export function App() {
         />
       )}
 
-      <TicketButton view={activeView} />
+      <TicketButton view={activeView === 'wiki' && wikiTourOpen ? 'tour' : activeView} />
     </div>
   );
 }

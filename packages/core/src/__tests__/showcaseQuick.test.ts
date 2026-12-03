@@ -8,6 +8,7 @@ import {
   quickShowcaseBranches,
   quickShowcasePrompt,
   quickShowcaseReplaceNote,
+  QUICK_SHOWCASE_SYSTEM_PROMPT,
   readmeOpening,
   showcaseEditedChapters,
   splitLiveMarkers,
@@ -154,6 +155,14 @@ describe('the AI version', () => {
     expect(p).toContain('- `docs/arch.md` — Architecture');
     expect(p).not.toContain('showcase-draft.md');
     expect(p).toContain('- Crews — Who sails what.\n  Crew list; Crew swap');
+  });
+
+  it('asks for short chapters that link a doc rather than repeat it, in the line the tour shows as "Read more in the wiki"', () => {
+    expect(QUICK_SHOWCASE_SYSTEM_PROMPT).toContain('keep it short');
+    expect(QUICK_SHOWCASE_SYSTEM_PROMPT).toContain('link it instead of repeating it');
+    const d = parseShowcaseDraft('## 1. How it is built\nThe parts, in short.\n\nWhere this lives: docs: `docs/architecture.md`');
+    expect(d.chapters[0].sources).toEqual([{ path: 'docs/architecture.md' }]);
+    expect(d.chapters[0].body).toBe('The parts, in short.');
   });
 
   it('a fenced answer is unwrapped and parses as a draft', () => {

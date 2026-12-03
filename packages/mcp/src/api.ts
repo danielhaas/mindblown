@@ -13,6 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import type { DecideProposalInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
@@ -2030,6 +2031,32 @@ export function fleetCheckBlockers(fleetId: string, by?: string): Promise<FleetC
 export function listPendingApprovals(scope: { mapId?: string; fleetId?: string }): Promise<PendingApprovalList> {
   const base = scope.mapId ? `/api/maps/${scope.mapId}` : scope.fleetId ? `/api/fleets/${scope.fleetId}` : '/api';
   return request<PendingApprovalList>(`${base}/approvals`);
+}
+
+// ── Proposals (Contributions 1/5) ───────────────────────────────
+
+export async function listProposals(mapId: string): Promise<Proposal[]> {
+  return (await request<{ items: Proposal[] }>(`/api/maps/${mapId}/proposals`)).items;
+}
+
+export function getProposal(mapId: string, nodeId: string): Promise<ProposalDetail> {
+  return request<ProposalDetail>(`/api/maps/${mapId}/proposals/${nodeId}`);
+}
+
+export function propose(mapId: string, input: ProposeInput): Promise<Proposal> {
+  return request<Proposal>(`/api/maps/${mapId}/proposals`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function commentOnProposal(mapId: string, nodeId: string, text: string): Promise<NodeComment> {
+  return request<NodeComment>(`/api/maps/${mapId}/proposals/${nodeId}/comments`, { method: 'POST', body: JSON.stringify({ text }) });
+}
+
+export function supportProposal(mapId: string, nodeId: string, support: boolean): Promise<Proposal> {
+  return request<Proposal>(`/api/maps/${mapId}/proposals/${nodeId}/support`, { method: support ? 'POST' : 'DELETE' });
+}
+
+export function decideProposal(mapId: string, nodeId: string, input: DecideProposalInput): Promise<Proposal> {
+  return request<Proposal>(`/api/maps/${mapId}/proposals/${nodeId}/decide`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 /** waiting_on_humans: one fleet, or every fleet the key can see. */
