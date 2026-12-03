@@ -41,6 +41,11 @@
  * paragraph's source text, cut from the page by its position. Open change
  * tickets on a paragraph show as "Change requested · #N" until done.
  *
+ * Contributions 2/5: "Suggest a change" beside "This is wrong" on every
+ * paragraph (the product should work differently — a proposal anchored to
+ * the paragraph), and "Suggest an idea" in the page header, the sidebar and
+ * under every tour chapter (SuggestProposal.tsx).
+ *
  * Freshness (Wiki 5/5): the doc-drift sweep's stored runs say which pages
  * contradict the code (core wikiFreshness.ts) — a flagged page shows "May
  * be out of date" with the reason and its ticket, and a dot in the sidebar;
@@ -79,6 +84,7 @@ import { isOpenTour, pickAudience, readStoredAudience, tourEntries } from './sho
 import { TOUR_DEFAULT } from './urlState.js';
 import { DocsFillButton } from './DocsFillButton.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseWrong.js';
+import { SuggestChangeLink, SuggestIdeaButton } from './SuggestProposal.js';
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { DocChangesSection } from './ShowcaseReview.js';
 import { useIsMapAdmin } from './SetupView.js';
@@ -639,8 +645,8 @@ export function DocsView() {
   // The renderers below read the current doc through this ref, so their
   // identities never change: a new identity makes React remount every
   // heading, link and image of the open doc (images blank and refetch).
-  const live = useRef({ doc, docPaths, mapId, treeSha: list?.treeSha ?? '', changeRequests, noAi, onFiled });
-  live.current = { doc, docPaths, mapId, treeSha: list?.treeSha ?? '', changeRequests, noAi, onFiled };
+  const live = useRef({ doc, docPaths, mapId, treeSha: list?.treeSha ?? '', changeRequests, noAi, onFiled, openDoc: (path: string) => void openFromAsk(path, null) });
+  live.current = { doc, docPaths, mapId, treeSha: list?.treeSha ?? '', changeRequests, noAi, onFiled, openDoc: (path: string) => void openFromAsk(path, null) };
 
   // Heading ids come from `remarkHeadingIds` (GitHub's numbering of repeats).
   const components = useMemo<Components>(() => {
@@ -753,6 +759,7 @@ export function DocsView() {
         onOpenDoc={openFromTour}
         pageTitle={(path) => titles.get(path) ?? null}
         onLoaded={setShowcase}
+        chapterFooter={mapId && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => openFromTour(path, null)} />}
       />
     </div>
   );
@@ -762,6 +769,7 @@ export function DocsView() {
       ...components,
       p: ({ node, children, ...props }) => {
         const { doc, mapId, changeRequests, noAi, onFiled } = live.current;
+        const openDoc = (path: string) => live.current.openDoc(path);
         const start = node?.position?.start.offset;
         const end = node?.position?.end.offset;
         const quote = doc && start != null && end != null ? doc.text.slice(start, end) : '';
@@ -775,6 +783,7 @@ export function DocsView() {
                 quote={quote}
                 noAi={noAi}
                 onFiled={onFiled}
+                extra={<SuggestChangeLink mapId={mapId} anchor={{ docPath: doc.path, quote }} noAi={noAi} onOpenDoc={openDoc} />}
                 badges={changeRequests
                   .filter((r) => r.docPath === doc.path && r.quote === quote)
                   .map((r) => (
@@ -877,6 +886,7 @@ export function DocsView() {
             />
             {/* Fill the docs (Showcase 16): offered when the gap check finds reference pages missing. */}
             {textsLoaded && structure.missing.length > 0 && <DocsFillButton style={{ marginTop: 8 }} />}
+            {mapId && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => void openFromAsk(path, null)} style={{ display: 'block', marginTop: 8 }} />}
             {isAdmin && (
               <button
                 type="button"
@@ -1034,6 +1044,7 @@ export function DocsView() {
                 <span style={{ fontFamily: 'Menlo, Monaco, monospace', fontSize: 12, color: MUTED }}>{doc.path}</span>
                 <span style={{ fontSize: 11, color: FAINT }}>{formatSize(doc.size)}</span>
                 <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'baseline' }}>
+                  {mapId && !edit && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => void openFromAsk(path, null)} />}
                   {canEdit && !edit && doc.utf8 !== false && (
                     <button type="button" onClick={startEdit} style={linkButtonStyle}>
                       Edit

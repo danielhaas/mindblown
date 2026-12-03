@@ -31,6 +31,7 @@ import {
   validateDecideInput,
   validateProposalComment,
   validateProposeInput,
+  validateProposalPlusOne,
   type DecideProposalInput,
   type Node as CoreNode,
   type NodeApproval,
@@ -40,7 +41,10 @@ import {
   type ProposalMergeTarget,
   type ProposalDetail,
   type ProposeInput,
+  type ProposalPlusOneInput,
+  type ProposalPlusOneResult,
   type StatusDef,
+  type TicketCandidate,
 } from '@mindblown/core';
 import { db } from '../db/connection.js';
 import { maps, users } from '../db/schema.js';
@@ -386,4 +390,74 @@ export async function decideProposal(mapId: string, nodeId: string, userId: stri
   void import('./slackChannel.js').then((m) => m.slackChannelDecided(saved)).catch(() => {});
   broadcast(mapId, { type: 'proposals:updated', nodeId });
   return { proposal: await one(mapId, (await proposalDb.getProposal(nodeId)) ?? row), node: saved };
+}
+
+/**
+ * The open tickets and waiting proposals a reader's new proposal may
+ * duplicate (Contributions 2/5): leaves that are not done, not declined or
+ * merged away, plus every waiting proposal — with their +1 counts.
+ */
+export async function openTicketCandidates(mapId: string): Promise<TicketCandidate[]> {
+  const data = await mapDb.getMap(mapId);
+  if (!data) return [];
+  const isDone = buildIsDonePredicate((await mapDb.getStatusWorkflow(mapId)) ?? []);
+  const proposals = await proposalDb.proposalNodeIds(data.nodes.map((n) => n.id));
+  const parents = new Set(data.nodes.flatMap((n) => (n.parentId ? [n.parentId] : [])));
+  const open = data.nodes.filter((n) => {
+    if (n.parentId === null || n.approval?.state === 'rejected') return false;
+    if (n.status === 'done' || n.status === 'cancelled' || isDone(n.status)) return false;
+    return proposals.has(n.id) || !parents.has(n.id);
+  });
+  const counts = new Map<string, number>();
+  for (const s of await proposalDb.listSupporters(open.map((n) => n.id))) counts.set(s.nodeId, (counts.get(s.nodeId) ?? 0) + 1);
+  return open.map((n) => ({
+    nodeId: n.id,
+    title: n.text,
+    description: proseMirrorToPlainText(n.description),
+    isProposal: proposals.has(n.id),
+    status: n.status ?? null,
+    supporters: counts.get(n.id) ?? 0,
+  }));
+}
+
+/**
+ * "+1 instead" (Contributions 2/5): the reader backs an existing open
+ * ticket or waiting proposal rather than filing a near-duplicate. View is
+ * enough. The optional comment goes on a proposal as its plain comment; on
+ * a ticket of the plan only from someone with edit — a reader's words never
+ * land on a ticket the fleet may be working on (agents read its comments).
+ */
+export async function plusOne(mapId: string, userId: string, input: ProposalPlusOneInput): Promise<ProposalPlusOneResult | ProposalError> {
+  const err = validateProposalPlusOne(input);
+  if (err) return bad(err);
+  const comment = input.comment?.trim() ?? '';
+  if (comment) {
+    const commentErr = validateProposalComment(comment);
+    if (commentErr) return bad(commentErr);
+  }
+  const candidate = (await openTicketCandidates(mapId)).find((c) => c.nodeId === input.nodeId);
+  if (!candidate) return { status: 404, code: 'NOT_FOUND', message: `No open ticket or proposal ${input.nodeId} on this map` };
+  if (comment && !candidate.isProposal && !permDb.hasPermission(await permDb.getPermission(mapId, userId), 'edit')) {
+    return {
+      status: 403,
+      code: 'COMMENT_NEEDS_EDIT',
+      message: 'A ticket of the plan takes a +1 only — comments go on proposals. Nothing was recorded; send the +1 without the comment.',
+    };
+  }
+  await proposalDb.addSupporters(candidate.nodeId, [userId]);
+  let commented = false;
+  if (comment) {
+    if (candidate.isProposal) {
+      const posted = await commentOnProposal(mapId, candidate.nodeId, userId, comment);
+      if ('code' in posted) return posted;
+    } else {
+      const created = await commentDb.createComment({ nodeId: candidate.nodeId, userId, text: comment });
+      const [me] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId));
+      broadcast(mapId, { type: 'comment:created', nodeId: candidate.nodeId, comment: toNodeComment({ ...created, userName: me?.name ?? null }) });
+    }
+    commented = true;
+  }
+  broadcast(mapId, { type: 'proposals:updated', nodeId: candidate.nodeId });
+  const supporters = (await proposalDb.listSupporters([candidate.nodeId])).length;
+  return { nodeId: candidate.nodeId, title: candidate.title, isProposal: candidate.isProposal, supporters, commented };
 }

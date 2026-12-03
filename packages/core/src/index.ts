@@ -924,3 +924,33 @@ export type {
   OpenProposalList,
   ProposalMergeTarget,
 } from './proposals.js';
+// "Suggest a change" / "Suggest an idea" (Contributions 2/5): the AI step and the duplicate offer
+export {
+  MAX_PROPOSAL_QUESTIONS,
+  MAX_TICKET_MATCHES,
+  MAX_PAGE_MATCHES,
+  PLAIN_MATCH_THRESHOLD,
+  PROPOSAL_INTAKE_SYSTEM_PROMPT,
+  validateProposalDraftInput,
+  validateProposalPlusOne,
+  plainProposalDraft,
+  proposalWords,
+  proposalMatchScore,
+  rankTicketCandidates,
+  rankPageCandidates,
+  plainMatchReason,
+  proposalIntakeMessage,
+  parseProposalIntakeReply,
+} from './proposalIntake.js';
+export type {
+  ProposalDraftInput,
+  ProposalQuestion,
+  ProposalTicketMatch,
+  ProposalPageMatch,
+  ProposalDraftResult,
+  ProposalPlusOneInput,
+  ProposalPlusOneResult,
+  TicketCandidate,
+  PageCandidate,
+  ProposalIntakeReply,
+} from './proposalIntake.js';

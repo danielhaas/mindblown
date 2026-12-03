@@ -21,6 +21,8 @@ const svc = vi.hoisted(() => ({
   decide: vi.fn(),
   open: vi.fn(),
   targets: vi.fn(),
+  plusOne: vi.fn(),
+  draft: vi.fn(),
 }));
 const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
 
@@ -33,7 +35,9 @@ vi.mock('../../services/proposals.js', () => ({
   decideProposal: (...a: unknown[]) => svc.decide(...a),
   listOpenProposals: (...a: unknown[]) => svc.open(...a),
   mergeTargets: (...a: unknown[]) => svc.targets(...a),
+  plusOne: (...a: unknown[]) => svc.plusOne(...a),
 }));
+vi.mock('../../services/proposalIntake.js', () => ({ draftProposal: (...a: unknown[]) => svc.draft(...a) }));
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
   hasPermission: (actual: string | null, required: string) => {
@@ -70,6 +74,8 @@ beforeEach(() => {
   svc.support.mockReset().mockResolvedValue(proposal);
   svc.decide.mockReset().mockResolvedValue({ proposal: { ...proposal, stage: 'accepted' }, node: { id: 'p1' } });
   svc.open.mockReset().mockResolvedValue([{ ...proposal, mapName: 'Navy', canDecide: false }]);
+  svc.plusOne.mockReset().mockResolvedValue({ nodeId: 'n9', title: 'Goals', isProposal: false, supporters: 1, commented: false });
+  svc.draft.mockReset().mockResolvedValue({ ai: false, note: null, title: 'T', description: '', questions: [], tickets: [], pages: [] });
   svc.targets.mockReset().mockResolvedValue([{ nodeId: 'n9', title: 'Goals', isProposal: false, status: 'todo' }]);
 });
 
@@ -196,5 +202,28 @@ describe('proposal routes', () => {
     const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/p1/decide`, payload: { decision: 'decline' } });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.message).toBe('a decline needs a reason');
+  });
+
+  it('Suggest a change / an idea (Contributions 2/5): the draft and the +1 take view, pass the body, map refusals', async () => {
+    const app = await buildApp();
+    const body = { kind: 'change', text: 'Answer in CSV too', anchor: { docPath: 'docs/api.md', quote: 'JSON only.' } };
+    const draft = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/draft`, payload: body });
+    expect(draft.statusCode).toBe(200);
+    expect(svc.draft).toHaveBeenCalledWith(MAP, 'u1', body);
+    const plus = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/plus-one`, payload: { nodeId: 'n9' } });
+    expect(plus.statusCode).toBe(200);
+    expect(plus.json()).toMatchObject({ supporters: 1 });
+    expect(svc.plusOne).toHaveBeenCalledWith(MAP, 'u1', { nodeId: 'n9' });
+
+    svc.plusOne.mockResolvedValueOnce({ status: 403, code: 'COMMENT_NEEDS_EDIT', message: 'no' });
+    const refused = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/plus-one`, payload: { nodeId: 'n9', comment: 'x' } });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error.code).toBe('COMMENT_NEEDS_EDIT');
+    svc.draft.mockResolvedValueOnce({ status: 400, code: 'VALIDATION_ERROR', message: 'text is required' });
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/draft`, payload: {} })).statusCode).toBe(400);
+
+    state.perm = {};
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/draft`, payload: body })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/plus-one`, payload: { nodeId: 'n9' } })).statusCode).toBe(403);
   });
 });
