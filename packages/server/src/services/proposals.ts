@@ -90,8 +90,9 @@ function shippedOf(row: proposalDb.ProposalRow, done: CoreNode, docChange: DocCh
   const changes: ProposalChangeLink[] = done.externalLinks
     .filter((l) => l.isPullRequest)
     .map((l) => ({ label: `Pull request ${/#(\d+)$/.exec(l.externalId)?.[0] ?? l.externalId}`, url: l.url }));
-  if (docChange?.pr && docChange.status !== 'refused') changes.push({ label: `Wiki: ${docChange.path}`, url: docChange.pr.url });
-  return { at: row.shippedAt ? row.shippedAt.toISOString() : null, changes };
+  const credited = !!docChange?.pr && docChange.status !== 'refused';
+  if (credited) changes.push({ label: `Wiki: ${docChange!.path}`, url: docChange!.pr!.url });
+  return { at: row.shippedAt ? row.shippedAt.toISOString() : null, changes, wikiPath: credited ? docChange!.path : null };
 }
 
 /** The proposals as the reader sees them: node, data, stage, supporters. */

@@ -8,7 +8,8 @@
  *              item can name the person itself (`ask_to`) or give a "who
  *              knows" hint (`who_knows`); the push routes it then, once.
  *   suggest  — when nobody is named: members who reported the related
- *              nodes, proposed or commented there (core suggestAnswerers).
+ *              nodes, proposed or commented there, or whose "knows about"
+ *              on the People page matches the ask (core suggestAnswerers).
  *              Never applied on its own.
  *   for me   — the open asks of a map routed to this user or open to anyone.
  *   answer   — answerAsk as ever (services/asks.ts: «Decision (name, date)»
@@ -19,10 +20,11 @@
  *              or routed as urgent) by mail right away, any other in their
  *              next digest (services/digestMail.ts).
  */
-import { isUrgentAsk, matchMember, mayAnswerRouted, suggestAnswerers, type Ask, type AskHelpItem, type AskRow, type AskSuggestResult, type RoutingMember } from '@mindblown/core';
+import { isUrgentAsk, knowsAboutSignals, matchMember, mayAnswerRouted, suggestAnswerers, type Ask, type AskHelpItem, type AskRow, type AskSuggestResult, type RoutingMember } from '@mindblown/core';
 import * as routesDb from '../db/askRoutes.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as permDb from '../db/permissions.js';
+import * as peopleDb from '../db/people.js';
 import * as nodeDb from '../db/nodes.js';
 import { emailConfigured, escapeHtml, sendEmail } from '../lib/email.js';
 import { inbox } from './asksInbox.js';
@@ -114,7 +116,12 @@ export async function suggestForAsk(mapId: string, askId: string, askerId: strin
   const found = await openAskOnMap(mapId, askId);
   if (!found) return err(404, 'ASK_NOT_FOUND', `No open ask ${askId} on this map`);
   const members = await routesDb.listMapMembers(mapId);
-  const signals = await routesDb.attributionSignals(await relatedNodeIds(mapId, found.row.ask));
+  const a = found.row.ask;
+  const knows = knowsAboutSignals(
+    [a.question, a.title, a.unblocks.node_title, a.doc_path, a.who_knows].filter(Boolean).join(' '),
+    await peopleDb.listProfiles(mapId),
+  );
+  const signals = [...(await routesDb.attributionSignals(await relatedNodeIds(mapId, a))), ...knows];
   const suggestions = suggestAnswerers(signals, members, { exclude: askerId ? [askerId] : [] });
   return { suggestions, members: members.map((m) => ({ userId: m.userId, name: m.name, permission: m.permission })) };
 }

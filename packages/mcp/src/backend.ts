@@ -100,6 +100,9 @@ export const httpBackend: ToolBackend = {
   decideProposal: (mapId, nodeId, input) => api.decideProposal(mapId, nodeId, input),
   // ── Decisions (Onboarding 4/6) ──────────────────────────────────
   listDecisions: (mapId, opts) => api.listDecisions(mapId, opts),
+  // ── People (Onboarding 6/6) ─────────────────────────────────────
+  listPeople: (mapId) => api.listPeople(mapId),
+  setMyPeopleEntry: (mapId, input) => api.setMyPeopleEntry(mapId, input),
   listReporterChecks: (scope) => api.listReporterChecks(scope),
   markDeployed: (mapId) => api.markDeployed(mapId),
   // ── A person merges a fleet PR ──────────────────────────────────

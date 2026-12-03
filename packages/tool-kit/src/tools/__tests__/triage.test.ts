@@ -216,6 +216,8 @@ function makeRecorder(): Recorder {
     supportProposal: async () => { throw new Error('not used'); },
     decideProposal: async () => { throw new Error('not used'); },
     listDecisions: async () => { throw new Error('not used'); },
+    listPeople: async () => { throw new Error('not used'); },
+    setMyPeopleEntry: async () => { throw new Error('not used'); },
   };
   return state;
 }

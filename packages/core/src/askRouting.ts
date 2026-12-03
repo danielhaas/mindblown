@@ -73,7 +73,8 @@ export function matchMember(askTo: string, members: RoutingMember[]): RoutingMem
 /** One attribution trace: this user touched the ask's area this way. */
 export interface AttributionSignal {
   userId: string;
-  kind: 'reporter' | 'proposer' | 'commenter' | 'supporter';
+  /** `knows`: their "knows about" on the People page matches the ask (Onboarding 6/6). */
+  kind: 'reporter' | 'proposer' | 'commenter' | 'supporter' | 'knows';
 }
 
 export interface AnswererSuggestion {
@@ -85,13 +86,14 @@ export interface AnswererSuggestion {
   score: number;
 }
 
-const WEIGHT: Record<AttributionSignal['kind'], number> = { reporter: 3, proposer: 3, commenter: 2, supporter: 1 };
+const WEIGHT: Record<AttributionSignal['kind'], number> = { reporter: 3, proposer: 3, knows: 2, commenter: 2, supporter: 1 };
 
 const PHRASE: Record<AttributionSignal['kind'], [string, string]> = {
   reporter: ['reported a related ticket', 'reported {n} related tickets'],
   proposer: ['proposed a change here', 'proposed {n} changes here'],
   commenter: ['commented here', 'commented {n} times here'],
   supporter: ['supported a proposal here', 'supported {n} proposals here'],
+  knows: ['says they know about this', 'says they know about this'],
 };
 
 /**
@@ -118,7 +120,7 @@ export function suggestAnswerers(
     const m = byId.get(userId)!;
     let score = 0;
     const parts: string[] = [];
-    for (const kind of ['reporter', 'proposer', 'commenter', 'supporter'] as const) {
+    for (const kind of ['reporter', 'proposer', 'knows', 'commenter', 'supporter'] as const) {
       const n = kinds.get(kind) ?? 0;
       if (n === 0) continue;
       score += WEIGHT[kind] * n;

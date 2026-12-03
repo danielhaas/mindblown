@@ -51,6 +51,10 @@
  * paragraph with open change proposals shows "2 proposals" in its badge
  * row (WikiProposals.tsx).
  *
+ * Onboarding 6/6: "People" in the sidebar — who is on the project, their
+ * role, what they know about, what they contributed; the fleet apart under
+ * "Agents" (WikiPeople.tsx).
+ *
  * Onboarding 4/6: "Decisions" in the sidebar — decided proposals, answered
  * asks and reverted doc changes, newest first, searchable — and "Decisions
  * about this page" at the foot of a page (WikiDecisions.tsx).
@@ -106,6 +110,7 @@ import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
 import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, type ProposalsPaneState } from './WikiProposals.js';
 import { CanYouHelp } from './CanYouHelp.js';
 import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
+import { PeoplePane } from './WikiPeople.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -246,6 +251,8 @@ export function DocsView() {
   const [proposalPane, setProposalPane] = useState<ProposalsPaneState | null>(null);
   /** The main pane shows the Decisions page (Onboarding 4/6). */
   const [showDecisions, setShowDecisions] = useState(false);
+  /** The main pane shows the People page (Onboarding 6/6). */
+  const [showPeople, setShowPeople] = useState(false);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState<{ code?: string; message: string } | null>(null);
@@ -337,6 +344,7 @@ export function DocsView() {
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
+    setShowPeople(false);
     setProposalPane(null);
     setDocError(null);
     if (path === selected) setRetry((n) => n + 1);
@@ -505,6 +513,7 @@ export function DocsView() {
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
+    setShowPeople(false);
     if (!mapId) return;
     api.aiConfig(mapId).then(
       (cfg) => {
@@ -650,6 +659,7 @@ export function DocsView() {
       setShowChanges(false);
       setShowVisibility(false);
       setShowDecisions(false);
+      setShowPeople(false);
       setProposalPane(null);
       // After the render: coming from a tour, the page is not mounted yet.
       if (hash) requestAnimationFrame(() => scrollToAnchor(bodyRef.current, hash));
@@ -659,6 +669,7 @@ export function DocsView() {
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
+    setShowPeople(false);
     setProposalPane(null);
     setDocError(null);
     pendingHash.current = hash;
@@ -706,6 +717,7 @@ export function DocsView() {
   useEffect(() => {
     setDecisions(null);
     setShowDecisions(false);
+    setShowPeople(false);
     void loadDecisions();
     const onPush = () => void loadDecisions();
     window.addEventListener('ws:proposals', onPush);
@@ -720,6 +732,7 @@ export function DocsView() {
       if (edit && !leaveEdit()) return;
       setWikiTour(null);
       setShowDecisions(false);
+      setShowPeople(false);
       setShowChanges(false);
       setShowVisibility(false);
       setProposalPane({ nodeId, paragraph: null });
@@ -734,6 +747,7 @@ export function DocsView() {
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
+    setShowPeople(false);
     setProposalPane({ nodeId: ids.length === 1 ? ids[0] : null, paragraph });
     bodyRef.current?.scrollTo({ top: 0 });
   };
@@ -824,6 +838,7 @@ export function DocsView() {
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
+    setShowPeople(false);
     setProposalPane(null);
     setWikiTour(id);
   };
@@ -879,6 +894,7 @@ export function DocsView() {
           setShowChanges(false);
           setShowVisibility(false);
           setShowDecisions(false);
+          setShowPeople(false);
           setProposalPane({ nodeId: null, paragraph: null });
         }}
         aria-current={proposalPane ? 'page' : undefined}
@@ -904,6 +920,7 @@ export function DocsView() {
           setShowChanges(false);
           setShowVisibility(false);
           setProposalPane(null);
+          setShowPeople(false);
           setShowDecisions(true);
           bodyRef.current?.scrollTo({ top: 0 });
         }}
@@ -911,6 +928,28 @@ export function DocsView() {
         style={{ background: showDecisions ? ACCENT_SOFT : 'transparent', color: showDecisions ? ACCENT : INK, fontWeight: 600 }}
       >
         Decisions
+      </button>
+    </nav>
+  );
+  const peopleSection = mapId && (
+    <nav aria-label="People" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
+      <button
+        type="button"
+        className="mb-docs-item"
+        onClick={() => {
+          if (edit && !leaveEdit()) return;
+          setWikiTour(null);
+          setShowChanges(false);
+          setShowVisibility(false);
+          setProposalPane(null);
+          setShowDecisions(false);
+          setShowPeople(true);
+          bodyRef.current?.scrollTo({ top: 0 });
+        }}
+        aria-current={showPeople ? 'page' : undefined}
+        style={{ background: showPeople ? ACCENT_SOFT : 'transparent', color: showPeople ? ACCENT : INK, fontWeight: 600 }}
+      >
+        People
       </button>
     </nav>
   );
@@ -925,6 +964,7 @@ export function DocsView() {
         setShowChanges(false);
         setShowVisibility(false);
         setShowDecisions(false);
+        setShowPeople(false);
         setProposalPane({ nodeId, paragraph: null });
       }}
     />
@@ -1087,8 +1127,10 @@ export function DocsView() {
                 onClick={() => {
                   setShowVisibility(false);
                   setShowDecisions(false);
+                  setShowPeople(false);
                   setProposalPane(null);
                   setShowDecisions(false);
+                  setShowPeople(false);
                   setShowChanges((v) => !v);
                 }}
                 aria-pressed={showChanges}
@@ -1104,6 +1146,7 @@ export function DocsView() {
                   setShowChanges(false);
                   setProposalPane(null);
                   setShowDecisions(false);
+                  setShowPeople(false);
                   setShowVisibility((v) => !v);
                 }}
                 aria-pressed={showVisibility}
@@ -1117,6 +1160,7 @@ export function DocsView() {
           {toursSection}
           {proposalsSection}
           {decisionsSection}
+          {peopleSection}
           {yourInputSection}
           <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
             {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
@@ -1175,7 +1219,9 @@ export function DocsView() {
               onDocsChanged={() => void loadList()}
             />
           )}
-          {showDecisions && mapId ? (
+          {showPeople && mapId ? (
+            <PeoplePane mapId={mapId} onBack={() => setShowPeople(false)} links={decisionLinks} />
+          ) : showDecisions && mapId ? (
             <DecisionsPane items={decisions} onBack={() => setShowDecisions(false)} links={decisionLinks} />
           ) : proposalPane && mapId ? (
             <ProposalsPane

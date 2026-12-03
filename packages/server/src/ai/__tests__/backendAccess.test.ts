@@ -38,6 +38,7 @@ vi.mock('../../db/events.js', () => throwing());
 vi.mock('../../db/fleet.js', () => throwing());
 vi.mock('../../db/fleets.js', () => throwing());
 vi.mock('../../db/asks.js', () => throwing());
+vi.mock('../../db/people.js', () => throwing());
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
 vi.mock('../embeddings.js', () => ({ scheduleEmbedNode: vi.fn() }));
 vi.mock('../../services/orchestration.js', () => throwing());

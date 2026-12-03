@@ -2166,5 +2166,17 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // Onboarding 6/6: what a person says they know about on a map, and whether they hide their contributions (People page).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS map_member_profiles (
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      knows_about TEXT,
+      hide_contributions BOOLEAN NOT NULL DEFAULT false,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (map_id, user_id)
+    )
+  `);
+
   console.log('[db] Migrations complete.');
 }

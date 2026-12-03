@@ -1017,3 +1017,21 @@ export type {
   WeeklyAsk,
   WeeklyInput,
 } from './weeklyDigest.js';
+
+// People page (Onboarding 6/6)
+export {
+  MAX_KNOWS_ABOUT,
+  AGENT_RECENT_DAYS,
+  AGENT_BUILDS_SHOWN,
+  validateProfileInput,
+  normalizeKnowsAbout,
+  memberByName,
+  buildContributions,
+  contributionSummary,
+  peopleEntries,
+  knowsWords,
+  knowsAboutSignals,
+  fleetSessionHost,
+  agentEntries,
+} from './people.js';
+export type { PersonProfile, PeopleMember, ContributionLink, Contributions, PersonEntry, AgentBuild, AgentEntry, PeoplePage, PersonProfileInput, FinishedClaim } from './people.js';
