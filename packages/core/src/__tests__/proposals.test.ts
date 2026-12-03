@@ -4,6 +4,12 @@ import {
   proposalMarkerLabel,
   sortProposals,
   proposalStage,
+  proposalStatusLabel,
+  proposalCreditLine,
+  proposalDecisionNotice,
+  proposalShippedNotice,
+  proposalUrl,
+  yourInput,
   validateDecideInput, validateProposalComment,
   validateProposeInput,
   type ProposalStage,
@@ -126,5 +132,64 @@ describe('the wiki\'s Proposals list and paragraph markers (Contributions 3/5)',
     expect(proposalMarkerLabel(marked.length)).toBe('2 proposals');
     expect(proposalMarkerLabel(1)).toBe('1 proposal');
     expect(paragraphProposals(items, 'docs/api.md', '  ')).toEqual([]);
+  });
+});
+
+describe('closing the loop (Contributions 5/5)', () => {
+  /** The status line "Your input" shows, derived from the stamp and the node's (or target's) status. */
+  const label = (approval: NodeApproval['state'], status: string | null, merged?: { status: string | null }, declineReason: string | null = null) =>
+    proposalStatusLabel({
+      stage: proposalStage({ approval: stamp(approval), status }, merged ? 't' : null, merged ?? null, WF),
+      mergedInto: merged ? { nodeId: 't', title: 'PDF export', ref: '#42' } : null,
+      declineReason,
+    });
+
+  it('derives every status: proposed, accepted, in progress, shipped', () => {
+    expect(label('proposed', null)).toBe('proposed');
+    expect(label('approved', 'todo')).toBe('accepted');
+    expect(label('approved', 'doing')).toBe('in progress');
+    expect(label('approved', 'Shipped')).toBe('shipped');
+  });
+
+  it('through a merge: merged into #N, then the target\'s progress, then shipped when the target is done', () => {
+    expect(label('rejected', null, { status: 'todo' })).toBe('merged into #42');
+    expect(label('rejected', null, { status: 'doing' })).toBe('merged into #42 · in progress');
+    expect(label('rejected', null, { status: 'Shipped' })).toBe('shipped');
+    expect(proposalStatusLabel({ stage: 'merged', mergedInto: { nodeId: 't', title: 'PDF export', ref: null }, declineReason: null })).toBe('merged into “PDF export”');
+  });
+
+  it('declined carries the reason', () => {
+    expect(label('rejected', null, undefined, 'Out of scope')).toBe('declined: Out of scope');
+    expect(label('rejected', null)).toBe('declined');
+  });
+
+  it('"Your input": my proposals, and the ones I +1\'d that are not mine, newest first', () => {
+    const p = (nodeId: string, proposer: string, supporters: string[], createdAt: string) => ({
+      nodeId,
+      proposer: { kind: 'user' as const, userId: proposer },
+      supporters: supporters.map((userId) => ({ userId, userName: null, at: createdAt })),
+      createdAt,
+    });
+    const items = [p('a', 'maren', [], '2026-12-01T00:00:00Z'), p('b', 'eda', ['maren'], '2026-12-02T00:00:00Z'), p('c', 'maren', ['maren'], '2026-12-03T00:00:00Z'), p('d', 'eda', [], '2026-12-04T00:00:00Z')];
+    const mine = yourInput(items, 'maren');
+    expect(mine.proposed.map((x) => x.nodeId)).toEqual(['c', 'a']);
+    expect(mine.supported.map((x) => x.nodeId)).toEqual(['b']);
+  });
+
+  it('the credit line names the proposer and links the proposal', () => {
+    const url = proposalUrl('https://mb.example/', 'm1', 'n1');
+    expect(url).toBe('https://mb.example/?map=m1&view=wiki&proposal=n1');
+    expect(proposalCreditLine('Maren', url)).toBe('_Changed after a suggestion by Maren — [the proposal](https://mb.example/?map=m1&view=wiki&proposal=n1)._');
+    expect(proposalCreditLine('[x](evil)', url)).not.toContain('[x]');
+  });
+
+  it('the messages: one per decision kind, and the ship one with what changed', () => {
+    const base = { title: 'Call it a goal', mergedInto: null, declineReason: null };
+    expect(proposalDecisionNotice({ ...base, stage: 'accepted' }, 'Navy', 'U').subject).toBe('Navy: your proposal was accepted');
+    expect(proposalDecisionNotice({ ...base, stage: 'declined', declineReason: 'Out of scope' }, 'Navy', 'U').text).toContain('was declined: Out of scope');
+    expect(proposalDecisionNotice({ ...base, stage: 'merged', mergedInto: { nodeId: 't', title: 'X', ref: '#42' } }, 'Navy', 'U').subject).toBe('Navy: your proposal was merged into #42');
+    const shipped = proposalShippedNotice({ title: 'Call it a goal', shipped: { at: null, changes: [{ label: 'Pull request #7', url: 'https://f/pr/7' }] } }, 'Navy', 'U', 'supporter');
+    expect(shipped.subject).toBe('Navy: a proposal you +1’d shipped');
+    expect(shipped.text).toContain('- Pull request #7: https://f/pr/7');
   });
 });

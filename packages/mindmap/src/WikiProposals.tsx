@@ -17,11 +17,18 @@
  *                  (server services/proposals.ts carryOver).
  *
  * Everyone with view access sees every proposal of the map.
+ *
+ * Contributions 5/5: "Your input" in the sidebar — the reader's own
+ * proposals and the ones they +1'd, each with what became of it (proposed,
+ * accepted, merged into #N, declined: reason, in progress, shipped with
+ * links to what changed). A shipped proposal shows those links too.
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
   isOpenProposal,
   proposalMarkerLabel,
+  proposalStatusLabel,
+  yourInput,
   sortProposals,
   type Proposal,
   type ProposalAnchor,
@@ -64,9 +71,64 @@ export function stageLabel(p: Pick<Proposal, 'stage' | 'mergedInto'>): string {
     merged: 'Merged',
     declined: 'Declined',
     in_progress: 'In progress',
-    done: 'Done',
+    done: 'Shipped',
   };
   return p.mergedInto ? `${mergedLabel(p.mergedInto)}${p.stage === 'merged' ? '' : ` · ${labels[p.stage]}`}` : labels[p.stage];
+}
+
+/** "What changed" once shipped: the pull requests and the wiki change. Nothing before. */
+function ShippedLinks({ proposal }: { proposal: Pick<Proposal, 'stage' | 'shipped'> }) {
+  const changes = proposal.stage === 'done' ? (proposal.shipped?.changes ?? []) : [];
+  if (changes.length === 0) return null;
+  return (
+    <span style={{ fontSize: 12, color: MUTED }}>
+      {' '}— what changed:{' '}
+      {changes.map((c, i) => (
+        <span key={c.url}>
+          {i > 0 && ', '}
+          <a href={c.url} target="_blank" rel="noreferrer" style={{ color: ACCENT }}>
+            {c.label}
+          </a>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * "Your input" (Contributions 5/5) in the wiki sidebar: what became of the
+ * reader's proposals and the ones they +1'd. Nothing when there are none.
+ */
+export function YourInput({ proposals, userId, onOpen }: { proposals: Proposal[] | null; userId: string | null; onOpen: (nodeId: string) => void }) {
+  if (!proposals || !userId) return null;
+  const { proposed, supported } = yourInput(proposals, userId);
+  if (proposed.length === 0 && supported.length === 0) return null;
+  const group = (label: string, items: Proposal[]) =>
+    items.length > 0 && (
+      <div role="group" aria-label={label}>
+        <div style={{ padding: '6px 14px 2px', fontSize: 11, color: FAINT, textTransform: 'uppercase', letterSpacing: 0.4 }}>{label}</div>
+        <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {items.map((p) => (
+            <li key={p.nodeId} data-testid="your-input-row" style={{ padding: '3px 14px', fontSize: 12.5, lineHeight: 1.4 }}>
+              <button type="button" onClick={() => onOpen(p.nodeId)} style={{ ...linkButton, color: INK, fontWeight: 600, textAlign: 'left' }}>
+                {p.title}
+              </button>
+              <span style={{ display: 'block', color: p.stage === 'declined' ? DANGER : MUTED }} data-testid="your-input-status">
+                {proposalStatusLabel(p)}
+                <ShippedLinks proposal={p} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  return (
+    <nav aria-label="Your input" style={{ padding: '4px 0 6px', borderBottom: `1px solid ${HAIRLINE}` }}>
+      <div style={{ padding: '6px 14px 0', fontSize: 13, fontWeight: 600, color: INK }}>Your input</div>
+      {group('Your proposals', proposed)}
+      {group("You +1'd", supported)}
+    </nav>
+  );
 }
 
 /** The paragraph's marker, in the "This is wrong" badge row. */
@@ -284,6 +346,7 @@ function ProposalView({
             <span style={{ color: MUTED }}> — its supporters went along.</span>
           </>
         )}
+        <ShippedLinks proposal={p} />
       </div>
       {p.anchor && (
         <figure style={{ margin: '12px 0' }}>

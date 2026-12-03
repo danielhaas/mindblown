@@ -68,6 +68,24 @@ export interface Proposal {
   supporters: ProposalSupporter[];
   commentCount: number;
   createdAt: string;
+  /**
+   * Done (Contributions 5/5): what changed — the pull requests of the node
+   * that shipped it (a merged one: the target's) and the wiki change that
+   * credits the proposer. Absent or null until the stage is `done`.
+   */
+  shipped?: ProposalShipped | null;
+}
+
+/** A link to what changed once a proposal shipped. */
+export interface ProposalChangeLink {
+  label: string;
+  url: string;
+}
+
+export interface ProposalShipped {
+  /** When the ship was seen (and the proposer told); null when the sweep has not run yet. */
+  at: string | null;
+  changes: ProposalChangeLink[];
 }
 
 /** One proposal with its comments, oldest first. */
@@ -267,4 +285,100 @@ export function paragraphProposals<T extends Pick<Proposal, 'kind' | 'anchor' | 
 /** The marker's text: "1 proposal", "2 proposals". */
 export function proposalMarkerLabel(n: number): string {
   return `${n} ${n === 1 ? 'proposal' : 'proposals'}`;
+}
+
+// ── Closing the loop (Contributions 5/5) ─────────────────────────
+
+/** A merge target as the reader reads it: "#42", else its title in quotes. */
+function mergedName(m: NonNullable<Proposal['mergedInto']>): string {
+  return m.ref ?? (m.title ? `“${m.title}”` : 'another ticket');
+}
+
+/**
+ * The status line of "Your input" (the contributor's view): proposed,
+ * accepted, merged into #N, declined: <reason>, in progress, shipped.
+ * A merged one says where it went until that ships.
+ */
+export function proposalStatusLabel(p: Pick<Proposal, 'stage' | 'mergedInto' | 'declineReason'>): string {
+  const base: Record<ProposalStage, string> = {
+    proposed: 'proposed',
+    accepted: 'accepted',
+    merged: 'merged',
+    declined: 'declined',
+    in_progress: 'in progress',
+    done: 'shipped',
+  };
+  if (p.stage === 'declined') return p.declineReason ? `declined: ${p.declineReason}` : 'declined';
+  if (p.stage === 'done') return 'shipped';
+  if (p.mergedInto) return `merged into ${mergedName(p.mergedInto)}${p.stage === 'merged' ? '' : ` · ${base[p.stage]}`}`;
+  return base[p.stage];
+}
+
+/**
+ * "Your input" (Contributions 5/5): the reader's own proposals, and the
+ * ones they +1'd (not their own), newest first.
+ */
+export function yourInput<T extends Pick<Proposal, 'proposer' | 'supporters' | 'createdAt'>>(items: readonly T[], userId: string): { proposed: T[]; supported: T[] } {
+  const newest = (a: T, b: T) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0);
+  const mine = (p: T) => p.proposer?.kind === 'user' && p.proposer.userId === userId;
+  return {
+    proposed: items.filter(mine).sort(newest),
+    supported: items.filter((p) => !mine(p) && p.supporters.some((s) => s.userId === userId)).sort(newest),
+  };
+}
+
+/** The wiki link that opens one proposal (`?proposal=` is read by the Wiki tab). */
+export function proposalUrl(base: string, mapId: string, nodeId: string): string {
+  return `${base.replace(/\/+$/, '')}/?map=${mapId}&view=wiki&proposal=${nodeId}`;
+}
+
+/** The credit line a shipped proposal leaves on the wiki page its docs update touches. */
+export function proposalCreditLine(name: string, url: string): string {
+  const who = name.replace(/[\[\]*_`\n\r]/g, ' ').replace(/\s+/g, ' ').trim() || 'a reader';
+  return `_Changed after a suggestion by ${who} — [the proposal](${url})._`;
+}
+
+export interface ProposalNotice {
+  subject: string;
+  /** Plain text; a link on its own line. */
+  text: string;
+}
+
+/**
+ * The proposer's one message on a decision: accepted, merged into #N
+ * (their +1 went with it), or declined with the reason.
+ */
+export function proposalDecisionNotice(p: Pick<Proposal, 'title' | 'stage' | 'mergedInto' | 'declineReason'>, mapName: string, url: string): ProposalNotice {
+  const t = `“${p.title}”`;
+  if (p.mergedInto) {
+    return {
+      subject: `${mapName}: your proposal was merged into ${mergedName(p.mergedInto)}`,
+      text: `Your proposal ${t} on ${mapName} duplicates ${mergedName(p.mergedInto)} and was merged into it — you count as its supporter there. You'll hear once it ships.\n\n${url}`,
+    };
+  }
+  if (p.stage === 'declined') {
+    return {
+      subject: `${mapName}: your proposal was declined`,
+      text: `Your proposal ${t} on ${mapName} was declined${p.declineReason ? `: ${p.declineReason}` : '.'}\n\n${url}`,
+    };
+  }
+  return {
+    subject: `${mapName}: your proposal was accepted`,
+    text: `Your proposal ${t} on ${mapName} was accepted — it is on the plan now. You'll hear once it ships.\n\n${url}`,
+  };
+}
+
+/** The one message on ship — to the proposer, or to someone who +1'd it. */
+export function proposalShippedNotice(p: Pick<Proposal, 'title'> & { shipped?: ProposalShipped | null }, mapName: string, url: string, role: 'proposer' | 'supporter'): ProposalNotice {
+  const t = `“${p.title}”`;
+  const changes = p.shipped?.changes ?? [];
+  return {
+    subject: `${mapName}: ${role === 'proposer' ? 'your proposal' : 'a proposal you +1’d'} shipped`,
+    text: [
+      role === 'proposer' ? `Your proposal ${t} on ${mapName} shipped. Thank you!` : `${t} on ${mapName}, which you +1'd, shipped.`,
+      ...(changes.length > 0 ? ['', 'What changed:', ...changes.map((c) => `- ${c.label}: ${c.url}`)] : []),
+      '',
+      url,
+    ].join('\n'),
+  };
 }

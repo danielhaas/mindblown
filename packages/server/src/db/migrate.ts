@@ -2108,6 +2108,11 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // Contributions 5/5: closing the loop — the decision and the ship each told once; the crediting wiki change.
+  await db.execute(sql`ALTER TABLE node_proposals ADD COLUMN IF NOT EXISTS decision_notified_at TIMESTAMPTZ`);
+  await db.execute(sql`ALTER TABLE node_proposals ADD COLUMN IF NOT EXISTS shipped_at TIMESTAMPTZ`);
+  await db.execute(sql`ALTER TABLE node_proposals ADD COLUMN IF NOT EXISTS ship_doc_change_id UUID REFERENCES doc_changes(id) ON DELETE SET NULL`);
+
   // Wiki 4/5: "This is wrong" on a paragraph of a wiki page — no showcase, no chapter;
   // the map, the page and the paragraph's text instead. A text fix there is a doc
   // change (doc_changes.source 'wrong') whose revert puts `replaced` back.

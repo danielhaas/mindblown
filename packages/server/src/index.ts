@@ -21,6 +21,7 @@ import { runSprintAutomation } from './sync/sprintAutomation.js';
 import { runBriefDrafts } from './services/briefDrafts.js';
 import { runDocDriftSweep } from './services/docDrift.js';
 import { retryDocChangeMerges } from './services/askDocs.js';
+import { runProposalShipping } from './services/proposalLoop.js';
 import { askDocsRoutes } from './routes/askDocs.js';
 import { docsFillRoutes } from './routes/docsFill.js';
 import { docDriftRoutes } from './routes/docDrift.js';
@@ -666,6 +667,25 @@ async function main(): Promise<void> {
       docChangeMergeRunning = false;
     }
   }, DOC_CHANGE_MERGE_INTERVAL_MS);
+
+  // ── Proposals shipped (Contributions 5/5, services/proposalLoop.ts) ──
+  // Every 5 min: a decided proposal whose node (or merge target) is done
+  // gets its wiki update with the credit line, and its proposer and
+  // supporters one message each — claimed once, so never twice.
+  const PROPOSAL_SHIP_INTERVAL_MS = 5 * 60 * 1000;
+  let proposalShipRunning = false;
+  setInterval(async () => {
+    if (proposalShipRunning) return;
+    proposalShipRunning = true;
+    try {
+      const r = await runProposalShipping();
+      if (r.shipped) console.log(`[proposals] shipped=${r.shipped} messages=${r.messages} docChanges=${r.docChanges}`);
+    } catch (err) {
+      console.error('[proposals] ship sweep caught unexpected error:', err);
+    } finally {
+      proposalShipRunning = false;
+    }
+  }, PROPOSAL_SHIP_INTERVAL_MS);
 
   // ── The reporter's check ─────────────────────────────────────
   // Every 10 min: start checks for finished outside tickets, and read the

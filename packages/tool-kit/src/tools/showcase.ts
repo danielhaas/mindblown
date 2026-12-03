@@ -209,7 +209,7 @@ export function docChangeLine(c: DocChange): string {
           ? 'refused — no PR opened'
           : 'waits for a person';
   const pr = c.pr ? ` · PR #${c.pr.number} ${c.pr.url}` : '';
-  const who = c.source === 'fill' ? ` · docs fill (${c.topic})` : c.askedByName ? ` · ${c.source === 'wrong' ? 'marked wrong' : 'asked'} by ${c.askedByName}` : '';
+  const who = c.source === 'fill' ? ` · docs fill (${c.topic})` : c.askedByName ? ` · ${c.source === 'wrong' ? 'marked wrong' : c.source === 'proposal' ? 'after a suggestion' : 'asked'} by ${c.askedByName}` : '';
   const why = c.reasons.length > 0 ? `\n  why: ${c.reasons.join('; ')}` : '';
   return `- ${where}: ${outcome}${pr}${who}${why}`;
 }

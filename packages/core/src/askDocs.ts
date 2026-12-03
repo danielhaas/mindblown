@@ -47,9 +47,11 @@ export interface DocChange {
   mapId: string;
   /**
    * ask: "Add this to the docs" under an answer (Showcase 15); fill: a page of a docs fill the fleet wrote (Showcase 16, docsFill.ts);
-   * wrong: "This is wrong" on a wiki paragraph that misdescribes the code — the paragraph replaced (Wiki 4/5).
+   * wrong: "This is wrong" on a wiki paragraph that misdescribes the code — the paragraph replaced (Wiki 4/5);
+   * proposal: the docs update when a reader's proposal shipped, with the credit line (Contributions 5/5) —
+   * a change proposal's paragraph replaced, an addition's section written.
    */
-  source: 'ask' | 'fill' | 'wrong';
+  source: 'ask' | 'fill' | 'wrong' | 'proposal';
   /** Who asked (user id); null when the account is gone, and for a fill. */
   askedBy: string | null;
   askedByName: string | null;
@@ -402,10 +404,26 @@ export function docChangePrBody(opts: {
   sources: string[];
   check: DocChangeCheck | null;
   waitReasons: string[];
-  /** wrong: a wiki paragraph fixed after "This is wrong" (Wiki 4/5). Default ask. */
-  origin?: 'ask' | 'wrong';
+  /** wrong: a wiki paragraph fixed after "This is wrong" (Wiki 4/5); proposal: a reader's proposal shipped (Contributions 5/5). Default ask. */
+  origin?: 'ask' | 'wrong' | 'proposal';
+  /** proposal: a paragraph replaced (a change) rather than a section added (an addition). */
+  replaced?: boolean;
 }): string {
   const wrong = opts.origin === 'wrong';
+  if (opts.origin === 'proposal') {
+    const lines = [
+      `Updated by MindBlown from the code, after a proposal by ${opts.askedBy} shipped. The page credits them with a line linking the proposal.`,
+      '',
+      opts.replaced ? `One paragraph of \`${opts.path}\` rewritten.` : `${opts.created ? 'New file' : 'One section added to'} \`${opts.path}\`.`,
+      '',
+      `Sources: ${opts.sources.length > 0 ? opts.sources.map((s) => `\`${s}\``).join(', ') : '(none named)'}`,
+      '',
+      `Second check: ${opts.check ? `${opts.check.verdict}${opts.check.reasons.length ? ` — ${opts.check.reasons.join('; ')}` : ''}` : 'did not answer'}`,
+    ];
+    if (opts.waitReasons.length > 0) lines.push('', '**Waits for a person** — it does not merge on its own because:', ...opts.waitReasons.map((r) => `- ${r}`));
+    else lines.push('', "Every guard held: it merges on its own as the map's automation. The map owner can revert it from the Showcase review.");
+    return lines.join('\n');
+  }
   const lines = [
     wrong
       ? `Corrected by MindBlown from the code, after ${opts.askedBy} marked this paragraph as wrong on the Wiki tab ("This is wrong") and the check against the code found the text misdescribes it.`
@@ -427,6 +445,9 @@ export function docChangePrBody(opts: {
 
 /** The revert PR's body. */
 export function docChangeRevertBody(change: Pick<DocChange, 'path' | 'pr' | 'created'> & { source?: DocChange['source'] }, by: string): string {
+  if (change.source === 'proposal') {
+    return `Reverts the doc change${change.pr ? ` from #${change.pr.number}` : ''} (written when a reader's proposal shipped): puts \`${change.path}\` back as it was before.\n\nOpened by ${by} from the Showcase review.`;
+  }
   if (change.source === 'wrong') {
     return `Reverts the doc change${change.pr ? ` from #${change.pr.number}` : ''} (a paragraph a reader marked as wrong): puts the paragraph of \`${change.path}\` back as it was.\n\nOpened by ${by} from the Showcase review.`;
   }
@@ -445,7 +466,7 @@ export function docChangeLabel(change: Pick<DocChange, 'path' | 'heading' | 'cre
     change.source === 'fill'
       ? ', filled from the code'
       : change.askedByName
-        ? `, ${change.source === 'wrong' ? 'marked wrong' : 'asked'} by ${change.askedByName}`
+        ? `, ${change.source === 'wrong' ? 'marked wrong' : change.source === 'proposal' ? 'after a suggestion' : 'asked'} by ${change.askedByName}`
         : '';
   return `${what}${who}${change.pr ? ` — PR #${change.pr.number}` : ''}`;
 }

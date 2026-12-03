@@ -16,7 +16,7 @@ function toChange(r: Row, askedByName: string | null): DocChange {
   return {
     id: r.id,
     mapId: r.mapId,
-    source: r.source === 'fill' || r.source === 'wrong' ? r.source : 'ask',
+    source: r.source === 'fill' || r.source === 'wrong' || r.source === 'proposal' ? r.source : 'ask',
     askedBy: r.askedBy ?? null,
     askedByName,
     topic: r.topic,
@@ -45,7 +45,7 @@ const withName = () =>
 export interface NewDocChange {
   mapId: string;
   /** Default 'ask'. */
-  source?: 'ask' | 'fill' | 'wrong';
+  source?: 'ask' | 'fill' | 'wrong' | 'proposal';
   /** Null for a fill. */
   askedBy: string | null;
   topic: string;

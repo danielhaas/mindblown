@@ -97,7 +97,7 @@ import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { DocChangesSection } from './ShowcaseReview.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
-import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, type ProposalsPaneState } from './WikiProposals.js';
+import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, type ProposalsPaneState } from './WikiProposals.js';
 import { CanYouHelp } from './CanYouHelp.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
@@ -207,6 +207,21 @@ function startProposal(mapId: string, input: Parameters<typeof api.proposeRepoDo
   };
   p.then(clear, clear);
   return p;
+}
+
+/**
+ * `?proposal=<nodeId>` — the link the proposer's message and the wiki's
+ * credit line carry (Contributions 5/5): opens that proposal once, then
+ * leaves the URL, so it does not follow the reader to another map.
+ */
+function takeLinkedProposal(): ProposalsPaneState | null {
+  if (typeof window === 'undefined') return null;
+  const url = new URL(window.location.href);
+  const nodeId = url.searchParams.get('proposal')?.trim();
+  if (!nodeId) return null;
+  url.searchParams.delete('proposal');
+  window.history.replaceState(window.history.state, '', url.toString());
+  return { nodeId, paragraph: null };
 }
 
 export function DocsView() {
@@ -661,7 +676,7 @@ export function DocsView() {
   }, [mapId]);
   useEffect(() => {
     setProposals(null);
-    setProposalPane(null);
+    setProposalPane(takeLinkedProposal());
     void loadProposals();
     const onPush = () => void loadProposals();
     window.addEventListener('ws:proposals', onPush);
@@ -829,6 +844,20 @@ export function DocsView() {
         )}
       </button>
     </nav>
+  );
+  // "Your input" (Contributions 5/5): what became of this reader's proposals and +1s; nothing when none.
+  const yourInputSection = mapId && (
+    <YourInput
+      proposals={proposals}
+      userId={userId}
+      onOpen={(nodeId) => {
+        if (edit && !leaveEdit()) return;
+        setWikiTour(null);
+        setShowChanges(false);
+        setShowVisibility(false);
+        setProposalPane({ nodeId, paragraph: null });
+      }}
+    />
   );
   // "Can you help?" (Onboarding 3/6): open asks routed to this user or to anyone; renders nothing when none.
   const helpSection = mapId && <CanYouHelp key={mapId} mapId={mapId} onOpenDoc={select} />;
@@ -1014,6 +1043,7 @@ export function DocsView() {
           {helpSection}
           {toursSection}
           {proposalsSection}
+          {yourInputSection}
           <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
             {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
             {hits ? (
