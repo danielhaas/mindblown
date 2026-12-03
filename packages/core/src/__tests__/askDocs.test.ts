@@ -133,6 +133,21 @@ describe('the guards', () => {
     expect(scanDocText('Deploy to build01.corp and api.internal.', '')[0]).toMatchObject({ kind: 'internal-host' });
   });
 
+  it('a dotted file name is not an internal host; a well-known address is not a private IP', () => {
+    const blocking = (t: string) => scanDocText(t, '').filter((f) => f.blocking);
+    expect(blocking('Copy `.env.example` to `.env.local` and fill it in.')).toEqual([]);
+    expect(blocking('Put overrides in config/app.local and next.config.local.js.')).toEqual([]);
+    expect(blocking('From the Android emulator, the host machine is 10.0.2.2:3000.')).toEqual([]);
+    expect(blocking('Bind to 0.0.0.0 or 127.0.0.1 on localhost.')).toEqual([]);
+
+    // Real hosts and addresses are still flagged, also after an allowed one.
+    expect(blocking('DATABASE_URL=postgres://db.internal:5432/app')[0]?.reason).toMatch(/internal host \(db\.internal\)/);
+    expect(blocking('Open http://build.local/ in a browser.')[0]?.reason).toMatch(/internal host \(build\.local\)/);
+    expect(blocking('Edit .env.local, then ssh to foo.local.')[0]?.reason).toMatch(/internal host \(foo\.local\)/);
+    expect(blocking('The NAS is at 192.168.1.20.')[0]?.reason).toMatch(/private IP address \(192\.168\.1\.20\)/);
+    expect(blocking('Emulator: 10.0.2.2, staging: 10.0.3.7.')[0]?.reason).toMatch(/private IP address \(10\.0\.3\.7\)/);
+  });
+
   it('ordinary docs pass the scan: placeholders, localhost, code that mentions tests', () => {
     const doc = [
       '## Configuration',
