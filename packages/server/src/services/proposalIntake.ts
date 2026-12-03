@@ -47,6 +47,7 @@ import type { ChatProvider } from '../ai/providers/types.js';
 import { semanticSearch as defaultSemanticSearch } from '../ai/embeddings.js';
 import { listRepoDocs, readRepoDoc } from './repoDocs.js';
 import { openTicketCandidates, type ProposalError } from './proposals.js';
+import { decisionsForSuggestion } from './decisions.js';
 
 /** How many tickets / pages the model gets to pick from. */
 const TICKET_CANDIDATES = 8;
@@ -63,6 +64,8 @@ export interface ProposalIntakeOptions {
   pages?: (mapId: string, userId: string) => Promise<PageCandidate[]>;
   /** Test seam. */
   semanticSearch?: typeof defaultSemanticSearch;
+  /** Test seam: the earlier decisions matching the suggestion (Onboarding 4/6). */
+  decisions?: typeof decisionsForSuggestion;
 }
 
 /** The pages of the repo the reader may see, wiki pages first, with their text. No repo: none. */
@@ -116,10 +119,15 @@ export async function draftProposal(
   const err = validateProposalDraftInput(input);
   if (err) return { status: 400, code: 'VALIDATION_ERROR', message: err };
   const text = searchText(input);
-  const [tickets, pages, policy] = await Promise.all([
+  const [tickets, pages, policy, decisions] = await Promise.all([
     openTicketCandidates(mapId),
     (opts.pages ?? readablePages)(mapId, userId),
     getMapAiPolicy(mapId),
+    // Earlier decisions on the same topic ("declined on 12.03 because …") — plain words, no AI.
+    (opts.decisions ?? decisionsForSuggestion)(mapId, userId, text, input.anchor ?? null).catch((e) => {
+      console.warn(`[proposals] earlier decisions on map ${mapId} failed:`, e instanceof Error ? e.message : e);
+      return [];
+    }),
   ]);
   const rankedTickets = rankTicketCandidates(text, tickets);
   // A change's own page says how it works now — what the reader wants changed, not "already does it".
@@ -131,6 +139,7 @@ export async function draftProposal(
     questions: [],
     tickets: plainTickets(rankedTickets),
     pages: plainPages(rankedPages),
+    decisions,
   });
   if (policy === 'none') return plain('This map uses no AI: your words are filed as written, and the matches come from a plain text search.');
 
@@ -183,6 +192,7 @@ export async function draftProposal(
         const p = pagePool[index];
         return { path: p.page.path, title: p.page.title, heading: p.heading, excerpt: p.excerpt, reason };
       }),
+      decisions,
     };
   } catch (e) {
     console.warn(`[proposals] draft on map ${mapId} failed:`, e instanceof Error ? e.message : e);

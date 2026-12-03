@@ -696,8 +696,17 @@ export async function listDocChanges(mapId: string): Promise<DocChange[]> {
   return docChangesDb.listDocChanges(mapId);
 }
 
-/** Revert an auto-merged change: a revert PR (a new file deleted, a section taken out). It waits for a person like any PR. */
-export async function revertDocChange(mapId: string, userId: string, changeId: string): Promise<DocChange> {
+/** Longest revert reason kept (Onboarding 4/6). */
+export const MAX_REVERT_REASON = 2_000;
+
+/**
+ * Revert an auto-merged change: a revert PR (a new file deleted, a section taken out). It waits for a person like any PR.
+ * `reason` (optional): why — kept with who and when, and listed on the wiki's Decisions page (Onboarding 4/6).
+ */
+export async function revertDocChange(mapId: string, userId: string, changeId: string, reason?: unknown): Promise<DocChange> {
+  if (reason != null && typeof reason !== 'string') throw new AskDocsError(400, 'VALIDATION_ERROR', 'reason must be a string');
+  if (typeof reason === 'string' && reason.length > MAX_REVERT_REASON) throw new AskDocsError(400, 'VALIDATION_ERROR', `reason is at most ${MAX_REVERT_REASON} characters`);
+  const why = typeof reason === 'string' && reason.trim() ? reason.trim() : null;
   const change = await docChangesDb.getDocChange(mapId, changeId);
   if (!change) throw new AskDocsError(404, 'NOT_FOUND', `Doc change ${changeId} not found`);
   if (change.status !== 'merged') throw new AskDocsError(409, 'NOT_MERGED', 'Only a merged doc change can be reverted — close its PR instead.');
@@ -717,9 +726,15 @@ export async function revertDocChange(mapId: string, userId: string, changeId: s
     change: change.created && !without.trim() ? { kind: 'delete', baseSha: doc.sha } : { kind: 'put', text: without, baseSha: doc.sha },
     title,
     message: title,
-    body: docChangeRevertBody(change, by),
+    body: docChangeRevertBody(change, by) + (why ? `\n\nWhy: ${why}` : ''),
   }).catch(repoError);
-  await docChangesDb.updateDocChange(change.id, { revertPrNumber: pr.pullRequest.number, revertPrUrl: pr.pullRequest.url });
+  await docChangesDb.updateDocChange(change.id, {
+    revertPrNumber: pr.pullRequest.number,
+    revertPrUrl: pr.pullRequest.url,
+    revertReason: why,
+    revertedBy: userId,
+    revertedAt: new Date(),
+  });
   broadcast(mapId, { type: 'showcase:updated' });
   return (await docChangesDb.getDocChange(mapId, change.id))!;
 }

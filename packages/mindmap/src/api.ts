@@ -35,6 +35,7 @@ import type {
   ProposalMergeTarget,
   DecideProposalInput,
   Proposal,
+  DecisionList,
   ProposalDetail,
   NodeComment as ProposalComment,
   ProposeInput,
@@ -1623,6 +1624,11 @@ export function decideProposal(mapId: string, nodeId: string, input: DecidePropo
 // ── Proposals in the wiki (Contributions 3/5) ────────────────────
 
 /** Every proposal on the map, open or closed (view). */
+/** The wiki's Decisions page (Onboarding 4/6): what was decided, newest first — what this viewer may see (view). */
+export function listDecisions(mapId: string): Promise<DecisionList> {
+  return request<DecisionList>(`/api/maps/${mapId}/decisions`);
+}
+
 export function listMapProposals(mapId: string): Promise<{ items: Proposal[] }> {
   return request<{ items: Proposal[] }>(`/api/maps/${mapId}/proposals`);
 }
@@ -3393,9 +3399,9 @@ export async function listDocChanges(mapId: string): Promise<DocChange[]> {
   return (await request<{ changes: DocChange[] }>(`/api/maps/${mapId}/showcase/doc-changes`)).changes;
 }
 
-/** Open a revert PR for a doc change that merged on its own (admins). */
-export function revertDocChange(mapId: string, changeId: string): Promise<DocChange> {
-  return request(`/api/maps/${mapId}/showcase/doc-changes/${changeId}/revert`, { method: 'POST', body: JSON.stringify({}) });
+/** Open a revert PR for a doc change that merged on its own (admins). `reason` shows on the wiki's Decisions page. */
+export function revertDocChange(mapId: string, changeId: string, reason?: string): Promise<DocChange> {
+  return request(`/api/maps/${mapId}/showcase/doc-changes/${changeId}/revert`, { method: 'POST', body: JSON.stringify(reason?.trim() ? { reason: reason.trim() } : {}) });
 }
 
 /** File the reader's confirmed case: a ticket on the map (reported by them) or a text-fix suggestion (a wiki page: a docs change). */

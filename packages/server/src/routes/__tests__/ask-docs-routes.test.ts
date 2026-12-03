@@ -107,9 +107,9 @@ describe('the review list and the revert need admin', () => {
     expect(svc.list).toHaveBeenCalledWith(MAP);
 
     svc.revert.mockResolvedValueOnce({ id: 'c1', revertPr: { number: 9, url: 'u' } });
-    const rev = await app.inject({ method: 'POST', url: `${base}/doc-changes/c1/revert` });
+    const rev = await app.inject({ method: 'POST', url: `${base}/doc-changes/c1/revert`, payload: { reason: 'wrong page' } });
     expect(rev.statusCode).toBe(200);
-    expect(svc.revert).toHaveBeenCalledWith(MAP, 'u1', 'c1');
+    expect(svc.revert).toHaveBeenCalledWith(MAP, 'u1', 'c1', 'wrong page');
     svc.revert.mockRejectedValueOnce(new AskDocsError(409, 'EDITED', 'edited since'));
     const edited = await app.inject({ method: 'POST', url: `${base}/doc-changes/c1/revert` });
     expect(edited.statusCode).toBe(409);

@@ -699,11 +699,11 @@ export function DocChangesSection({ mapId }: { mapId: string }) {
     void load();
   }, [load]);
 
-  const revert = async (id: string) => {
+  const revert = async (id: string, reason: string) => {
     setBusy(true);
     setError(null);
     try {
-      await api.revertDocChange(mapId, id);
+      await api.revertDocChange(mapId, id, reason);
     } catch (err) {
       setError(message(err));
     } finally {
@@ -726,13 +726,15 @@ export function DocChangesSection({ mapId }: { mapId: string }) {
       {!docChanges && <div style={noteStyle}>Loading…</div>}
       {docChanges && docChanges.length === 0 && <div style={noteStyle}>None yet.</div>}
       {docChanges?.map((c) => (
-        <DocChangeRow key={c.id} change={c} busy={busy} onRevert={() => void revert(c.id)} />
+        <DocChangeRow key={c.id} change={c} busy={busy} onRevert={(reason) => void revert(c.id, reason)} />
       ))}
     </section>
   );
 }
 
-function DocChangeRow({ change: c, busy, onRevert }: { change: DocChange; busy: boolean; onRevert: () => void }) {
+function DocChangeRow({ change: c, busy, onRevert }: { change: DocChange; busy: boolean; onRevert: (reason: string) => void }) {
+  // Revert asks why first (optional): the reason is listed on the wiki's Decisions page (Onboarding 4/6).
+  const [why, setWhy] = useState<string | null>(null);
   return (
     <div style={{ borderTop: `1px solid ${HAIRLINE}`, padding: '8px 0', fontSize: 12.5, color: INK }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
@@ -755,11 +757,32 @@ function DocChangeRow({ change: c, busy, onRevert }: { change: DocChange; busy: 
               Revert PR #{c.revertPr.number}
             </a>
           ) : (
-            <button type="button" disabled={busy} style={secondaryButtonStyle} onClick={onRevert} aria-label={`Revert ${c.path}`}>
-              Revert
-            </button>
+            why === null && (
+              <button type="button" disabled={busy} style={secondaryButtonStyle} onClick={() => setWhy('')} aria-label={`Revert ${c.path}`}>
+                Revert
+              </button>
+            )
           ))}
       </div>
+      {c.status === 'merged' && !c.revertPr && why !== null && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+          <input
+            value={why}
+            onChange={(e) => setWhy(e.target.value)}
+            placeholder="Why? Shown on the wiki's Decisions page (optional)"
+            aria-label={`Why revert ${c.path}`}
+            maxLength={2000}
+            disabled={busy}
+            style={{ flex: 1, minWidth: 220, padding: '4px 8px', fontSize: 12.5, border: `1px solid ${HAIRLINE}`, borderRadius: 6 }}
+          />
+          <button type="button" disabled={busy} style={secondaryButtonStyle} onClick={() => onRevert(why)}>
+            Open the revert PR
+          </button>
+          <button type="button" disabled={busy} style={secondaryButtonStyle} onClick={() => setWhy(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
       <div style={{ color: FAINT, fontSize: 12, marginTop: 2 }}>{c.source === 'fill' ? `Reference page: ${c.topic}` : c.source === 'wrong' ? `“This is wrong”: ${c.topic}` : c.source === 'proposal' ? `Proposal shipped: ${c.topic}` : `Asked: ${c.topic}`}</div>
       {c.reasons.length > 0 && (
         <ul style={{ margin: '4px 0 0 16px', padding: 0, color: MUTED, fontSize: 12 }}>

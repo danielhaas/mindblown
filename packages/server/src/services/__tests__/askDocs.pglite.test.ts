@@ -257,10 +257,15 @@ describe('Ask writes the docs (PGlite, stubbed models, in-memory forge)', () => 
     expect(guide.indexOf('## REST API')).toBeGreaterThan(guide.indexOf('Run it.'));
     expect(guide.indexOf('## REST API')).toBeLessThan(guide.indexOf('## Deploy'));
 
-    const reverted = await revertDocChange(mapId, owner, change.id);
+    const reverted = await revertDocChange(mapId, owner, change.id, '  The API page says this already  ');
     expect(reverted.revertPr).toEqual({ number: 2, url: 'https://web.example/o/r/pull/2' });
+    // Onboarding 4/6: the reason, who and when are kept for the Decisions page.
+    expect(reverted.revertReason).toBe('The API page says this already');
+    expect(reverted.revertedBy).toBe(owner);
+    expect(reverted.revertedAt).toBeTruthy();
     expect(repo.prs[1].title).toBe('docs: revert "REST API" in docs/guide.md');
     expect(repo.prs[1].body).toContain('Opened by Owner');
+    expect(repo.prs[1].body).toContain('Why: The API page says this already');
     // The revert waits for a person: the branch has the doc as it was.
     const lastPut = repo.forge.putFile.mock.calls.at(-1)![2];
     expect(new TextDecoder().decode(lastPut.content)).toBe('# Guide\n\nIntro.\n\n## Setup\n\nRun it.\n\n## Deploy\n\nShip it.\n');

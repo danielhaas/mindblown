@@ -40,13 +40,13 @@ export async function askDocsRoutes(app: FastifyInstance): Promise<void> {
     return reply.send({ changes: await listDocChanges(req.params.id) });
   });
 
-  app.post<{ Params: { id: string; changeId: string } }>(
+  app.post<{ Params: { id: string; changeId: string }; Body: { reason?: unknown } }>(
     '/api/maps/:id/showcase/doc-changes/:changeId/revert',
     { config: { mapAccess: 'admin' as const } },
     async (req, reply) => {
       if (!req.userId) return unauthorized(reply);
       try {
-        return reply.send(await revertDocChange(req.params.id, req.userId, req.params.changeId));
+        return reply.send(await revertDocChange(req.params.id, req.userId, req.params.changeId, (req.body ?? {}).reason));
       } catch (err) {
         return sendError(reply, err);
       }

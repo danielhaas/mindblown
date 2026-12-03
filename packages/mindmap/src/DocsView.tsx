@@ -51,6 +51,10 @@
  * paragraph with open change proposals shows "2 proposals" in its badge
  * row (WikiProposals.tsx).
  *
+ * Onboarding 4/6: "Decisions" in the sidebar — decided proposals, answered
+ * asks and reverted doc changes, newest first, searchable — and "Decisions
+ * about this page" at the foot of a page (WikiDecisions.tsx).
+ *
  * Freshness (Wiki 5/5): the doc-drift sweep's stored runs say which pages
  * contradict the code (core wikiFreshness.ts) — a flagged page shows "May
  * be out of date" with the reason and its ticket, and a dot in the sidebar;
@@ -69,6 +73,8 @@ import {
   wikiReadsText,
   paragraphProposals,
   isOpenProposal,
+  pageDecisions,
+  type DecisionEntry,
   type DocDriftRun,
   type Proposal,
   type ShowcaseChangeRequest,
@@ -99,6 +105,7 @@ import { useIsMapAdmin } from './SetupView.js';
 import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
 import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, type ProposalsPaneState } from './WikiProposals.js';
 import { CanYouHelp } from './CanYouHelp.js';
+import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -237,6 +244,8 @@ export function DocsView() {
   const [showVisibility, setShowVisibility] = useState(false);
   /** The main pane shows the proposals (Contributions 3/5): the list, one paragraph's, or one. */
   const [proposalPane, setProposalPane] = useState<ProposalsPaneState | null>(null);
+  /** The main pane shows the Decisions page (Onboarding 4/6). */
+  const [showDecisions, setShowDecisions] = useState(false);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState<{ code?: string; message: string } | null>(null);
@@ -327,6 +336,7 @@ export function DocsView() {
     setWikiTour(null);
     setShowChanges(false);
     setShowVisibility(false);
+    setShowDecisions(false);
     setProposalPane(null);
     setDocError(null);
     if (path === selected) setRetry((n) => n + 1);
@@ -494,6 +504,7 @@ export function DocsView() {
     setAskOn(false);
     setShowChanges(false);
     setShowVisibility(false);
+    setShowDecisions(false);
     if (!mapId) return;
     api.aiConfig(mapId).then(
       (cfg) => {
@@ -638,6 +649,7 @@ export function DocsView() {
     if (path === selected) {
       setShowChanges(false);
       setShowVisibility(false);
+      setShowDecisions(false);
       setProposalPane(null);
       // After the render: coming from a tour, the page is not mounted yet.
       if (hash) requestAnimationFrame(() => scrollToAnchor(bodyRef.current, hash));
@@ -646,6 +658,7 @@ export function DocsView() {
     if (edit && !leaveEdit()) return;
     setShowChanges(false);
     setShowVisibility(false);
+    setShowDecisions(false);
     setProposalPane(null);
     setDocError(null);
     pendingHash.current = hash;
@@ -683,11 +696,44 @@ export function DocsView() {
     return () => window.removeEventListener('ws:proposals', onPush);
   }, [loadProposals]);
   const userId = useMindmapStore((s) => s.user?.id ?? null);
+  // Decisions (Onboarding 4/6): the sidebar page and "Decisions about this page".
+  const [decisions, setDecisions] = useState<DecisionEntry[] | null>(null);
+  const loadDecisions = useCallback(async () => {
+    if (!mapId) return;
+    const next = await api.listDecisions(mapId).catch(() => null);
+    if (next && mapRef.current === mapId) setDecisions(next.items);
+  }, [mapId]);
+  useEffect(() => {
+    setDecisions(null);
+    setShowDecisions(false);
+    void loadDecisions();
+    const onPush = () => void loadDecisions();
+    window.addEventListener('ws:proposals', onPush);
+    window.addEventListener('ws:docs', onPush);
+    return () => {
+      window.removeEventListener('ws:proposals', onPush);
+      window.removeEventListener('ws:docs', onPush);
+    };
+  }, [loadDecisions]);
+  const decisionLinks: DecisionLinks = {
+    onOpenProposal: (nodeId) => {
+      if (edit && !leaveEdit()) return;
+      setWikiTour(null);
+      setShowDecisions(false);
+      setShowChanges(false);
+      setShowVisibility(false);
+      setProposalPane({ nodeId, paragraph: null });
+      bodyRef.current?.scrollTo({ top: 0 });
+    },
+    onOpenDoc: (path) => void openFromAsk(path, null),
+    onOpenNode: (nodeId) => selectNode(nodeId),
+  };
   /** A paragraph's marker: one proposal opens straight away, more open as a list. */
   const openParagraphProposals = (paragraph: { docPath: string; quote: string }, ids: string[]) => {
     if (edit && !leaveEdit()) return;
     setShowChanges(false);
     setShowVisibility(false);
+    setShowDecisions(false);
     setProposalPane({ nodeId: ids.length === 1 ? ids[0] : null, paragraph });
     bodyRef.current?.scrollTo({ top: 0 });
   };
@@ -777,6 +823,7 @@ export function DocsView() {
     if (edit && !leaveEdit()) return;
     setShowChanges(false);
     setShowVisibility(false);
+    setShowDecisions(false);
     setProposalPane(null);
     setWikiTour(id);
   };
@@ -831,6 +878,7 @@ export function DocsView() {
           setWikiTour(null);
           setShowChanges(false);
           setShowVisibility(false);
+          setShowDecisions(false);
           setProposalPane({ nodeId: null, paragraph: null });
         }}
         aria-current={proposalPane ? 'page' : undefined}
@@ -845,6 +893,27 @@ export function DocsView() {
       </button>
     </nav>
   );
+  const decisionsSection = mapId && (
+    <nav aria-label="Decisions" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
+      <button
+        type="button"
+        className="mb-docs-item"
+        onClick={() => {
+          if (edit && !leaveEdit()) return;
+          setWikiTour(null);
+          setShowChanges(false);
+          setShowVisibility(false);
+          setProposalPane(null);
+          setShowDecisions(true);
+          bodyRef.current?.scrollTo({ top: 0 });
+        }}
+        aria-current={showDecisions ? 'page' : undefined}
+        style={{ background: showDecisions ? ACCENT_SOFT : 'transparent', color: showDecisions ? ACCENT : INK, fontWeight: 600 }}
+      >
+        Decisions
+      </button>
+    </nav>
+  );
   // "Your input" (Contributions 5/5): what became of this reader's proposals and +1s; nothing when none.
   const yourInputSection = mapId && (
     <YourInput
@@ -855,6 +924,7 @@ export function DocsView() {
         setWikiTour(null);
         setShowChanges(false);
         setShowVisibility(false);
+        setShowDecisions(false);
         setProposalPane({ nodeId, paragraph: null });
       }}
     />
@@ -1016,7 +1086,9 @@ export function DocsView() {
                 type="button"
                 onClick={() => {
                   setShowVisibility(false);
+                  setShowDecisions(false);
                   setProposalPane(null);
+                  setShowDecisions(false);
                   setShowChanges((v) => !v);
                 }}
                 aria-pressed={showChanges}
@@ -1031,6 +1103,7 @@ export function DocsView() {
                 onClick={() => {
                   setShowChanges(false);
                   setProposalPane(null);
+                  setShowDecisions(false);
                   setShowVisibility((v) => !v);
                 }}
                 aria-pressed={showVisibility}
@@ -1043,6 +1116,7 @@ export function DocsView() {
           {helpSection}
           {toursSection}
           {proposalsSection}
+          {decisionsSection}
           {yourInputSection}
           <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
             {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
@@ -1101,7 +1175,9 @@ export function DocsView() {
               onDocsChanged={() => void loadList()}
             />
           )}
-          {proposalPane && mapId ? (
+          {showDecisions && mapId ? (
+            <DecisionsPane items={decisions} onBack={() => setShowDecisions(false)} links={decisionLinks} />
+          ) : proposalPane && mapId ? (
             <ProposalsPane
               mapId={mapId}
               proposals={proposals}
@@ -1298,6 +1374,7 @@ export function DocsView() {
                       {doc.text}
                     </Markdown>
                   </article>
+                  <PageDecisions items={pageDecisions(decisions ?? [], doc.path)} links={decisionLinks} />
                   {fresh && fresh.status !== 'flagged' && (
                     <footer style={docFooterStyle}>
                       {fresh.status === 'checked'

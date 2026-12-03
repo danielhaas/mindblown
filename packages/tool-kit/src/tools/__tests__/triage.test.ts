@@ -215,6 +215,7 @@ function makeRecorder(): Recorder {
     commentOnProposal: async () => { throw new Error('not used'); },
     supportProposal: async () => { throw new Error('not used'); },
     decideProposal: async () => { throw new Error('not used'); },
+    listDecisions: async () => { throw new Error('not used'); },
   };
   return state;
 }

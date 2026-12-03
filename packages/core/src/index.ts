@@ -972,3 +972,22 @@ export type {
   PageCandidate,
   ProposalIntakeReply,
 } from './proposalIntake.js';
+
+// Decisions page (Onboarding 4/6)
+export {
+  parseDecisionDate,
+  parseDecisionLines,
+  proposalDecisionEntry,
+  nodeDecisionEntries,
+  mergeAskDecisions,
+  revertDecisionEntry,
+  sortDecisions,
+  visibleDecisions,
+  searchDecisions,
+  pageDecisions,
+  matchingDecisions,
+  decisionSummary,
+  MAX_DECISION_MATCHES,
+  DECISION_MATCH_THRESHOLD,
+} from './decisions.js';
+export type { DecisionSource, DecisionOutcome, DecisionEntry, DecisionList, DecisionLine, DecisionNode, AnsweredAsk, RevertedDocChange } from './decisions.js';

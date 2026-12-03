@@ -12,6 +12,7 @@
  * reader's words as written and the duplicates come from a plain text
  * search (the same scoring the server ranks candidates with for the model).
  */
+import type { DecisionEntry } from './decisions.js';
 import type { ProposalAnchor, ProposalKind } from './proposals.js';
 import { MAX_PROPOSAL_TEXT, MAX_PROPOSAL_TITLE, PROPOSAL_KINDS } from './proposals.js';
 
@@ -69,6 +70,11 @@ export interface ProposalDraftResult {
   questions: ProposalQuestion[];
   tickets: ProposalTicketMatch[];
   pages: ProposalPageMatch[];
+  /**
+   * Earlier decisions on the same topic (Onboarding 4/6): "declined on
+   * 12.03 because …" — shown before the reader files. Absent from older servers.
+   */
+  decisions?: DecisionEntry[];
 }
 
 /** POST /api/maps/:id/proposals/plus-one — +1 an existing ticket or proposal instead of filing a new one. */

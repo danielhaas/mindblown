@@ -85,6 +85,11 @@ export interface DocChange {
   branch: string | null;
   mergeCommit: string | null;
   revertPr: { number: number; url: string } | null;
+  /** Onboarding 4/6: why it was reverted (the Decisions page shows it), and when. Absent from older servers. */
+  revertReason?: string | null;
+  revertedAt?: string | null;
+  /** User id of who reverted it. */
+  revertedBy?: string | null;
   createdAt: string;
   mergedAt: string | null;
 }
