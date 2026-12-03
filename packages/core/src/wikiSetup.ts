@@ -39,12 +39,13 @@ export type WikiSetupState = 'done' | 'open' | 'unavailable';
  *   ai-policy    → Settings → AI policy
  *   fill-docs    → POST /api/maps/:id/showcase/docs-fill
  *   draft-tour   → POST /api/maps/:id/showcase/draft
+ *   import-tour  → POST /api/maps/:id/showcase/draft/import (the draft ticket is done, nothing was imported)
  *   open-tour    → the tour, for review; Publish stays the owner's click there
  *   doc-check    → update the map: docDriftSweep true
  *   weekly-mail  → PUT /api/maps/:id/weekly-digest { enabled, weekday }
  *   file-fix     → POST /api/maps/:id/wiki-setup/reader-fix
  */
-export type WikiSetupAction = 'connect-repo' | 'ai-policy' | 'fill-docs' | 'draft-tour' | 'open-tour' | 'doc-check' | 'weekly-mail' | 'file-fix';
+export type WikiSetupAction = 'connect-repo' | 'ai-policy' | 'fill-docs' | 'draft-tour' | 'import-tour' | 'open-tour' | 'doc-check' | 'weekly-mail' | 'file-fix';
 
 export interface WikiSetupTicket {
   id: string;
@@ -106,6 +107,11 @@ export interface WikiSetupInput {
   docsFillTicket: WikiSetupTicket | null;
   tour: { status: 'draft' | 'published' } | null;
   tourTicket: WikiSetupTicket | null;
+  /**
+   * The newest draft ticket that is done. With no tour, its PR merged but
+   * the draft was never imported (a merge MindBlown did not hear of).
+   */
+  tourTicketDone: WikiSetupTicket | null;
   docDriftSweep: boolean;
   weekly: { enabled: boolean; weekday: number };
   readers: WikiReaderSummary | null;
@@ -187,6 +193,9 @@ function tourDraftStep(i: WikiSetupInput): Draft {
   if (i.tour?.status === 'published') return { state: 'done', detail: 'The tour is published.' };
   if (i.tour) return { state: 'done', detail: 'Draft waiting for you.' };
   if (i.tourTicket) return { state: 'open', detail: 'The fleet is drafting the tour; it is imported when its PR merges.', underWay: i.tourTicket };
+  if (i.tourTicketDone && i.repo) {
+    return { state: 'open', detail: `PR merged but the draft was not imported (ticket “${i.tourTicketDone.text}” is done) — Import now.`, action: 'import-tour' };
+  }
   if (!i.repo) return { state: 'unavailable', detail: 'The tour is drafted from the code.', reason: 'no repository' };
   if (!i.fleet) return { state: 'unavailable', detail: 'The tour is drafted from the code.', reason: 'no fleet works this map — the fleet drafts the tour' };
   return { state: 'open', detail: 'No tour yet: the fleet drafts a guided read-through from the code.', action: 'draft-tour' };

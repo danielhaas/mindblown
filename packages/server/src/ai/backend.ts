@@ -373,6 +373,11 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     listShowcaseSuggestions: (mapId, opts) => showcaseService.listSuggestions(mapId, userId, opts ?? {}),
     draftShowcase: (mapId, input) => showcaseDraft.startShowcaseDraft(mapId, userId, input),
     buildQuickShowcase: (mapId) => buildQuickShowcase(mapId),
+    importShowcaseDraft: async (mapId) => {
+      const r = await showcaseDraft.importShowcaseDraft(mapId, null);
+      if (!r.imported) throw new Error(r.reason);
+      return { imported: true, chapters: r.chapters, openQuestions: r.openQuestions };
+    },
     addAnswerToDocs: (mapId, question) => askDocs.addAnswerToDocs(mapId, userId, { question }),
     listDocChanges: (mapId) => askDocs.listDocChanges(mapId),
     async getDocsFill(mapId) {
@@ -934,6 +939,8 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   'draftShowcase',
   // The quick version: POST /api/maps/:id/showcase/quick asks admin.
   'buildQuickShowcase',
+  // Import the draft now: POST /api/maps/:id/showcase/draft/import asks admin.
+  'importShowcaseDraft',
   // Docs written from questions: GET /api/maps/:id/showcase/doc-changes asks admin.
   'listDocChanges',
   // Fill the docs: GET/POST /api/maps/:id/showcase/docs-fill ask admin.

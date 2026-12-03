@@ -27,6 +27,7 @@ import {
   userReporter,
   wikiSetupSteps,
   WIKI_READER_FIX_TAG,
+  SHOWCASE_DRAFT_TAG,
   type DocsGap,
   type Node as CoreNode,
   type WikiCitationHit,
@@ -166,6 +167,11 @@ function openTickets(nodes: CoreNode[], tag: string, isDone: (s: string | null) 
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** The map's tickets with this tag that are done, newest first. */
+function doneTickets(nodes: CoreNode[], tag: string, isDone: (s: string | null) => boolean): CoreNode[] {
+  return nodes.filter((n) => !n.deletedAt && n.tags.includes(tag) && isDone(n.status)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 const ticketOf = (n: CoreNode | undefined | null): WikiSetupTicket | null => (n ? { id: n.id, text: n.text, status: n.status } : null);
 
 async function readDismissed(mapId: string): Promise<WikiSetupStepId[]> {
@@ -224,6 +230,7 @@ export async function wikiSetupStatus(mapId: string): Promise<WikiSetupStatus | 
     docsFillTicket: docsFill?.openTicket ?? null,
     tour: showcase ? { status: showcase.status === 'published' ? 'published' : 'draft' } : null,
     tourTicket: draft?.openTicket ?? null,
+    tourTicketDone: ticketOf(doneTickets(nodes, SHOWCASE_DRAFT_TAG, isDone)[0]),
     docDriftSweep: map.docDriftSweep === true,
     weekly: weekly ?? { enabled: false, weekday: 5 },
     readers,

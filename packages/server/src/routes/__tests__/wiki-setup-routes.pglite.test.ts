@@ -38,7 +38,7 @@ vi.mock('../../ai/policy.js', async (importOriginal) => ({
 
 import { eq } from 'drizzle-orm';
 import { createForgeClient, type ForgeFetch } from '@mindblown/integrations';
-import { WIKI_READER_FIX_TAG, type WikiSetupStatus, type WikiSetupStep } from '@mindblown/core';
+import { SHOWCASE_DRAFT_TAG, WIKI_READER_FIX_TAG, type WikiSetupStatus, type WikiSetupStep } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { fleets, mapPermissions, maps, nodes, users, workspaces } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
@@ -169,6 +169,23 @@ describe('GET /api/maps/:id/wiki-setup', () => {
     expect(step(s, 'docCheck')).toMatchObject({ state: 'open', action: 'doc-check' });
     expect(step(s, 'weeklyMail')).toMatchObject({ state: 'open', action: 'weekly-mail' });
     expect(step(s, 'readers')).toMatchObject({ state: 'open', action: 'file-fix' });
+  });
+
+  it('draft ticket done, nothing imported: "Tour drafted" stays open with "Import now"; an imported draft closes it', async () => {
+    connectGitea();
+    const mapId = await makeMap({ githubRepoOwner: 'dan', githubRepoName: 'sonarpipe', fleetId: ids.fleet });
+    const [ticket] = await db
+      .insert(nodes)
+      .values({ mapId, text: 'Showcase draft: write a short guided introduction', createdBy: ids.owner, tags: [SHOWCASE_DRAFT_TAG], status: 'done', percentComplete: 100 })
+      .returning();
+    const app = await buildApp();
+    const s = await status(app, mapId);
+    expect(step(s, 'tourDraft')).toMatchObject({ state: 'open', action: 'import-tour', underWay: null });
+    expect(step(s, 'tourDraft').detail).toContain('PR merged but the draft was not imported');
+    expect(step(s, 'tourDraft').detail).toContain(ticket.text);
+
+    await showcaseDb.upsertShowcase(mapId, { status: 'draft' });
+    expect(step(await status(app, mapId), 'tourDraft')).toMatchObject({ state: 'done', action: null });
   });
 
   it('a map whose setup checklist is closed still gets the card', async () => {

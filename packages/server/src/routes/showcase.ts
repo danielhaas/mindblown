@@ -28,6 +28,9 @@
  *   GET    /api/maps/:id/showcase/draft                        admin  → ShowcaseDraftReadiness (can it draft, why not)
  *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created, docsFill } (services/showcaseDraft.ts;
  *          docsFill: the docs fill started with the first draft when the map's docsFill is on — services/docsFill.ts)
+ *   POST   /api/maps/:id/showcase/draft/import                 admin  → { imported: true, chapters, openQuestions } — read
+ *          docs/showcase-draft.md from the default branch now and store it as the draft showcase
+ *          (a draft PR merged without MindBlown hearing of it); 409 NOT_IMPORTED with the reason
  *   POST   /api/maps/:id/showcase/quick                        admin  → 201 { showcase, chapters, via, fallback } — the quick version
  *          of a map with no showcase (services/showcaseQuick.ts); 409 when it has one
  *
@@ -266,6 +269,12 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
       }
       throw err;
     }
+  });
+
+  app.post<MapParams>('/api/maps/:id/showcase/draft/import', ADMIN, async (req, reply) => {
+    const r = await showcaseDraft.importShowcaseDraft(req.params.id, null);
+    if (!r.imported) return reply.status(409).send({ error: { code: 'NOT_IMPORTED', message: r.reason } });
+    return reply.send({ imported: true, chapters: r.chapters, openQuestions: r.openQuestions });
   });
 
   app.post<MapParams>('/api/maps/:id/showcase/quick', ADMIN, async (req, reply) => {

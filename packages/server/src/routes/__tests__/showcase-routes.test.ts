@@ -10,6 +10,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 const MAP = 'mmmm-mmmm';
 const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
 const svc = vi.hoisted(() => ({
+  importDraft: vi.fn(),
   view: vi.fn(),
   save: vi.fn(),
   createChapter: vi.fn(),
@@ -100,6 +101,7 @@ vi.mock('../../services/showcaseDraft.js', async () => {
     ShowcaseDraftError,
     showcaseDraftReadiness: (...a: unknown[]) => svc.readiness(...a),
     startShowcaseDraft: (...a: unknown[]) => svc.startDraft(...a),
+    importShowcaseDraft: (...a: unknown[]) => svc.importDraft(...a),
   };
 });
 vi.mock('../../services/showcaseQuick.js', async () => {
@@ -364,6 +366,27 @@ describe('showcase routes', () => {
     const refused = await app.inject({ method: 'POST', url: `${base}/draft`, payload: {} });
     expect(refused.statusCode).toBe(409);
     expect(refused.json().error).toEqual({ code: 'NO_REPO', message: 'no repo' });
+  });
+});
+
+describe('POST /showcase/draft/import — the draft a merge did not import', () => {
+  it('needs admin; imports from the default branch; a file that cannot be imported is a 409 with the reason', async () => {
+    state.perm = { [MAP]: 'edit' };
+    const app = await buildApp();
+    expect((await app.inject({ method: 'POST', url: `${base}/draft/import` })).statusCode).toBe(403);
+    expect(svc.importDraft).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'admin' };
+    svc.importDraft.mockResolvedValueOnce({ imported: true, showcase: { id: 's1' }, chapters: 6, openQuestions: 5 });
+    const ok = await app.inject({ method: 'POST', url: `${base}/draft/import` });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toEqual({ imported: true, chapters: 6, openQuestions: 5 });
+    expect(svc.importDraft).toHaveBeenCalledWith(MAP, null);
+
+    svc.importDraft.mockResolvedValueOnce({ imported: false, reason: 'Could not read docs/showcase-draft.md: not found' });
+    const refused = await app.inject({ method: 'POST', url: `${base}/draft/import` });
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json().error).toEqual({ code: 'NOT_IMPORTED', message: 'Could not read docs/showcase-draft.md: not found' });
   });
 });
 

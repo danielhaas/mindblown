@@ -1026,6 +1026,11 @@ export function draftShowcase(mapId: string, audience: string): Promise<{ node: 
   return request(`/api/maps/${mapId}/showcase/draft`, { method: 'POST', body: JSON.stringify({ audience }) });
 }
 
+/** Import the fleet's draft now (admin): a draft PR merged without MindBlown hearing of it. A 409 says why it could not. */
+export function importShowcaseDraft(mapId: string): Promise<{ imported: true; chapters: number; openQuestions: number }> {
+  return request(`/api/maps/${mapId}/showcase/draft/import`, { method: 'POST', body: JSON.stringify({}) });
+}
+
 /** Fill the docs (Showcase 16, admin): can the map fill its docs, is a fill under way, is it offered. */
 export function getDocsFill(mapId: string): Promise<DocsFillReadiness> {
   return request<DocsFillReadiness>(`/api/maps/${mapId}/showcase/docs-fill`);

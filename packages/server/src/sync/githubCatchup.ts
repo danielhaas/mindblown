@@ -51,6 +51,7 @@ import { pushKumaHeartbeat } from './kumaPush.js';
 import { sdNotifyWatchdog } from './sdNotify.js';
 import { appBindingKey, clearForgeRefusal, noteForgeRefusal, refusalStatus, rowBindingKey } from './forgeRefusals.js';
 import { issueCloseHeld } from '../db/reporterChecks.js';
+import { catchUpMergedPrs } from './mergedPrCatchup.js';
 
 // ── Per-repo auth-failure tracking (#75) ─────────────────────────
 //
@@ -167,6 +168,8 @@ export interface ReconcileResult {
    * Absent on error-path results — the backstop never ran.
    */
   workStarted?: number;
+  /** Gitea PRs merged on the forge without a webhook delivery, post-merge flow run this tick (sync/mergedPrCatchup.ts). */
+  mergedPrsCaughtUp?: number;
   durationMs: number;
   since: string | null;
   error?: string;          // present when reconcile failed before completion
@@ -1050,6 +1053,17 @@ export async function reconcileRepo(target: RepoTarget): Promise<ReconcileResult
     }
   }
 
+  // ── Gitea merges nobody delivered (sync/mergedPrCatchup.ts) ─────
+  // A merge on a Gitea repo whose webhook does not reach this server ran
+  // none of the post-merge flow (draft import, done with merge facts).
+  // Best effort: a failure here neither fails the tick nor holds the cursor.
+  let mergedPrsCaughtUp = 0;
+  try {
+    mergedPrsCaughtUp = (await catchUpMergedPrs(target.owner, target.repo, forge)).applied;
+  } catch (err) {
+    console.warn('[merge-catchup] reading merged PRs failed for', repoLabel, ':', err instanceof Error ? err.message : err);
+  }
+
   // Only bump `lastSyncedAt` when both passes succeeded for every issue in
   // the window. Bumping past a failed issue would mean the next catchup
   // tick skips it entirely (it's no longer "changed since cursor"), so
@@ -1107,6 +1121,7 @@ export async function reconcileRepo(target: RepoTarget): Promise<ReconcileResult
     ingested: ingestCreated,
     ingestErrored,
     workStarted,
+    mergedPrsCaughtUp,
     durationMs: Date.now() - startedAt.getTime(),
     since,
   };

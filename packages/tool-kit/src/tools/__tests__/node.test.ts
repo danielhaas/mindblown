@@ -184,6 +184,7 @@ function makeRecordingBackend(): {
     listShowcaseSuggestions: async () => { throw new Error('not implemented'); },
     draftShowcase: async () => { throw new Error('not implemented'); },
     buildQuickShowcase: async () => { throw new Error('not implemented'); },
+    importShowcaseDraft: async () => { throw new Error('not implemented'); },
     addAnswerToDocs: async () => { throw new Error('not implemented'); },
     listDocChanges: async () => { throw new Error('not implemented'); },
     getDocsFill: async () => { throw new Error('not implemented'); },

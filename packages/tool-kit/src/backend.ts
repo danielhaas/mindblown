@@ -650,6 +650,13 @@ export interface ToolBackend {
    */
   buildQuickShowcase(mapId: string): Promise<{ showcase: Showcase; chapters: number; via: 'ai' | 'assembled'; fallback: string | null }>;
   /**
+   * Import the fleet's draft now — map admins (REST POST /api/maps/:id/showcase/draft/import): reads
+   * docs/showcase-draft.md from the default branch and stores it as the draft showcase, as a draft
+   * ticket's merge does. For a merge MindBlown did not hear of. A file that cannot be read or parsed,
+   * or a published showcase, is refused with the reason.
+   */
+  importShowcaseDraft(mapId: string): Promise<{ imported: true; chapters: number; openQuestions: number }>;
+  /**
    * "Add this to the docs" (Showcase 15, REST POST /api/maps/:id/showcase/ask/docs — view is enough): the map's AI
    * writes a docs/ section on the question's topic from the code, a second AI call checks it, and the PR merges
    * on its own when every guard holds — else it waits for a person, with the reasons.

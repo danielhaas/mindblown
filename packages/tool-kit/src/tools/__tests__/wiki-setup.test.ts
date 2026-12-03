@@ -36,6 +36,7 @@ function status(over: Partial<Parameters<typeof wikiSetupSteps>[0]> = {}): WikiS
     docsFillTicket: { id: 'n-fill', text: 'Fill the docs', status: 'in_progress' },
     tour: { status: 'draft' as const },
     tourTicket: null,
+    tourTicketDone: null,
     docDriftSweep: false,
     weekly: { enabled: false, weekday: 5 },
     readers,
@@ -94,6 +95,18 @@ describe('wiki_setup_status', () => {
     const out3 = await wikiSetupStatusTool.handler({ getWikiSetup: async () => ready } as unknown as ToolBackend, { mapId: 'm1' });
     expect(out3).toContain('7/7 wanted steps done — Wiki ready ✓');
     expect(out3).not.toContain('Next:');
+  });
+});
+
+describe('wiki_setup_status — a draft ticket done, nothing imported', () => {
+  it('"Tour drafted" stays open: the PR merged but the draft was not imported — import_showcase_draft', async () => {
+    const lost = status({ tour: null, tourTicketDone: { id: 'n-draft', text: 'Showcase draft', status: 'done' } });
+    const out = await wikiSetupStatusTool.handler({ getWikiSetup: async () => lost } as unknown as ToolBackend, { mapId: 'm1' });
+    expect(out).toContain('4. [ ] Tour drafted — PR merged but the draft was not imported (ticket “Showcase draft” is done) — Import now.');
+    expect(out).toContain('How: import_showcase_draft');
+    // Imported: done again, whatever the ticket.
+    const imported = status({ tourTicketDone: { id: 'n-draft', text: 'Showcase draft', status: 'done' } });
+    expect(imported.steps.find((s) => s.id === 'tourDraft')).toMatchObject({ state: 'done', action: null });
   });
 });
 

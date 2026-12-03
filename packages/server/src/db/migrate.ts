@@ -2186,5 +2186,17 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   // The Wiki setup card: the steps the owner dismissed on this map.
   await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS wiki_setup_dismissed JSONB`);
 
+  // Merged PRs the post-merge flow ran for (sync/mergedPrCatchup.ts): the
+  // Gitea merge catch-up skips them.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS forge_merged_prs (
+      repo TEXT NOT NULL,
+      pr_number INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (repo, pr_number)
+    )
+  `);
+
   console.log('[db] Migrations complete.');
 }

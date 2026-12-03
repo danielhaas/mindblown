@@ -16,6 +16,7 @@ const HOW: Record<WikiSetupAction, string> = {
   'ai-policy': "update_map(aiPolicy: 'any' or 'local') — the person decides which model may read the map's content.",
   'fill-docs': 'fill_docs(start: true) — a ticket for the fleet; the pages merge on their own when the check passes.',
   'draft-tour': 'draft_showcase — a ticket for the fleet; the draft is imported when its PR merges.',
+  'import-tour': 'import_showcase_draft — the draft ticket is done but its file was never imported; this reads it from the default branch now.',
   'open-tour': 'The owner reviews the draft in the Wiki tab (Tours) and clicks Publish — never publish it for them.',
   'doc-check': 'update_map(docDriftSweep: true).',
   'weekly-mail': 'The owner switches it on in the Wiki tab\'s setup card or map Settings → Weekly "what changed" (with the weekday).',

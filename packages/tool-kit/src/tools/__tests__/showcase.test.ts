@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { docsGapCheck } from '@mindblown/core';
 import type { DocChange, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseView } from '@mindblown/core';
-import { addAnswerToDocsTool, buildQuickShowcaseTool, draftShowcaseTool, fillDocsTool, listDocChangesTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
+import { addAnswerToDocsTool, buildQuickShowcaseTool, draftShowcaseTool, importShowcaseDraftTool, fillDocsTool, listDocChangesTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
 import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
 
@@ -200,6 +200,21 @@ describe('showcase tools', () => {
     expect(await buildQuickShowcaseTool.handler(backend, { mapId: 'm1' } as never)).toContain('assembled without a model (the AI failed: timeout)');
     expect(calls).toEqual(['m1', 'm1']);
     expect(allTools.map((t) => t.name)).toContain('build_quick_showcase');
+  });
+
+  it('import_showcase_draft imports the map\'s draft through the backend and says what came in', async () => {
+    const calls: string[] = [];
+    const backend = {
+      importShowcaseDraft: async (mapId: string) => {
+        calls.push(mapId);
+        return { imported: true as const, chapters: 6, openQuestions: 5 };
+      },
+    } as unknown as ToolBackend;
+    const out = await importShowcaseDraftTool.handler(backend, { mapId: 'm1' } as never);
+    expect(out).toContain('6 chapter(s), 5 open question(s)');
+    expect(calls).toEqual(['m1']);
+    expect(() => z.object(importShowcaseDraftTool.schema).parse({})).toThrow();
+    expect(allTools.map((t) => t.name)).toContain('import_showcase_draft');
   });
 
   it('add_answer_to_docs round trip: the question goes to the backend; merged / waiting say so with the PR and the reasons', async () => {

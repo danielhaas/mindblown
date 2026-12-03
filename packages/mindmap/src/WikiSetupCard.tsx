@@ -159,6 +159,20 @@ export function WikiSetupCard({ onOpenTour, compact = false }: { onOpenTour?: ()
             {busy === s.id ? 'Filing…' : 'Draft the tour'}
           </button>
         );
+      case 'import-tour':
+        return (
+          <button
+            type="button"
+            style={button}
+            disabled={disabled}
+            onClick={() => void run(s.id, async () => {
+              const r = await api.importShowcaseDraft(mapId);
+              return `Draft imported: ${r.chapters} chapter(s), ${r.openQuestions} open question(s).`;
+            })}
+          >
+            {busy === s.id ? 'Importing…' : 'Import now'}
+          </button>
+        );
       case 'open-tour':
         return onOpenTour ? <button type="button" style={button} onClick={onOpenTour}>Review the tour</button> : null;
       case 'doc-check':
