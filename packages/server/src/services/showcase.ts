@@ -66,12 +66,19 @@ async function requireChapter(mapId: string, chapterId: string): Promise<Showcas
   return chapter;
 }
 
-/** For a viewer below edit: sources with the hidden ones as `{ path: '', internal: true }`. Null for edit and admin. */
+/**
+ * For a viewer below edit: the sources ("Where this lives", a dive's
+ * "Sources") without the ones hidden from readers — left out, not blanked:
+ * a reader is neither pointed at a hidden path nor shown an empty entry.
+ * Null for edit and admin, who see them all.
+ */
 async function readerRedactor(mapId: string, userId: string | null): Promise<((sources: ShowcaseSource[]) => Promise<ShowcaseSource[]>) | null> {
   const gate = await readerGateForMap(mapId, userId);
   if (!gate.reader) return null;
-  return async (sources) =>
-    Promise.all(sources.map(async (s) => ((await gate.hiddenReason(s.path.trim().replace(/^\.?\/+/, ''))) ? { path: '', internal: true } : s)));
+  return async (sources) => {
+    const hidden = await Promise.all(sources.map((s) => gate.hiddenReason(s.path.trim().replace(/^\.?\/+/, ''))));
+    return sources.filter((s, i) => s.path.trim() && !hidden[i]);
+  };
 }
 
 /** The showcase as this reader sees it: every chapter, the dives canSeeDive lets through. A draft only for admins. */
@@ -86,7 +93,7 @@ export async function getShowcaseView(mapId: string, userId: string | null): Pro
   const chapters = await showcaseDb.listChapters(showcase.id);
   const dives = await showcaseDb.listDives(chapters.map((c) => c.id));
   const visible = dives.filter((d) => canSeeDive(d, userId, admin));
-  // What readers may see (Onboarding 2/6): a source hidden from readers is cited as "an internal file".
+  // What readers may see (Onboarding 2/6): a source hidden from readers is left out.
   const redact = admin ? null : await readerRedactor(mapId, userId);
   const view = (sources: ShowcaseSource[]) => (redact ? redact(sources) : Promise.resolve(sources));
   return {

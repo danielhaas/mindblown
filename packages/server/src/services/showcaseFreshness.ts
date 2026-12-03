@@ -42,7 +42,7 @@ import { getMapAiPolicy, resolveProviderForMap } from '../ai/policy.js';
 import type { ChatProvider } from '../ai/providers/types.js';
 import type { ForgeMapContext } from '../lib/githubContext.js';
 import { broadcast } from '../ws.js';
-import { repoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
+import { readerRepoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
 import { blob, forgetRepoTree, snapshot } from './repoDocs.js';
 
 /** Sections one re-check reads; more are left to the owner. */
@@ -275,7 +275,7 @@ async function flagAndRecheck(
   try {
     if ((await getMapAiPolicy(mapId)) === 'none') throw new Error("The map's AI policy is No AI");
     const provider = opts.provider ?? (await resolveProviderForMap(mapId));
-    const io = opts.io ?? repoToolIo(mapId, provider);
+    const io = opts.io ?? readerRepoToolIo(mapId, provider);
     const diffFiles = files.filter((f) => checked.some((c) => c.files.includes(f.path)));
     const { answer } = await runRepoToolTurns(provider, RECHECK_SYSTEM_PROMPT, recheckMessage(checked, diffFiles, pr), io, RECHECK_TOKEN_BUDGET);
     verdicts = parseRecheckReply(answer);

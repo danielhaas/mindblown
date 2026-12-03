@@ -296,4 +296,33 @@ describe('Fill the docs (PGlite, stubbed checker, in-memory forge)', () => {
     expect(await checkDocsFillPr('o/r', { ...prOf(number, node!.id), headRepo: null }, { io })).toBeNull();
     expect(await checkDocsFillPr('o/r', { ...prOf(number, node!.id), headRef: 'docs-please-merge' }, { io })).toBeNull();
   });
+
+  it('only from files readers may see: the briefs name the hidden paths, a hidden doc covers nothing, a page citing deploy/ship.sh waits', async () => {
+    repo = memoryForge({
+      'README.md': '# Navy\n\nA ship tracker.\n',
+      'docs/architecture.md': GUIDE,
+      'src/server.ts': "app.get('/api/ships')",
+      'deploy/ship.sh': '#!/bin/sh\nrsync -a . box:/srv/navy\n',
+      // A full API reference — but it names an internal host, so readers never see it.
+      'docs/api.md': '# API\n\n## Endpoints\n\n- `GET /api/ships` on api.navy.internal lists the ships, with request and response examples.\n',
+    });
+    forgeState.ctx = { forge: repo.forge, owner: 'o', repo: 'r', token: 't' };
+    await seedMap();
+    const draft = await startShowcaseDraft(mapId, owner, {});
+    const fill = draft.docsFill!;
+    for (const brief of [draft.node.description!, fill.node!.description!]) {
+      expect(brief).toContain('**Only from files readers may see.**');
+      expect(brief).toContain('  - `deploy/`');
+      expect(brief).not.toContain('docs/api.md`\n');
+    }
+    // The hidden docs/api.md does not cover the API page for readers; the fill writes beside it, never over it.
+    expect(fill.gap.pages.find((p) => p.kind === 'api')?.status).not.toBe('covered');
+    expect(fill.gap.pages.find((p) => p.kind === 'api')?.target).not.toBe('docs/api.md');
+
+    const number = repo.fleetPr('fill-1', { 'docs/deploying.md': '# Deploying\n\nA release runs `deploy/ship.sh`.\n\nSources: [`deploy/ship.sh`](../deploy/ship.sh), [`src/server.ts`](../src/server.ts)\n' });
+    const changes = (await checkDocsFillPr('o/r', prOf(number, fill.node!.id), { checker: stubChecker(PASS).provider, io }))!;
+    expect(changes[0].status).toBe('waiting');
+    expect(changes[0].reasons).toContain('cites a file hidden from readers: deploy/ship.sh');
+    expect(repo.forge.mergePullRequest).not.toHaveBeenCalled();
+  });
 });
