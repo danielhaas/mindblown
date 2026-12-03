@@ -228,7 +228,8 @@ describe('Wiki tab — what readers see (Team onboarding 2/6)', () => {
     expect(within(nav()).getAllByRole('img', { name: "Readers don't see this" })).toHaveLength(1);
     expect(screen.getByRole('note', { name: "Readers don't see this" }).textContent).toContain('private IP address');
     useMindmapStore.setState({ wikiPage: null });
-    await screen.findByRole('heading', { name: 'Navy' });
+    // A loaded CI runner took over the default 1 s here (PR #805); the page does come.
+    await screen.findByRole('heading', { name: 'Navy' }, { timeout: 5000 });
     expect(screen.queryByRole('note', { name: "Readers don't see this" })).toBeNull();
   });
 });

@@ -17,7 +17,7 @@
  * a plain text search — the same dialog, no questions.
  */
 import { useState } from 'react';
-import { decisionSummary, isJunkRequest, type ProposalAnchor, type ProposalDraftResult, type ProposalKind, type ProposalTicketMatch } from '@mindblown/core';
+import { decisionSummary, isJunkRequest, markdownToPlain, type ProposalAnchor, type ProposalDraftResult, type ProposalKind, type ProposalTicketMatch } from '@mindblown/core';
 import * as api from './api.js';
 import { EMPTY_URL_STATE, serializeUrlState } from './urlState.js';
 import { wikiPageHref } from './showcase.js';
@@ -131,7 +131,7 @@ export function SuggestDialog({
         {change && <p style={{ margin: '0 0 10px', fontSize: 12, color: MUTED }}>{WRONG_VS_CHANGE}</p>}
         {anchor && (
           <blockquote aria-label="The paragraph" style={quoteStyle}>
-            {anchor.quote.length > 400 ? `${anchor.quote.slice(0, 400)}…` : anchor.quote}
+            {quoteShown(anchor.quote)}
             <div style={{ fontSize: 11, color: FAINT, marginTop: 4 }}>{anchor.docPath}</div>
           </blockquote>
         )}
@@ -475,6 +475,12 @@ const panel: React.CSSProperties = {
   boxSizing: 'border-box',
   fontFamily: 'inherit',
 };
+/** The paragraph as the reader saw it on the page — words, not `**` — cut at 400 characters. */
+function quoteShown(quote: string): string {
+  const plain = markdownToPlain(quote).trim();
+  return plain.length > 400 ? `${plain.slice(0, 400)}…` : plain;
+}
+
 const quoteStyle: React.CSSProperties = {
   margin: '0 0 10px',
   padding: '6px 10px',

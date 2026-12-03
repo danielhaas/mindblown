@@ -34,6 +34,8 @@ import { useAiCapabilities } from './aiCapabilities.js';
 import { ProjectSetupWizard, takeSetupResume, type SetupWizardStep } from './ProjectSetupWizard.js';
 import { ProjectSetupCard } from './ProjectSetupCard.js';
 import { SetupView, useIsMapAdmin } from './SetupView.js';
+import { useIsViewOnly } from './useCanEditMap.js';
+import { NotificationsDialog } from './NotificationsDialog.js';
 import { MapChatPanel } from './MapChatPanel.js';
 import { useMapChatUnread } from './useMapChatUnread.js';
 import { useUrlState } from './useUrlState.js';
@@ -344,7 +346,9 @@ function UserMenu({
   onTrash,
   onGitHub,
   onSettings,
+  onNotifications,
   onLogout,
+  viewOnly = false,
 }: {
   user: { name?: string | null; email?: string | null } | null;
   onShare: () => void;
@@ -352,7 +356,11 @@ function UserMenu({
   onTrash: () => void;
   onGitHub: () => void;
   onSettings: () => void;
+  /** "Your notifications" — the daily mail and the weekly "what changed", the person's own switches. */
+  onNotifications: () => void;
   onLogout: () => void;
+  /** View access on the open map: no entries that only change the map (the server refuses them). */
+  viewOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -452,13 +460,15 @@ function UserMenu({
               {user.email}
             </div>
           )}
-          <MenuItem
-            label="Share map…"
-            onClick={() => {
-              setOpen(false);
-              onShare();
-            }}
-          />
+          {!viewOnly && (
+            <MenuItem
+              label="Share map…"
+              onClick={() => {
+                setOpen(false);
+                onShare();
+              }}
+            />
+          )}
           <MenuItem
             label="Import / Export…"
             onClick={() => {
@@ -466,19 +476,30 @@ function UserMenu({
               onImportExport();
             }}
           />
-          <MenuItem
-            label="Trash"
-            onClick={() => {
-              setOpen(false);
-              onTrash();
-            }}
-          />
+          {!viewOnly && (
+            <MenuItem
+              label="Trash"
+              onClick={() => {
+                setOpen(false);
+                onTrash();
+              }}
+            />
+          )}
           <MenuDivider />
+          {!viewOnly && (
+            <MenuItem
+              label="Issue tracker integration…"
+              onClick={() => {
+                setOpen(false);
+                onGitHub();
+              }}
+            />
+          )}
           <MenuItem
-            label="Issue tracker integration…"
+            label="Your notifications…"
             onClick={() => {
               setOpen(false);
-              onGitHub();
+              onNotifications();
             }}
           />
           <MenuItem
@@ -837,7 +858,7 @@ export function MapList({
 
 // ── Editable map name ──────────────────────────────────────────
 
-function EditableMapName({ name, onChange }: { name: string; onChange: (v: string) => void }) {
+function EditableMapName({ name, onChange, readOnly = false }: { name: string; onChange: (v: string) => void; readOnly?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(name);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -851,23 +872,30 @@ function EditableMapName({ name, onChange }: { name: string; onChange: (v: strin
     }
   }, [editing]);
 
-  if (!editing) {
+  if (!editing || readOnly) {
     return (
       <span
-        onClick={() => setEditing(true)}
+        onClick={readOnly ? undefined : () => setEditing(true)}
         style={{
           fontSize: 15,
           fontWeight: 700,
           color: '#1e293b',
           letterSpacing: '-0.01em',
-          cursor: 'pointer',
+          cursor: readOnly ? 'default' : 'pointer',
           padding: '2px 4px',
           borderRadius: 4,
           transition: 'background 0.15s',
+          // A long name gives way to the tabs instead of pushing the header wide.
+          maxWidth: 240,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          flexShrink: 1,
+          minWidth: 40,
         }}
-        onMouseOver={(e) => (e.currentTarget.style.background = '#f1f5f9')}
-        onMouseOut={(e) => (e.currentTarget.style.background = 'transparent')}
-        title="Click to rename"
+        onMouseOver={readOnly ? undefined : (e) => (e.currentTarget.style.background = '#f1f5f9')}
+        onMouseOut={readOnly ? undefined : (e) => (e.currentTarget.style.background = 'transparent')}
+        title={readOnly ? name : 'Click to rename'}
       >
         {name}
       </span>
@@ -1537,13 +1565,16 @@ export function App() {
   const [aiChatOpen, setAiChatOpen] = useState(false);
   // Server-declared AI capabilities: no chat affordance at all on a
   // no-LLM install (role visibility via showPanel still applies on top).
+  // View access on the open map: the chrome shows what they can use (tabs, no write buttons).
+  const viewOnly = useIsViewOnly();
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const ai = useAiCapabilities(currentMapId);
   const aiChatAvailable = ai.chat && showPanel('aiChat');
   // Ticket intake (#387) — "add a ticket to the plan" lives in the top bar
   // and the command palette, in every view; the node context menu stays as
   // the secondary way in. Parent hint = the selected node, else the root.
   const [ticketIntakeOpen, setTicketIntakeOpen] = useState(false);
-  const ticketIntakeAvailable = ai.chat && !!currentMapId;
+  const ticketIntakeAvailable = ai.chat && !!currentMapId && !viewOnly;
   const [aiChatMinimised, setAiChatMinimised] = useState(false);
   const [mapChatOpen, setMapChatOpen] = useState(false);
   const [mapChatMinimised, setMapChatMinimised] = useState(false);
@@ -1865,8 +1896,9 @@ export function App() {
   }
 
   return (
-    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
-      {/* Top bar */}
+    // overflow hidden: a panel opening (Blocked) never makes the page scroll sideways.
+    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {/* Top bar — one line at any width: the tabs scroll, the right side never gets cut */}
       <div
         style={{
           height: 48,
@@ -1874,14 +1906,16 @@ export function App() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          gap: 12,
           padding: '0 16px 0 8px',
           borderBottom: '1px solid #e2e8f0',
           background: '#ffffff',
           zIndex: 10,
+          minWidth: 0,
         }}
       >
         {/* Left: back button + map name */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 auto' }}>
           <button
             onClick={closeMap}
             style={{
@@ -1913,6 +1947,7 @@ export function App() {
           <EditableMapName
             name={currentMap?.name ?? 'Untitled'}
             onChange={updateMapName}
+            readOnly={viewOnly}
           />
 
           <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
@@ -1922,13 +1957,14 @@ export function App() {
             active={activeView}
             role={viewRole}
             isMapAdmin={isMapAdmin}
+            viewOnly={viewOnly}
             onChange={setActiveView}
             badges={isMapAdmin ? { wiki: showcasePending } : undefined}
           />
         </div>
 
         {/* Right: sprint indicator + stats */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
           {/* New ticket (AI intake) */}
           {ticketIntakeAvailable && (
             <button
@@ -2285,7 +2321,9 @@ export function App() {
             onTrash={() => setTrashDialogOpen(true)}
             onGitHub={() => setGithubSettingsOpen(true)}
             onSettings={openWorkspaceSettings}
+            onNotifications={() => setNotificationsOpen(true)}
             onLogout={logout}
+            viewOnly={viewOnly}
           />
         </div>
       </div>
@@ -2307,8 +2345,9 @@ export function App() {
         >
           <span>
             This map is archived (since {currentMap.archivedAt.slice(0, 10)}). Issue sync, triage, dispatch,
-            agent tool calls and other automated actions are paused; you can still edit it by hand.
+            agent tool calls and other automated actions are paused{viewOnly ? '.' : '; you can still edit it by hand.'}
           </span>
+          {!viewOnly && (
           <button
             onClick={openWorkspaceSettings}
             style={{
@@ -2325,6 +2364,7 @@ export function App() {
           >
             Unarchive…
           </button>
+          )}
         </div>
       )}
 
@@ -2518,6 +2558,9 @@ export function App() {
           anchor={settings.anchor}
         />
       )}
+
+      {/* Your notifications — the person's own mail switches (user menu) */}
+      {notificationsOpen && <NotificationsDialog onClose={() => setNotificationsOpen(false)} />}
 
       {/* Help / User Guide */}
       {helpOpen && <HelpOverlay onClose={() => setHelpOpen(false)} />}

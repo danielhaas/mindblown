@@ -3,12 +3,14 @@
  * Settings. Admins switch it off for the map and pick its weekday, and
  * preview the message any member would get for the past week (a view-only
  * one too: what they see is what readers may see). Everyone else sees the
- * day and previews their own; their opt-out is in their own Settings.
+ * day and previews their own; their opt-out is under "Your notifications"
+ * (user menu) and on the People page (WeeklyMail.tsx).
  */
 import { useEffect, useState } from 'react';
 import { WEEKDAY_NAMES } from '@mindblown/core';
 import { getMapWeekly, previewMapWeekly, setMapWeekly, type MapWeekly, type WeeklyPreview } from './api.js';
 import { useMindmapStore } from './store.js';
+import { WeeklyPreviewFrame } from './WeeklyMail.js';
 
 const button = { fontSize: 12, padding: '4px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' } as const;
 const hint = { fontSize: 12, color: '#64748b' } as const;
@@ -126,9 +128,7 @@ export function MapWeeklyPanel() {
                   : `Would go ${preview.channel === 'slack' ? 'as a Slack DM' : preview.channel === 'mail' ? 'by mail' : 'nowhere (no mail or Slack set up on the server)'}.`}
           </div>
           {preview.wouldSend || !preview.mapEnabled || preview.optedOut ? (
-            <pre style={{ fontSize: 12, whiteSpace: 'pre-wrap', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: 10, marginTop: 6, maxHeight: 360, overflow: 'auto' }}>
-              {preview.text}
-            </pre>
+            <WeeklyPreviewFrame preview={preview} />
           ) : null}
         </div>
       )}

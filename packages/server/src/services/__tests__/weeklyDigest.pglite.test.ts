@@ -38,7 +38,7 @@ import * as weeklyDb from '../../db/weeklyDigests.js';
 import { localDay } from '../../lib/localDay.js';
 import { _resetRepoDocsCacheForTests } from '../repoDocs.js';
 import { decideProposal, propose, supportProposal, type ProposalError } from '../proposals.js';
-import { previewWeekly, runWeeklyDigests, weekdayOf } from '../weeklyDigest.js';
+import { myWeekly, previewWeekly, runWeeklyDigests, weekdayOf } from '../weeklyDigest.js';
 import * as digestMailsDb from '../../db/digestMails.js';
 
 const CFG = { hour: 0, timeZone: 'Europe/Zurich' };
@@ -189,6 +189,12 @@ describe('the weekly "what changed" message (Onboarding 5/6, PGlite)', () => {
     await db.insert(nodes).values({ mapId: m.id, parentId: n.id, text: 'Done', createdBy: o.id, status: 'done', completedAt: new Date(now.getTime() - DAY) });
     expect((await runWeeklyDigests(now, CFG)).checked).toBe(0);
     expect(mail.send).not.toHaveBeenCalled();
+  });
+
+  it("the person's own list names the day and where it goes (their switch in Your notifications)", async () => {
+    await seedWeek();
+    const mine = await myWeekly(maren);
+    expect(mine).toEqual([expect.objectContaining({ mapId, mapEnabled: true, enabled: true, channel: 'mail' })]);
   });
 
   it('whoever switched the daily mail off gets no weekly one either', async () => {

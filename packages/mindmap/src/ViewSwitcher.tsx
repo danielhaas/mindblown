@@ -1,7 +1,11 @@
 /**
  * The view tabs above the map (App.tsx): the role's tabs (roles.ts) in
- * on-screen order, plus Setup for the map's admins in every role.
+ * on-screen order, plus Setup for the map's admins in every role. A
+ * view-only reader gets Wiki, Overview, Kanban and Releases on the bar and
+ * the rest under "More".
  */
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import type { ActiveView } from './store.js';
 import type { ViewRole } from './roles.js';
 import { isTabShown } from './roles.js';
@@ -39,10 +43,28 @@ export const VIEW_TABS: { id: ActiveView; label: string; enabled: boolean }[] = 
   { id: 'setup', label: 'Setup', enabled: true },
 ];
 
+/**
+ * A view-only reader's tabs on the bar (the rest under "More"): what they
+ * read the project by. Search is the header's own button beside them.
+ */
+export const VIEW_ONLY_TABS: ActiveView[] = ['wiki', 'digest', 'kanban', 'releases'];
+
+/** Which shown tabs sit on the bar and which under "More". */
+export function splitTabs(shown: ActiveView[], viewOnly: boolean): { bar: ActiveView[]; more: ActiveView[] } {
+  if (!viewOnly) return { bar: shown, more: [] };
+  // Setup is the admins' — never a reader's (isTabShown already drops it).
+  const bar = VIEW_TABS.map((t) => t.id).filter((id) => VIEW_ONLY_TABS.includes(id));
+  const more = shown.filter((id) => !VIEW_ONLY_TABS.includes(id) && id !== 'setup');
+  return { bar, more };
+}
+
+const label = (id: ActiveView) => VIEW_TABS.find((t) => t.id === id)?.label ?? id;
+
 export function ViewSwitcher({
   active,
   role,
   isMapAdmin,
+  viewOnly = false,
   onChange,
   badges = {},
 }: {
@@ -50,63 +72,139 @@ export function ViewSwitcher({
   role: ViewRole;
   /** Setup is the map admins' tab — a permission, not a lens. */
   isMapAdmin: boolean;
+  /** View access on the map: a few tabs on the bar, the rest under "More". */
+  viewOnly?: boolean;
   onChange: (v: ActiveView) => void;
   /** A count on a tab (e.g. showcase suggestions waiting on an admin); 0 or absent = none. */
   badges?: Partial<Record<ActiveView, number>>;
 }) {
-  const tabs = VIEW_TABS.filter((tab) => isTabShown(role, tab.id, active, isMapAdmin));
+  const shown = VIEW_TABS.filter((tab) => isTabShown(role, tab.id, active, isMapAdmin)).map((t) => t.id);
+  const { bar, more } = splitTabs(shown, viewOnly);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as globalThis.Node)) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMoreOpen(false);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [moreOpen]);
+  const activeInMore = more.includes(active);
+
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        background: '#f1f5f9',
-        borderRadius: 6,
-        padding: 2,
-        gap: 1,
-      }}
-    >
-      {tabs.map((tab) => {
-        const isActive = tab.id === active;
-        return (
+    <div style={{ display: 'flex', alignItems: 'center', minWidth: 0, flexShrink: 1 }}>
+      <div
+        aria-label="Views"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          background: '#f1f5f9',
+          borderRadius: 6,
+          padding: 2,
+          gap: 1,
+          // Too many tabs for the width: the strip scrolls, the header never wraps or pushes the page wide.
+          minWidth: 0,
+          overflowX: 'auto',
+          scrollbarWidth: 'none',
+        }}
+      >
+        {bar.map((id) => {
+          const isActive = id === active;
+          return (
+            <button key={id} onClick={() => onChange(id)} style={tabStyle(isActive)}>
+              {label(id)}
+              {(badges[id] ?? 0) > 0 && (
+                <span
+                  aria-label={`${badges[id]} waiting`}
+                  style={{
+                    marginLeft: 4,
+                    padding: '0 5px',
+                    borderRadius: 8,
+                    background: '#4f46e5',
+                    color: '#fff',
+                    fontSize: 10,
+                    fontWeight: 600,
+                  }}
+                >
+                  {badges[id]}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {more.length > 0 && (
+        <div ref={moreRef} style={{ position: 'relative', marginLeft: 2, flexShrink: 0 }}>
           <button
-            key={tab.id}
-            onClick={() => tab.enabled && onChange(tab.id)}
-            disabled={!tab.enabled}
-            style={{
-              fontSize: 11,
-              fontWeight: isActive ? 600 : 500,
-              color: !tab.enabled ? '#cbd5e1' : isActive ? '#1e293b' : '#64748b',
-              background: isActive ? '#ffffff' : 'transparent',
-              border: 'none',
-              borderRadius: 4,
-              padding: '3px 10px',
-              cursor: tab.enabled ? 'pointer' : 'default',
-              fontFamily: 'inherit',
-              transition: 'all 0.15s',
-              boxShadow: isActive ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-            }}
+            type="button"
+            data-testid="view-more"
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((o) => !o)}
+            style={{ ...tabStyle(activeInMore), background: activeInMore ? '#ffffff' : '#f1f5f9' }}
           >
-            {tab.label}
-            {(badges[tab.id] ?? 0) > 0 && (
-              <span
-                aria-label={`${badges[tab.id]} waiting`}
-                style={{
-                  marginLeft: 4,
-                  padding: '0 5px',
-                  borderRadius: 8,
-                  background: '#4f46e5',
-                  color: '#fff',
-                  fontSize: 10,
-                  fontWeight: 600,
-                }}
-              >
-                {badges[tab.id]}
-              </span>
-            )}
+            {activeInMore ? `More: ${label(active)}` : 'More'} ▾
           </button>
-        );
-      })}
+          {moreOpen && (
+            <div
+              role="menu"
+              style={{
+                position: 'absolute',
+                top: 'calc(100% + 4px)',
+                left: 0,
+                zIndex: 30,
+                minWidth: 150,
+                background: '#fff',
+                border: '1px solid #e2e8f0',
+                borderRadius: 6,
+                boxShadow: '0 6px 20px rgba(15, 23, 42, 0.12)',
+                padding: 4,
+                display: 'flex',
+                flexDirection: 'column',
+              }}
+            >
+              {more.map((id) => (
+                <button
+                  key={id}
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onChange(id);
+                  }}
+                  style={{ ...tabStyle(id === active), textAlign: 'left', boxShadow: 'none', background: id === active ? '#f1f5f9' : 'transparent' }}
+                >
+                  {label(id)}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+function tabStyle(isActive: boolean): CSSProperties {
+  return {
+    fontSize: 11,
+    fontWeight: isActive ? 600 : 500,
+    color: isActive ? '#1e293b' : '#64748b',
+    background: isActive ? '#ffffff' : 'transparent',
+    border: 'none',
+    borderRadius: 4,
+    padding: '3px 10px',
+    cursor: 'pointer',
+    fontFamily: 'inherit',
+    transition: 'all 0.15s',
+    boxShadow: isActive ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+    // "How to verify" on one line, never three.
+    whiteSpace: 'nowrap',
+    flexShrink: 0,
+  };
 }
