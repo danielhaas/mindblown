@@ -12,6 +12,11 @@
  *   DELETE /api/maps/:id/proposals/:nodeId/support   — take the +1 back                 (view)
  *   GET    /api/maps/:id/proposals/:nodeId/merge-targets — the "Merge into…" picker     (edit)
  *   POST   /api/maps/:id/proposals/:nodeId/decide    — { decision, reason?, mergedInto? } (edit)
+ *   POST   /api/maps/:id/proposals/decide-batch      — { nodeIds, decision: merge|decline|spam, reason?, mergedInto? } (edit)
+ *
+ * Abuse controls live in the service, so every path gets them: 429 over
+ * the per-person rate limit, 409 SELF_SUPPORT / DECIDED / DUPLICATE_PROPOSAL,
+ * 400 UNCLEAR_REQUEST for junk; spam is 404 to everyone but editors and the proposer.
  *
  * View on the map is enough to take part; deciding needs edit. Accepting
  * lets the proposer's text through to the fleet, so — like approving a
@@ -20,7 +25,7 @@
  * nothing run, so an agent with edit may do those.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { DecideProposalInput, ProposalDraftInput, ProposalPlusOneInput, ProposeInput } from '@mindblown/core';
+import type { DecideProposalInput, DecideProposalsInput, ProposalDraftInput, ProposalPlusOneInput, ProposeInput } from '@mindblown/core';
 import { draftProposal } from '../services/proposalIntake.js';
 import * as nodeDb from '../db/nodes.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
@@ -28,6 +33,7 @@ import { isAgentRequest } from '../auth.js';
 import {
   commentOnProposal,
   decideProposal,
+  decideProposals,
   getProposal,
   listOpenProposals,
   listProposals,
@@ -67,12 +73,12 @@ export async function proposalRoutes(app: FastifyInstance): Promise<void> {
 
   app.get<MapParams>('/api/maps/:id/proposals', VIEW, async (req, reply) => {
     if (!req.userId) return unauthorized(reply);
-    return reply.send({ items: await listProposals(req.params.id) });
+    return reply.send({ items: await listProposals(req.params.id, req.userId) });
   });
 
   app.get<ProposalParams>('/api/maps/:id/proposals/:nodeId', VIEW, async (req, reply) => {
     if (!req.userId) return unauthorized(reply);
-    const out = await getProposal(req.params.id, req.params.nodeId);
+    const out = await getProposal(req.params.id, req.params.nodeId, req.userId);
     return 'code' in out ? fail(reply, out) : reply.send(out);
   });
 
@@ -111,6 +117,13 @@ export async function proposalRoutes(app: FastifyInstance): Promise<void> {
   app.delete<ProposalParams>('/api/maps/:id/proposals/:nodeId/support', VIEW, async (req, reply) => {
     if (!req.userId) return unauthorized(reply);
     const out = await supportProposal(req.params.id, req.params.nodeId, req.userId, false);
+    return 'code' in out ? fail(reply, out) : reply.send(out);
+  });
+
+  // Batch (Approvals: select several; "Merge all similar"): merge, decline or spam — accept goes one by one.
+  app.post<MapParams & { Body: DecideProposalsInput }>('/api/maps/:id/proposals/decide-batch', EDIT, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await decideProposals(req.params.id, req.userId, (req.body ?? {}) as DecideProposalsInput);
     return 'code' in out ? fail(reply, out) : reply.send(out);
   });
 

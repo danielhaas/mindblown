@@ -9,6 +9,8 @@ export interface CreateCommentInput {
   text: string;
   /** Default 'comment'. */
   kind?: CommentKind;
+  /** Default now. A copy (a merged proposal's discussion) keeps the original's time. */
+  at?: Date;
 }
 
 export interface ListCommentsFilter {
@@ -23,6 +25,7 @@ export async function createComment(input: CreateCommentInput) {
     userId: input.userId,
     text: input.text,
     kind: input.kind ?? 'comment',
+    ...(input.at ? { createdAt: input.at, updatedAt: input.at } : {}),
   }).returning();
   return comment;
 }

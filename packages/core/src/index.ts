@@ -908,6 +908,7 @@ export {
   PROPOSAL_KINDS,
   PROPOSAL_DECISIONS,
   PROPOSAL_TAG,
+  PROPOSAL_SPAM_TAG,
   PROPOSALS_PARENT,
   MAX_PROPOSAL_TITLE,
   MAX_PROPOSAL_TEXT,
@@ -930,6 +931,17 @@ export {
   proposalCreditLine,
   proposalDecisionNotice,
   proposalShippedNotice,
+  validateDecideBatchInput,
+  MAX_BATCH_DECISIONS,
+  PROPOSAL_RATE_LIMITS,
+  proposalRateRefusal,
+  DUPLICATE_WINDOW_MS,
+  nearIdenticalTitles,
+  isJunkRequest,
+  UNCLEAR_REQUEST,
+  proposalTakesSupport,
+  proposalTakesComments,
+  isProposer,
 } from './proposals.js';
 export type {
   ProposalKind,
@@ -949,6 +961,9 @@ export type {
   ProposalTicket,
   ProposalChangeLink,
   ProposalNotice,
+  DecideProposalsInput,
+  DecideProposalsResult,
+  ProposalRateKind,
 } from './proposals.js';
 // "Suggest a change" / "Suggest an idea" (Contributions 2/5): the AI step and the duplicate offer
 export {

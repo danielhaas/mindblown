@@ -99,7 +99,7 @@ describe('draftProposal without AI (aiPolicy none)', () => {
   });
 
   it('a waiting proposal is a match too, with its +1 count', async () => {
-    const p = ok(await propose(mapId, owner, { kind: 'addition', title: 'Dark mode for the mindmap editor' }));
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Dark mode for the mindmap editor' }));
     ok(await plusOne(mapId, owner, { nodeId: p.nodeId }));
     const r = ok(await draftProposal(mapId, reader, { kind: 'addition', text: 'A dark mode in the editor of the mindmap' }, opts()));
     expect(r.tickets[0]).toMatchObject({ nodeId: p.nodeId, isProposal: true, supporters: 1 });

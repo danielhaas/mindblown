@@ -23,6 +23,7 @@ const svc = vi.hoisted(() => ({
   targets: vi.fn(),
   plusOne: vi.fn(),
   draft: vi.fn(),
+  batch: vi.fn(),
 }));
 const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
 
@@ -36,6 +37,7 @@ vi.mock('../../services/proposals.js', () => ({
   listOpenProposals: (...a: unknown[]) => svc.open(...a),
   mergeTargets: (...a: unknown[]) => svc.targets(...a),
   plusOne: (...a: unknown[]) => svc.plusOne(...a),
+  decideProposals: (...a: unknown[]) => svc.batch(...a),
 }));
 vi.mock('../../services/proposalIntake.js', () => ({ draftProposal: (...a: unknown[]) => svc.draft(...a) }));
 vi.mock('../../db/permissions.js', () => ({
@@ -76,6 +78,7 @@ beforeEach(() => {
   svc.open.mockReset().mockResolvedValue([{ ...proposal, mapName: 'Navy', canDecide: false }]);
   svc.plusOne.mockReset().mockResolvedValue({ nodeId: 'n9', title: 'Goals', isProposal: false, supporters: 1, commented: false });
   svc.draft.mockReset().mockResolvedValue({ ai: false, note: null, title: 'T', description: '', questions: [], tickets: [], pages: [] });
+  svc.batch.mockReset().mockResolvedValue({ decided: [{ ...proposal, stage: 'declined' }], failed: [] });
   svc.targets.mockReset().mockResolvedValue([{ nodeId: 'n9', title: 'Goals', isProposal: false, status: 'todo' }]);
 });
 
@@ -92,10 +95,11 @@ describe('proposal routes', () => {
     const list = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/proposals` });
     expect(list.statusCode).toBe(200);
     expect(list.json()).toEqual({ items: [proposal] });
-    expect(svc.list).toHaveBeenCalledWith(MAP);
+    // The reader goes along: spam is shown to editors (and its proposer) only.
+    expect(svc.list).toHaveBeenCalledWith(MAP, 'u1');
 
     expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/proposals/p1` })).statusCode).toBe(200);
-    expect(svc.get).toHaveBeenCalledWith(MAP, 'p1');
+    expect(svc.get).toHaveBeenCalledWith(MAP, 'p1', 'u1');
 
     const body = { kind: 'change', title: 'Call it a goal', anchor: { docPath: 'docs/a.md', quote: 'q' } };
     const created = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals`, payload: body });
@@ -193,6 +197,30 @@ describe('proposal routes', () => {
     expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/proposals/foreign/merge-targets` })).statusCode).toBe(404);
     svc.targets.mockResolvedValueOnce({ status: 404, code: 'NOT_FOUND', message: 'gone' });
     expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/proposals/p1/merge-targets` })).statusCode).toBe(404);
+  });
+
+  it('batch decide (abuse controls): edit only, the body forwarded, the result returned', async () => {
+    const app = await buildApp();
+    const body = { nodeIds: ['p1', 'p2'], decision: 'spam' };
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/decide-batch`, payload: body })).statusCode).toBe(403);
+    expect(svc.batch).not.toHaveBeenCalled();
+    state.perm = { [MAP]: 'edit' };
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/decide-batch`, payload: body });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ decided: [{ ...proposal, stage: 'declined' }], failed: [] });
+    expect(svc.batch).toHaveBeenCalledWith(MAP, 'u1', body);
+    svc.batch.mockResolvedValueOnce({ status: 400, code: 'VALIDATION_ERROR', message: 'accepting goes one by one' });
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/decide-batch`, payload: { nodeIds: ['p1'], decision: 'accept' } })).statusCode).toBe(400);
+  });
+
+  it('maps the abuse refusals: 429 over the limit, 409 self +1', async () => {
+    const app = await buildApp();
+    svc.propose.mockResolvedValueOnce({ status: 429, code: 'RATE_LIMITED', message: 'Too many proposals' });
+    const limited = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals`, payload: { kind: 'addition', title: 'x' } });
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().error.code).toBe('RATE_LIMITED');
+    svc.support.mockResolvedValueOnce({ status: 409, code: 'SELF_SUPPORT', message: 'You proposed this' });
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/p1/support` })).statusCode).toBe(409);
   });
 
   it('decline without a reason is refused by the service as a 400', async () => {
