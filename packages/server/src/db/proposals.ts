@@ -15,6 +15,8 @@ export interface ProposalRow {
   anchor: ProposalAnchor | null;
   declineReason: string | null;
   mergedInto: string | null;
+  /** The decider's note on a merge; null when none. */
+  mergeNote: string | null;
   createdAt: Date;
   /** Contributions 5/5: when the ship was seen (and told); null before. */
   shippedAt: Date | null;
@@ -30,6 +32,7 @@ function toRow(r: typeof nodeProposals.$inferSelect): ProposalRow {
     anchor: (r.anchor as ProposalAnchor | null) ?? null,
     declineReason: r.declineReason,
     mergedInto: r.mergedInto,
+    mergeNote: r.mergeNote ?? null,
     createdAt: r.createdAt,
     shippedAt: r.shippedAt ?? null,
     shipDocChangeId: r.shipDocChangeId ?? null,
@@ -62,7 +65,7 @@ export async function listProposals(mapId: string): Promise<ProposalRow[]> {
   return rows.map((r) => toRow(r.p));
 }
 
-export async function setDecision(nodeId: string, fields: { declineReason: string | null; mergedInto: string | null }): Promise<void> {
+export async function setDecision(nodeId: string, fields: { declineReason: string | null; mergedInto: string | null; mergeNote?: string | null }): Promise<void> {
   await db.update(nodeProposals).set(fields).where(eq(nodeProposals.nodeId, nodeId));
 }
 

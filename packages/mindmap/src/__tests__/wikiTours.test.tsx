@@ -86,6 +86,9 @@ function setMap({ admin }: { admin: boolean }) {
     activeView: 'wiki',
     wikiPage: null,
     wikiTour: null,
+    wikiChapter: null,
+    wikiDive: null,
+    wikiProposal: null,
     nodes: {},
     computed: new Map(),
     versions: [],
@@ -165,6 +168,20 @@ describe('Tours in the wiki', () => {
     // "I'm a" switches the tour along.
     fireEvent.change(rail.getByRole('combobox'), { target: { value: 'newcomer' } });
     expect(useMindmapStore.getState().wikiTour).toBe('newcomer');
+  });
+
+  it('a tour chapter has a link of its own: opening one writes ?chapter=; a link to it opens that chapter', async () => {
+    setMap({ admin: false });
+    useMindmapStore.setState({ wikiTour: TOUR_DEFAULT });
+    render(<DocsView />);
+    const rail = within(await screen.findByRole('complementary', { name: 'Showcase chapters' }));
+    fireEvent.click(rail.getByRole('button', { name: /How it is built/ }));
+    expect(useMindmapStore.getState().wikiChapter).toBe('c1');
+    cleanup();
+    setMap({ admin: false });
+    useMindmapStore.setState({ wikiTour: TOUR_DEFAULT, wikiChapter: 'c1' });
+    render(<DocsView />);
+    expect(await screen.findByRole('heading', { name: 'How it is built' })).toBeTruthy();
   });
 
   it('a ?tour= link (and a retired ?view=showcase one) lands on the tour', async () => {

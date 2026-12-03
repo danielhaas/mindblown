@@ -25,6 +25,8 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import {
+  decidedSince,
+  decidedSinceLine,
   isOpenProposal,
   proposalMarkerLabel,
   proposalStatusLabel,
@@ -36,6 +38,7 @@ import {
   type ProposalMergeTarget,
   type ProposalSort,
   type ProposalStage,
+  type ProposalTicket,
 } from '@mindblown/core';
 import * as api from './api.js';
 
@@ -63,6 +66,11 @@ export function mergedLabel(m: NonNullable<Proposal['mergedInto']>): string {
   return `Merged into ${m.ref ?? (m.title ? `“${m.title}”` : 'another ticket')}`;
 }
 
+/** "#42", else the target's title in quotes. */
+function mergedTargetName(m: NonNullable<Proposal['mergedInto']>): string {
+  return m.ref ?? (m.title ? `“${m.title}”` : 'the other ticket');
+}
+
 /** The status as a reader reads it. */
 export function stageLabel(p: Pick<Proposal, 'stage' | 'mergedInto'>): string {
   const labels: Record<ProposalStage, string> = {
@@ -74,6 +82,35 @@ export function stageLabel(p: Pick<Proposal, 'stage' | 'mergedInto'>): string {
     done: 'Shipped',
   };
   return p.mergedInto ? `${mergedLabel(p.mergedInto)}${p.stage === 'merged' ? '' : ` · ${labels[p.stage]}`}` : labels[p.stage];
+}
+
+/**
+ * Where an accepted proposal sits on the plan — it is the same node — or
+ * the ticket a merged one went into: the path above it, status, version,
+ * sprint, who is on it, and a way onto the map.
+ */
+export function TicketCard({ ticket, onOpenNode }: { ticket: ProposalTicket; onOpenNode?: (nodeId: string) => void }) {
+  const facts = [
+    ticket.status && `Status: ${ticket.status}`,
+    ticket.version && `Version: ${ticket.version}`,
+    ticket.sprint && `Sprint: ${ticket.sprint}`,
+    ticket.assignees.length > 0 ? `On it: ${ticket.assignees.join(', ')}` : 'Nobody on it yet',
+  ].filter(Boolean);
+  return (
+    <div data-testid="proposal-ticket" style={{ marginTop: 8, padding: '6px 10px', background: '#fff', border: `1px solid ${HAIRLINE}`, borderRadius: 6, fontSize: 12.5, lineHeight: 1.5 }}>
+      <div>
+        <span style={{ color: MUTED }}>On the plan: </span>
+        {ticket.path.length > 0 && <span style={{ color: MUTED }}>{ticket.path.join(' › ')} › </span>}
+        <strong>{ticket.title}</strong>
+      </div>
+      <div style={{ color: MUTED }}>{facts.join(' · ')}</div>
+      {onOpenNode && (
+        <button type="button" onClick={() => onOpenNode(ticket.nodeId)} style={linkButton}>
+          Open the ticket on the map
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** "What changed" once shipped: the pull requests and the wiki change. Nothing before. */
@@ -95,14 +132,65 @@ function ShippedLinks({ proposal }: { proposal: Pick<Proposal, 'stage' | 'shippe
   );
 }
 
+/** When this reader last opened the map's wiki, per browser (ISO 8601). */
+const visitKey = (mapId: string, userId: string) => `mb-wiki-visit:${mapId}:${userId}`;
+
+function readVisit(mapId: string, userId: string): string | null {
+  try {
+    return localStorage.getItem(visitKey(mapId, userId));
+  } catch {
+    return null;
+  }
+}
+
+function writeVisit(mapId: string, userId: string, at: string) {
+  try {
+    localStorage.setItem(visitKey(mapId, userId), at);
+  } catch {
+    // Storage blocked: nothing is marked new next time.
+  }
+}
+
+/**
+ * "New since your last visit": the reader's proposals decided since they
+ * last opened this map's wiki (this browser). Read once when the
+ * proposals arrive — the visit is recorded then — so the next visit shows
+ * the normal page. The first visit marks nothing (the welcome greets them).
+ */
+export function useDecidedSinceLastVisit(mapId: string | null, proposals: Proposal[] | null, userId: string | null): Set<string> {
+  const [fresh, setFresh] = useState<{ key: string; ids: Set<string> } | null>(null);
+  const key = mapId && userId ? `${mapId}:${userId}` : null;
+  useEffect(() => {
+    if (!key || !mapId || !userId || !proposals || fresh?.key === key) return;
+    const last = readVisit(mapId, userId);
+    writeVisit(mapId, userId, new Date().toISOString());
+    setFresh({ key, ids: new Set(last ? decidedSince(proposals, userId, last).map((p) => p.nodeId) : []) });
+  }, [key, mapId, userId, proposals, fresh?.key]);
+  return fresh?.key === key ? fresh.ids : NONE;
+}
+const NONE: Set<string> = new Set();
+
 /**
  * "Your input" (Contributions 5/5) in the wiki sidebar: what became of the
  * reader's proposals and the ones they +1'd. Nothing when there are none.
+ * `fresh`: their proposals decided since their last visit — said once on
+ * top ("2 of your ideas were decided") and marked "new".
  */
-export function YourInput({ proposals, userId, onOpen }: { proposals: Proposal[] | null; userId: string | null; onOpen: (nodeId: string) => void }) {
+export function YourInput({
+  proposals,
+  userId,
+  onOpen,
+  fresh = NONE,
+}: {
+  proposals: Proposal[] | null;
+  userId: string | null;
+  onOpen: (nodeId: string) => void;
+  fresh?: Set<string>;
+}) {
   if (!proposals || !userId) return null;
   const { proposed, supported } = yourInput(proposals, userId);
   if (proposed.length === 0 && supported.length === 0) return null;
+  const freshCount = proposed.filter((p) => fresh.has(p.nodeId)).length;
   const group = (label: string, items: Proposal[]) =>
     items.length > 0 && (
       <div role="group" aria-label={label}>
@@ -113,6 +201,11 @@ export function YourInput({ proposals, userId, onOpen }: { proposals: Proposal[]
               <button type="button" onClick={() => onOpen(p.nodeId)} style={{ ...linkButton, color: INK, fontWeight: 600, textAlign: 'left' }}>
                 {p.title}
               </button>
+              {fresh.has(p.nodeId) && (
+                <span data-testid="your-input-new" style={{ marginLeft: 6, padding: '0 5px', borderRadius: 4, fontSize: 10.5, fontWeight: 700, color: '#fff', background: ACCENT }}>
+                  new
+                </span>
+              )}
               <span style={{ display: 'block', color: p.stage === 'declined' ? DANGER : MUTED }} data-testid="your-input-status">
                 {proposalStatusLabel(p)}
                 <ShippedLinks proposal={p} />
@@ -125,6 +218,11 @@ export function YourInput({ proposals, userId, onOpen }: { proposals: Proposal[]
   return (
     <nav aria-label="Your input" style={{ padding: '4px 0 6px', borderBottom: `1px solid ${HAIRLINE}` }}>
       <div style={{ padding: '6px 14px 0', fontSize: 13, fontWeight: 600, color: INK }}>Your input</div>
+      {freshCount > 0 && (
+        <div role="status" data-testid="your-input-since" style={{ margin: '4px 14px 2px', padding: '4px 8px', fontSize: 12, color: '#312e81', background: ACCENT_SOFT, borderRadius: 6 }}>
+          New since your last visit: {decidedSinceLine(freshCount)}.
+        </div>
+      )}
       {group('Your proposals', proposed)}
       {group("You +1'd", supported)}
     </nav>
@@ -149,6 +247,7 @@ export function ProposalsPane({
   onState,
   onBack,
   onOpenDoc,
+  onOpenNode,
   onChanged,
 }: {
   mapId: string;
@@ -159,6 +258,8 @@ export function ProposalsPane({
   onState: (s: ProposalsPaneState) => void;
   onBack: () => void;
   onOpenDoc: (path: string) => void;
+  /** Opens a ticket of the plan (not a proposal) on the map. */
+  onOpenNode?: (nodeId: string) => void;
   /** Something changed here (a +1, a comment, a merge): reload the list. */
   onChanged: () => void;
 }) {
@@ -181,6 +282,7 @@ export function ProposalsPane({
             userId={userId}
             onOpen={(nodeId) => onState({ nodeId, paragraph: null })}
             onOpenDoc={onOpenDoc}
+            onOpenNode={onOpenNode}
             onChanged={onChanged}
           />
         </>
@@ -271,6 +373,7 @@ function ProposalView({
   userId,
   onOpen,
   onOpenDoc,
+  onOpenNode,
   onChanged,
 }: {
   mapId: string;
@@ -279,6 +382,7 @@ function ProposalView({
   userId: string | null;
   onOpen: (nodeId: string) => void;
   onOpenDoc: (path: string) => void;
+  onOpenNode?: (nodeId: string) => void;
   onChanged: () => void;
 }) {
   const [p, setP] = useState<ProposalDetail | null>(null);
@@ -339,14 +443,38 @@ function ProposalView({
         {declined && p.declineReason && <> — {p.declineReason}</>}
         {p.mergedInto && (
           <>
-            {' '}
-            <button type="button" onClick={() => onOpen(p.mergedInto!.nodeId)} style={linkButton} title={p.mergedInto.title}>
-              Open it
-            </button>
-            <span style={{ color: MUTED }}> — its supporters went along.</span>
+            {/* A proposal target opens here; a ticket of the plan opens on the map — the proposal viewer cannot show it. */}
+            {(p.mergedInto.isProposal || onOpenNode) && (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  onClick={() => (p.mergedInto!.isProposal ? onOpen(p.mergedInto!.nodeId) : onOpenNode!(p.mergedInto!.nodeId))}
+                  style={linkButton}
+                  title={p.mergedInto.title}
+                >
+                  Open it
+                </button>
+              </>
+            )}
+            <span style={{ color: MUTED }}> — your +1s moved to {mergedTargetName(p.mergedInto)}.</span>
+            {p.mergeNote && (
+              <div data-testid="proposal-merge-note" style={{ marginTop: 4 }}>
+                <span style={{ color: MUTED }}>What about the rest: </span>
+                <span style={{ whiteSpace: 'pre-wrap' }}>{p.mergeNote}</span>
+              </div>
+            )}
           </>
         )}
         <ShippedLinks proposal={p} />
+        {p.stage === 'proposed' && p.deciders && (
+          <div data-testid="proposal-deciders" style={{ marginTop: 4, color: MUTED, fontSize: 12.5 }}>
+            {p.deciders.length > 0
+              ? `Who decides: ${p.deciders.join(', ')} — the owner and everyone with edit access. ${p.proposerName ? `${p.proposerName} hears` : 'The proposer hears'} when they do.`
+              : 'Who decides: the owner and everyone with edit access.'}
+          </div>
+        )}
+        {p.ticket && <TicketCard ticket={p.ticket} onOpenNode={onOpenNode} />}
       </div>
       {p.anchor && (
         <figure style={{ margin: '12px 0' }}>
@@ -376,7 +504,14 @@ function ProposalView({
           {p.supporters.length === 0 ? 'No supporters yet' : `${plural(p.supporters.length, 'supporter', 'supporters')}: ${p.supporters.map((s) => s.userName ?? 'someone').join(', ')}`}
         </span>
       </div>
-      {canEdit && p.stage === 'proposed' && <MergeInto mapId={mapId} proposal={p} disabled={busy} onMerge={(target) => act(() => api.decideProposal(mapId, nodeId, { decision: 'merge', mergedInto: target }))} />}
+      {canEdit && p.stage === 'proposed' && (
+        <MergeInto
+          mapId={mapId}
+          proposal={p}
+          disabled={busy}
+          onMerge={(target, note) => act(() => api.decideProposal(mapId, nodeId, { decision: 'merge', mergedInto: target, ...(note ? { note } : {}) }))}
+        />
+      )}
       {error && <div role="alert" style={{ fontSize: 12.5, color: DANGER, margin: '6px 0' }}>{error}</div>}
 
       <section aria-label="Comments" style={{ marginTop: 18 }}>
@@ -418,8 +553,9 @@ function ProposalView({
 const PICKER_MAX = 30;
 
 /** "Merge into…" another proposal or an open ticket (edit). */
-function MergeInto({ mapId, proposal, disabled, onMerge }: { mapId: string; proposal: Proposal; disabled: boolean; onMerge: (nodeId: string) => Promise<boolean> }) {
+function MergeInto({ mapId, proposal, disabled, onMerge }: { mapId: string; proposal: Proposal; disabled: boolean; onMerge: (nodeId: string, note: string) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
   const [targets, setTargets] = useState<ProposalMergeTarget[] | null>(null);
   const [filter, setFilter] = useState('');
   const [target, setTarget] = useState<ProposalMergeTarget | null>(null);
@@ -460,6 +596,14 @@ function MergeInto({ mapId, proposal, disabled, onMerge }: { mapId: string; prop
         ))}
         {shown.length > PICKER_MAX && <div style={{ fontSize: 12, color: FAINT }}>…{shown.length - PICKER_MAX} more — type to narrow.</div>}
       </div>
+      <textarea
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        rows={2}
+        placeholder="Optional: what happens to the part it does not cover (the proposer reads this)"
+        aria-label="Merge note (optional)"
+        style={field}
+      />
       {error && <div style={{ fontSize: 12, color: DANGER, marginTop: 4 }}>{error}</div>}
       <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
         <button
@@ -467,7 +611,7 @@ function MergeInto({ mapId, proposal, disabled, onMerge }: { mapId: string; prop
           disabled={disabled || !target}
           onClick={() =>
             target &&
-            void onMerge(target.nodeId).then((ok) => {
+            void onMerge(target.nodeId, note.trim()).then((ok) => {
               if (ok) setOpen(false);
             })
           }

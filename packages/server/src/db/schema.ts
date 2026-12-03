@@ -1386,6 +1386,8 @@ export const nodeProposals = pgTable(
     anchor: jsonb('anchor'), // { docPath, quote } for a change; null for an addition
     declineReason: text('decline_reason'),
     mergedInto: uuid('merged_into').references((): AnyPgColumn => nodes.id, { onDelete: 'set null' }),
+    // The decider's optional note on a merge: what became of the part the target does not cover.
+    mergeNote: text('merge_note'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     // Contributions 5/5: the proposer heard about the decision (claimed once).
     decisionNotifiedAt: timestamp('decision_notified_at', { withTimezone: true }),

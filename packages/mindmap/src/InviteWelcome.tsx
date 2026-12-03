@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 
@@ -16,8 +16,10 @@ export function welcomeLine(userName: string | null | undefined, inviterName: st
 
 /**
  * The one-line welcome above the wiki and its tour, on an invited
- * person's first visit to a map. Dismissed once, it never shows again for
- * that person on that map (the server keeps the dismissal on the membership).
+ * person's first visit to a map. Shown once: the server records it as
+ * seen as soon as it shows, so the next visit is the normal page (no
+ * "invited you" on day 2); × hides it now. The server keeps it on the
+ * membership.
  */
 export function InviteWelcome() {
   const mapId = useMindmapStore((s) => s.currentMapId);
@@ -29,11 +31,19 @@ export function InviteWelcome() {
     if (mapId && access?.mapId !== mapId) void loadMapAccess(mapId);
   }, [mapId, access?.mapId, loadMapAccess]);
 
-  if (!mapId || !access || access.mapId !== mapId || !access.welcome) return null;
+  // Shown = seen: recorded once per map while it shows, so it does not come back on the next visit.
+  const marked = useRef<Set<string>>(new Set());
+  const showing = !!mapId && !!access && access.mapId === mapId && access.welcome;
+  useEffect(() => {
+    if (!showing || !mapId || marked.current.has(mapId)) return;
+    marked.current.add(mapId);
+    void api.markWelcomeSeen(mapId).catch(() => {});
+  }, [showing, mapId]);
+
+  if (!showing || !mapId || !access) return null;
 
   const dismiss = () => {
     useMindmapStore.setState({ mapAccess: { ...access, welcome: false } });
-    void api.markWelcomeSeen(mapId).catch(() => {});
   };
 
   return (

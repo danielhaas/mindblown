@@ -49,6 +49,11 @@ const PARAM = {
   page: 'page',
   // The Wiki tab's open tour (Wiki 3/5): an audience id, or TOUR_DEFAULT; only with view=wiki.
   tour: 'tour',
+  // The wiki's open proposal (a node id) — the link a proposal is shared by; only with view=wiki.
+  proposal: 'proposal',
+  // The open tour's chapter, and that chapter's open dive-in; only with a tour.
+  chapter: 'chapter',
+  dive: 'dive',
 } as const;
 
 /**
@@ -125,6 +130,12 @@ export interface UrlState {
   page: string | null;
   /** The Wiki tab's open tour (an audience id, or TOUR_DEFAULT); null = none, a page shows. */
   tour: string | null;
+  /** The wiki's open proposal (its node id); null = none. */
+  proposal?: string | null;
+  /** The open tour's chapter id; null = the tour picks. */
+  chapter?: string | null;
+  /** The chapter's open dive-in (a dive id); null = none. */
+  dive?: string | null;
 }
 
 export const EMPTY_URL_STATE: UrlState = {
@@ -140,10 +151,13 @@ export const EMPTY_URL_STATE: UrlState = {
   reqVersionMode: null,
   page: null,
   tour: null,
+  proposal: null,
+  chapter: null,
+  dive: null,
 };
 
 /** Keys that count as navigation — these push a history entry. */
-export const NAV_KEYS: readonly (keyof UrlState)[] = ['map', 'view', 'focus', 'node', 'page', 'tour'];
+export const NAV_KEYS: readonly (keyof UrlState)[] = ['map', 'view', 'focus', 'node', 'page', 'tour', 'proposal', 'chapter', 'dive'];
 
 // ── Parse ──────────────────────────────────────────────────────
 
@@ -178,6 +192,10 @@ export function parseUrlState(search: string): UrlState {
     if (Number.isInteger(n) && n >= 0 && n <= MAX_DEPTH) depth = n;
   }
 
+  // A retired `?view=showcase` link (pushes, mails, Slack) opens the tour.
+  const tour = view === 'wiki' ? (readId(params, PARAM.tour) ?? (rawView === 'showcase' ? TOUR_DEFAULT : null)) : null;
+  const chapter = tour ? readId(params, PARAM.chapter) : null;
+
   return {
     map: readId(params, PARAM.map),
     view,
@@ -191,8 +209,10 @@ export function parseUrlState(search: string): UrlState {
     reqVersionMode: readId(params, PARAM.reqVersionMode) === 'exact' ? 'exact' : null,
     // A page means something only on the wiki — a stray one on another view is dropped.
     page: view === 'wiki' ? readId(params, PARAM.page) : null,
-    // A retired `?view=showcase` link (pushes, mails, Slack) opens the tour.
-    tour: view === 'wiki' ? readId(params, PARAM.tour) ?? (rawView === 'showcase' ? TOUR_DEFAULT : null) : null,
+    tour,
+    proposal: view === 'wiki' ? readId(params, PARAM.proposal) : null,
+    chapter,
+    dive: chapter ? readId(params, PARAM.dive) : null,
   };
 }
 
@@ -233,6 +253,11 @@ export function serializeUrlState(search: string, state: UrlState): string {
 
   if (state.page && state.view === 'wiki') params.set(PARAM.page, state.page);
   if (state.tour && state.view === 'wiki') params.set(PARAM.tour, state.tour);
+  if (state.proposal && state.view === 'wiki') params.set(PARAM.proposal, state.proposal);
+  if (state.chapter && state.tour && state.view === 'wiki') {
+    params.set(PARAM.chapter, state.chapter);
+    if (state.dive) params.set(PARAM.dive, state.dive);
+  }
 
   const str = params.toString();
   return str === '' ? '' : `?${str}`;
@@ -283,6 +308,10 @@ export function validateUrlState(state: UrlState, ctx: UrlStateContext): UrlStat
     page: state.page,
     // Checked by the tour against the showcase's audiences (an unknown one opens the default).
     tour: state.tour,
+    // Checked by the wiki (a proposal not on the map says so) and the tour (an unknown chapter or dive opens none).
+    proposal: state.proposal ?? null,
+    chapter: state.chapter ?? null,
+    dive: state.dive ?? null,
   };
 }
 

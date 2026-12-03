@@ -74,6 +74,7 @@ beforeEach(() => {
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
     wikiPage: PAGE,
+    wikiProposal: null,
   });
 });
 afterEach(() => cleanup());

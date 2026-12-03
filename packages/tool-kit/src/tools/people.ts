@@ -24,6 +24,8 @@ export function renderPerson(p: PersonEntry): string {
       `${oneLine(title, 100)}${x.proposalId ? ` [proposal ${x.proposalId}]` : x.nodeId ? ` [node ${x.nodeId}]` : ''}${x.docPath ? ` [page ${x.docPath}]` : ''}${x.url ? ` ${x.url}` : ''}`;
     if (c.proposalsShipped.length) lines.push(`    shipped: ${c.proposalsShipped.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);
     if (c.proposalsAccepted.length) lines.push(`    accepted: ${c.proposalsAccepted.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);
+    if (c.proposalsMerged.length) lines.push(`    merged: ${c.proposalsMerged.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);
+    if (c.proposalsDeclined.length) lines.push(`    declined: ${c.proposalsDeclined.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);
     if (c.wikiPages.length) lines.push(`    wiki pages: ${c.wikiPages.slice(0, 5).map((x) => x.docPath).join(', ')}`);
     if (c.asksAnswered.length) lines.push(`    asks answered: ${c.asksAnswered.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);
     if (c.decisions.length) lines.push(`    decisions: ${c.decisions.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);

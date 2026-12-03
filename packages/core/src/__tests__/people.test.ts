@@ -26,9 +26,10 @@ const members: PeopleMember[] = [
   { userId: 'u-vik', name: 'Viktor Vogel', permission: 'edit', roleLabel: 'Contributor', owner: false },
 ];
 
-type P = Pick<Proposal, 'nodeId' | 'title' | 'createdAt' | 'stage' | 'proposer' | 'shipped'>;
+type P = Pick<Proposal, 'nodeId' | 'title' | 'createdAt' | 'stage' | 'proposer' | 'shipped' | 'mergedInto'>;
 const prop = (nodeId: string, userId: string, stage: Proposal['stage'], wikiPath: string | null = null): P => ({
   nodeId,
+  mergedInto: stage === 'merged' ? { nodeId: 'target', title: 'Target' } : null,
   title: `Proposal ${nodeId}`,
   createdAt: `2026-11-0${nodeId.length}T00:00:00.000Z`,
   stage,
@@ -64,6 +65,8 @@ describe('buildContributions', () => {
     prop('p6', 'u-rita', 'declined'),
     prop('p7', 'u-rita', 'proposed'),
     prop('p8', 'u-vik', 'done', null),
+    // Merged into a ticket that is in progress: still a merge, not an acceptance.
+    { ...prop('p10', 'u-rita', 'in_progress'), mergedInto: { nodeId: 't', title: 'T' } },
     { ...prop('p9', 'x', 'accepted'), proposer: { kind: 'forge', provider: 'github', login: 'someone' } } as P,
   ];
   const decisions = [
@@ -76,9 +79,11 @@ describe('buildContributions', () => {
   ];
   const c = buildContributions(members, proposals, decisions);
 
-  it('counts proposals taken up and shipped, never declined or waiting ones', () => {
+  it('counts accepted, merged, declined and shipped apart — never a waiting one', () => {
     const rita = c.get('u-rita')!;
-    expect(rita.proposalsAccepted.map((x) => x.proposalId).sort()).toEqual(['p1', 'p22', 'p333']);
+    expect(rita.proposalsAccepted.map((x) => x.proposalId).sort()).toEqual(['p1', 'p333']);
+    expect(rita.proposalsMerged.map((x) => x.proposalId).sort()).toEqual(['p10', 'p22']);
+    expect(rita.proposalsDeclined.map((x) => x.proposalId)).toEqual(['p6']);
     expect(rita.proposalsShipped.map((x) => x.proposalId).sort()).toEqual(['p4444', 'p55555']);
     expect(c.get('u-vik')!.proposalsShipped).toHaveLength(1);
   });
@@ -99,7 +104,7 @@ describe('buildContributions', () => {
   });
 
   it('the summary line counts each kind', () => {
-    expect(contributionSummary(c.get('u-rita')!)).toBe('3 proposals accepted · 2 proposals shipped · 1 wiki page credited · 1 ask answered');
+    expect(contributionSummary(c.get('u-rita')!)).toBe('2 proposals accepted · 2 proposals merged · 1 proposal declined · 2 proposals shipped · 1 wiki page credited · 1 ask answered');
     expect(contributionSummary(c.get('u-dan')!)).toBe('1 ask answered · 2 decisions');
     expect(contributionSummary(buildContributions(members, [], []).get('u-vik')!)).toBe('');
   });

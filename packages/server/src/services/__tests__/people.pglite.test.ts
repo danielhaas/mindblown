@@ -104,6 +104,7 @@ describe('the People page (Onboarding 6/6, PGlite)', () => {
     const r = page.people[1];
     expect(r.knowsAbout).toBe('billing and the Stripe import');
     expect(r.contributions!.proposalsAccepted.map((x) => x.proposalId)).toEqual([accepted.nodeId]);
+    expect(r.contributions!.proposalsDeclined.map((x) => x.proposalId)).toEqual([declined.nodeId]);
     expect(r.contributions!.asksAnswered).toEqual([expect.objectContaining({ title: 'Billing import', nodeId: ticketId })]);
     const d = page.people[0];
     expect(d.you).toBe(true);

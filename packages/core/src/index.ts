@@ -919,6 +919,8 @@ export {
   proposalMarkerLabel,
   proposalStatusLabel,
   yourInput,
+  decidedSince,
+  decidedSinceLine,
   proposalUrl,
   proposalCreditLine,
   proposalDecisionNotice,
@@ -939,6 +941,7 @@ export type {
   ProposalMergeTarget,
   ProposalSort,
   ProposalShipped,
+  ProposalTicket,
   ProposalChangeLink,
   ProposalNotice,
 } from './proposals.js';
