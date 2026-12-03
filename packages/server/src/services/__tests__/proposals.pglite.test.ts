@@ -1,0 +1,193 @@
+/**
+ * Proposals (Contributions 1/5) end to end on PGlite: a view-only reader
+ * proposes (a proposed node under "Proposals", reported by them — and
+ * proposed even when a trusted person files it), comments and +1s once;
+ * a person with edit accepts (an approved ticket the pull queue offers),
+ * merges into a ticket (the target keeps the supporters; the stage follows
+ * the target) or declines with a reason. The stage is derived throughout.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { eq } from 'drizzle-orm';
+
+vi.mock('../../db/connection.js', async () => (await import('../../test/pgliteDb.js')).pgliteConnection());
+const broadcast = vi.hoisted(() => vi.fn());
+vi.mock('../../ws.js', () => ({ broadcast }));
+vi.mock('../slackChannel.js', () => ({ slackChannelDecided: vi.fn(async () => {}) }));
+
+import { PROPOSAL_TAG, PROPOSALS_PARENT } from '@mindblown/core';
+import { db } from '../../db/connection.js';
+import { mapPermissions, maps, nodes, users, workspaces } from '../../db/schema.js';
+import { truncateAll } from '../../test/pgliteDb.js';
+import * as nodeDb from '../../db/nodes.js';
+import { readyNodes } from '../orchestration.js';
+import { type ProposalError, commentOnProposal, decideProposal, getProposal, listProposals, propose, supportProposal } from '../proposals.js';
+
+let owner: string;
+let editor: string;
+let reader: string;
+let fleetKey: string;
+let mapId: string;
+let otherMap: string;
+let rootId: string;
+
+const anchor = { docPath: 'docs/glossary.md', quote: 'A node is a task.' };
+
+beforeEach(async () => {
+  await truncateAll(db);
+  vi.clearAllMocks();
+  const [o] = await db.insert(users).values({ email: 'o@test.invalid', name: 'Owner' }).returning();
+  const [e] = await db.insert(users).values({ email: 'e@test.invalid', name: 'Eda' }).returning();
+  const [r] = await db.insert(users).values({ email: 'r@test.invalid', name: 'Maren' }).returning();
+  const [f] = await db.insert(users).values({ email: 'f@test.invalid', name: 'Fleet', kind: 'fleet' }).returning();
+  const [w] = await db.insert(workspaces).values({ name: 'W', slug: 'w', ownerId: o.id }).returning();
+  const [m] = await db.insert(maps).values({ name: 'Navy', createdBy: o.id, workspaceId: w.id }).returning();
+  const [m2] = await db.insert(maps).values({ name: 'Other', createdBy: o.id, workspaceId: w.id }).returning();
+  await db.insert(mapPermissions).values([
+    { mapId: m.id, userId: o.id, permission: 'admin' },
+    { mapId: m.id, userId: e.id, permission: 'edit' },
+    { mapId: m.id, userId: r.id, permission: 'view' },
+    { mapId: m.id, userId: f.id, permission: 'edit' },
+  ]);
+  const [root] = await db.insert(nodes).values({ mapId: m.id, text: 'Navy', createdBy: o.id }).returning();
+  await db.insert(nodes).values({ mapId: m2.id, text: 'Other', createdBy: o.id });
+  owner = o.id;
+  editor = e.id;
+  reader = r.id;
+  fleetKey = f.id;
+  mapId = m.id;
+  otherMap = m2.id;
+  rootId = root.id;
+});
+
+const row = async (id: string) => (await db.select().from(nodes).where(eq(nodes.id, id)))[0];
+const ok = <T extends object>(x: T): Exclude<T, ProposalError> => {
+  if ('code' in x && 'status' in x) throw new Error(`refused: ${(x as unknown as ProposalError).message}`);
+  return x as Exclude<T, ProposalError>;
+};
+
+describe('proposals (PGlite)', () => {
+  it('a reader proposes: a proposed node under "Proposals", reported by them; the parent never holds it back', async () => {
+    const p = ok(await propose(mapId, reader, { kind: 'change', title: 'Call it a goal', description: 'Goals read better.', anchor }));
+    expect(p).toMatchObject({ kind: 'change', anchor, stage: 'proposed', proposer: { kind: 'user', userId: reader }, proposerName: 'Maren', supporters: [], commentCount: 0 });
+    const node = await row(p.nodeId);
+    expect((node.approval as { state: string }).state).toBe('proposed');
+    expect(node.reportedBy).toEqual({ kind: 'user', userId: reader });
+    expect(node.tags).toContain(PROPOSAL_TAG);
+    // The fleet's brief names the paragraph.
+    expect(p.description).toContain('Goals read better.');
+    expect(p.description).toContain('docs/glossary.md');
+    expect(p.description).toContain('> A node is a task.');
+    const parent = await row(node.parentId!);
+    expect(parent).toMatchObject({ text: PROPOSALS_PARENT, parentId: rootId });
+    expect((parent.approval as { state: string }).state).toBe('approved');
+    // The broadcast carries the proposed stamp: the approval notifications hang off node:created.
+    expect(broadcast).toHaveBeenCalledWith(mapId, expect.objectContaining({ type: 'node:created', node: expect.objectContaining({ id: p.nodeId, approval: expect.objectContaining({ state: 'proposed' }) }) }));
+
+    // A second proposal reuses the parent.
+    const q = ok(await propose(mapId, owner, { kind: 'addition', title: 'Export as PDF' }));
+    expect((await row(q.nodeId)).parentId).toBe(node.parentId);
+    // Proposed even from a trusted person: a proposal waits for a decision.
+    expect(q.stage).toBe('proposed');
+    expect(q.anchor).toBeNull();
+    expect((await listProposals(mapId)).map((x) => x.nodeId)).toEqual([p.nodeId, q.nodeId]);
+    expect(await listProposals(otherMap)).toEqual([]);
+  });
+
+  it('refuses a change without its paragraph and an addition with one', async () => {
+    expect(await propose(mapId, reader, { kind: 'change', title: 'x' })).toMatchObject({ status: 400 });
+    expect(await propose(mapId, reader, { kind: 'addition', title: 'x', anchor })).toMatchObject({ status: 400 });
+  });
+
+  it('comments and one +1 per user; the discussion shows on the proposal', async () => {
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));
+    const c = ok(await commentOnProposal(mapId, p.nodeId, editor, '  See https://example.com/pdf  '));
+    expect(c).toMatchObject({ text: 'See https://example.com/pdf', userId: editor, userName: 'Eda', kind: 'comment' });
+    expect(await commentOnProposal(mapId, p.nodeId, editor, ' ')).toMatchObject({ status: 400 });
+
+    ok(await supportProposal(mapId, p.nodeId, editor, true));
+    const twice = ok(await supportProposal(mapId, p.nodeId, editor, true));
+    expect(twice.supporters.map((s) => s.userId)).toEqual([editor]);
+    const two = ok(await supportProposal(mapId, p.nodeId, owner, true));
+    expect(two.supporters.map((s) => s.userName)).toEqual(['Eda', 'Owner']);
+    const back = ok(await supportProposal(mapId, p.nodeId, owner, false));
+    expect(back.supporters.map((s) => s.userId)).toEqual([editor]);
+
+    const detail = ok(await getProposal(mapId, p.nodeId));
+    expect(detail.commentCount).toBe(1);
+    expect(detail.comments.map((x) => x.text)).toEqual(['See https://example.com/pdf']);
+  });
+
+  it('a proposal of another map, or a plain ticket, is not found', async () => {
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));
+    expect(await getProposal(otherMap, p.nodeId)).toMatchObject({ status: 404 });
+    expect(await supportProposal(otherMap, p.nodeId, owner, true)).toMatchObject({ status: 404 });
+    expect(await commentOnProposal(mapId, rootId, owner, 'hi')).toMatchObject({ status: 404 });
+  });
+
+  it('only a person with edit decides', async () => {
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));
+    expect(await decideProposal(mapId, p.nodeId, reader, { decision: 'accept' })).toMatchObject({ status: 403 });
+    expect(await decideProposal(mapId, p.nodeId, fleetKey, { decision: 'accept' })).toMatchObject({ status: 403 });
+    expect(await decideProposal(mapId, p.nodeId, editor, { decision: 'decline' })).toMatchObject({ status: 400 });
+    expect((await row(p.nodeId)).approval).toMatchObject({ state: 'proposed' });
+  });
+
+  it('accept: an approved ticket the pull queue offers — while proposed it waits under "Awaiting approval"', async () => {
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export the map as PDF', description: 'One page per branch.' }));
+    let ready = await readyNodes(mapId, { sprint: 'all' });
+    expect(ready.ready.map((n) => n.id)).not.toContain(p.nodeId);
+    expect(ready.awaitingApproval.map((n) => n.id)).toContain(p.nodeId);
+
+    const out = ok(await decideProposal(mapId, p.nodeId, editor, { decision: 'accept' }));
+    expect(out.proposal.stage).toBe('accepted');
+    expect(out.node.approval).toMatchObject({ state: 'approved', by: editor });
+    ready = await readyNodes(mapId, { sprint: 'all' });
+    expect(ready.ready.map((n) => n.id)).toContain(p.nodeId);
+    expect(ready.awaitingApproval.map((n) => n.id)).not.toContain(p.nodeId);
+    expect(broadcast).toHaveBeenCalledWith(mapId, expect.objectContaining({ type: 'node:updated', nodeId: p.nodeId, fields: ['approval'] }));
+
+    // Decided once: a second decision is a 409.
+    expect(await decideProposal(mapId, p.nodeId, editor, { decision: 'decline', reason: 'x' })).toMatchObject({ status: 409 });
+
+    // The stage follows the node's status.
+    await nodeDb.updateNode(p.nodeId, { status: 'in_progress' });
+    expect(ok(await getProposal(mapId, p.nodeId)).stage).toBe('in_progress');
+    await nodeDb.updateNode(p.nodeId, { status: 'done' });
+    expect(ok(await getProposal(mapId, p.nodeId)).stage).toBe('done');
+  });
+
+  it('decline with a reason: never offered to the fleet, the reason shows', async () => {
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export the map as PDF', description: 'One page per branch.' }));
+    const out = ok(await decideProposal(mapId, p.nodeId, owner, { decision: 'decline', reason: '  Print to PDF does it.  ' }));
+    expect(out.proposal).toMatchObject({ stage: 'declined', declineReason: 'Print to PDF does it.', mergedInto: null });
+    const ready = await readyNodes(mapId, { sprint: 'all' });
+    expect(ready.ready.map((n) => n.id)).not.toContain(p.nodeId);
+  });
+
+  it('merge into a ticket: the stage follows the target; a proposal target keeps the supporters', async () => {
+    const ticket = await nodeDb.createNode({ mapId, parentId: rootId, text: 'PDF export', createdBy: owner, reportedBy: { kind: 'user', userId: owner } });
+    const a = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));
+    const b = ok(await propose(mapId, editor, { kind: 'addition', title: 'PDF please' }));
+    ok(await supportProposal(mapId, b.nodeId, owner, true));
+
+    expect(await decideProposal(mapId, a.nodeId, editor, { decision: 'merge', mergedInto: a.nodeId })).toMatchObject({ status: 400 });
+    const foreign = (await db.select().from(nodes).where(eq(nodes.mapId, otherMap)))[0];
+    expect(await decideProposal(mapId, a.nodeId, editor, { decision: 'merge', mergedInto: foreign.id })).toMatchObject({ status: 404 });
+
+    // b into a: a keeps b's supporter and gets b's proposer.
+    const merged = ok(await decideProposal(mapId, b.nodeId, owner, { decision: 'merge', mergedInto: a.nodeId }));
+    expect(merged.proposal).toMatchObject({ stage: 'merged', mergedInto: { nodeId: a.nodeId, title: 'Export as PDF' } });
+    expect(ok(await getProposal(mapId, a.nodeId)).supporters.map((s) => s.userId).sort()).toEqual([owner, editor].sort());
+    // A merged proposal is closed: nothing merges into it.
+    expect(await decideProposal(mapId, a.nodeId, owner, { decision: 'merge', mergedInto: b.nodeId })).toMatchObject({ status: 400 });
+
+    // a into the ticket: merged into #N, then in progress and done with it.
+    ok(await decideProposal(mapId, a.nodeId, owner, { decision: 'merge', mergedInto: ticket.id }));
+    expect(ok(await getProposal(mapId, a.nodeId)).stage).toBe('merged');
+    await nodeDb.updateNode(ticket.id, { status: 'in_progress' });
+    expect(ok(await getProposal(mapId, a.nodeId)).stage).toBe('in_progress');
+    await nodeDb.updateNode(ticket.id, { status: 'done' });
+    const done = ok(await getProposal(mapId, a.nodeId));
+    expect(done).toMatchObject({ stage: 'done', mergedInto: { nodeId: ticket.id, title: 'PDF export' } });
+  });
+});

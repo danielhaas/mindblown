@@ -156,8 +156,9 @@ async function decidable(userId: string, mapId: string, nodeId: string): Promise
  * Write the stamp only if the node still carries the state the decision
  * was made on — two devices deciding at once: the second gets a 409, `by`
  * does not move. `note` (a reject's) goes into the change log with it.
+ * Also a proposal's decision (services/proposals.ts).
  */
-async function writeStamp(userId: string, node: CoreNode, approval: NodeApproval, note?: string): Promise<CoreNode | ApprovalError> {
+export async function writeStamp(userId: string, node: CoreNode, approval: NodeApproval, note?: string): Promise<CoreNode | ApprovalError> {
   const saved = await nodeDb.setApproval(node.id, approval, node.approval?.state ?? null);
   if (!saved) return { status: 409, code: 'DECIDED_ELSEWHERE', message: 'Someone decided on this ticket in the meantime — reload' };
   const newValue = note ? { ...approval, note } : approval;

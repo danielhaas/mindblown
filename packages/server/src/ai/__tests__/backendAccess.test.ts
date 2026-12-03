@@ -61,7 +61,7 @@ vi.mock('../../db/permissions.js', () => {
   };
 });
 
-import { createChatBackend, CHAT_BACKEND_ADMIN_METHODS, CHAT_BACKEND_READ_METHODS, CHAT_BACKEND_UNSCOPED_METHODS } from '../backend.js';
+import { createChatBackend, CHAT_BACKEND_ADMIN_METHODS, CHAT_BACKEND_READ_METHODS, CHAT_BACKEND_VIEW_WRITE_METHODS, CHAT_BACKEND_UNSCOPED_METHODS } from '../backend.js';
 import type { ToolBackend } from '@mindblown/tool-kit';
 
 type AnyFn = (...args: unknown[]) => Promise<unknown>;
@@ -110,7 +110,7 @@ describe('chat backend — map guard', () => {
   it('a viewer may read but not write', async () => {
     for (const name of scopedMethods(backend)) {
       const msg = await outcome(asRecord[name], 'map-view', 'x', 'y', 'z');
-      if (CHAT_BACKEND_READ_METHODS.has(name as keyof ToolBackend)) {
+      if (CHAT_BACKEND_READ_METHODS.has(name as keyof ToolBackend) || CHAT_BACKEND_VIEW_WRITE_METHODS.has(name as keyof ToolBackend)) {
         // Past the guard: the stubbed DB is what stops it now.
         expect(msg, name).not.toMatch(/access to this map|edit permission|admin permission/);
       } else if (CHAT_BACKEND_ADMIN_METHODS.has(name as keyof ToolBackend)) {

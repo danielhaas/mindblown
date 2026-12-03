@@ -874,3 +874,29 @@ export type { WikiDocInput, WikiPageLink, WikiReferencePage, WikiGroup, WikiStru
 export { wikiFreshness, wikiDriftReason } from './wikiFreshness.js';
 export type { WikiFreshness } from './wikiFreshness.js';
 export type { DocsPageKind, DocsGapStatus, DocsPageSpec, DocsGapEntry, DocsGap, RepoDocInput, DocsFillPrFile, DocsFillReadiness, DocsFillStart } from './docsFill.js';
+// Proposals (Contributions 1/5): a reader's change or addition, waiting in the approval gate
+export {
+  PROPOSAL_KINDS,
+  PROPOSAL_DECISIONS,
+  PROPOSAL_TAG,
+  PROPOSALS_PARENT,
+  MAX_PROPOSAL_TITLE,
+  MAX_PROPOSAL_TEXT,
+  MAX_PROPOSAL_COMMENT,
+  MAX_DECLINE_REASON,
+  validateProposeInput,
+  validateDecideInput,
+  validateProposalComment,
+  proposalStage,
+} from './proposals.js';
+export type {
+  ProposalKind,
+  ProposalAnchor,
+  ProposalStage,
+  ProposalSupporter,
+  Proposal,
+  ProposalDetail,
+  ProposeInput,
+  ProposalDecision,
+  DecideProposalInput,
+} from './proposals.js';
