@@ -10,7 +10,7 @@ import { docChanges, users } from './schema.js';
 
 type Row = typeof docChanges.$inferSelect;
 
-const STATUSES: readonly DocChangeStatus[] = ['merged', 'merging', 'waiting', 'refused'];
+const STATUSES: readonly DocChangeStatus[] = ['merged', 'merging', 'waiting', 'refused', 'closed'];
 
 function toChange(r: Row, askedByName: string | null): DocChange {
   return {
@@ -135,4 +135,25 @@ export async function mergedSince(mapIds: string[], since: Date): Promise<DocCha
     .where(and(inArray(docChanges.mapId, mapIds), eq(docChanges.status, 'merged'), gte(docChanges.mergedAt, since)))
     .orderBy(desc(docChanges.mergedAt));
   return rows.map((r) => toChange(r.row, r.name ?? null));
+}
+
+/** Doc changes on these maps whose PR waits for a person (the Approvals page), oldest first. */
+export async function listWaiting(mapIds: string[]): Promise<DocChange[]> {
+  if (mapIds.length === 0) return [];
+  const rows = await withName()
+    .where(and(inArray(docChanges.mapId, mapIds), eq(docChanges.status, 'waiting')))
+    .orderBy(docChanges.createdAt);
+  return rows.map((r) => toChange(r.row, r.name ?? null));
+}
+
+/** Settle every waiting row of one PR (merged or closed by a person). */
+export async function settlePr(
+  mapId: string,
+  prNumber: number,
+  patch: { status: 'merged' | 'closed'; mergeCommit?: string | null; mergedAt?: Date | null },
+): Promise<void> {
+  await db
+    .update(docChanges)
+    .set(patch.status === 'merged' ? { ...patch, reasons: [] } : patch)
+    .where(and(eq(docChanges.mapId, mapId), eq(docChanges.prNumber, prNumber), eq(docChanges.status, 'waiting')));
 }

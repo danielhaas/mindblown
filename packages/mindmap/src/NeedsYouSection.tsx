@@ -26,7 +26,7 @@ import type { AskRow, Node, NodeMap, PendingApproval, StatusDef } from '@mindblo
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import { APPROVALS_HREF, ApprovalRow } from './ApprovalsView.js';
-import { AskCard, answererName, rowKey, type AnswerResult } from './AsksView.js';
+import { AskCard, answererName, rowKey, scrollToYourSteps, type AnswerResult } from './AsksView.js';
 import { nodeWaits, nothingWaits } from './kanban.js';
 
 export interface NeedsYouProps {
@@ -45,7 +45,7 @@ export interface NeedsYouProps {
   onRefresh?: () => void;
   /** Open another node (the parent that holds this one). */
   onOpenNode?: (id: string) => void;
-  /** Go to where the rest is resolved (the Fleet tab). */
+  /** Go to the Fleet tab, where Your steps is (desktop: the card under Questions; it is scrolled into view). */
   onOpenFleet?: () => void;
 }
 
@@ -170,10 +170,20 @@ export function NeedsYouSection(props: NeedsYouProps) {
             <button type="button" style={linkBtn} onClick={() => props.onOpenNode!(waits.other!.heldBy!.id)}>
               Open “{waits.other.heldBy.text}” — it is resolved there
             </button>
-          ) : questions.length === 0 && props.onOpenFleet ? (
-            <button type="button" style={linkBtn} onClick={props.onOpenFleet}>
-              Resolve it on the Fleet tab (Your steps)
+          ) : questions.length === 0 && props.onOpenFleet && !mobile ? (
+            <button
+              type="button"
+              style={linkBtn}
+              data-testid="needs-you-your-steps"
+              onClick={() => {
+                props.onOpenFleet!();
+                scrollToYourSteps();
+              }}
+            >
+              Resolve it under Your steps (Fleet tab, below Questions) →
             </button>
+          ) : questions.length === 0 && mobile ? (
+            <div style={{ fontSize: 12, color: '#78350f', marginTop: 4 }}>Resolve it under Your steps, on the Fleet tab of the desktop app.</div>
           ) : null}
         </div>
       )}

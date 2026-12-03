@@ -65,7 +65,7 @@
  * a clean one "Checked against the code <date>" at its foot.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
@@ -76,12 +76,13 @@ import {
   wikiFreshness,
   wikiReadsText,
   paragraphProposals,
-  isOpenProposal,
+  isWaitingProposal,
   pageDecisions,
   type DecisionEntry,
   type DocDriftRun,
   type Proposal,
   type ShowcaseChangeRequest,
+  type WaitingDocChange,
   type ShowcaseView as ShowcaseData,
   type WikiFreshness,
   type WikiPageLink,
@@ -101,7 +102,7 @@ import { ShowcaseView } from './ShowcaseView.js';
 import { isOpenTour, pickAudience, readStoredAudience, tourEntries } from './showcase.js';
 import { TOUR_DEFAULT } from './urlState.js';
 import { DocsFillButton } from './DocsFillButton.js';
-import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseWrong.js';
+import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong, WaitingFixBadge } from './ShowcaseWrong.js';
 import { SuggestChangeLink, SuggestIdeaButton } from './SuggestProposal.js';
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { DocChangesSection } from './ShowcaseReview.js';
@@ -691,6 +692,20 @@ export function DocsView() {
     window.addEventListener('ws:docs', onPush);
     return () => window.removeEventListener('ws:docs', onPush);
   }, [loadChangeRequests]);
+  // Docs PRs waiting for a person: "A fix is waiting" on the paragraph a fix replaces, a banner for the rest of the page.
+  const [waitingChanges, setWaitingChanges] = useState<WaitingDocChange[]>([]);
+  const loadWaitingChanges = useCallback(async () => {
+    if (!mapId) return;
+    const next = await api.listWaitingDocChanges(mapId).catch(() => null);
+    if (next && mapRef.current === mapId) setWaitingChanges(next);
+  }, [mapId]);
+  useEffect(() => {
+    setWaitingChanges([]);
+    void loadWaitingChanges();
+    const onPush = () => void loadWaitingChanges();
+    window.addEventListener('ws:docs', onPush);
+    return () => window.removeEventListener('ws:docs', onPush);
+  }, [loadWaitingChanges]);
   // Proposals (Contributions 3/5): the sidebar list and the paragraph markers.
   const [proposals, setProposals] = useState<Proposal[] | null>(null);
   const loadProposals = useCallback(async () => {
@@ -767,6 +782,7 @@ export function DocsView() {
     mapId,
     treeSha: list?.treeSha ?? '',
     changeRequests,
+    waitingChanges,
     proposals: proposals ?? [],
     noAi,
     onFiled,
@@ -882,7 +898,7 @@ export function DocsView() {
       {draftTour}
     </nav>
   );
-  const openCount = (proposals ?? []).filter(isOpenProposal).length;
+  const openCount = (proposals ?? []).filter(isWaitingProposal).length;
   const proposalsSection = mapId && (
     <nav aria-label="Proposals" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
       <button
@@ -902,7 +918,7 @@ export function DocsView() {
       >
         Proposals
         {openCount > 0 && (
-          <span aria-label={`${openCount} open`} style={pendingBadgeStyle}>
+          <span aria-label={`${openCount} waiting for a decision`} style={pendingBadgeStyle}>
             {openCount}
           </span>
         )}
@@ -988,7 +1004,7 @@ export function DocsView() {
     () => ({
       ...components,
       p: ({ node, children, ...props }) => {
-        const { doc, mapId, changeRequests, proposals, noAi, onFiled } = live.current;
+        const { doc, mapId, changeRequests, waitingChanges, proposals, noAi, onFiled } = live.current;
         const openDoc = (path: string) => live.current.openDoc(path);
         const start = node?.position?.start.offset;
         const end = node?.position?.end.offset;
@@ -1012,6 +1028,9 @@ export function DocsView() {
                       .map((r) => (
                         <ChangeRequestBadge key={r.id} request={r} />
                       ))}
+                    {[...new Map(waitingChanges.filter((c) => c.path === doc.path && c.quote?.trim() === quote.trim()).map((c) => [c.pr.number, c.pr])).values()].map((pr) => (
+                      <WaitingFixBadge key={pr.number} pr={pr} />
+                    ))}
                     {proposed.length > 0 && (
                       <ProposalMarker
                         count={proposed.length}
@@ -1072,6 +1091,11 @@ export function DocsView() {
   // Editors only — a reader's list never holds these docs (Team onboarding 2/6).
   const readerHidden = new Map(list.docs.filter((d) => d.readerHidden).map((d) => [d.path, d.readerHidden!]));
   const hiddenHere = doc && doc.path === selected ? readerHidden.get(doc.path) : undefined;
+  // A waiting change that is no paragraph fix (a new section, a filled page): the page says so.
+  const waitingHere =
+    doc && doc.path === selected
+      ? [...new Map(waitingChanges.filter((c) => c.path === doc.path && c.quote === null).map((c) => [c.pr.number, c.pr])).values()]
+      : [];
   const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
     <button
       key={p.path}
@@ -1287,6 +1311,22 @@ export function DocsView() {
                 <div role="note" aria-label="Readers don't see this" style={{ ...bannerStyle, background: '#f8fafc', borderColor: HAIRLINE }}>
                   <span>
                     <strong>Readers don't see this page:</strong> {hiddenHere}. People with view access only get the rest of the wiki.
+                  </span>
+                </div>
+              )}
+              {waitingHere.length > 0 && (
+                <div role="note" aria-label="A docs change waits" data-testid="waiting-doc-change" style={{ ...bannerStyle, background: '#fffbeb', borderColor: '#fde68a' }}>
+                  <span>
+                    <strong>A change to this page waits for a person:</strong>{' '}
+                    {waitingHere.map((pr, i) => (
+                      <Fragment key={pr.number}>
+                        {i > 0 && ', '}
+                        <a href={pr.url} target="_blank" rel="noreferrer">
+                          PR #{pr.number}
+                        </a>
+                      </Fragment>
+                    ))}
+                    . It is not in the page yet; the Approvals page lists it with Merge / Close.
                   </span>
                 </div>
               )}

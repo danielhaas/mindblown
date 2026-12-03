@@ -20,9 +20,16 @@
  * (into the map's inbox, ready for the fleet), Merge into… an open ticket
  * or proposal (the supporters move along), Decline with a reason the
  * proposer sees. They never ping anyone; the header count includes them.
+ *
+ * Docs PRs that wait for a person (services/docPrInbox) have a section
+ * too: what each changes, why it waits, the PR, and Merge / Close through
+ * the map's forge connection — decided by anyone with edit.
+ *
+ * One count everywhere: what waits for a decision the reader may make —
+ * the intro's "N for you to decide" and the header's "N to approve".
  */
 import React, { useEffect, useState } from 'react';
-import type { ApprovalReview, OpenProposal, PendingApproval, PendingApprovalList, ProposalMergeTarget } from '@mindblown/core';
+import type { ApprovalReview, OpenProposal, PendingApproval, PendingApprovalList, ProposalMergeTarget, WaitingDocPr } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import type { FleetTarget } from './api.js';
@@ -111,6 +118,61 @@ function useOpenProposals(): { items: OpenProposal[] | null; error: string | nul
   return { items, error, refetch };
 }
 
+/** `/api/doc-prs`: docs PRs waiting for a person on every map, refetched every minute and on `asks:updated` (a decision sends it). */
+function useWaitingDocPrs(): { items: WaitingDocPr[] | null; error: string | null; refetch: () => void } {
+  const asksRev = useMindmapStore((s) => s.asksRev);
+  const [items, setItems] = useState<WaitingDocPr[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [poll, refetch] = usePollTick();
+  useEffect(() => {
+    let cancelled = false;
+    api.fetchWaitingDocPrs().then(
+      (r) => {
+        if (cancelled) return;
+        setItems(r.items);
+        setError(null);
+      },
+      (e: unknown) => !cancelled && setError(e instanceof Error ? e.message : 'unavailable'),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [asksRev, poll]);
+  return { items, error, refetch };
+}
+
+/** The key of a docs PR row: a PR number is unique only within its map. */
+const docPrKey = (d: Pick<WaitingDocPr, 'mapId' | 'pr'>) => `${d.mapId}#${d.pr.number}`;
+
+/** What the reader may decide: the header badge and the page's intro count the same. */
+export function countToDecide(tickets: PendingApproval[] | null | undefined, proposals: OpenProposal[] | null | undefined, docPrs: WaitingDocPr[] | null | undefined): number {
+  return (tickets ?? []).filter((r) => r.canApprove).length + (proposals ?? []).filter((p) => p.canDecide).length + (docPrs ?? []).filter((d) => d.canDecide).length;
+}
+
+/** The app link to a node: its map, the node selected. */
+export function nodeHref(mapId: string, nodeId: string): string {
+  return `/?map=${encodeURIComponent(mapId)}&node=${encodeURIComponent(nodeId)}`;
+}
+
+/** A line of what was decided, with an optional link (Accept → the new ticket). */
+type DoneLine = { line: string; link?: { label: string; href: string } };
+
+function DoneNote({ done }: { done: DoneLine }) {
+  return (
+    <div style={{ fontSize: 13, color: '#166534', padding: '6px 0' }} data-testid="decided-line">
+      {done.line}
+      {done.link && (
+        <>
+          {' '}
+          <a href={done.link.href} style={{ color: '#4f46e5', fontWeight: 600 }}>
+            {done.link.label}
+          </a>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Proposals grouped by project, projects by name, oldest first within. */
 export function groupProposals(items: OpenProposal[]): { mapId: string; mapName: string; rows: OpenProposal[] }[] {
   const byMap = new Map<string, { mapId: string; mapName: string; rows: OpenProposal[] }>();
@@ -118,6 +180,17 @@ export function groupProposals(items: OpenProposal[]): { mapId: string; mapName:
     const g = byMap.get(p.mapId) ?? { mapId: p.mapId, mapName: p.mapName, rows: [] };
     g.rows.push(p);
     byMap.set(p.mapId, g);
+  }
+  return [...byMap.values()].sort((a, b) => a.mapName.localeCompare(b.mapName));
+}
+
+/** Any rows grouped by project, projects by name, rows in order. */
+function groupByMap<T extends { mapId: string; mapName: string }>(items: T[]): { mapId: string; mapName: string; rows: T[] }[] {
+  const byMap = new Map<string, { mapId: string; mapName: string; rows: T[] }>();
+  for (const r of items) {
+    const g = byMap.get(r.mapId) ?? { mapId: r.mapId, mapName: r.mapName, rows: [] };
+    g.rows.push(r);
+    byMap.set(r.mapId, g);
   }
   return [...byMap.values()].sort((a, b) => a.mapName.localeCompare(b.mapName));
 }
@@ -152,20 +225,29 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
   groups.sort((a, b) => a.mapName.localeCompare(b.mapName));
   const proposals = useOpenProposals();
   // Decided proposals leave at once, like decided tickets; what happened stays under the project.
-  const [decidedProposals, setDecidedProposals] = useState<Record<string, { mapId: string; mapName: string; line: string }>>({});
+  const [decidedProposals, setDecidedProposals] = useState<Record<string, { mapId: string; mapName: string } & DoneLine>>({});
   const openProposals = (proposals.items ?? []).filter((p) => !decidedProposals[p.nodeId]);
   const proposalGroups = groupProposals(openProposals);
   for (const d of Object.values(decidedProposals)) {
     if (!proposalGroups.some((g) => g.mapId === d.mapId)) proposalGroups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
   }
   proposalGroups.sort((a, b) => a.mapName.localeCompare(b.mapName));
-  const waiting = rows.filter((r) => r.canApprove).length + openProposals.filter((p) => p.canDecide).length;
+  const docPrs = useWaitingDocPrs();
+  // Decided docs PRs leave at once too; what happened stays under the project.
+  const [decidedDocPrs, setDecidedDocPrs] = useState<Record<string, { mapId: string; mapName: string } & DoneLine>>({});
+  const openDocPrs = (docPrs.items ?? []).filter((d) => !decidedDocPrs[docPrKey(d)]);
+  const docGroups = groupByMap(openDocPrs);
+  for (const d of Object.values(decidedDocPrs)) {
+    if (!docGroups.some((g) => g.mapId === d.mapId)) docGroups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
+  }
+  docGroups.sort((a, b) => a.mapName.localeCompare(b.mapName));
+  const waiting = countToDecide(rows, openProposals, openDocPrs);
 
   const status = error && !data ? (
     <Muted>Approvals unavailable: {error} — retrying every minute.</Muted>
   ) : !data ? (
     <Muted>Loading…</Muted>
-  ) : groups.length === 0 && proposalGroups.length === 0 ? (
+  ) : groups.length === 0 && proposalGroups.length === 0 && docGroups.length === 0 ? (
     <Muted>Nothing is waiting for approval.</Muted>
   ) : null;
 
@@ -178,17 +260,15 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
             key={p.nodeId}
             proposal={p}
             mobile={mobile}
-            onDone={(line) => {
-              setDecidedProposals((d) => ({ ...d, [p.nodeId]: { mapId: p.mapId, mapName: p.mapName, line } }));
+            onDone={(done) => {
+              setDecidedProposals((d) => ({ ...d, [p.nodeId]: { mapId: p.mapId, mapName: p.mapName, ...done } }));
               proposals.refetch();
             }}
             onStale={proposals.refetch}
           />
         ))}
         {decided.map(([id, d]) => (
-          <div key={id} style={{ fontSize: 13, color: '#166534', padding: '6px 0' }}>
-            {d.line}
-          </div>
+          <DoneNote key={id} done={d} />
         ))}
       </div>
     );
@@ -218,6 +298,56 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
         </p>
         {proposals.error && !proposals.items && <Muted>Proposals unavailable: {proposals.error}</Muted>}
         {proposalCards}
+      </div>
+    ) : null;
+
+  const docCards = docGroups.map((g) => {
+    const decided = Object.entries(decidedDocPrs).filter(([, d]) => d.mapId === g.mapId);
+    const body = (
+      <div data-testid="doc-pr-group" data-map-id={g.mapId}>
+        {g.rows.map((d) => (
+          <DocPrRow
+            key={docPrKey(d)}
+            docPr={d}
+            onDone={(done) => {
+              setDecidedDocPrs((x) => ({ ...x, [docPrKey(d)]: { mapId: d.mapId, mapName: d.mapName, ...done } }));
+              docPrs.refetch();
+            }}
+            onStale={docPrs.refetch}
+          />
+        ))}
+        {decided.map(([id, d]) => (
+          <DoneNote key={id} done={d} />
+        ))}
+      </div>
+    );
+    const title = `Docs changes — ${g.mapName} (${g.rows.length})`;
+    if (mobile) {
+      return (
+        <div className="mb-card" key={`d-${g.mapId}`}>
+          <div className="mb-card-title">{title}</div>
+          {body}
+        </div>
+      );
+    }
+    return (
+      <div key={`d-${g.mapId}`} style={{ marginBottom: 16 }}>
+        <Card title={title} accent="#86efac">
+          {body}
+        </Card>
+      </div>
+    );
+  });
+  const docSection =
+    docCards.length > 0 ? (
+      <div data-testid="doc-prs-section">
+        <h2 style={{ margin: '20px 0 4px', fontSize: 16, fontWeight: 700, color: '#1e293b' }}>Docs changes</h2>
+        <p style={{ margin: '0 0 12px', fontSize: 13, color: '#64748b' }}>
+          Doc changes the guards would not merge on their own — "Add to the docs", "This is wrong" fixes, docs-fill pages. Read the PR, then merge it or close it; MindBlown does
+          either through the map's forge connection.
+        </p>
+        {docPrs.error && !docPrs.items && <Muted>Docs changes unavailable: {docPrs.error}</Muted>}
+        {docCards}
       </div>
     ) : null;
 
@@ -273,7 +403,7 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
     );
   });
 
-  const intro = `Proposed tickets the fleet runs only after a yes, and readers' proposals${data ? ` — ${waiting} for you to decide` : ''}. Worker questions stay on each project's Fleet tab.`;
+  const intro = `Proposed tickets the fleet runs only after a yes, readers' proposals, and docs changes waiting for a person${data ? ` — ${waiting} for you to decide` : ''}. Worker questions stay on each project's Fleet tab.`;
 
   if (mobile) {
     return (
@@ -290,6 +420,7 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
           {status}
           {cards}
           {proposalSection}
+          {docSection}
         </div>
       </div>
     );
@@ -307,27 +438,32 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
         {status}
         {cards}
         {proposalSection}
+        {docSection}
       </div>
     </Shell>
   );
 }
 
 /**
- * Header count: tickets and proposals the reader may decide, on every map
- * — a link to the page. Nothing while none wait (or the server doesn't answer).
+ * Header count: tickets, proposals and docs PRs the reader may decide, on
+ * every map — a link to the page. Nothing while none wait (or the server
+ * doesn't answer). It never shrinks: the map header sets it at its start,
+ * where an overflowing row of tabs cannot push it off screen.
  */
 export function ApprovalsBadge({ mobile = false }: { mobile?: boolean }) {
   const { data } = useApprovalList(null);
   const { items: proposals } = useOpenProposals();
-  const n = (data?.items.filter((r) => r.canApprove).length ?? 0) + (proposals?.filter((p) => p.canDecide).length ?? 0);
+  const { items: docPrs } = useWaitingDocPrs();
+  const n = countToDecide(data?.items, proposals, docPrs);
   if (n === 0) return null;
   const label = `${n} to approve`;
   return (
     <a
       href={APPROVALS_HREF}
       data-testid="approvals-badge"
-      title="Proposed tickets and proposals waiting for your decision — open Approvals"
+      title="Proposed tickets, proposals and docs changes waiting for your decision — open Approvals"
       style={{
+        flexShrink: 0,
         fontSize: 12,
         fontWeight: 600,
         whiteSpace: 'nowrap',
@@ -607,9 +743,7 @@ export function ApprovalRow({
           )}
         </div>
       )}
-      {readOnly && !r.canApprove && (
-        <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only people on the map's trusted list can decide.</div>
-      )}
+      {readOnly && !r.canApprove && <WhoDecides deciders={r.deciders} />}
       {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
     </div>
   );
@@ -632,7 +766,7 @@ export function ProposalRow({
 }: {
   proposal: OpenProposal;
   mobile: boolean;
-  onDone: (line: string) => void;
+  onDone: (done: DoneLine) => void;
   /** Decided elsewhere in the meantime: refetch. */
   onStale: () => void;
 }) {
@@ -644,7 +778,7 @@ export function ProposalRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function decide(input: Parameters<typeof api.decideProposal>[2], line: string) {
+  async function decide(input: Parameters<typeof api.decideProposal>[2], line: DoneLine) {
     setBusy(true);
     setError(null);
     try {
@@ -662,16 +796,31 @@ export function ProposalRow({
   }
   function openMerge() {
     setMode('merge');
-    setTarget(null);
+    setTarget(targets?.find((t) => t.match) ?? null);
     setFilter('');
     if (targets) return;
     api.fetchProposalMergeTargets(p.mapId, p.nodeId).then(
-      (r) => setTargets(r.items),
+      (r) => {
+        setTargets(r.items);
+        // Pre-filled with the duplicate check's best match: one click to confirm, or pick another.
+        const best = r.items.find((t) => t.match);
+        if (best) setTarget((t) => t ?? best);
+      },
       (e: unknown) => setError(e instanceof Error ? e.message : 'could not load the tickets'),
     );
   }
   const q = filter.trim().toLowerCase();
   const shown = (targets ?? []).filter((t) => !q || t.title.toLowerCase().includes(q));
+  const matches = shown.filter((t) => t.match);
+  const rest = shown.filter((t) => !t.match);
+  const option = (t: ProposalMergeTarget) => (
+    <label key={t.nodeId} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, padding: '3px 0', cursor: 'pointer' }} data-testid="merge-target">
+      <input type="radio" name={`merge-${p.nodeId}`} checked={target?.nodeId === t.nodeId} onChange={() => setTarget(t)} />
+      {t.isProposal && <span style={projectTag}>proposal</span>}
+      {t.title}
+      {t.match && <span style={{ fontSize: 11, color: '#64748b' }}>— {t.match}</span>}
+    </label>
+  );
   const supporters = p.supporters.length;
 
   return (
@@ -713,15 +862,16 @@ export function ProposalRow({
           {!targets && !error && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Loading…</div>}
           {targets && shown.length === 0 && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>No open ticket matches.</div>}
           <div style={{ maxHeight: mobile ? 200 : 240, overflowY: 'auto', marginTop: 4 }}>
-            {shown.slice(0, MERGE_PICKER_MAX).map((t) => (
-              <label key={t.nodeId} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, padding: '3px 0', cursor: 'pointer' }} data-testid="merge-target">
-                <input type="radio" name={`merge-${p.nodeId}`} checked={target?.nodeId === t.nodeId} onChange={() => setTarget(t)} />
-                {t.isProposal && <span style={projectTag}>proposal</span>}
-                {t.title}
-              </label>
-            ))}
-            {shown.length > MERGE_PICKER_MAX && (
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>…{shown.length - MERGE_PICKER_MAX} more — type to narrow.</div>
+            {matches.length > 0 && (
+              <div data-testid="merge-matches" style={{ marginBottom: 6 }}>
+                <div style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>Looks like the same</div>
+                {matches.map(option)}
+                {rest.length > 0 && <div style={{ fontSize: 12, fontWeight: 600, color: '#475569', marginTop: 6 }}>Everything else open</div>}
+              </div>
+            )}
+            {rest.slice(0, MERGE_PICKER_MAX).map(option)}
+            {rest.length > MERGE_PICKER_MAX && (
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>…{rest.length - MERGE_PICKER_MAX} more — type to narrow.</div>
             )}
           </div>
         </div>
@@ -733,7 +883,12 @@ export function ProposalRow({
             <>
               <button
                 disabled={busy}
-                onClick={() => decide({ decision: 'accept' }, `✓ Accepted: ${p.title} — in the map's inbox, ready for the fleet`)}
+                onClick={() =>
+                  decide(
+                    { decision: 'accept' },
+                    { line: `✓ Created: ${p.title} — in the map's inbox, ready for the fleet.`, link: { label: 'Open →', href: nodeHref(p.mapId, p.nodeId) } },
+                  )
+                }
                 style={btn('primary', busy)}
                 data-testid="proposal-accept"
               >
@@ -755,7 +910,7 @@ export function ProposalRow({
                   target &&
                   decide(
                     { decision: 'merge', mergedInto: target.nodeId },
-                    `↪ Merged: ${p.title} into ${target.title} — its supporters moved along`,
+                    { line: `↪ Merged: ${p.title} into ${target.title} — its supporters moved along.`, link: { label: 'Open →', href: nodeHref(p.mapId, target.nodeId) } },
                   )
                 }
                 style={btn('primary', busy || !target)}
@@ -772,7 +927,7 @@ export function ProposalRow({
             <>
               <button
                 disabled={busy || !reason.trim()}
-                onClick={() => decide({ decision: 'decline', reason: reason.trim() }, `✗ Declined: ${p.title} — the proposer sees why`)}
+                onClick={() => decide({ decision: 'decline', reason: reason.trim() }, { line: `✗ Declined: ${p.title} — the proposer sees why` })}
                 style={btn('danger', busy || !reason.trim())}
                 data-testid="confirm-decline"
               >
@@ -786,6 +941,89 @@ export function ProposalRow({
         </div>
       )}
       {!p.canDecide && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only the map's owner and editors can decide.</div>}
+      {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
+    </div>
+  );
+}
+
+/** Where a map admin puts people on the trusted list (WorkspaceSettings section 'trust-policy'). */
+export const TRUST_LIST_PLACE = 'Settings → Who may run the fleet → Trusted people';
+
+/** For a reader who may not decide: who can, and how to get on the list. */
+export function WhoDecides({ deciders }: { deciders?: string[] }) {
+  const who = deciders && deciders.length > 0 ? deciders.join(', ') : null;
+  return (
+    <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }} data-testid="who-decides">
+      Only people on the map's trusted list (with edit) decide proposed tickets{who ? ` — here: ${who}` : ''}. To decide yourself, ask a map admin to add you
+      under {TRUST_LIST_PLACE}.
+    </div>
+  );
+}
+
+const SOURCE_LABEL: Record<WaitingDocPr['changes'][number]['source'], string> = {
+  ask: 'Add to the docs',
+  wrong: 'This is wrong',
+  fill: 'Docs fill',
+  proposal: 'Shipped proposal',
+};
+
+/** One docs PR waiting for a person: what it changes, why it waits, the PR — and for a decider Merge / Close. */
+export function DocPrRow({ docPr: d, onDone, onStale }: { docPr: WaitingDocPr; onDone: (done: DoneLine) => void; onStale: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function decide(decision: 'merge' | 'close') {
+    if (decision === 'close' && !window.confirm(`Close PR #${d.pr.number} without merging?`)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.decideDocPr(d.mapId, d.pr.number, decision);
+      onDone({
+        line: decision === 'merge' ? `✓ Merged: docs PR #${d.pr.number}` : `✗ Closed: docs PR #${d.pr.number} — not merged`,
+        link: { label: 'PR →', href: d.pr.url },
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+      if (e instanceof api.ApiError && e.status === 409) onStale();
+    } finally {
+      setBusy(false);
+    }
+  }
+  const sources = [...new Set(d.changes.map((c) => SOURCE_LABEL[c.source]))];
+  return (
+    <div style={{ borderTop: '1px solid #f1f5f9', padding: '10px 0' }} data-testid="doc-pr-row">
+      <div style={{ fontSize: 14, color: '#0f172a' }}>
+        {sources.map((s) => (
+          <span key={s} style={{ ...projectTag, background: '#f0fdf4', color: '#166534' }}>
+            {s}
+          </span>
+        ))}
+        <a href={d.pr.url} target="_blank" rel="noreferrer" style={{ fontWeight: 700, color: '#4f46e5' }}>
+          PR #{d.pr.number}
+        </a>
+        <span style={{ fontSize: 12, color: '#64748b' }}> · {new Date(d.createdAt).toLocaleDateString()}</span>
+      </div>
+      <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 13, color: '#334155' }}>
+        {d.changes.map((c) => (
+          <li key={c.id}>{c.label}</li>
+        ))}
+      </ul>
+      {d.reasons.length > 0 && (
+        <div style={{ fontSize: 12, color: '#92400e', background: '#fffbeb', borderRadius: 4, padding: '4px 8px', marginTop: 6 }} data-testid="doc-pr-reasons">
+          Waits because: {d.reasons.join('; ')}
+        </div>
+      )}
+      {d.canDecide ? (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
+          <button disabled={busy} onClick={() => decide('merge')} style={btn('primary', busy)} data-testid="doc-pr-merge">
+            Merge
+          </button>
+          <button disabled={busy} onClick={() => decide('close')} style={btn('danger', busy)} data-testid="doc-pr-close">
+            Close
+          </button>
+        </div>
+      ) : (
+        <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only the map's owner and editors can merge or close it.</div>
+      )}
       {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
     </div>
   );

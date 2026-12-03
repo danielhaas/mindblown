@@ -89,9 +89,12 @@ describe('NeedsYouSection', () => {
   });
 
   it('a person who may not decide sees the row read-only', async () => {
-    m.fetchApprovals.mockResolvedValue({ items: [{ ...PENDING, canApprove: false }], now: '' });
+    m.fetchApprovals.mockResolvedValue({ items: [{ ...PENDING, canApprove: false, deciders: ['Dan', 'Mia'] }], now: '' });
     section(APPROVE);
-    await screen.findByText(/Only people on the map's trusted list can decide/);
+    // Who can decide, and how to get on the list.
+    const who = await screen.findByTestId('who-decides');
+    expect(who.textContent).toContain("Only people on the map's trusted list (with edit) decide proposed tickets — here: Dan, Mia");
+    expect(who.textContent).toContain('ask a map admin to add you under Settings → Who may run the fleet → Trusted people');
     expect(screen.queryByTestId('approve')).toBeNull();
   });
 
@@ -150,8 +153,25 @@ describe('NeedsYouSection', () => {
   it('any other hold: the reason and where it is resolved', async () => {
     const p = section(HELD);
     expect(screen.getByTestId('needs-you-other').textContent).toContain('Needs a person: tagged needs-human');
-    fireEvent.click(screen.getByText(/Resolve it on the Fleet tab/));
+    const link = screen.getByTestId('needs-you-your-steps');
+    expect(link.textContent).toContain('Your steps (Fleet tab, below Questions)');
+    // The Fleet tab renders Your steps a moment later: the link scrolls to it once it is there.
+    const scroll = vi.fn();
+    fireEvent.click(link);
     expect(p.onOpenFleet).toHaveBeenCalled();
+    const steps = document.createElement('div');
+    steps.id = 'your-steps';
+    steps.scrollIntoView = scroll;
+    document.body.appendChild(steps);
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    steps.remove();
+  });
+
+  it('any other hold on the phone: says where Your steps is, no link to a tab without it', () => {
+    const p = section(HELD, { mobile: true });
+    expect(screen.queryByTestId('needs-you-your-steps')).toBeNull();
+    expect(screen.getByTestId('needs-you-other').textContent).toContain('Your steps, on the Fleet tab of the desktop app');
+    expect(p.onOpenFleet).not.toHaveBeenCalled();
   });
 
   it('nothing waiting: no section', async () => {

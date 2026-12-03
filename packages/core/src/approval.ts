@@ -32,6 +32,11 @@ export interface PendingApproval {
   review: ApprovalReview | null;
   /** The reader may approve or reject it: on the map's trusted list, not a fleet key. */
   canApprove: boolean;
+  /**
+   * Who may decide on this map: the people on its trusted list with edit
+   * (names). Shown to a reader who may not, with how to get on the list.
+   */
+  deciders?: string[];
   createdAt: string;
 }
 

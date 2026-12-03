@@ -335,6 +335,17 @@ describe("the decider's inbox (Contributions 4/5, PGlite)", () => {
     expect(await mergeTargets(otherMap, a.nodeId)).toMatchObject({ status: 404 });
   });
 
+  it('"Merge into…" puts the duplicate check\'s matches first, with their reason', async () => {
+    for (let i = 0; i < 5; i++) await nodeDb.createNode({ mapId, parentId: rootId, text: `Epic ${i}`, createdBy: owner, reportedBy: { kind: 'user', userId: owner } });
+    const twin = await nodeDb.createNode({ mapId, parentId: rootId, text: 'Export the mindmap as PDF', createdBy: owner, reportedBy: { kind: 'user', userId: owner } });
+    const a = ok(await propose(mapId, reader, { kind: 'addition', title: 'PDF export of the mindmap', description: 'So I can print it.' }));
+    const targets = await mergeTargets(mapId, a.nodeId);
+    if ('code' in targets) throw new Error(targets.message);
+    expect(targets[0]).toMatchObject({ nodeId: twin.id, match: expect.stringMatching(/^Same words: /) });
+    expect(targets.filter((t) => t.match)).toHaveLength(1);
+    expect(targets.find((t) => t.title === 'Epic 0')?.match).toBeNull();
+  });
+
   it('filing three proposals sends no push — they wait for the daily mail', async () => {
     for (const title of ['One', 'Two', 'Three']) ok(await propose(mapId, reader, { kind: 'addition', title }));
     const later = new Date(Date.now() + 2 * 60 * 60 * 1000);

@@ -26,6 +26,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   isOpenProposal,
+  isWaitingProposal,
   proposalMarkerLabel,
   proposalStatusLabel,
   yourInput,
@@ -212,7 +213,8 @@ function ProposalList({
   const shown = paragraph
     ? proposals.filter((p) => p.kind === 'change' && p.anchor?.docPath === paragraph.docPath && p.anchor.quote.trim() === paragraph.quote.trim())
     : proposals;
-  const open = shown.filter(isOpenProposal).length;
+  // One definition everywhere (the sidebar, Approvals, the header badge): waiting for a decision.
+  const waiting = shown.filter(isWaitingProposal).length;
   return (
     <section aria-label="Proposals">
       <h2 style={{ fontSize: 18, margin: '0 0 4px', color: INK }}>{paragraph ? 'Proposals on this paragraph' : 'Proposals'}</h2>
@@ -229,7 +231,7 @@ function ProposalList({
         )}
       </div>
       <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', fontSize: 12, color: MUTED, marginBottom: 8 }}>
-        <span>{plural(open, 'open', 'open')} · {plural(shown.length, 'proposal', 'proposals')}</span>
+        <span data-testid="proposals-count">{waiting} waiting for a decision · {plural(shown.length, 'proposal', 'proposals')}</span>
         <span style={{ marginLeft: 'auto' }}>Sort:</span>
         {(['newest', 'supported'] as const).map((s) => (
           <button

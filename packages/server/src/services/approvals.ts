@@ -91,6 +91,18 @@ export async function mapsInScope(
   return (opts.includeArchived ? all : waitingMaps(all)).map((m) => ({ id: m.id, name: m.name, archived: m.archivedAt != null }));
 }
 
+/** The people who may decide on this map's proposed tickets: on its trusted list, a person, with edit. Names, sorted. */
+export async function decidersOf(mapId: string, trustedUserIds: readonly string[]): Promise<string[]> {
+  if (trustedUserIds.length === 0) return [];
+  const people = await db.select({ id: users.id, name: users.name, kind: users.kind }).from(users).where(inArray(users.id, [...trustedUserIds]));
+  const out: string[] = [];
+  for (const u of people) {
+    if (u.kind !== 'person') continue;
+    if (permDb.hasPermission(await permDb.getPermission(mapId, u.id), 'edit')) out.push(u.name);
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+}
+
 function issueOf(node: CoreNode): PendingApproval['issue'] {
   const link = node.externalLinks.find((l) => isForgeLink(l) && !l.isPullRequest);
   return link ? { ref: link.externalId, url: link.url } : null;
@@ -120,11 +132,13 @@ export async function listPendingApprovals(userId: string, scope: { mapId?: stri
   );
   const items: PendingApproval[] = [];
   const mayDecide = new Map<string, boolean>();
+  const deciders = new Map<string, string[]>();
   const reviews = await currentReviews(nodes);
   for (const node of nodes) {
     const ctx = await loadTrustContext(node.mapId);
     if (!ctx || !node.approval) continue;
     if (!mayDecide.has(node.mapId)) mayDecide.set(node.mapId, (await approverRefusal(userId, node.mapId)) === null);
+    if (!deciders.has(node.mapId)) deciders.set(node.mapId, await decidersOf(node.mapId, ctx.policy.trustedUserIds));
     const r = node.reportedBy;
     const description = proseMirrorToPlainText(node.description);
     items.push({
@@ -142,6 +156,7 @@ export async function listPendingApprovals(userId: string, scope: { mapId?: stri
       hints: approvalHints(`${node.text}\n${description}`),
       review: reviews.get(node.id) ?? null,
       canApprove: mayDecide.get(node.mapId)!,
+      deciders: deciders.get(node.mapId)!,
       createdAt: node.createdAt,
     });
   }

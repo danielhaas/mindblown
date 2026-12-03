@@ -343,6 +343,16 @@ describe('listPendingApprovals', () => {
     expect('code' in joe ? null : joe.items[0].canApprove).toBe(false);
   });
 
+  it('says who may decide — the trusted people with edit, never a fleet key or someone without edit', async () => {
+    state.users.push({ id: 'u-ann', name: 'Ann', kind: 'person' });
+    state.trusted = [DAN, FLEET, 'u-ann'];
+    // Ann is on the list but has only view.
+    state.perm[`${MAP}|u-ann`] = 'view';
+    const joe = await listPendingApprovals(JOE, { mapId: MAP });
+    if ('code' in joe) throw new Error(joe.message);
+    expect(joe.items[0]).toMatchObject({ canApprove: false, deciders: ['Daniel Haas'] });
+  });
+
   it('leaves out tickets done by the map\'s own workflow', async () => {
     state.nodes.set('n2', node({ id: 'n2', status: 'shipped' }));
     state.nodes.set('n3', node({ id: 'n3', status: 'cancelled' }));

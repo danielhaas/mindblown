@@ -103,6 +103,26 @@ function fmtTime(iso: string | null): string {
 
 type Filter = { answerer: string | null; hint: string | null };
 
+/** The Your steps card's element id — a ticket's "Needs you" scrolls to it on the Fleet tab. */
+export const YOUR_STEPS_ID = 'your-steps';
+
+/**
+ * Bring Your steps into view once the Fleet tab has rendered it (the tab
+ * switch and the asks fetch take a moment). Gives up after `timeoutMs`.
+ */
+export function scrollToYourSteps(timeoutMs = 5_000): void {
+  const until = Date.now() + timeoutMs;
+  const look = () => {
+    const el = document.getElementById(YOUR_STEPS_ID);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (Date.now() < until) setTimeout(look, 100);
+  };
+  look();
+}
+
 /**
  * The Questions card on the Fleet tab. Renders inside the Fleet page's
  * Shell — it brings its own Card, nothing else.
@@ -205,18 +225,32 @@ export function AsksSection() {
 
   const cardTitle = `Questions — what the fleet needs decided${data ? ` (${groups.questions.length})` : ''}`;
 
-  if (!target) return <Card title={cardTitle}><Muted>Loading…</Muted></Card>;
-  if (error) return <Card title={cardTitle}><Muted>Questions unavailable: {error}</Muted></Card>;
-  if (!data) return <Card title={cardTitle}><Muted>Loading…</Muted></Card>;
+  // Your steps always has its place (and its anchor — a ticket's "Needs you" links here), whatever the Questions card shows.
+  const stepsTitle = `Your steps — what only a person can do${data ? ` (${groups.steps.length})` : ''}`;
+  const stepsPlaceholder = (note: string) => (
+    <div id={YOUR_STEPS_ID}>
+      <Card title={stepsTitle}>
+        <Muted>{note}</Muted>
+      </Card>
+    </div>
+  );
+  if (!target || !data) {
+    if (error) return <><Card title={cardTitle}><Muted>Questions unavailable: {error}</Muted></Card>{stepsPlaceholder(`Unavailable: ${error}`)}</>;
+    return <><Card title={cardTitle}><Muted>Loading…</Muted></Card>{stepsPlaceholder('Loading…')}</>;
+  }
+  if (error) return <><Card title={cardTitle}><Muted>Questions unavailable: {error}</Muted></Card>{stepsPlaceholder(`Unavailable: ${error}`)}</>;
 
   // MindBlown's own rows (stalled work, steps) need no push — only an empty card does.
   if (!data.pushedAt && data.items.length === 0) {
     return (
-      <Card title={cardTitle}>
-        <Muted>
-          No questions pushed yet. The orchestrator sends the list every tick (PUT /maps/:id/asks) — is the fleet off, or is the push missing?
-        </Muted>
-      </Card>
+      <>
+        <Card title={cardTitle}>
+          <Muted>
+            No questions pushed yet. The orchestrator sends the list every tick (PUT /maps/:id/asks) — is the fleet off, or is the push missing?
+          </Muted>
+        </Card>
+        {stepsPlaceholder('Nothing waiting on a person. 🎉')}
+      </>
     );
   }
 
@@ -240,7 +274,8 @@ export function AsksSection() {
   };
 
   const stepsCard = (
-    <Card title={`Your steps — what only a person can do (${groups.steps.length})`}>
+    <div id={YOUR_STEPS_ID}>
+    <Card title={stepsTitle}>
       <Muted>
         Tickets tagged needs-human (or kira-skip …): the fleet never takes them. Done when you did it; Fleet can do it puts it back in the queue; any text
         becomes the new next step. Blocked tickets: Fleet can fix it hands one back to the fleet; Unblocked clears the blocker once you fixed it.
@@ -263,6 +298,7 @@ export function AsksSection() {
         ))}
       </div>
     </Card>
+    </div>
   );
 
   return (

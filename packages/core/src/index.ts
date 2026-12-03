@@ -856,8 +856,22 @@ export {
   docChangePrBody,
   docChangeRevertBody,
   docChangeLabel,
+  groupWaitingDocChanges,
+  waitingDocFixLabel,
 } from './askDocs.js';
-export type { DocChange, DocChangeCheck, DocChangeInput, DocChangeStatus, DocWriteDraft, DocScanFinding, DocChangeMergeInput } from './askDocs.js';
+export type {
+  DocChange,
+  DocChangeCheck,
+  DocChangeInput,
+  DocChangeStatus,
+  DocWriteDraft,
+  DocScanFinding,
+  DocChangeMergeInput,
+  WaitingDocPr,
+  WaitingDocPrList,
+  WaitingDocChange,
+  DocPrDecision,
+} from './askDocs.js';
 // Fill the docs (Showcase 16; server services/docsFill.ts)
 export {
   DOCS_FILL_TAG,
@@ -914,6 +928,7 @@ export {
   proposalStage,
   proposalDigestLine,
   isOpenProposal,
+  isWaitingProposal,
   sortProposals,
   paragraphProposals,
   proposalMarkerLabel,

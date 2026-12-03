@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { OpenProposal, PendingApproval } from '@mindblown/core';
+import type { OpenProposal, PendingApproval, WaitingDocPr } from '@mindblown/core';
 
 vi.mock('../api.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api.js')>();
@@ -18,6 +18,8 @@ vi.mock('../api.js', async (importOriginal) => {
     fetchOpenProposals: vi.fn(),
     fetchProposalMergeTargets: vi.fn(),
     decideProposal: vi.fn(),
+    fetchWaitingDocPrs: vi.fn(),
+    decideDocPr: vi.fn(),
   };
 });
 
@@ -46,6 +48,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.fetchAllApprovals.mockResolvedValue(list([BETA_1, ALPHA_1, ALPHA_2]));
   m.fetchOpenProposals.mockResolvedValue({ items: [] });
+  m.fetchWaitingDocPrs.mockResolvedValue({ items: [] });
   useMindmapStore.setState({ currentMapId: null });
 });
 afterEach(cleanup);
@@ -195,8 +198,10 @@ describe('Proposals (Contributions 4/5)', () => {
     render(<ApprovalsPage />);
     const group = await screen.findByTestId('proposal-group');
     fireEvent.click(within(group).getByTestId('proposal-accept'));
-    await waitFor(() => expect(within(group).getByText(/✓ Accepted: Proposal p1 — in the map's inbox/)).toBeTruthy());
+    await waitFor(() => expect(within(group).getByText(/✓ Created: Proposal p1 — in the map's inbox/)).toBeTruthy());
     expect(m.decideProposal).toHaveBeenCalledWith('ma', 'p1', { decision: 'accept' });
+    // The new ticket, one click away.
+    expect(within(group).getByText('Open →').getAttribute('href')).toBe('/?map=ma&node=p1');
     expect(within(group).queryByTestId('proposal-accept')).toBeNull();
   });
 
@@ -239,6 +244,28 @@ describe('Proposals (Contributions 4/5)', () => {
     expect(await within(group).findByText(/↪ Merged: Proposal p1 into PDF please — its supporters moved along/)).toBeTruthy();
   });
 
+  it('merge into…: the duplicate check\'s matches come first, under their reason, the best one picked', async () => {
+    m.fetchOpenProposals.mockResolvedValue({ items: [proposal('p1')] });
+    m.fetchProposalMergeTargets.mockResolvedValue({
+      items: [
+        { nodeId: 'p9', title: 'PDF please', isProposal: true, status: null, match: 'Same words: export, pdf' },
+        ...Array.from({ length: 40 }, (_, i) => ({ nodeId: `e${i}`, title: `Epic ${i}`, isProposal: false, status: 'todo', match: null })),
+      ],
+    });
+    m.decideProposal.mockResolvedValue({} as never);
+    render(<ApprovalsPage />);
+    const group = await screen.findByTestId('proposal-group');
+    fireEvent.click(within(group).getByTestId('proposal-merge'));
+    const matches = await within(group).findByTestId('merge-matches');
+    expect(matches.textContent).toContain('Looks like the same');
+    expect(matches.textContent).toContain('PDF please— Same words: export, pdf');
+    expect((within(matches).getByRole('radio') as HTMLInputElement).checked).toBe(true);
+    // The rest still there, capped as before.
+    expect(within(group).getByText(/…10 more — type to narrow/)).toBeTruthy();
+    fireEvent.click(within(group).getByTestId('confirm-merge'));
+    await waitFor(() => expect(m.decideProposal).toHaveBeenCalledWith('ma', 'p1', { decision: 'merge', mergedInto: 'p9' }));
+  });
+
   it('the header badge counts the proposals the reader may decide', async () => {
     m.fetchAllApprovals.mockResolvedValue(list([ALPHA_2]));
     m.fetchOpenProposals.mockResolvedValue({ items: [proposal('p1'), proposal('p2'), proposal('p3', { canDecide: false })] });
@@ -252,5 +279,72 @@ describe('Proposals (Contributions 4/5)', () => {
     render(<ApprovalsPage />);
     expect(await screen.findByTestId('proposals-section')).toBeTruthy();
     expect(screen.queryByText('Nothing is waiting for approval.')).toBeNull();
+  });
+});
+
+const docPr = (n: number, extra: Partial<WaitingDocPr> = {}): WaitingDocPr => ({
+  mapId: 'ma',
+  mapName: 'Alpha',
+  pr: { number: n, url: `https://github.com/o/r/pull/${n}` },
+  changes: [{ id: `c${n}`, path: 'docs/api.md', source: 'wrong', label: 'a paragraph of "Auth" in docs/api.md fixed, marked wrong by Maren' }],
+  reasons: ['the second check failed: the endpoint is not in the code'],
+  createdAt: PENDING.createdAt,
+  canDecide: true,
+  ...extra,
+});
+
+describe('Docs changes waiting for a person', () => {
+  it('a section per project: what changes, why it waits, the PR — Merge / Close for a decider, read-only otherwise', async () => {
+    m.fetchAllApprovals.mockResolvedValue(list([]));
+    m.fetchWaitingDocPrs.mockResolvedValue({ items: [docPr(3), docPr(6, { mapId: 'mb', mapName: 'Beta', canDecide: false })] });
+    render(<ApprovalsPage />);
+    const groups = await screen.findAllByTestId('doc-pr-group');
+    expect(groups.map((g) => g.getAttribute('data-map-id'))).toEqual(['ma', 'mb']);
+    expect(within(groups[0]).getByText('PR #3').getAttribute('href')).toBe('https://github.com/o/r/pull/3');
+    expect(within(groups[0]).getByText('This is wrong')).toBeTruthy();
+    expect(within(groups[0]).getByText(/a paragraph of "Auth" in docs\/api.md fixed/)).toBeTruthy();
+    expect(within(groups[0]).getByTestId('doc-pr-reasons').textContent).toBe('Waits because: the second check failed: the endpoint is not in the code');
+    expect(within(groups[0]).getByTestId('doc-pr-merge')).toBeTruthy();
+    expect(within(groups[1]).queryByTestId('doc-pr-merge')).toBeNull();
+    expect(within(groups[1]).getByText(/Only the map's owner and editors can merge or close it/)).toBeTruthy();
+    expect(screen.getByText(/1 for you to decide/)).toBeTruthy();
+    expect(screen.queryByText('Nothing is waiting for approval.')).toBeNull();
+  });
+
+  it('merge: through the API, the row leaves, the line links the PR', async () => {
+    m.fetchWaitingDocPrs.mockResolvedValue({ items: [docPr(3)] });
+    m.decideDocPr.mockResolvedValue({ status: 'merged', pr: docPr(3).pr });
+    render(<ApprovalsPage />);
+    const group = await screen.findByTestId('doc-pr-group');
+    fireEvent.click(within(group).getByTestId('doc-pr-merge'));
+    await waitFor(() => expect(within(group).getByText(/✓ Merged: docs PR #3/)).toBeTruthy());
+    expect(m.decideDocPr).toHaveBeenCalledWith('ma', 3, 'merge');
+    expect(within(group).queryByTestId('doc-pr-row')).toBeNull();
+    expect(within(group).getByText('PR →').getAttribute('href')).toBe('https://github.com/o/r/pull/3');
+  });
+
+  it('close asks first; a refusal shows the reason and refetches', async () => {
+    m.fetchWaitingDocPrs.mockResolvedValue({ items: [docPr(4)] });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    m.decideDocPr.mockRejectedValue(new api.ApiError(409, 'Docs PR #4 was merged on the forge already', 'ALREADY_DECIDED'));
+    render(<ApprovalsPage />);
+    const group = await screen.findByTestId('doc-pr-group');
+    fireEvent.click(within(group).getByTestId('doc-pr-close'));
+    expect(m.decideDocPr).not.toHaveBeenCalled();
+    fireEvent.click(within(group).getByTestId('doc-pr-close'));
+    await waitFor(() => expect(within(group).getByText('Docs PR #4 was merged on the forge already')).toBeTruthy());
+    expect(m.decideDocPr).toHaveBeenCalledWith('ma', 4, 'close');
+    await waitFor(() => expect(m.fetchWaitingDocPrs).toHaveBeenCalledTimes(2));
+    confirm.mockRestore();
+  });
+
+  it('the header badge counts tickets, proposals and docs PRs the reader may decide — and never shrinks', async () => {
+    m.fetchAllApprovals.mockResolvedValue(list([ALPHA_1, ALPHA_2]));
+    m.fetchOpenProposals.mockResolvedValue({ items: [proposal('p1')] });
+    m.fetchWaitingDocPrs.mockResolvedValue({ items: [docPr(3), docPr(4, { canDecide: false })] });
+    render(<ApprovalsBadge />);
+    const badge = await screen.findByTestId('approvals-badge');
+    await waitFor(() => expect(badge.textContent).toBe('3 to approve'));
+    expect(badge.style.flexShrink).toBe('0');
   });
 });

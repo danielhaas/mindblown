@@ -673,6 +673,7 @@ const DOC_STATUS: Record<DocChange['status'], string> = {
   merging: 'Merging when the checks finish',
   waiting: 'Waits for a person',
   refused: 'Refused — no PR',
+  closed: 'Closed without merging',
 };
 
 /**

@@ -1,0 +1,41 @@
+// @vitest-environment jsdom
+/**
+ * Your steps always has its place on the Fleet tab — a ticket's "Needs
+ * you" sends people there (#610) — also before the fleet pushed any
+ * questions, while loading, and when the asks cannot be read.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+
+vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), fetchAsks: vi.fn() }));
+
+import * as api from '../api.js';
+import { AsksSection, YOUR_STEPS_ID } from '../AsksView.js';
+import { useMindmapStore } from '../store.js';
+
+const m = vi.mocked(api);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useMindmapStore.setState({ currentMapId: 'm1', viewRole: 'pm' });
+});
+afterEach(cleanup);
+
+describe('Your steps on the Fleet tab', () => {
+  it('no questions pushed yet: the Questions card says so, Your steps is still there with its anchor', async () => {
+    m.fetchAsks.mockResolvedValue({ items: [], counts: {} as never, pushedAt: null, meta: null, now: '' });
+    render(<AsksSection />);
+    expect(await screen.findByText(/No questions pushed yet/)).toBeTruthy();
+    const steps = document.getElementById(YOUR_STEPS_ID)!;
+    expect(steps.textContent).toContain('Your steps — what only a person can do (0)');
+    expect(steps.textContent).toContain('Nothing waiting on a person.');
+  });
+
+  it('while loading and when the asks cannot be read, the card keeps its place', async () => {
+    m.fetchAsks.mockRejectedValue(new Error('down'));
+    render(<AsksSection />);
+    expect(document.getElementById(YOUR_STEPS_ID)!.textContent).toContain('Loading…');
+    expect(await screen.findByText('Questions unavailable: down')).toBeTruthy();
+    expect(document.getElementById(YOUR_STEPS_ID)!.textContent).toContain('Unavailable: down');
+  });
+});

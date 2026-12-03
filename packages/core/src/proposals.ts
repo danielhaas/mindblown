@@ -215,6 +215,8 @@ export interface ProposalMergeTarget {
   /** A proposal still waiting, or any other open ticket. */
   isProposal: boolean;
   status: string | null;
+  /** The duplicate check found it asks for the same ("Same words: export, mindmap"); null otherwise. Matches come first. */
+  match?: string | null;
 }
 
 /**
@@ -252,6 +254,15 @@ export function proposalDigestLine(
  */
 export function isOpenProposal(p: Pick<Proposal, 'stage'>): boolean {
   return p.stage === 'proposed' || p.stage === 'accepted' || p.stage === 'in_progress';
+}
+
+/**
+ * Waiting for a decision — the one count every place shows (the wiki's
+ * list, its sidebar, the Approvals page and the header badge). Accepted
+ * ones are work in progress, not waiting.
+ */
+export function isWaitingProposal(p: Pick<Proposal, 'stage'>): boolean {
+  return p.stage === 'proposed';
 }
 
 export type ProposalSort = 'newest' | 'supported';

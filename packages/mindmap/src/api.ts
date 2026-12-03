@@ -79,6 +79,7 @@ import type {
   DocChange,
 } from '@mindblown/core';
 import type { DocDriftRun } from '@mindblown/core';
+import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 
 // Empty = same origin. In dev, Vite proxies `/api` and `/ws` to the server
@@ -1674,6 +1675,23 @@ export function fetchProposalMergeTargets(mapId: string, nodeId: string): Promis
 /** Accept, merge into a ticket, or decline with a reason (required). */
 export function decideProposal(mapId: string, nodeId: string, input: DecideProposalInput): Promise<Proposal> {
   return request<Proposal>(`/api/maps/${mapId}/proposals/${nodeId}/decide`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+// ── Docs PRs waiting for a person (the Approvals page) ───────────
+
+/** Docs PRs waiting for a person on every map the reader can view, each with canDecide. */
+export function fetchWaitingDocPrs(): Promise<WaitingDocPrList> {
+  return request<WaitingDocPrList>('/api/doc-prs');
+}
+
+/** Merge (as the map's automation) or close a waiting docs PR (edit; merging needs a web session). */
+export function decideDocPr(mapId: string, prNumber: number, decision: 'merge' | 'close'): Promise<DocPrDecision> {
+  return request<DocPrDecision>(`/api/maps/${mapId}/doc-prs/${prNumber}/${decision}`, { method: 'POST' });
+}
+
+/** One map's doc changes whose PR waits — the wiki's "a fix is waiting" marker (view). */
+export async function listWaitingDocChanges(mapId: string): Promise<WaitingDocChange[]> {
+  return (await request<{ items: WaitingDocChange[] }>(`/api/maps/${mapId}/docs/waiting-changes`)).items;
 }
 
 // ── Proposals in the wiki (Contributions 3/5) ────────────────────
