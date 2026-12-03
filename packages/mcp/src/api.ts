@@ -744,6 +744,10 @@ export function buildQuickShowcase(mapId: string): Promise<{ showcase: Showcase;
   return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/quick`, { method: 'POST', body: JSON.stringify({}) });
 }
 
+export function importShowcaseDraft(mapId: string): Promise<{ imported: true; chapters: number; openQuestions: number }> {
+  return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/draft/import`, { method: 'POST', body: JSON.stringify({}) });
+}
+
 export function addAnswerToDocs(mapId: string, question: string): Promise<DocChange> {
   return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/ask/docs`, { method: 'POST', body: JSON.stringify({ question }) });
 }

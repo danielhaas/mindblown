@@ -40,6 +40,7 @@ import {
 } from '../sync/githubIngest.js';
 import * as PrSync from '../sync/prSync.js';
 import { applyMergedPr } from '../sync/prMerged.js';
+import { recordMergedPr } from '../sync/mergedPrCatchup.js';
 import { handleAbandonedPr } from '../sync/prAbandon.js';
 import { auditClosedIssues } from '../sync/closedIssueAudit.js';
 import { markWorkStarted } from '../sync/workStartSync.js';
@@ -2285,6 +2286,9 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
       };
       // The post-merge flow is shared with a person's merge through
       // MindBlown (merge_pr): sync/prMerged.ts.
+      // Recorded first: the Gitea merge catch-up (sync/mergedPrCatchup.ts)
+      // then leaves this PR to the delivery.
+      await recordMergedPr(repoFullName, pr.number, 'webhook').catch(() => false);
       const transitions = await applyMergedPr(repoFullName, pr, {
         actorUserId: null,
         resolveForge: () => getGitHubContextForRepo(repoFullName),

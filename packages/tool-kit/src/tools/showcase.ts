@@ -156,6 +156,19 @@ ${docsFillText(docsFill)}` : head;
   },
 });
 
+export const importShowcaseDraftTool = defineTool({
+  name: 'import_showcase_draft',
+  description:
+    "Import the map's showcase draft now (map admins): reads docs/showcase-draft.md from the repo's default branch and stores it as the map's draft showcase (replacing an older draft, never a published one), with its open questions to the map owner — what a draft ticket's merge does. For a draft PR merged without MindBlown hearing of it: the Wiki setup card then shows \"PR merged but the draft was not imported\". Refused with the reason when the file is missing or has no chapter, or the showcase is published.",
+  schema: {
+    mapId: z.string().describe('The map ID'),
+  },
+  handler: async (backend, { mapId }) => {
+    const r = await backend.importShowcaseDraft(mapId);
+    return `Imported the draft showcase: ${r.chapters} chapter(s), ${r.openQuestions} open question(s) to the map owner. The owner reviews it and clicks Publish.`;
+  },
+});
+
 /** A docs fill's answer: what happened and the gap list. */
 export function docsFillText(r: DocsFillStart): string {
   const ticket = r.node ? ` [ticket id: ${r.node.id}]` : '';
@@ -255,6 +268,7 @@ export const showcaseTools = [
   updateShowcaseChapterTool,
   listShowcaseSuggestionsTool,
   draftShowcaseTool,
+  importShowcaseDraftTool,
   buildQuickShowcaseTool,
   addAnswerToDocsTool,
   listDocChangesTool,

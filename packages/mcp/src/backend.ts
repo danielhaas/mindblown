@@ -46,6 +46,7 @@ export const httpBackend: ToolBackend = {
   listShowcaseSuggestions: (mapId, opts) => api.listShowcaseSuggestions(mapId, opts),
   draftShowcase: (mapId, input) => api.draftShowcase(mapId, input),
   buildQuickShowcase: (mapId) => api.buildQuickShowcase(mapId),
+  importShowcaseDraft: (mapId) => api.importShowcaseDraft(mapId),
   addAnswerToDocs: (mapId, question) => api.addAnswerToDocs(mapId, question),
   listDocChanges: (mapId) => api.listDocChanges(mapId),
   getDocsFill: (mapId) => api.getDocsFill(mapId),

@@ -526,6 +526,23 @@ export const githubRepoSync = pgTable('github_repo_sync', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * A merged PR the post-merge flow (sync/prMerged.ts applyMergedPr) has run
+ * for, keyed by lower-cased "owner/repo" and PR number. The Gitea merge
+ * catch-up (sync/mergedPrCatchup.ts) skips these, so a PR the webhook or a
+ * merge through MindBlown already handled is not run twice.
+ */
+export const forgeMergedPrs = pgTable(
+  'forge_merged_prs',
+  {
+    repo: text('repo').notNull(),
+    prNumber: integer('pr_number').notNull(),
+    source: text('source').notNull(),
+    appliedAt: timestamp('applied_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.repo, t.prNumber] })],
+);
+
 // ── Versions ──────────────────────────────────────────────────────
 
 export const versions = pgTable('versions', {

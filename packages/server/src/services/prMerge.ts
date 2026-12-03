@@ -55,6 +55,7 @@ import * as reviewDb from '../db/mergeReviews.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
 import { handlePrClosed } from '../sync/prSync.js';
 import { applyMergedPr } from '../sync/prMerged.js';
+import { recordMergedPr } from '../sync/mergedPrCatchup.js';
 import { broadcast } from '../ws.js';
 import { loadTrustContext } from './trustPolicy.js';
 import { mapsInScope } from './approvals.js';
@@ -313,6 +314,7 @@ async function afterMerge(
   }, defaultBranch);
   if (pr.base !== defaultBranch) return; // A release-branch merge: work merged, not shipped — as the webhook.
 
+  await recordMergedPr(repo, pr.number, 'merge_pr').catch(() => false);
   const transitions = await applyMergedPr(repo, pr, { actorUserId: userId, mergedBy, resolveForge: async () => ctx });
   if (transitions.some((t) => t.nodeId === node.id && t.recorded)) return;
 

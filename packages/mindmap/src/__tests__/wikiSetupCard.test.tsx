@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   fileWikiReaderFix: vi.fn(),
   startDocsFill: vi.fn(),
   draftShowcase: vi.fn(),
+  importShowcaseDraft: vi.fn(),
   setMapWeekly: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...mocks }));
@@ -32,6 +33,7 @@ const base: WikiSetupInput = {
   docsFillTicket: null,
   tour: null,
   tourTicket: null,
+  tourTicketDone: null,
   docDriftSweep: false,
   weekly: { enabled: false, weekday: 5 },
   readers: {
@@ -114,6 +116,23 @@ describe('WikiSetupCard', () => {
 
     fireEvent.click(screen.getByTestId('wiki-setup-step-docCheck').querySelector('button:not([style*="underline"])') as HTMLElement);
     await waitFor(() => expect(updateMapSettings).toHaveBeenCalledWith({ docDriftSweep: true }));
+  });
+
+  it('draft ticket done, nothing imported: "Tour drafted" stays open — "Import now" imports it and reads the card again', async () => {
+    mocks.getWikiSetup
+      .mockResolvedValueOnce(status({ tourTicketDone: { id: 'n-draft', text: 'Showcase draft', status: 'done' } }))
+      .mockResolvedValue(status({ tour: { status: 'draft' } }));
+    mocks.importShowcaseDraft.mockResolvedValue({ imported: true, chapters: 6, openQuestions: 5 });
+    setAdmin();
+    render(<WikiSetupCard onOpenTour={vi.fn()} />);
+    const step = await screen.findByTestId('wiki-setup-step-tourDraft');
+    expect(step.dataset.state).toBe('open');
+    expect(step.textContent).toContain('PR merged but the draft was not imported');
+    expect(screen.queryByRole('button', { name: 'Draft the tour' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Import now' }));
+    expect(await screen.findByText('Draft imported: 6 chapter(s), 5 open question(s).')).toBeTruthy();
+    expect(mocks.importShowcaseDraft).toHaveBeenCalledWith('m1');
+    await waitFor(() => expect(screen.getByTestId('wiki-setup-step-tourDraft').dataset.state).toBe('done'));
   });
 
   it('a draft tour: "Review the tour" opens it — publishing stays the owner\'s click there', async () => {
