@@ -9,7 +9,7 @@
  *     answer that the file is not there;
  *   - edit user: everything, hidden docs marked with the reason;
  *   - admin: sees the default rule set and what it hides, unhides a file;
- *   - a tour chapter citing a hidden file reads "an internal file".
+ *   - a tour chapter citing a hidden file leaves it out for a reader.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -26,6 +26,7 @@ vi.mock('@mindblown/integrations', async (importOriginal) => ({
   getRepoDefaultBranch: async () => 'main',
 }));
 
+import { eq } from 'drizzle-orm';
 import { ForgeApiError } from '@mindblown/integrations';
 import { READER_VISIBILITY_DEFAULT, READER_VISIBILITY_DEFAULT_HIDDEN } from '@mindblown/core';
 import { db } from '../../db/connection.js';
@@ -263,17 +264,29 @@ describe('the setting (admin, from the Wiki tab)', () => {
 });
 
 describe('tours', () => {
-  it('a chapter citing a hidden file reads "an internal file" for a reader; the editor sees the path', async () => {
+  it('a chapter whose "Where this lives" lists deploy/ship.sh shows it to an admin, not to a view-only reader — no blank entry left', async () => {
     await showcase.saveShowcase(mapId, ids.owner, { status: 'published' });
-    await showcase.createChapter(mapId, {
+    const chapter = await showcase.createChapter(mapId, {
       title: 'How it ships',
       body: 'It ships.',
       status: 'published',
-      sources: [{ path: 'deploy/README.md', section: 'Deploy' }, { path: 'src/app.ts' }],
+      sources: [{ path: 'deploy/ship.sh' }, { path: 'deploy/README.md', section: 'Deploy' }, { path: 'src/app.ts' }],
     });
+    await showcase.createDive(mapId, chapter.id, ids.owner, { title: 'Rollback', body: '- It rolls back.', sources: [{ path: 'src/app.ts' }, { path: '.github/workflows/ci.yml' }], state: 'published' });
     const reader = await showcase.getShowcaseView(mapId, ids.viewer);
-    expect(reader.chapters[0].sources).toEqual([{ path: '', internal: true }, { path: 'src/app.ts' }]);
+    expect(reader.chapters[0].sources).toEqual([{ path: 'src/app.ts' }]);
+    expect(reader.chapters[0].dives.map((d) => d.sources)).toEqual([[{ path: 'src/app.ts' }]]);
+    const admin = await showcase.getShowcaseView(mapId, ids.owner);
+    expect(admin.chapters[0].sources.map((x) => x.path)).toEqual(['deploy/ship.sh', 'deploy/README.md', 'src/app.ts']);
     const editor = await showcase.getShowcaseView(mapId, ids.editor);
-    expect(editor.chapters[0].sources[0]).toMatchObject({ path: 'deploy/README.md' });
+    expect(editor.chapters[0].sources[0]).toMatchObject({ path: 'deploy/ship.sh' });
+  });
+
+  it('a map whose owner shows deploy/ cites it to readers as before', async () => {
+    await db.update(maps).set({ readerVisibility: { ...READER_VISIBILITY_DEFAULT, shown: [...READER_VISIBILITY_DEFAULT.shown, 'deploy/**'] } }).where(eq(maps.id, mapId));
+    await showcase.saveShowcase(mapId, ids.owner, { status: 'published' });
+    await showcase.createChapter(mapId, { title: 'How it ships', body: 'It ships.', status: 'published', sources: [{ path: 'deploy/ship.sh' }, { path: 'src/app.ts' }] });
+    const reader = await showcase.getShowcaseView(mapId, ids.viewer);
+    expect(reader.chapters[0].sources.map((x) => x.path)).toEqual(['deploy/ship.sh', 'src/app.ts']);
   });
 });

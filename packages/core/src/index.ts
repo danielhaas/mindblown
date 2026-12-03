@@ -852,6 +852,7 @@ export {
   parseDocCheckVerdict,
   withinDocChangeLimit,
   docChangeMergeDecision,
+  hiddenCitationReason,
   docChangePrTitle,
   docChangePrBody,
   docChangeRevertBody,
@@ -896,6 +897,10 @@ export {
   readerHiddenByPath,
   readerHiddenReason,
   readerScanReason,
+  hiddenProbePath,
+  pathsNamedIn,
+  readerHiddenEntries,
+  readerOnlySourcesRule,
 } from './readerVisibility.js';
 export type { ReaderVisibility } from './readerVisibility.js';
 // Proposals (Contributions 1/5): a reader's change or addition, waiting in the approval gate

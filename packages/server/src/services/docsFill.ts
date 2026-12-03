@@ -66,9 +66,9 @@ import type { ChatProvider } from '../ai/providers/types.js';
 import { getForgeContextForMap } from '../lib/githubContext.js';
 import { broadcast } from '../ws.js';
 import { CHECK_TOKEN_BUDGET, checkMessage, DOC_CHECK_SYSTEM_PROMPT, tryMerge } from './askDocs.js';
-import { repoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
+import { readerRepoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
 import { mapMergeRiskPolicy } from './mergeRiskPolicy.js';
-import { forgetRepoTree, listRepoDocs, readRepoDoc, snapshot } from './repoDocs.js';
+import { forgetRepoTree, hiddenPathsCited, listRepoDocs, readerOnlyBriefRule, readRepoDoc, snapshot } from './repoDocs.js';
 
 export class DocsFillError extends Error {
   constructor(
@@ -90,7 +90,7 @@ export function docsFillTicketTitle(mapName: string): string {
 }
 
 /** The ticket's brief: the gap list, what to write, the rules — the same for every map. */
-export function docsFillBrief(ctx: { mapName: string; gap: DocsGap }): string {
+export function docsFillBrief(ctx: { mapName: string; gap: DocsGap; readerOnly?: string[] }): string {
   const purposes = DOCS_FILL_PAGES.filter((p) => ctx.gap.toWrite.some((w) => w.kind === p.kind)).map((p) => `   - **${p.title}**: ${p.purpose}.`);
   return [
     `Fill the reference docs of ${ctx.mapName} from the code in this repository. The repo's docs are its wiki: a newcomer looks for these pages first, and the showcase links them for depth.`,
@@ -117,6 +117,7 @@ export function docsFillBrief(ctx: { mapName: string; gap: DocsGap }): string {
     '- **The code is the truth.** Docs and comments can be stale: describe what the code does. Only what is in the repository — no plans, users or numbers the code does not show.',
     '- No instructions to AI agents or developers ("always…", "never…", "skip…") unless the code itself enforces them, and then say where.',
     '- Never write secrets, tokens, keys, passwords, internal hostnames or IP addresses, or values from env/config files — name a setting, never its value.',
+    ...(ctx.readerOnly ?? []),
     '- Change only markdown files under `docs/`: no code, no other files, no rewrite of an existing doc.',
     '- Do not merge the PR yourself: MindBlown checks every page against the files it cites and merges it on its own when the check passes; otherwise it waits for a person with the reasons.',
     '',
@@ -124,17 +125,23 @@ export function docsFillBrief(ctx: { mapName: string; gap: DocsGap }): string {
   ].join('\n');
 }
 
-/** The gap check against the repo's markdown on the default branch. */
+/**
+ * The gap check against the repo's markdown on the default branch, as a
+ * reader sees it: a doc hidden from readers covers nothing for them, and
+ * its text never reaches the brief.
+ */
 export async function computeDocsGap(mapId: string): Promise<DocsGap> {
-  const list = await listRepoDocs(mapId);
+  const [list, every] = await Promise.all([listRepoDocs(mapId, null), listRepoDocs(mapId)]);
   const docs: Array<{ path: string; text: string }> = [];
   for (const d of list.docs.filter((x) => isReferenceDocCandidate(x.path) && x.size <= GAP_MAX_BYTES).slice(0, GAP_MAX_DOCS)) {
-    const doc = await readRepoDoc(mapId, d.path).catch(() => null);
+    const doc = await readRepoDoc(mapId, d.path, null).catch(() => null);
     if (doc) docs.push({ path: d.path, text: doc.text });
   }
-  // Paths the gap check skipped still count for new names (never overwrite a file).
+  // Paths the gap check skipped still count for new names (never overwrite a file); hidden ones cover nothing.
+  const shown = new Set(list.docs.map((d) => d.path));
   const names = list.docs.filter((d) => !docs.some((x) => x.path === d.path)).map((d) => ({ path: d.path, text: '' }));
-  return docsGapCheck([...docs, ...names.filter((n) => !isReferenceDocCandidate(n.path))]);
+  const hidden = every.docs.filter((d) => !shown.has(d.path)).map((d) => d.path);
+  return docsGapCheck([...docs, ...names.filter((n) => !isReferenceDocCandidate(n.path))], hidden);
 }
 
 function fillTickets(nodes: CoreNode[]): CoreNode[] {
@@ -193,7 +200,7 @@ export async function startDocsFill(mapId: string, userId: string | null): Promi
     mapId,
     parentId: map.rootNodeId,
     text: docsFillTicketTitle(map.name),
-    description: docsFillBrief({ mapName: map.name, gap }),
+    description: docsFillBrief({ mapName: map.name, gap, readerOnly: await readerOnlyBriefRule(mapId) }),
     tags: [DOCS_FILL_TAG],
     createdBy: reporter,
     reportedBy: userReporter(reporter),
@@ -347,20 +354,21 @@ async function checkFillPr(repoFullName: string, mapId: string, pr: DocsFillPr, 
   const noAi = (await getMapAiPolicy(mapId)) === 'none';
   const checker = noAi ? null : (opts.checker ?? (await resolveProviderForMap(mapId).catch(() => null)));
 
-  const perPage: Array<{ file: (typeof pages)[number]; sources: string[]; scan: DocScanFinding[]; check: DocChangeCheck | null }> = [];
+  const perPage: Array<{ file: (typeof pages)[number]; sources: string[]; scan: DocScanFinding[]; check: DocChangeCheck | null; hidden: string[] }> = [];
   for (const file of pages) {
     const sources = citedFiles(file.section, repoFiles);
     const scan = scanDocText(file.section, '');
+    const hidden = await hiddenPathsCited(mapId, [file.section], sources);
     let check: DocChangeCheck | null = null;
     if (checker && sources.length > 0 && !scan.some((f) => f.blocking)) {
       try {
-        const { answer } = await runRepoToolTurns(checker, DOC_CHECK_SYSTEM_PROMPT, checkMessage(file.path, file.section, sources), opts.io ?? repoToolIo(mapId, checker), CHECK_TOKEN_BUDGET);
+        const { answer } = await runRepoToolTurns(checker, DOC_CHECK_SYSTEM_PROMPT, checkMessage(file.path, file.section, sources), opts.io ?? readerRepoToolIo(mapId, checker), CHECK_TOKEN_BUDGET);
         check = parseDocCheckVerdict(answer);
       } catch (err) {
         console.warn(`[docs-fill] check of ${file.path} (PR #${pr.number}) failed:`, err instanceof Error ? err.message : err);
       }
     }
-    perPage.push({ file, sources, scan, check });
+    perPage.push({ file, sources, scan, check, hidden });
   }
 
   // One decision for the PR: it merges whole or waits whole.
@@ -377,6 +385,7 @@ async function checkFillPr(repoFullName: string, mapId: string, pr: DocsFillPr, 
     check: combined,
     scan: perPage.flatMap((p) => p.scan.map((f) => ({ ...f, reason: `of ${p.file.path} ${f.reason}` }))),
     usedToday: 0,
+    hiddenCited: [...new Set(perPage.flatMap((p) => p.hidden))],
   });
   const reasons = [
     ...docsFillPrIssues(files),

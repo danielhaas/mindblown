@@ -44,7 +44,7 @@ export interface ShowcaseSource {
   path: string;
   section?: string | null;
   test?: string | null;
-  /** Set for a reader when the file is hidden from readers (core readerVisibility): `path` is then empty — show INTERNAL_FILE_LABEL. */
+  /** No longer set: a source hidden from readers is left out of what a reader gets (services/showcase readerRedactor). Kept for stored data. */
   internal?: boolean;
 }
 

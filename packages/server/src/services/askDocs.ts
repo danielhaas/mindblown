@@ -23,6 +23,13 @@
  *            the PR waits for a person. Otherwise the PR waits from the
  *            start, its body saying why.
  *
+ * Only from files readers may see: the result is published to every
+ * reader, so the writer and the check read the repo as a reader
+ * (docDrift readerRepoToolIo) whoever asked, and a text that still names
+ * or links a path hidden from readers waits as a PR ("cites a file hidden
+ * from readers: <path>", repoDocs hiddenPathsCited — a plain path match,
+ * not only the AI check).
+ *
  * View on the map is enough to ask for it — a reader asks; the guards
  * decide. Every change shows in the showcase review ("Docs written from
  * questions") with a Revert that opens a revert PR, and auto-merged ones
@@ -62,9 +69,9 @@ import { getMapAiPolicy, resolveProviderForMap } from '../ai/policy.js';
 import type { ChatProvider } from '../ai/providers/types.js';
 import { getForgeContextForMap } from '../lib/githubContext.js';
 import { broadcast } from '../ws.js';
-import { repoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
+import { readerRepoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
 import { mapMergeRiskPolicy } from './mergeRiskPolicy.js';
-import { forgetRepoTree, listRepoDocs, openDocPr, proposerName, readRepoDoc, RepoDocsError, snapshot } from './repoDocs.js';
+import { forgetRepoTree, hiddenPathsCited, listRepoDocs, openDocPr, proposerName, readRepoDoc, RepoDocsError, snapshot } from './repoDocs.js';
 
 export class AskDocsError extends Error {
   constructor(
@@ -148,10 +155,13 @@ const headingsOf = (text: string) =>
     .map((l) => l.replace(/^#+\s+/, '').trim())
     .slice(0, DOC_HEADINGS_MAX);
 
-async function docsUnderDocs(mapId: string, viewer: string): Promise<{ docs: Array<{ path: string; headings: string[] }>; sample: { path: string; text: string } | null; all: Set<string> }> {
-  // The reader's view: a page hidden from them lends no headings or style (Onboarding 2/6).
-  const list = await listRepoDocs(mapId, viewer).catch(repoError);
-  const all = new Set(list.docs.map((d) => d.path));
+async function docsUnderDocs(mapId: string): Promise<{ docs: Array<{ path: string; headings: string[] }>; sample: { path: string; text: string } | null; all: Set<string> }> {
+  // A reader's view, whoever asked — readers read the result: a page hidden
+  // from them lends no headings or style (Onboarding 2/6). `all` is every
+  // doc, so a new file never lands on a hidden one.
+  const viewer = null;
+  const [list, every] = await Promise.all([listRepoDocs(mapId, viewer), listRepoDocs(mapId)]).catch(repoError);
+  const all = new Set(every.docs.map((d) => d.path));
   const under = list.docs.filter((d) => isDocsMarkdownPath(d.path)).slice(0, 30);
   const docs: Array<{ path: string; headings: string[] }> = [];
   let sample: { path: string; text: string } | null = null;
@@ -211,11 +221,11 @@ export async function addAnswerToDocs(mapId: string, userId: string, input: DocC
     throw new AskDocsError(429, 'RATE_LIMITED', `You started ${usedToday} doc changes on this map today — that is the most there can be in a day.`);
   }
 
-  const { docs, sample, all } = await docsUnderDocs(mapId, userId);
+  const { docs, sample, all } = await docsUnderDocs(mapId);
 
   // 1. The writer.
   const provider = opts.provider ?? (await resolveProviderForMap(mapId));
-  const io = opts.io ?? repoToolIo(mapId, provider);
+  const io = opts.io ?? readerRepoToolIo(mapId, provider);
   let draft;
   try {
     const { answer } = await runRepoToolTurns(provider, DOC_WRITE_SYSTEM_PROMPT, writeMessage(topic, docs, sample), io, WRITE_TOKEN_BUDGET);
@@ -262,7 +272,7 @@ export async function addAnswerToDocs(mapId: string, userId: string, input: DocC
   let check: DocChangeCheck | null = null;
   try {
     const checker = opts.checker ?? provider;
-    const { answer } = await runRepoToolTurns(checker, DOC_CHECK_SYSTEM_PROMPT, checkMessage(draft.path, section, draft.sources), opts.io ?? repoToolIo(mapId, checker), CHECK_TOKEN_BUDGET);
+    const { answer } = await runRepoToolTurns(checker, DOC_CHECK_SYSTEM_PROMPT, checkMessage(draft.path, section, draft.sources), opts.io ?? readerRepoToolIo(mapId, checker), CHECK_TOKEN_BUDGET);
     check = parseDocCheckVerdict(answer);
   } catch (err) {
     console.warn(`[ask-docs] check on map ${mapId} failed:`, err instanceof Error ? err.message : err);
@@ -277,6 +287,7 @@ export async function addAnswerToDocs(mapId: string, userId: string, input: DocC
     scan,
     usedToday,
     limit: ASK_DOCS_PER_DAY,
+    hiddenCited: await hiddenPathsCited(mapId, [section], draft.sources),
   });
   const askedBy = await proposerName(userId);
   const title = docChangePrTitle(draft, created);
@@ -429,7 +440,7 @@ async function land(mapId: string, l: Landing, opts: AskDocsOptions): Promise<Do
   } else {
     try {
       const checker = opts.checker ?? opts.provider ?? (await resolveProviderForMap(mapId));
-      const { answer } = await runRepoToolTurns(checker, DOC_CHECK_SYSTEM_PROMPT, checkMessage(l.base.path, l.written, l.base.sources), opts.io ?? repoToolIo(mapId, checker), CHECK_TOKEN_BUDGET);
+      const { answer } = await runRepoToolTurns(checker, DOC_CHECK_SYSTEM_PROMPT, checkMessage(l.base.path, l.written, l.base.sources), opts.io ?? readerRepoToolIo(mapId, checker), CHECK_TOKEN_BUDGET);
       check = parseDocCheckVerdict(answer);
     } catch (err) {
       console.warn(`[ask-docs] check of a wiki change on map ${mapId} failed:`, err instanceof Error ? err.message : err);
@@ -443,6 +454,7 @@ async function land(mapId: string, l: Landing, opts: AskDocsOptions): Promise<Do
     scan,
     usedToday: l.usedToday,
     limit: ASK_DOCS_PER_DAY,
+    hiddenCited: l.written.trim() ? await hiddenPathsCited(mapId, [l.written], l.base.sources) : [],
   });
   const pr = await openDocPr(mapId, {
     path: l.base.path,
@@ -562,7 +574,7 @@ export async function shipProposalDocs(mapId: string, input: ShipDocsInput, opts
   const body = (path: string, created: boolean, replaced: boolean, sources: string[]) => async (check: DocChangeCheck | null, waitReasons: string[]) =>
     docChangePrBody({ askedBy: await proposerName(input.proposerId), path, created, sources, check, waitReasons, origin: 'proposal', replaced });
   const provider = opts.provider ?? (await resolveProviderForMap(mapId));
-  const io = opts.io ?? repoToolIo(mapId, provider);
+  const io = opts.io ?? readerRepoToolIo(mapId, provider);
 
   if (input.kind === 'change' && input.anchor) {
     const path = input.anchor.docPath;
@@ -622,7 +634,7 @@ export async function shipProposalDocs(mapId: string, input: ShipDocsInput, opts
   }
 
   // An addition: a section about it, written from the code like "Add this to the docs".
-  const { docs, sample, all } = await docsUnderDocs(mapId, input.proposerId);
+  const { docs, sample, all } = await docsUnderDocs(mapId);
   let draft;
   try {
     const message = `${writeMessage(`${input.title}\n\n${input.description}`.trim(), docs, sample)}\n\nThis topic is a feature a reader proposed and that has now shipped. If the docs already describe it, or the code does not show it, answer {"path": ""} instead.`;

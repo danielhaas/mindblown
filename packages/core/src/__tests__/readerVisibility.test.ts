@@ -7,7 +7,12 @@ import {
   readerHiddenPathReason,
   readerHiddenReason,
   readerScanReason,
+  hiddenProbePath,
+  pathsNamedIn,
+  readerHiddenEntries,
+  readerOnlySourcesRule,
 } from '../readerVisibility.js';
+import { docChangeMergeDecision } from '../askDocs.js';
 
 const scanned = (path: string, text: string) => readerHiddenReason(path, READER_VISIBILITY_DEFAULT, readerScanReason(text));
 
@@ -90,5 +95,45 @@ describe('the owner\'s setting', () => {
     expect(readReaderVisibility(null)).toBe(READER_VISIBILITY_DEFAULT);
     expect(readReaderVisibility({ hidden: 5 })).toBe(READER_VISIBILITY_DEFAULT);
     expect(readReaderVisibility({ hidden: [], shown: [], hideFlagged: false })).toEqual({ hidden: [], shown: [], hideFlagged: false });
+  });
+});
+
+describe('what AI doc and tour writers may cite', () => {
+  it('pathsNamedIn: back-ticks, links (relative, anchored, forge URLs), bare paths, a folder with its slash', () => {
+    const text = [
+      'A release runs `deploy/ship.sh` (see [the notes](../deploy/README.md#rollback)).',
+      'CI is in .github/workflows/ci.yml, line [12](https://github.com/o/r/blob/main/.github/workflows/ci.yml#L12).',
+      'Agents: [settings](./.claude/settings.json), the [folder](../.claude/).',
+      'The server is `src/server.ts:40`. An outside link: [docs](https://example.com/guide).',
+      'Sources: [`src/app.ts`](../src/app.ts)',
+    ].join('\n');
+    const named = pathsNamedIn(text);
+    expect(named).toEqual(
+      expect.arrayContaining(['deploy/ship.sh', 'deploy/README.md', '.github/workflows/ci.yml', '.claude/settings.json', '.claude/', 'src/server.ts', 'src/app.ts']),
+    );
+    expect(named.some((p) => p.includes('example.com'))).toBe(false);
+  });
+
+  it('a folder is checked by a file in it; the brief lists a hidden folder once and the rules', () => {
+    expect(readerHiddenByPath(hiddenProbePath('deploy/'), READER_VISIBILITY_DEFAULT)).not.toBeNull();
+    expect(readerHiddenByPath(hiddenProbePath('src/'), READER_VISIBILITY_DEFAULT)).toBeNull();
+    const hidden = readerHiddenEntries(['deploy/ship.sh', 'deploy/README.md', '.github/workflows/ci.yml', 'src/app.ts', '.env', '.env.example'], READER_VISIBILITY_DEFAULT);
+    expect(hidden).toEqual({ entries: ['.env', '.github/', 'deploy/'], more: 0 });
+    const rule = readerOnlySourcesRule(hidden, READER_VISIBILITY_DEFAULT).join('\n');
+    expect(rule).toContain('Only from files readers may see');
+    expect(rule).toContain('  - `deploy/`');
+    expect(rule).toContain('secret or an internal host');
+    // The owner shows deploy/: it is no longer listed.
+    const shown = { ...READER_VISIBILITY_DEFAULT, shown: [...READER_VISIBILITY_DEFAULT.shown, 'deploy/**'] };
+    expect(readerHiddenEntries(['deploy/ship.sh'], shown).entries).toEqual([]);
+  });
+
+  it('docChangeMergeDecision: a text citing a hidden path waits, with the path', () => {
+    const base = { files: [{ path: 'docs/ci.md', additions: 5, deletions: 0 }], check: { verdict: 'pass' as const, reasons: [] }, scan: [], usedToday: 0 };
+    expect(docChangeMergeDecision(base)).toEqual({ merge: true, reasons: [] });
+    expect(docChangeMergeDecision({ ...base, hiddenCited: ['deploy/ship.sh', '.claude/'] })).toEqual({
+      merge: false,
+      reasons: ['cites a file hidden from readers: deploy/ship.sh', 'cites a file hidden from readers: .claude/'],
+    });
   });
 });
