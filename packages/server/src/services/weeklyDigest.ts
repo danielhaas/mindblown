@@ -40,6 +40,7 @@ import * as docChangesDb from '../db/docChanges.js';
 import * as routesDb from '../db/askRoutes.js';
 import * as slackDb from '../db/slack.js';
 import * as weeklyDb from '../db/weeklyDigests.js';
+import * as digestMailsDb from '../db/digestMails.js';
 import { emailConfigured, escapeHtml, sendEmail } from '../lib/email.js';
 import { postDm, slackConfigured } from '../lib/slack.js';
 import { localDay, localHour } from '../lib/localDay.js';
@@ -210,7 +211,11 @@ export type WeeklyChannel = 'slack' | 'mail';
 export async function weeklyChannel(userId: string, mapId: string, email: string | null): Promise<{ channel: WeeklyChannel; slackUserId?: string } | null> {
   if (slackConfigured()) {
     const link = await slackDb.getLink(userId);
-    if (link?.verifiedAt && !(link.mutedMapIds ?? []).includes(mapId)) return { channel: 'slack', slackUserId: link.slackUserId };
+    if (link?.verifiedAt) {
+      // Muted in Slack = no weekly message for this map at all, not a switch to mail.
+      if ((link.mutedMapIds ?? []).includes(mapId)) return null;
+      return { channel: 'slack', slackUserId: link.slackUserId };
+    }
   }
   if (emailConfigured() && email) return { channel: 'mail' };
   return null;
@@ -258,6 +263,8 @@ async function runMap(mapId: string, day: string, now: Date, out: WeeklyRunResul
   if (!settings || !week) return;
   for (const m of due) {
     try {
+      // Whoever switched the daily mail off gets no weekly one either.
+      if (!(await digestMailsDb.getDigestMailEnabled(m.userId))) continue;
       const digest = await weeklyForMember(week, m.userId, now);
       if (!(await weeklyDb.claimWeek(m.userId, mapId, day))) continue;
       out.checked++;
@@ -316,7 +323,7 @@ export async function previewWeekly(mapId: string, userId: string, now: Date = n
   const digest = await weeklyForMember(week, userId, now);
   const mail = buildWeeklyMail(digest, settings.weekday);
   const ch = await weeklyChannel(userId, mapId, brief.email);
-  const optedOut = rows.get(mapId)?.enabled === false;
+  const optedOut = rows.get(mapId)?.enabled === false || !(await digestMailsDb.getDigestMailEnabled(userId));
   return {
     userId,
     mapEnabled: settings.enabled,

@@ -39,6 +39,7 @@ import { localDay } from '../../lib/localDay.js';
 import { _resetRepoDocsCacheForTests } from '../repoDocs.js';
 import { decideProposal, propose, supportProposal, type ProposalError } from '../proposals.js';
 import { previewWeekly, runWeeklyDigests, weekdayOf } from '../weeklyDigest.js';
+import * as digestMailsDb from '../../db/digestMails.js';
 
 const CFG = { hour: 0, timeZone: 'Europe/Zurich' };
 const DAY = 86_400_000;
@@ -188,6 +189,15 @@ describe('the weekly "what changed" message (Onboarding 5/6, PGlite)', () => {
     await db.insert(nodes).values({ mapId: m.id, parentId: n.id, text: 'Done', createdBy: o.id, status: 'done', completedAt: new Date(now.getTime() - DAY) });
     expect((await runWeeklyDigests(now, CFG)).checked).toBe(0);
     expect(mail.send).not.toHaveBeenCalled();
+  });
+
+  it('whoever switched the daily mail off gets no weekly one either', async () => {
+    await seedWeek();
+    await digestMailsDb.setDigestMailEnabled(maren, false);
+    const r = await runWeeklyDigests(now, CFG);
+    expect(r.errors).toEqual([]);
+    expect(mail.send.mock.calls.map((c) => c[0].to)).toEqual(['o@test.invalid']);
+    expect((await previewWeekly(mapId, maren, now))!).toMatchObject({ optedOut: true, wouldSend: false });
   });
 
   it('a failed send gives the day back for the next tick', async () => {

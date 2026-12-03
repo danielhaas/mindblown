@@ -2149,7 +2149,10 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
 
   // Onboarding 5/6: the weekly "what changed" message — the map's switch and
   // weekday, and per (person, map) the opt-out and the last round.
-  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS weekly_digest BOOLEAN NOT NULL DEFAULT TRUE`);
+  // Existing maps start OFF (nobody gets an unasked weekly mail on the first Friday after deploy);
+  // maps created from now on start ON — the SET DEFAULT only affects later inserts.
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS weekly_digest BOOLEAN NOT NULL DEFAULT FALSE`);
+  await db.execute(sql`ALTER TABLE maps ALTER COLUMN weekly_digest SET DEFAULT TRUE`);
   await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS weekly_digest_day INTEGER`);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS weekly_digests (
