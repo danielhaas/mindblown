@@ -53,6 +53,7 @@ import type {
   ShowcaseDecisionInput,
   ShowcaseReview,
   ShowcaseSuggestion,
+  ShowcaseChangeRequest,
   ShowcaseWrongCheck,
   ShowcaseWrongCheckInput,
   ShowcaseWrongInput,
@@ -3250,9 +3251,14 @@ export function revertDocChange(mapId: string, changeId: string): Promise<DocCha
   return request(`/api/maps/${mapId}/showcase/doc-changes/${changeId}/revert`, { method: 'POST', body: JSON.stringify({}) });
 }
 
-/** File the reader's confirmed case: a ticket on the map (reported by them) or a text-fix suggestion. */
+/** File the reader's confirmed case: a ticket on the map (reported by them) or a text-fix suggestion (a wiki page: a docs change). */
 export function reportShowcaseWrong(mapId: string, input: ShowcaseWrongInput): Promise<ShowcaseWrongOutcome> {
   return request(`/api/maps/${mapId}/showcase/wrong`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** The open "This is wrong" tickets on wiki paragraphs (Wiki 4/5), for the badges (view is enough). */
+export async function listWikiChangeRequests(mapId: string): Promise<ShowcaseChangeRequest[]> {
+  return (await request<{ changeRequests: ShowcaseChangeRequest[] }>(`/api/maps/${mapId}/docs/change-requests`)).changeRequests;
 }
 
 /** A private dive on a chapter (edit on the map): only its creator sees it until the owner keeps it. */

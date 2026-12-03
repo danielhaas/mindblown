@@ -2102,5 +2102,16 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // Wiki 4/5: "This is wrong" on a paragraph of a wiki page — no showcase, no chapter;
+  // the map, the page and the paragraph's text instead. A text fix there is a doc
+  // change (doc_changes.source 'wrong') whose revert puts `replaced` back.
+  await db.execute(sql`ALTER TABLE showcase_change_requests ALTER COLUMN showcase_id DROP NOT NULL`);
+  await db.execute(sql`ALTER TABLE showcase_change_requests ALTER COLUMN chapter_id DROP NOT NULL`);
+  await db.execute(sql`ALTER TABLE showcase_change_requests ADD COLUMN IF NOT EXISTS map_id UUID REFERENCES maps(id) ON DELETE CASCADE`);
+  await db.execute(sql`ALTER TABLE showcase_change_requests ADD COLUMN IF NOT EXISTS doc_path TEXT`);
+  await db.execute(sql`ALTER TABLE showcase_change_requests ADD COLUMN IF NOT EXISTS quote TEXT`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_change_requests_map_idx ON showcase_change_requests (map_id)`);
+  await db.execute(sql`ALTER TABLE doc_changes ADD COLUMN IF NOT EXISTS replaced TEXT`);
+
   console.log('[db] Migrations complete.');
 }

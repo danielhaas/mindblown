@@ -428,7 +428,7 @@ export function docChangeItems(list: DocChange[], maps: Map<string, string>): Di
     .map((c) => ({
       groupId: c.mapId,
       groupName: maps.get(c.mapId)!,
-      question: `${c.source === 'fill' ? 'A docs page' : 'Docs written from a question'}, merged on its own: ${docChangeLabel(c)} — keep it or revert it?`,
+      question: `${c.source === 'fill' ? 'A docs page' : c.source === 'wrong' ? 'A wiki paragraph a reader marked wrong, fixed' : 'Docs written from a question'}, merged on its own: ${docChangeLabel(c)} — keep it or revert it?`,
       title: null,
       since: c.mergedAt,
       url: `${FRONTEND_URL}/?map=${c.mapId}&view=showcase`,

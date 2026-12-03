@@ -21,6 +21,15 @@
  *
  * View on the map is enough for both: saying "this is wrong" is what a
  * reader does; the owner (suggestion) or the trust policy (ticket) decides.
+ *
+ * Wiki 4/5: the same on a paragraph of a wiki page (`{ docPath, quote }`,
+ * any markdown file of the repo the Wiki tab shows — no showcase needed):
+ *   product → the same ticket; the badge on that paragraph comes from
+ *             listWikiChangeRequests, which clears it once the ticket is
+ *             done (a doc has no rewrite flag).
+ *   text    → a docs change through the Showcase 15 path
+ *             (askDocs.fixDocParagraph: same guards, merged on its own or a PR).
+ *   aiPolicy none → no check, and only a ticket can be filed.
  */
 import {
   canSeeDive,
@@ -46,6 +55,8 @@ import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
 import * as permDb from '../db/permissions.js';
 import * as showcaseDb from '../db/showcase.js';
+import { AskDocsError, fixDocParagraph, type AskDocsOptions } from './askDocs.js';
+import { readRepoDoc, RepoDocsError } from './repoDocs.js';
 import { recordEvent } from '../db/events.js';
 import { getMapAiPolicy, resolveProviderForMap } from '../ai/policy.js';
 import type { ChatProvider } from '../ai/providers/types.js';
@@ -69,7 +80,7 @@ const SECTION_TEXT_MAX = 12_000;
 
 export const WRONG_CHECK_SYSTEM_PROMPT = `You check a reader's report against a software project's code. The project has a showcase: a guided read-through of what was built, written from the code, each section anchored to the repository files it was written from.
 
-A reader read one paragraph (or one deeper "dive" section) and says "this is not how it should be", then how it should be. Find out which case it is:
+A reader read one paragraph (or one deeper "dive" section) — or one paragraph of a page of the project's docs, its wiki — and says "this is not how it should be", then how it should be. Find out which case it is:
 
 - "product": the text describes the code correctly — the code really does what the text says. What the reader wants is a CHANGE TO THE PRODUCT. Draft a short ticket title for that change (imperative, at most 80 characters, e.g. "Let readers export the map as PDF").
 - "text": the text misdescribes the code — the code does not do what the text says. What is needed is a TEXT FIX. Give the corrected text in "proposedText": the same markdown, length and tone, only what is untrue changed, describing what the code actually does (not what the reader wishes). For a paragraph give only that paragraph; for a dive its full text.
@@ -80,9 +91,12 @@ Answer with ONLY this JSON object, no markdown fences:
 {"verdict": "product" | "text", "reason": "<one or two sentences: what the code does, and so which case>", "title": "<ticket title; also for text>", "proposedText": "<corrected text; empty for product>", "files": ["<repo paths you checked>"]}`;
 
 interface Section {
-  chapter: ShowcaseChapter;
+  /** null for a wiki page. */
+  chapter: ShowcaseChapter | null;
   dive: ShowcaseDive | null;
   paragraph: number | null;
+  /** The wiki page; null for a chapter or a dive. */
+  docPath: string | null;
   /** The text the reader says is wrong. */
   quote: string;
   /** "chapter “X”, paragraph 2" — for the ticket and the prompt. */
@@ -94,8 +108,25 @@ async function isAdmin(mapId: string, userId: string): Promise<boolean> {
   return permDb.hasPermission(await permDb.getPermission(mapId, userId), 'admin');
 }
 
+/** The wiki paragraph the reader means: it must stand in the page as it is on the branch now. */
+async function resolveDocSection(mapId: string, docPath: string, quote: string): Promise<Section> {
+  let text: string;
+  try {
+    const doc = await readRepoDoc(mapId, docPath);
+    text = doc.text;
+  } catch (err) {
+    if (err instanceof RepoDocsError) throw new ShowcaseWrongError(err.status === 404 ? 404 : err.status, err.code, err.message);
+    throw err;
+  }
+  if (!text.includes(quote)) {
+    throw new ShowcaseWrongError(409, 'CONFLICT', `'${docPath}' changed since you read it — that paragraph is no longer in it. Reload the page.`);
+  }
+  return { chapter: null, dive: null, paragraph: null, docPath, quote, where: `wiki page ${docPath}`, sources: [] };
+}
+
 /** The paragraph or dive the reader means, as they may see it. */
 async function resolveSection(mapId: string, userId: string, input: ShowcaseWrongCheckInput): Promise<Section> {
+  if (input.docPath) return resolveDocSection(mapId, input.docPath, input.quote!);
   const showcase = await showcaseDb.getShowcase(mapId);
   const admin = await isAdmin(mapId, userId);
   // A draft is the owner's: a reader cannot see it, so cannot report on it.
@@ -109,6 +140,7 @@ async function resolveSection(mapId: string, userId: string, input: ShowcaseWron
       chapter,
       dive,
       paragraph: null,
+      docPath: null,
       quote: dive.body,
       where: `dive “${dive.title}” in the chapter “${chapter.title}”`,
       sources: (dive.sources.length > 0 ? dive.sources : chapter.sources).map((s) => s.path),
@@ -127,6 +159,7 @@ async function resolveSection(mapId: string, userId: string, input: ShowcaseWron
     chapter,
     dive: null,
     paragraph,
+    docPath: null,
     quote,
     where: paragraph === null ? `chapter “${chapter.title}”` : `chapter “${chapter.title}”, paragraph ${paragraph + 1}`,
     sources: chapter.sources.map((s) => s.path),
@@ -147,7 +180,9 @@ export function wrongCheckMessage(section: Section, wanted: string): string {
     '',
     text,
     '',
-    `Anchored to: ${section.sources.length > 0 ? section.sources.join(', ') : '(no sources recorded — search the code)'}`,
+    section.docPath
+      ? `It is a page of the docs, ${section.docPath} — search the code for what it describes.`
+      : `Anchored to: ${section.sources.length > 0 ? section.sources.join(', ') : '(no sources recorded — search the code)'}`,
     '',
     'The reader says it should be:',
     '',
@@ -174,7 +209,11 @@ export async function checkWrong(mapId: string, userId: string, input: ShowcaseW
     files: unique([...section.sources, ...files]),
   });
   if ((await getMapAiPolicy(mapId)) === 'none') {
-    return fallback('This map uses no AI, so nothing checked the text against the code. Pick the case yourself.');
+    return fallback(
+      section.docPath
+        ? 'This map uses no AI, so nothing checked the text against the code — it is filed as a ticket.'
+        : 'This map uses no AI, so nothing checked the text against the code. Pick the case yourself.',
+    );
   }
   const read: string[] = [];
   try {
@@ -213,13 +252,32 @@ async function created(mapId: string, userId: string, node: CoreNode): Promise<v
   }).catch(() => {});
 }
 
-/** File the reader's confirmed case: a change ticket on the map, or a text-fix suggestion. */
-export async function reportWrong(mapId: string, userId: string, input: ShowcaseWrongInput): Promise<ShowcaseWrongOutcome> {
+/** File the reader's confirmed case: a change ticket on the map, or a text-fix suggestion (a wiki page: a docs change). */
+export async function reportWrong(mapId: string, userId: string, input: ShowcaseWrongInput, opts: AskDocsOptions = {}): Promise<ShowcaseWrongOutcome> {
   check(input, true);
   const section = await resolveSection(mapId, userId, input);
-  const showcase = (await showcaseDb.getShowcase(mapId))!;
+  const showcase = section.chapter ? (await showcaseDb.getShowcase(mapId))! : null;
 
-  if (input.case === 'text') {
+  if (input.case === 'text' && section.docPath) {
+    // The Showcase 15 path: the same guards, merged on its own or a PR. No AI: a ticket only.
+    if ((await getMapAiPolicy(mapId)) === 'none') {
+      throw new ShowcaseWrongError(409, 'NO_AI', 'This map uses no AI, so a wiki text fix cannot be checked against the code — file it as a ticket.');
+    }
+    try {
+      const docChange = await fixDocParagraph(
+        mapId,
+        userId,
+        { path: section.docPath, quote: section.quote, text: input.proposedText!, wanted: input.wanted, sources: input.files ?? [] },
+        opts,
+      );
+      return { case: 'text', docChange };
+    } catch (err) {
+      if (err instanceof AskDocsError) throw new ShowcaseWrongError(err.status, err.code, err.message);
+      throw err;
+    }
+  }
+
+  if (input.case === 'text' && showcase && section.chapter) {
     const suggestion = await showcaseDb.insertSuggestion({
       showcaseId: showcase.id,
       kind: 'text-fix',
@@ -262,7 +320,10 @@ export async function reportWrong(mapId: string, userId: string, input: Showcase
       wanted: input.wanted,
       reason: input.reason?.trim() || null,
       files: unique([...section.sources, ...(input.files ?? [])]),
-      link: `${FRONTEND_URL}/?map=${mapId}&view=showcase`,
+      link: section.docPath
+        ? `${FRONTEND_URL}/?map=${mapId}&view=wiki&page=${encodeURIComponent(section.docPath)}`
+        : `${FRONTEND_URL}/?map=${mapId}&view=showcase`,
+      from: section.docPath ? 'wiki' : 'showcase',
     }),
     tags: [SHOWCASE_CHANGE_TAG],
     createdBy: userId,
@@ -271,16 +332,21 @@ export async function reportWrong(mapId: string, userId: string, input: Showcase
   });
   await created(mapId, userId, node);
 
-  await showcaseDb.insertChangeRequest({
-    showcaseId: showcase.id,
-    chapterId: section.chapter.id,
-    paragraph: section.dive ? null : section.paragraph,
-    diveId: section.dive?.id ?? null,
-    nodeId: node.id,
-    requestedBy: userId,
-  });
-  const request = (await showcaseDb.listChangeRequests(showcase.id)).find((r) => r.request.nodeId === node.id)!.request;
-  broadcast(mapId, { type: 'showcase:updated' });
+  await showcaseDb.insertChangeRequest(
+    section.docPath
+      ? { showcaseId: null, chapterId: null, paragraph: null, diveId: null, mapId, docPath: section.docPath, quote: section.quote, nodeId: node.id, requestedBy: userId }
+      : {
+          showcaseId: showcase!.id,
+          chapterId: section.chapter!.id,
+          paragraph: section.dive ? null : section.paragraph,
+          diveId: section.dive?.id ?? null,
+          nodeId: node.id,
+          requestedBy: userId,
+        },
+  );
+  const rows = section.docPath ? await showcaseDb.listDocChangeRequests(mapId) : await showcaseDb.listChangeRequests(showcase!.id);
+  const request = rows.find((r) => r.request.nodeId === node.id)!.request;
+  broadcast(mapId, { type: section.docPath ? 'docs:updated' : 'showcase:updated' });
   return {
     case: 'product',
     node: { id: node.id, text: node.text },
@@ -308,7 +374,7 @@ export async function settleChangeRequests(mapId: string, showcaseId: string, no
     settled++;
     const r = row.request;
     const kind = r.diveId ? 'dive' : 'chapter';
-    const section = r.diveId ? await showcaseDb.getDiveOnMap(mapId, r.diveId) : await showcaseDb.getChapterOnMap(mapId, r.chapterId);
+    const section = r.diveId ? await showcaseDb.getDiveOnMap(mapId, r.diveId) : r.chapterId ? await showcaseDb.getChapterOnMap(mapId, r.chapterId) : null;
     if (!section || section.stale) continue;
     const label = r.ticket.ref ?? `“${r.ticket.text}”`;
     const flag: ShowcaseStaleFlag = {
@@ -324,4 +390,19 @@ export async function settleChangeRequests(mapId: string, showcaseId: string, no
     await showcaseDb.setSectionStale(kind, section.id, flag);
   }
   return { open, settled };
+}
+
+/**
+ * The map's open change requests on wiki paragraphs, for every reader's
+ * badges (Wiki 4/5). A request whose ticket is done is settled here, once:
+ * its badge goes. (A wiki page has no rewrite flag: the doc-drift sweep
+ * and the next reader keep it true.)
+ */
+export async function listWikiChangeRequests(mapId: string, now: Date = new Date()): Promise<ShowcaseChangeRequest[]> {
+  const open: ShowcaseChangeRequest[] = [];
+  for (const row of await showcaseDb.listDocChangeRequests(mapId, { open: true })) {
+    if (!row.done) open.push(row.request);
+    else await showcaseDb.markChangeRequestDone(row.request.id, now);
+  }
+  return open;
 }

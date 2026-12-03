@@ -13,9 +13,17 @@
  *
  * The reader confirms or switches. With aiPolicy none there is no check:
  * the reader picks.
+ *
+ * Wiki 4/5: the same on every paragraph of a wiki page (the repo's docs,
+ * Wiki tab). The target is `{ docPath, quote }` — the paragraph as it
+ * stands in the file. The text case there is a docs change through the
+ * Showcase 15 path (askDocs.ts: same guards, merged on its own or a PR);
+ * the product case the same ticket, badged on that paragraph until done.
+ * With aiPolicy none a wiki report is a ticket straight away.
  */
 import type { ExternalLink } from './types.js';
 import type { ShowcaseSuggestion } from './showcase.js';
+import type { DocChange } from './askDocs.js';
 
 export type ShowcaseWrongCase = 'product' | 'text';
 export const SHOWCASE_WRONG_CASES: readonly ShowcaseWrongCase[] = ['product', 'text'];
@@ -25,11 +33,15 @@ export const SHOWCASE_CHANGE_TAG = 'showcase-change';
 /** The node under the root the change tickets are filed under (made on first use). */
 export const SHOWCASE_CHANGES_PARENT = 'Change requests from the showcase';
 
-/** What is wrong: a chapter paragraph (null = the whole chapter), or a dive. */
+/** What is wrong: a chapter paragraph (null = the whole chapter), a dive, or a paragraph of a wiki page. */
 export interface ShowcaseWrongTarget {
   chapterId?: string | null;
   paragraph?: number | null;
   diveId?: string | null;
+  /** A wiki page (a markdown file of the repo, e.g. docs/glossary.md) — with `quote`. */
+  docPath?: string | null;
+  /** The paragraph of `docPath` as it stands in the file, verbatim. */
+  quote?: string | null;
 }
 
 /** POST …/showcase/wrong/check */
@@ -65,14 +77,20 @@ export interface ShowcaseWrongInput extends ShowcaseWrongCheckInput {
   reason?: string;
 }
 
-/** A ticket "This is wrong" filed against a paragraph or a dive. */
+/** A ticket "This is wrong" filed against a paragraph, a dive, or a paragraph of a wiki page. */
 export interface ShowcaseChangeRequest {
   id: string;
-  showcaseId: string;
-  chapterId: string;
-  /** null = the whole chapter, or a dive. */
+  /** null for a wiki page. */
+  showcaseId: string | null;
+  /** null for a wiki page. */
+  chapterId: string | null;
+  /** null = the whole chapter, a dive, or a wiki page. */
   paragraph: number | null;
   diveId: string | null;
+  /** The wiki page; null for a chapter or a dive. */
+  docPath: string | null;
+  /** The wiki paragraph as it stood when filed — the badge sits on the paragraph that still reads so. */
+  quote: string | null;
   nodeId: string;
   requestedBy: string | null;
   createdAt: string;
@@ -90,11 +108,15 @@ export type ShowcaseWrongOutcome =
       /** The reader is not trusted on the map: the ticket waits for an approver. */
       waitsForApproval: boolean;
     }
-  | { case: 'text'; suggestion: ShowcaseSuggestion };
+  | { case: 'text'; suggestion: ShowcaseSuggestion }
+  /** A wiki page: the fix is a docs change (merged on its own, or a PR waiting, or refused). */
+  | { case: 'text'; docChange: DocChange };
 
 const MAX_WANTED = 4_000;
 const MAX_TITLE = 200;
 const MAX_TEXT = 100_000;
+const MAX_QUOTE = 20_000;
+const MAX_DOC_PATH = 500;
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -103,11 +125,22 @@ function isObject(v: unknown): v is Record<string, unknown> {
 /** Why this check (or, with `confirmed`, this report) is not acceptable, or null. */
 export function validateShowcaseWrongInput(input: unknown, confirmed: boolean): string | null {
   if (!isObject(input)) return 'the report is an object';
-  const { chapterId, paragraph, diveId, wanted } = input;
+  const { chapterId, paragraph, diveId, docPath, quote, wanted } = input;
   const hasDive = typeof diveId === 'string' && diveId.length > 0;
   const hasChapter = typeof chapterId === 'string' && chapterId.length > 0;
-  if (hasDive === hasChapter) return 'name either a chapter (chapterId, paragraph) or a dive (diveId)';
+  const hasDoc = docPath != null && docPath !== '';
+  if ([hasDive, hasChapter, hasDoc].filter(Boolean).length !== 1) {
+    return 'name either a chapter (chapterId, paragraph), a dive (diveId) or a wiki page (docPath, quote)';
+  }
   if (hasDive && paragraph != null) return 'a dive is reported as a whole: no paragraph';
+  if (hasDoc) {
+    if (typeof docPath !== 'string' || docPath.length > MAX_DOC_PATH) return 'docPath is a repo path';
+    if (paragraph != null) return 'a wiki paragraph is named by its text (quote), not a number';
+    if (typeof quote !== 'string' || !quote.trim()) return 'a wiki page needs the paragraph that is wrong (quote)';
+    if (quote.length > MAX_QUOTE) return `quote is at most ${MAX_QUOTE} characters`;
+  } else if (quote != null) {
+    return 'quote goes with a wiki page (docPath)';
+  }
   if (paragraph != null && (!Number.isInteger(paragraph) || (paragraph as number) < 0)) return 'paragraph is a whole number from 0';
   if (typeof wanted !== 'string' || !wanted.trim()) return 'say how it should be (wanted)';
   if (wanted.length > MAX_WANTED) return `wanted is at most ${MAX_WANTED} characters`;
@@ -152,7 +185,7 @@ export function parseShowcaseWrongReply(raw: string): Omit<ShowcaseWrongCheck, '
   };
 }
 
-/** The ticket's description: the text quoted, the reader's words, the AI's reason, the files checked, the showcase link. */
+/** The ticket's description: the text quoted, the reader's words, the AI's reason, the files checked, the showcase (or wiki) link. */
 export function showcaseChangeTicketBody(p: {
   where: string;
   quote: string;
@@ -160,12 +193,15 @@ export function showcaseChangeTicketBody(p: {
   reason: string | null;
   files: string[];
   link: string;
+  /** Where the text was read; default the showcase. */
+  from?: 'showcase' | 'wiki';
 }): string {
   const quote = (s: string) => `> ${s.trim().replace(/\n/g, '\n> ')}`;
+  const wiki = p.from === 'wiki';
   return [
-    `A reader of the showcase says this is not how it should be — a change to the product, not to the text.`,
+    `A reader of the ${wiki ? 'wiki' : 'showcase'} says this is not how it should be — a change to the product, not to the text.`,
     '',
-    `**What the showcase says** (${p.where}):`,
+    `**What the ${wiki ? 'wiki' : 'showcase'} says** (${p.where}):`,
     '',
     quote(p.quote),
     '',
@@ -176,7 +212,7 @@ export function showcaseChangeTicketBody(p: {
     '',
     `**Files checked:** ${p.files.length > 0 ? p.files.map((f) => `\`${f}\``).join(', ') : 'none'}`,
     '',
-    `Showcase: ${p.link}`,
+    `${wiki ? 'Wiki' : 'Showcase'}: ${p.link}`,
   ].join('\n');
 }
 

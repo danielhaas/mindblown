@@ -1147,6 +1147,8 @@ export const docChanges = pgTable(
     heading: text('heading').notNull(),
     created: boolean('created').notNull().default(false),
     section: text('section').notNull(),
+    // source 'wrong' (Wiki 4/5): the paragraph `section` replaced — what a revert puts back.
+    replaced: text('replaced'),
     sources: jsonb('sources').notNull().default([]),
     status: text('status').notNull(),
     check: jsonb('check'),
@@ -1277,21 +1279,25 @@ export const showcaseSuggestions = pgTable(
 // "This is wrong" → a change to the product (Showcase 8/12): the ticket a
 // reader filed against a chapter paragraph or a dive. The paragraph shows
 // "Change requested" until the ticket is done; then done_at is set and the
-// section flagged for a rewrite.
+// section flagged for a rewrite. Wiki 4/5: or against a paragraph of a wiki
+// page — map_id + doc_path + quote, no showcase (a map without one has a wiki).
 export const showcaseChangeRequests = pgTable(
   'showcase_change_requests',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    showcaseId: uuid('showcase_id').notNull().references(() => showcases.id, { onDelete: 'cascade' }),
-    chapterId: uuid('chapter_id').notNull().references(() => showcaseChapters.id, { onDelete: 'cascade' }),
+    showcaseId: uuid('showcase_id').references(() => showcases.id, { onDelete: 'cascade' }),
+    chapterId: uuid('chapter_id').references(() => showcaseChapters.id, { onDelete: 'cascade' }),
     paragraph: integer('paragraph'),
     diveId: uuid('dive_id').references(() => showcaseDives.id, { onDelete: 'cascade' }),
+    mapId: uuid('map_id').references(() => maps.id, { onDelete: 'cascade' }),
+    docPath: text('doc_path'),
+    quote: text('quote'),
     nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
     requestedBy: uuid('requested_by').references(() => users.id, { onDelete: 'set null' }),
     doneAt: timestamp('done_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('showcase_change_requests_showcase_idx').on(t.showcaseId)],
+  (t) => [index('showcase_change_requests_showcase_idx').on(t.showcaseId), index('showcase_change_requests_map_idx').on(t.mapId)],
 );
 
 // Proposals (Contributions 1/5; core proposals.ts): a proposal is a node in

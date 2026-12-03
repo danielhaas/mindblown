@@ -68,7 +68,7 @@ vi.mock('../../services/showcaseQuestion.js', () => {
   }
   return { ShowcaseQuestionError, askOwner: (...a: unknown[]) => ask.askOwner(...a) };
 });
-const wrong = vi.hoisted(() => ({ check: vi.fn(), report: vi.fn() }));
+const wrong = vi.hoisted(() => ({ check: vi.fn(), report: vi.fn(), wiki: vi.fn() }));
 vi.mock('../../services/showcaseWrong.js', () => {
   class ShowcaseWrongError extends Error {
     constructor(
@@ -83,6 +83,7 @@ vi.mock('../../services/showcaseWrong.js', () => {
     ShowcaseWrongError,
     checkWrong: (...a: unknown[]) => wrong.check(...a),
     reportWrong: (...a: unknown[]) => wrong.report(...a),
+    listWikiChangeRequests: (...a: unknown[]) => wrong.wiki(...a),
   };
 });
 vi.mock('../../services/showcaseDraft.js', async () => {
@@ -451,5 +452,60 @@ describe('POST /showcase/wrong — "This is wrong" (Showcase 8/12)', () => {
     expect(bad.statusCode).toBe(400);
     expect(bad.json().error.code).toBe('VALIDATION_ERROR');
     expect(wrong.check).not.toHaveBeenCalled();
+  });
+});
+
+describe('"This is wrong" on a wiki paragraph (Wiki 4/5)', () => {
+  beforeEach(() => {
+    wrong.check.mockReset();
+    wrong.report.mockReset();
+    wrong.wiki.mockReset();
+  });
+
+  const target = { docPath: 'docs/glossary.md', quote: 'A node is a task.', wanted: 'Nodes have estimates.' };
+
+  it('a viewer files on a wiki paragraph: the target goes to the service as sent; the text case answers with the docs change', async () => {
+    const app = await buildApp();
+    state.perm = { [MAP]: 'view' };
+    wrong.check.mockResolvedValueOnce({ verdict: 'text', reason: 'r', title: 't', proposedText: 'A node has an estimate.', files: [] });
+    expect((await app.inject({ method: 'POST', url: `${base}/wrong/check`, payload: target })).statusCode).toBe(200);
+    expect(wrong.check).toHaveBeenCalledWith(MAP, 'u1', target);
+
+    const out = { case: 'text', docChange: { id: 'd1', status: 'merged', pr: { number: 3, url: 'u' } } };
+    wrong.report.mockResolvedValueOnce(out);
+    const body = { ...target, case: 'text', proposedText: 'A node has an estimate.' };
+    const filed = await app.inject({ method: 'POST', url: `${base}/wrong`, payload: body });
+    expect(filed.statusCode).toBe(201);
+    expect(filed.json()).toEqual(out);
+    expect(wrong.report).toHaveBeenCalledWith(MAP, 'u1', body);
+  });
+
+  it('the badges: a viewer reads the open wiki change requests of the map', async () => {
+    const app = await buildApp();
+    state.perm = { [MAP]: 'view' };
+    const open = [{ id: 'r1', docPath: 'docs/glossary.md', quote: 'A node is a task.', ticket: { text: 'T', ref: '#5', url: 'u' } }];
+    wrong.wiki.mockResolvedValueOnce(open);
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/docs/change-requests` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ changeRequests: open });
+    expect(wrong.wiki).toHaveBeenCalledWith(MAP);
+  });
+
+  it('no access to the map is a 403 for filing and for the badges; a service refusal keeps its status', async () => {
+    const app = await buildApp();
+    state.perm = {};
+    expect((await app.inject({ method: 'POST', url: `${base}/wrong/check`, payload: target })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'POST', url: `${base}/wrong`, payload: { ...target, case: 'product' } })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/docs/change-requests` })).statusCode).toBe(403);
+    expect(wrong.check).not.toHaveBeenCalled();
+    expect(wrong.report).not.toHaveBeenCalled();
+    expect(wrong.wiki).not.toHaveBeenCalled();
+
+    state.perm = { [MAP]: 'view' };
+    const { ShowcaseWrongError } = await import('../../services/showcaseWrong.js');
+    wrong.report.mockRejectedValueOnce(new ShowcaseWrongError(409, 'NO_AI', 'This map uses no AI'));
+    const res = await app.inject({ method: 'POST', url: `${base}/wrong`, payload: { ...target, case: 'text', proposedText: 'x' } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('NO_AI');
   });
 });

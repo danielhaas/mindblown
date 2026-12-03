@@ -28,6 +28,11 @@
  * questions") with a Revert that opens a revert PR, and auto-merged ones
  * in the owners' daily mail (services/digestMail.ts). The written docs are
  * ordinary docs: the weekly doc-drift sweep checks them like any other.
+ *
+ * fixDocParagraph (Wiki 4/5) is the same path for "This is wrong" on a wiki
+ * paragraph the check found misdescribes the code: the reader's (AI-drafted,
+ * editable) wording replaces that paragraph, then the same scan, second
+ * check, merge decision, PR and merge. A revert puts the paragraph back.
  */
 import {
   ASK_DOCS_HARD_CAP_PER_DAY,
@@ -36,6 +41,9 @@ import {
   docChangePrBody,
   docChangePrTitle,
   docChangeRevertBody,
+  docFixPrTitle,
+  docHeadingAbove,
+  replaceDocParagraph,
   insertDocSection,
   isDocsMarkdownPath,
   newDocText,
@@ -310,6 +318,125 @@ export async function addAnswerToDocs(mapId: string, userId: string, input: DocC
   return change;
 }
 
+export interface DocFixInput {
+  /** The wiki page. */
+  path: string;
+  /** The paragraph as it stands in the page, verbatim. */
+  quote: string;
+  /** Its new wording. */
+  text: string;
+  /** The reader's "how it should be" — scanned for (its wording may make the fix wait, never block it). */
+  wanted: string;
+  /** The repo files the check read. */
+  sources: string[];
+}
+
+/**
+ * "This is wrong" on a wiki paragraph, the text case (Wiki 4/5): replace the
+ * paragraph through the Showcase 15 path — the rate limit, the scan, the
+ * second check, the merge decision, the PR, and the merge when every guard
+ * holds. The caller has checked aiPolicy.
+ */
+export async function fixDocParagraph(mapId: string, userId: string, input: DocFixInput, opts: AskDocsOptions = {}): Promise<DocChange> {
+  const now = opts.now ?? new Date();
+  const replacement = input.text.trim();
+  if (!replacement) throw new AskDocsError(400, 'VALIDATION_ERROR', 'a text fix needs the new wording');
+  const usedToday = await docChangesDb.countByReaderSince(mapId, userId, new Date(now.getTime() - DAY_MS));
+  if (usedToday >= ASK_DOCS_HARD_CAP_PER_DAY) {
+    throw new AskDocsError(429, 'RATE_LIMITED', `You started ${usedToday} doc changes on this map today — that is the most there can be in a day.`);
+  }
+
+  forgetRepoTree(mapId);
+  const doc = await readRepoDoc(mapId, input.path).catch(repoError);
+  if (!doc.utf8) throw new AskDocsError(422, 'NOT_UTF8', `'${input.path}' is not UTF-8 text — it cannot be edited here.`);
+  const text = replaceDocParagraph(doc.text, input.quote, replacement);
+  if (text === null) throw new AskDocsError(409, 'CONFLICT', `'${input.path}' changed since you read it — that paragraph is no longer in it. Reload the page.`);
+  if (text === doc.text) throw new AskDocsError(422, 'NO_CHANGE', 'The new wording is the same as the paragraph.');
+  const snap = await snapshot(mapId).catch(repoError);
+  const sources = [...new Set(input.sources.map((s) => s.trim().replace(/^\.?\//, '')))].filter((s) => s !== input.path && snap.files.has(s));
+
+  const base = {
+    mapId,
+    source: 'wrong' as const,
+    askedBy: userId,
+    topic: input.wanted.trim(),
+    path: input.path,
+    heading: docHeadingAbove(doc.text, input.quote),
+    created: false,
+    section: replacement,
+    replaced: input.quote,
+    sources,
+  };
+
+  // The deterministic floor: a secret or an internal host never goes to a branch.
+  const scan = scanDocText(replacement, input.wanted);
+  const blocking = scan.filter((f) => f.blocking);
+  if (blocking.length > 0) {
+    const change = await docChangesDb.insertDocChange({ ...base, status: 'refused', check: null, reasons: blocking.map((f) => `the text ${f.reason}`) });
+    broadcast(mapId, { type: 'showcase:updated' });
+    return change;
+  }
+
+  // The second check: a separate call that sees only the new paragraph and its sources.
+  let check: DocChangeCheck | null = null;
+  try {
+    const checker = opts.checker ?? opts.provider ?? (await resolveProviderForMap(mapId));
+    const { answer } = await runRepoToolTurns(checker, DOC_CHECK_SYSTEM_PROMPT, checkMessage(input.path, replacement, sources), opts.io ?? repoToolIo(mapId, checker), CHECK_TOKEN_BUDGET);
+    check = parseDocCheckVerdict(answer);
+  } catch (err) {
+    console.warn(`[ask-docs] check of a wiki fix on map ${mapId} failed:`, err instanceof Error ? err.message : err);
+  }
+
+  const lines = (t: string) => t.split('\n').length;
+  const decision = docChangeMergeDecision({
+    files: [{ path: input.path, additions: lines(replacement), deletions: lines(input.quote) }],
+    policy: await mapMergeRiskPolicy(mapId),
+    check,
+    scan,
+    usedToday,
+    limit: ASK_DOCS_PER_DAY,
+  });
+  const askedBy = await proposerName(userId);
+  const title = docFixPrTitle(input.path, base.heading);
+  const pr = await openDocPr(mapId, {
+    path: input.path,
+    change: { kind: 'put', text, baseSha: doc.sha },
+    title,
+    message: title,
+    body: docChangePrBody({ askedBy, path: input.path, created: false, sources, check, waitReasons: decision.reasons, origin: 'wrong' }),
+  }).catch(repoError);
+
+  let status: DocChange['status'] = 'waiting';
+  let reasons = decision.reasons;
+  let mergeCommit: string | null = null;
+  let mergedAt: Date | null = null;
+  if (decision.merge) {
+    const merged = await tryMerge(mapId, pr.pullRequest.number, pr.commitSha);
+    if (merged.status === 'merged') {
+      status = 'merged';
+      mergeCommit = merged.mergeCommit;
+      mergedAt = new Date();
+    } else {
+      status = merged.status;
+      reasons = [merged.reason];
+    }
+  }
+  const change = await docChangesDb.insertDocChange({
+    ...base,
+    status,
+    check,
+    reasons,
+    prNumber: pr.pullRequest.number,
+    prUrl: pr.pullRequest.url,
+    branch: pr.branch,
+    headSha: pr.commitSha,
+    mergeCommit,
+    mergedAt,
+  });
+  broadcast(mapId, { type: 'showcase:updated' });
+  return change;
+}
+
 /**
  * Changes every guard cleared but the forge did not merge yet (required
  * checks still running): try again; past MERGE_RETRY_WINDOW_MS they wait
@@ -357,10 +484,11 @@ export async function revertDocChange(mapId: string, userId: string, changeId: s
   const file = snap.files.get(change.path);
   if (!file) throw new AskDocsError(409, 'GONE', `'${change.path}' is no longer in the repo — nothing to revert.`);
   const doc = await readRepoDoc(mapId, change.path).catch(repoError);
-  const without = removeDocSection(doc.text, change.section);
+  // A fixed paragraph goes back to what it was; a written section comes out.
+  const without = change.replaced !== null ? replaceDocParagraph(doc.text, change.section, change.replaced) : removeDocSection(doc.text, change.section);
   if (without === null) throw new AskDocsError(409, 'EDITED', `The section in '${change.path}' was edited since — revert it in the repo.`);
   const by = await proposerName(userId);
-  const title = `docs: revert ${change.created ? change.path : `"${change.heading}" in ${change.path}`}`.slice(0, 200);
+  const title = `docs: revert ${change.replaced !== null ? `the fix of ${change.path}` : change.created ? change.path : `"${change.heading}" in ${change.path}`}`.slice(0, 200);
   const pr = await openDocPr(mapId, {
     path: change.path,
     change: change.created && !without.trim() ? { kind: 'delete', baseSha: doc.sha } : { kind: 'put', text: without, baseSha: doc.sha },

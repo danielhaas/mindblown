@@ -215,6 +215,7 @@ describe('showcase tools', () => {
       anchor: 'rest-api',
       created: true,
       section: '# REST API',
+      replaced: null,
       sources: ['src/index.ts'],
       status: 'merged' as DocChange['status'],
       check: { verdict: 'pass' as const, reasons: [] as string[] },
@@ -269,7 +270,7 @@ describe('showcase tools', () => {
       listDocChanges: async () => [
         {
           id: 'f1', mapId: 'm1', source: 'fill', askedBy: null, askedByName: null, topic: 'API', path: 'docs/api.md', heading: 'API', anchor: 'api',
-          created: true, section: '# API', sources: ['src/server.ts'], status: 'merged', check: { verdict: 'pass', reasons: [] }, reasons: [],
+          created: true, section: '# API', replaced: null, sources: ['src/server.ts'], status: 'merged', check: { verdict: 'pass', reasons: [] }, reasons: [],
           pr: { number: 7, url: 'https://forge/pr/7' }, branch: 'b', mergeCommit: 'm', revertPr: null, createdAt: '2026-12-02T10:00:00Z', mergedAt: '2026-12-02T10:05:00Z',
         } satisfies DocChange,
       ],

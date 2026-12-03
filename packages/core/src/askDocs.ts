@@ -45,8 +45,11 @@ export interface DocChangeCheck {
 export interface DocChange {
   id: string;
   mapId: string;
-  /** ask: "Add this to the docs" under an answer (Showcase 15); fill: a page of a docs fill the fleet wrote (Showcase 16, docsFill.ts). */
-  source: 'ask' | 'fill';
+  /**
+   * ask: "Add this to the docs" under an answer (Showcase 15); fill: a page of a docs fill the fleet wrote (Showcase 16, docsFill.ts);
+   * wrong: "This is wrong" on a wiki paragraph that misdescribes the code — the paragraph replaced (Wiki 4/5).
+   */
+  source: 'ask' | 'fill' | 'wrong';
   /** Who asked (user id); null when the account is gone, and for a fill. */
   askedBy: string | null;
   askedByName: string | null;
@@ -60,8 +63,10 @@ export interface DocChange {
   anchor: string;
   /** True: a new file. False: a section added to an existing doc. */
   created: boolean;
-  /** The section as it was written (heading, body, sources line) — what a revert removes. */
+  /** The section as it was written (heading, body, sources line) — what a revert removes. A wrong: the new paragraph. */
   section: string;
+  /** A wrong: the paragraph `section` replaced — what a revert puts back. Null otherwise. */
+  replaced: string | null;
   /** Files the section cites. */
   sources: string[];
   /**
@@ -217,6 +222,21 @@ export function newDocText(draft: Pick<DocWriteDraft, 'path' | 'heading' | 'body
   return { text: `${section}\n`, section };
 }
 
+/** The doc with `quote` (a paragraph, verbatim) replaced by `replacement`; null when the doc no longer holds it. */
+export function replaceDocParagraph(current: string, quote: string, replacement: string): string | null {
+  const at = current.indexOf(quote);
+  if (at < 0 || !quote) return null;
+  return current.slice(0, at) + replacement.trim() + current.slice(at + quote.length);
+}
+
+/** The heading of the section `quote` is in (no #), '' before the first heading — for the review's link. */
+export function docHeadingAbove(text: string, quote: string): string {
+  const at = text.indexOf(quote);
+  if (at < 0) return '';
+  const above = text.slice(0, at).split('\n').filter((l) => /^#{1,6}\s+\S/.test(l));
+  return above.length > 0 ? above[above.length - 1].replace(/^#+\s+/, '').replace(/\s+#+\s*$/, '').trim() : '';
+}
+
 /** The doc without a section written earlier (a revert); null when the section is no longer in it as written. */
 export function removeDocSection(current: string, section: string): string | null {
   const at = current.indexOf(section);
@@ -355,6 +375,11 @@ export function docChangePrTitle(draft: Pick<DocWriteDraft, 'path' | 'heading'>,
   return (created ? `docs: add ${draft.path}` : `docs: add "${draft.heading}" to ${draft.path}`).slice(0, 200);
 }
 
+/** The PR's title for a wiki paragraph fixed after "This is wrong". */
+export function docFixPrTitle(path: string, heading: string): string {
+  return `docs: fix ${heading ? `"${heading}" in ` : 'a paragraph of '}${path}`.slice(0, 200);
+}
+
 /** The PR's body: what it is, who asked (by name), the sources, the check — and why it waits, when it does. The question itself is not quoted. */
 export function docChangePrBody(opts: {
   askedBy: string;
@@ -363,11 +388,16 @@ export function docChangePrBody(opts: {
   sources: string[];
   check: DocChangeCheck | null;
   waitReasons: string[];
+  /** wrong: a wiki paragraph fixed after "This is wrong" (Wiki 4/5). Default ask. */
+  origin?: 'ask' | 'wrong';
 }): string {
+  const wrong = opts.origin === 'wrong';
   const lines = [
-    `Written by MindBlown from the code, after ${opts.askedBy} asked about this on the Showcase tab ("Add this to the docs"). The question was only the topic; none of its wording is in the text.`,
+    wrong
+      ? `Corrected by MindBlown from the code, after ${opts.askedBy} marked this paragraph as wrong on the Wiki tab ("This is wrong") and the check against the code found the text misdescribes it.`
+      : `Written by MindBlown from the code, after ${opts.askedBy} asked about this on the Showcase tab ("Add this to the docs"). The question was only the topic; none of its wording is in the text.`,
     '',
-    `${opts.created ? 'New file' : 'One section added to'} \`${opts.path}\`.`,
+    wrong ? `One paragraph of \`${opts.path}\` replaced.` : `${opts.created ? 'New file' : 'One section added to'} \`${opts.path}\`.`,
     '',
     `Sources: ${opts.sources.length > 0 ? opts.sources.map((s) => `\`${s}\``).join(', ') : '(none named)'}`,
     '',
@@ -382,13 +412,26 @@ export function docChangePrBody(opts: {
 }
 
 /** The revert PR's body. */
-export function docChangeRevertBody(change: Pick<DocChange, 'path' | 'pr' | 'created'>, by: string): string {
+export function docChangeRevertBody(change: Pick<DocChange, 'path' | 'pr' | 'created'> & { source?: DocChange['source'] }, by: string): string {
+  if (change.source === 'wrong') {
+    return `Reverts the doc change${change.pr ? ` from #${change.pr.number}` : ''} (a paragraph a reader marked as wrong): puts the paragraph of \`${change.path}\` back as it was.\n\nOpened by ${by} from the Showcase review.`;
+  }
   return `Reverts the doc change${change.pr ? ` from #${change.pr.number}` : ''} (written from a reader's question): ${change.created ? 'removes' : 'takes the section out of'} \`${change.path}\`.\n\nOpened by ${by} from the Showcase review.`;
 }
 
 /** One line for the daily mail and the review. */
 export function docChangeLabel(change: Pick<DocChange, 'path' | 'heading' | 'created' | 'askedByName' | 'pr'> & { source?: DocChange['source'] }): string {
-  const what = change.created ? `${change.path} (new)` : `"${change.heading}" in ${change.path}`;
-  const who = change.source === 'fill' ? ', filled from the code' : change.askedByName ? `, asked by ${change.askedByName}` : '';
+  const what =
+    change.source === 'wrong'
+      ? `a paragraph ${change.heading ? `of "${change.heading}" ` : ''}in ${change.path} fixed`
+      : change.created
+        ? `${change.path} (new)`
+        : `"${change.heading}" in ${change.path}`;
+  const who =
+    change.source === 'fill'
+      ? ', filled from the code'
+      : change.askedByName
+        ? `, ${change.source === 'wrong' ? 'marked wrong' : 'asked'} by ${change.askedByName}`
+        : '';
   return `${what}${who}${change.pr ? ` — PR #${change.pr.number}` : ''}`;
 }

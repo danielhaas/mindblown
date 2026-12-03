@@ -173,7 +173,7 @@ describe('"This is wrong" (PGlite, stubbed model)', () => {
     expect(check.files).toEqual(['src/export.ts']);
 
     const out = await reportWrong(mapId, reader, { chapterId, paragraph: 1, wanted: 'There is a PDF export.', case: 'text', proposedText: check.proposedText! });
-    if (out.case !== 'text') throw new Error('expected a suggestion');
+    if (out.case !== 'text' || !('suggestion' in out)) throw new Error('expected a suggestion');
     expect(out.suggestion).toMatchObject({ kind: 'text-fix', chapterId, paragraph: 1, diveId: null, text: 'Exports are CSV or PDF.', suggestedBy: reader, status: 'pending' });
     // No ticket, no badge.
     expect((await showcase.getShowcaseView(mapId, reader)).changeRequests).toEqual([]);
@@ -188,7 +188,7 @@ describe('"This is wrong" (PGlite, stubbed model)', () => {
   it('a dive is reported as a whole: its text fix rewrites the dive', async () => {
     const dive = await showcaseDb.insertDive(chapterId, { title: 'CSV details', body: 'Semicolons.', sources: [], state: 'published', createdBy: owner });
     const out = await reportWrong(mapId, reader, { diveId: dive.id, wanted: 'commas', case: 'text', proposedText: 'Commas.' });
-    if (out.case !== 'text') throw new Error('expected a suggestion');
+    if (out.case !== 'text' || !('suggestion' in out)) throw new Error('expected a suggestion');
     expect(out.suggestion).toMatchObject({ chapterId, diveId: dive.id, paragraph: null, text: 'Commas.' });
   });
 
