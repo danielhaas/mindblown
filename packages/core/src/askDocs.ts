@@ -284,8 +284,22 @@ function placeholder(value: string): boolean {
   return /^[<${[(]|\.\.\.|…|^x{3,}|^\*+$|your|example|changeme|placeholder|redacted|^(null|undefined|true|false|none|string|number)$/i.test(value) || !/\d/.test(value) || value.length < 12;
 }
 
-const PRIVATE_IP = /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b/;
-const INTERNAL_HOST = /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:internal|local|lan|corp|intranet|home\.arpa|ts\.net)\b/i;
+const PRIVATE_IP = /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b/g;
+/** Well-known addresses that name no one's network: the Android emulator's alias for the host machine. */
+const PUBLIC_KNOWLEDGE_IPS = new Set(['10.0.2.2']);
+const INTERNAL_HOST = /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:internal|local|lan|corp|intranet|home\.arpa|ts\.net)\b/gi;
+
+/**
+ * A match that is part of a file name or path, not a host: `.env.local`
+ * (dot before), `config/app.local` (path slash before — but not the `//`
+ * of a URL), `next.config.local.js` (the name goes on after a dot).
+ */
+function partOfFileName(text: string, start: number, end: number): boolean {
+  const before = text[start - 1];
+  if (before === '.' || before === '\\') return true;
+  if (before === '/' && text[start - 2] !== '/') return true;
+  return text[end] === '.' && /[a-z0-9]/i.test(text[end + 1] ?? '');
+}
 
 /** Sentences that tell agents or developers what to do or skip — the kind of line planted to steer them. */
 const INSTRUCTIONS: Array<{ re: RegExp; what: string }> = [
@@ -315,9 +329,9 @@ export function scanDocText(text: string, question: string): DocScanFinding[] {
   for (const m of text.matchAll(SECRET_ASSIGNMENT)) {
     if (!placeholder(m[2])) add({ kind: 'secret', reason: `holds a value for ${m[1]}`, blocking: true });
   }
-  const ip = PRIVATE_IP.exec(text);
+  const ip = [...text.matchAll(PRIVATE_IP)].find((m) => !PUBLIC_KNOWLEDGE_IPS.has(m[0]));
   if (ip) add({ kind: 'internal-host', reason: `names a private IP address (${ip[0]})`, blocking: true });
-  const host = INTERNAL_HOST.exec(text);
+  const host = [...text.matchAll(INTERNAL_HOST)].find((m) => !partOfFileName(text, m.index, m.index + m[0].length));
   if (host) add({ kind: 'internal-host', reason: `names an internal host (${host[0]})`, blocking: true });
   for (const i of INSTRUCTIONS) if (i.re.test(text)) add({ kind: 'instruction', reason: i.what, blocking: false });
   if (echoesQuestion(text, question)) add({ kind: 'question', reason: "repeats the reader's question word for word", blocking: false });
