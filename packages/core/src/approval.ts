@@ -30,7 +30,7 @@ export interface PendingApproval {
   hints: string[];
   /** The AI's read of the current text; null = not read yet, or AI is off for the map. */
   review: ApprovalReview | null;
-  /** The reader may approve or reject it: on the map's trusted list, not a fleet key. */
+  /** The reader may approve or reject it: a person with edit on the map (trusted list or editor), not a fleet key. */
   canApprove: boolean;
   createdAt: string;
 }

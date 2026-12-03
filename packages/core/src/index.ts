@@ -45,8 +45,8 @@ export type {
 
 export { FLAG_BLOCKER_KINDS } from './types.js';
 export type { FlagBlockerKind, BlockerInfo } from './types.js';
-export { FORGE_LINK_PROVIDERS, isForgeLink, forgeLabel, userReporter, isLeadTimeNode } from './types.js';
-export type { ApprovalState, ForgeKindName, ForgeProblem, NodeApproval, NodeReporter } from './types.js';
+export { FORGE_LINK_PROVIDERS, isForgeLink, forgeLabel, userReporter, isLeadTimeNode, withApproverRole } from './types.js';
+export type { ApprovalState, ApproverRole,ForgeKindName, ForgeProblem, NodeApproval, NodeReporter } from './types.js';
 
 // Computation engine
 export {

@@ -10,8 +10,8 @@
  *   POST /api/maps/:id/nodes/:nodeId/ask-reporter    — { questions, expectedRevision? } → comment on the issue
  *
  * Reads need view; each row says whether the reader may decide. A decision
- * needs edit and a place on the map's trusted list, and is refused to a
- * fleet key (services/approvals.ts). It also needs a web session (#606):
+ * needs edit (or admin) on the map — the trusted list's people and every
+ * editor — and is refused to a fleet key (services/approvals.ts). It also needs a web session (#606):
  * an agent must read the reporter's untrusted text to decide, and that
  * text can talk to it — so an API key or agent token gets 403
  * APPROVAL_NEEDS_SESSION before anything is read or written.

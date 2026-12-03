@@ -6,8 +6,9 @@
  *
  * MindBlown's own rows, read from the nodes' approval stamps (#492) —
  * not fleet-collected asks, so nothing here goes through the asks push.
- * Each row says whether the reader may decide (the map's trusted list,
- * never a fleet key); everyone else sees it read-only.
+ * Each row says whether the reader may decide (edit access to the map —
+ * the trusted list and every editor — never a fleet key); everyone else
+ * sees it read-only.
  *
  * They have their own page (`/?approvals`): every map the reader can see,
  * grouped by project — a gate to clear, not a question to answer, so it
@@ -608,7 +609,7 @@ export function ApprovalRow({
         </div>
       )}
       {readOnly && !r.canApprove && (
-        <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only people on the map's trusted list can decide.</div>
+        <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only people with edit access to the map (or on its trusted list) can decide — ask a map admin for edit access.</div>
       )}
       {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
     </div>

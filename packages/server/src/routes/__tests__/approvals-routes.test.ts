@@ -191,6 +191,19 @@ describe('approval routes', () => {
     });
   });
 
+  it('an editor (not admin) with a web session reaches the service and gets the stamp with its right; with an API key, not (Dan 03.12.2026)', async () => {
+    const stamped = { ...node, approval: { ...node.approval, role: 'editor' } };
+    approveMock.mockResolvedValue({ node: stamped, changedFields: ['approval'], writes: [] });
+    let app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/approve`, payload: {} });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ approval: { state: 'approved', by: 'u1', role: 'editor' } });
+    auth = { authSource: 'api-key' };
+    app = await buildApp();
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/approve`, payload: {} })).json()).toMatchObject({ error: { code: 'APPROVAL_NEEDS_SESSION' } });
+    expect(approveMock).toHaveBeenCalledTimes(1);
+  });
+
   it('lets an API key still list, and a web session still decide', async () => {
     auth = { authSource: 'api-key' };
     let app = await buildApp();

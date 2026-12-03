@@ -3,19 +3,21 @@
  * ask (the AI read's open questions go on the issue as the work starts),
  * reject.
  *
- * Who may decide: a person on the map's trusted list (trust_policy
- * trustedUserIds, the same list that approves at creation, #492) with
- * edit on the map. A fleet service user (users.kind = 'fleet') never
+ * Who may decide: a person with edit or admin on the map — the trusted
+ * list (trust_policy trustedUserIds) as before, and every editor (Dan's
+ * decision 03.12.2026). The list still alone decides auto-approval at
+ * filing (#492). A fleet service user (users.kind = 'fleet') never
  * decides, even when an admin put it on the list — a worker key must not
- * let its own follow-ups through.
+ * let its own follow-ups through; nor does an API key (routes/approvals).
  *
- * The stamp records who and when (`by` = the user id). A reject leaves
+ * The stamp records who, with which right and when (`by` = the user id,
+ * `role` = trusted / admin / editor). A reject leaves
  * the node where it is — the queue holds rejected work — and posts the
  * note on the linked forge issue; the issue stays open unless asked.
  */
 import { eq, inArray } from 'drizzle-orm';
 import { approvalHints, buildIsDonePredicate, isForgeLink, MAX_ASK_QUESTIONS, nextStepOf, proseMirrorToPlainText, trustLevel } from '@mindblown/core';
-import type { ApproveInput, AskReporterInput, NodeApproval, Node as CoreNode, PendingApproval, PendingApprovalList, RejectInput } from '@mindblown/core';
+import type { ApproveInput, ApproverRole, AskReporterInput, NodeApproval, Node as CoreNode, PendingApproval, PendingApprovalList, RejectInput } from '@mindblown/core';
 import { closeGitHubIssue, commentOnGitHubIssue, parseExternalId } from '@mindblown/integrations';
 import { db } from '../db/connection.js';
 import { maps, users } from '../db/schema.js';
@@ -45,20 +47,29 @@ export interface ApprovalOutcome {
   writes: Array<{ kind: 'comment' | 'close'; target: string; done: boolean; error?: string }>;
 }
 
-/** May this user decide on this map's proposals? null = yes, else why not. */
-export async function approverRefusal(userId: string, mapId: string): Promise<ApprovalError | null> {
-  // 'fleet' and 'fleet_retired' service users; anything not a person.
+/**
+ * May this user decide on this map's proposals, and with which right? A
+ * person with edit or admin on the map (Dan's decision 03.12.2026) — the
+ * trusted list no longer gates deciding, it only names the right on the
+ * stamp. No permission row = no decision.
+ */
+export async function approverRight(userId: string, mapId: string): Promise<{ role: ApproverRole } | ApprovalError> {
+  // 'fleet' and 'fleet_retired' service users, agents; anything not a person.
   const [user] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, userId));
   if (user?.kind !== 'person') return { status: 403, code: 'NOT_TRUSTED', message: 'A fleet key cannot approve or reject tickets' };
-  if (!permDb.hasPermission(await permDb.getPermission(mapId, userId), 'edit')) {
-    return { status: 403, code: 'FORBIDDEN', message: 'Edit access to the map required' };
+  const permission = await permDb.getPermission(mapId, userId);
+  if (!permDb.hasPermission(permission, 'edit')) {
+    return { status: 403, code: 'FORBIDDEN', message: 'Approving or rejecting tickets needs edit access to the map — ask a map admin' };
   }
   const ctx = await loadTrustContext(mapId);
   if (!ctx) return { status: 404, code: 'MAP_NOT_FOUND', message: `Map ${mapId} not found` };
-  if (!ctx.policy.trustedUserIds.includes(userId)) {
-    return { status: 403, code: 'NOT_TRUSTED', message: "Only people on the map's trusted list may approve or reject tickets" };
-  }
-  return null;
+  return { role: ctx.policy.trustedUserIds.includes(userId) ? 'trusted' : permission === 'admin' ? 'admin' : 'editor' };
+}
+
+/** May this user decide on this map's proposals? null = yes, else why not. */
+export async function approverRefusal(userId: string, mapId: string): Promise<ApprovalError | null> {
+  const right = await approverRight(userId, mapId);
+  return 'code' in right ? right : null;
 }
 
 /**
@@ -149,12 +160,12 @@ export async function listPendingApprovals(userId: string, scope: { mapId?: stri
 }
 
 /** The node on this map, refusing anything a decision can't apply to. */
-async function decidable(userId: string, mapId: string, nodeId: string): Promise<CoreNode | ApprovalError> {
-  const refused = await approverRefusal(userId, mapId);
-  if (refused) return refused;
+async function decidable(userId: string, mapId: string, nodeId: string): Promise<{ node: CoreNode; role: ApproverRole } | ApprovalError> {
+  const right = await approverRight(userId, mapId);
+  if ('code' in right) return right;
   const node = await nodeDb.getNode(nodeId);
   if (!node || node.mapId !== mapId) return { status: 404, code: 'NODE_NOT_FOUND', message: `Node ${nodeId} not found on this map` };
-  return node;
+  return { node, role: right.role };
 }
 
 /**
@@ -196,8 +207,9 @@ export async function approveTicket(userId: string, mapId: string, nodeId: strin
     if ('code' in q) return q;
     askQuestions = q;
   }
-  const node = await decidable(userId, mapId, nodeId);
-  if ('code' in node) return node;
+  const found = await decidable(userId, mapId, nodeId);
+  if ('code' in found) return found;
+  const { node, role } = found;
   if (node.approval?.state === 'approved') return { status: 409, code: 'ALREADY_APPROVED', message: 'This ticket is already approved' };
   if (input.expectedRevision !== undefined && node.revision !== input.expectedRevision) {
     return { status: 409, code: 'TEXT_CHANGED', message: 'The ticket changed since you read it — reload and read it again' };
@@ -226,6 +238,7 @@ export async function approveTicket(userId: string, mapId: string, nodeId: strin
     state: 'approved',
     merge: input.merge ?? node.approval?.merge ?? 'pr-only',
     by: userId,
+    role,
     at: new Date().toISOString(),
   };
   let saved = await writeStamp(userId, current, stamp);
@@ -276,14 +289,15 @@ function rejectLine(by: string, note: string): string {
  */
 export async function rejectTicket(userId: string, mapId: string, nodeId: string, input: RejectInput): Promise<ApprovalOutcome | ApprovalError> {
   if (input.note !== undefined && typeof input.note !== 'string') return { status: 400, code: 'VALIDATION_ERROR', message: 'note must be a string' };
-  const node = await decidable(userId, mapId, nodeId);
-  if ('code' in node) return node;
+  const found = await decidable(userId, mapId, nodeId);
+  if ('code' in found) return found;
+  const { node, role } = found;
   if (node.approval?.state !== 'proposed') {
     return { status: 409, code: 'NOT_PROPOSED', message: `Only a proposed ticket can be rejected (this one is ${node.approval?.state ?? 'unstamped'})` };
   }
 
   const note = input.note?.trim() ?? '';
-  const stamp: NodeApproval = { state: 'rejected', merge: node.approval.merge, by: userId, at: new Date().toISOString() };
+  const stamp: NodeApproval = { state: 'rejected', merge: node.approval.merge, by: userId, role, at: new Date().toISOString() };
   const saved = await writeStamp(userId, node, stamp, note || undefined);
   if ('code' in saved) return saved;
 
@@ -395,8 +409,9 @@ export async function askReporter(
   if (!Number.isInteger(input.expectedRevision)) return { status: 400, code: 'VALIDATION_ERROR', message: 'expectedRevision (the revision you read) is required' };
   const questions = cleanQuestions(input.questions);
   if ('code' in questions) return questions;
-  const node = await decidable(userId, mapId, nodeId);
-  if ('code' in node) return node;
+  const found = await decidable(userId, mapId, nodeId);
+  if ('code' in found) return found;
+  const { node } = found;
   if (node.approval?.state !== 'proposed') {
     return { status: 409, code: 'NOT_PROPOSED', message: `Only a proposed ticket waits for answers (this one is ${node.approval?.state ?? 'unstamped'})` };
   }

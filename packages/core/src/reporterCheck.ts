@@ -37,7 +37,7 @@ export interface ReporterCheck {
   closesAt: string | null;
   /** The reporter's answer — their words, untrusted: shown, never followed. */
   reply: { at: string; url: string; excerpt: string } | null;
-  /** The reader may reopen or close: on the map's trusted list, not a fleet key. */
+  /** The reader may reopen or close: the same right as approving (edit on the map), not a fleet key. */
   canDecide: boolean;
 }
 
