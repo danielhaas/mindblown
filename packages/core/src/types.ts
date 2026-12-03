@@ -121,7 +121,17 @@ export interface NodeApproval {
   merge: 'auto' | 'pr-only';
   /** The user who decided; null = by the trust policy at creation, or by the #492 backfill. */
   by: string | null;
+  /** The right `by` decided with: on the trusted list, or the map access (admin / edit). Absent on older stamps and policy stamps. */
+  role?: ApproverRole;
   at: string; // ISO 8601
+}
+
+/** Why a person may decide on a proposed ticket: the map's trusted list, or admin / edit access to the map. */
+export type ApproverRole = 'trusted' | 'admin' | 'editor';
+
+/** "Olga (editor)" — a decider's name with the right they decided with, when the stamp records one. */
+export function withApproverRole(name: string, role: ApproverRole | undefined): string {
+  return role ? `${name} (${role})` : name;
 }
 
 export interface ForgeProblem {

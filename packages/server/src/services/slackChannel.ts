@@ -51,6 +51,7 @@ import {
   slackTicketParentMessage,
   slackTicketState,
   webhookNodeRef,
+  withApproverRole,
 } from '@mindblown/core';
 import type { AskRow, Node as CoreNode, SlackChannelPost, SlackMessage, SlackTicketState, WebhookPayload } from '@mindblown/core';
 import * as channelDb from '../db/slackChannel.js';
@@ -474,7 +475,7 @@ export async function slackChannelAnswered(mapId: string | null, askId: string, 
 /** The line a decided ticket's channel message is rewritten to; null while it still waits. */
 export async function decidedLine(approval: CoreNode['approval']): Promise<string | null> {
   if (!approval || approval.state === 'proposed') return null;
-  const by = approval.by ? await userAnswerer(approval.by) : 'The trust policy';
+  const by = approval.by ? withApproverRole(await userAnswerer(approval.by), approval.role) : 'The trust policy';
   return `${by} ${approval.state === 'approved' ? 'approved' : 'rejected'} the ticket`;
 }
 
