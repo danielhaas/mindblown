@@ -18,7 +18,7 @@ import { db } from '../db/connection.js';
 import { maps, users } from '../db/schema.js';
 import { getForgeContextForMap } from '../lib/githubContext.js';
 import { broadcast } from '../ws.js';
-import { READER_VISIBILITY_DEFAULT } from '@mindblown/core';
+import { hiddenProbePath, pathsNamedIn, READER_VISIBILITY_DEFAULT, readerHiddenEntries, readerOnlySourcesRule } from '@mindblown/core';
 import { _resetReaderScansForTests, getReaderVisibility, readerGate, type ReaderGate } from './readerVisibility.js';
 
 export const DOC_PATH = /\.(md|markdown)$/i;
@@ -265,6 +265,32 @@ export async function hiddenReasons(gate: ReaderGate, paths: string[]): Promise<
     batch.forEach((r, j) => (out[i + j] = r));
   }
   return out;
+}
+
+/**
+ * The paths hidden from readers that a text for readers names or links —
+ * in its prose, its Sources line, or `sources` — on the map's own setting
+ * (an owner who shows deploy/ cites it freely). The deterministic floor
+ * under the second AI check: a doc change that cites one never merges on
+ * its own (docChangeMergeDecision `hiddenCited`).
+ */
+export async function hiddenPathsCited(mapId: string, texts: string[], sources: string[] = []): Promise<string[]> {
+  const named = [...new Set([...texts.flatMap((t) => pathsNamedIn(t)), ...sources.map((s) => s.trim().replace(/^\.?\/+/, '')).filter(Boolean)])];
+  if (named.length === 0) return [];
+  const gate = await readerGateForMap(mapId, null);
+  const reasons = await hiddenReasons(gate, named.map(hiddenProbePath));
+  return named.filter((_, i) => reasons[i]);
+}
+
+/**
+ * The "only from files readers may see" rule for a writer's brief (the
+ * docs fill, the tour draft): the map's setting, and the repo's files it
+ * hides by path when the repo is reachable.
+ */
+export async function readerOnlyBriefRule(mapId: string): Promise<string[]> {
+  const { setting } = await getReaderVisibility(mapId);
+  const snap = await snapshot(mapId).catch(() => null);
+  return readerOnlySourcesRule(readerHiddenEntries(snap ? snap.files.keys() : [], setting), setting);
 }
 
 /**

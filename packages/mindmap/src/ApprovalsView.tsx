@@ -6,8 +6,9 @@
  *
  * MindBlown's own rows, read from the nodes' approval stamps (#492) —
  * not fleet-collected asks, so nothing here goes through the asks push.
- * Each row says whether the reader may decide (the map's trusted list,
- * never a fleet key); everyone else sees it read-only.
+ * Each row says whether the reader may decide (edit access to the map —
+ * the trusted list and every editor — never a fleet key); everyone else
+ * sees it read-only.
  *
  * They have their own page (`/?approvals`): every map the reader can see,
  * grouped by project — a gate to clear, not a question to answer, so it
@@ -675,7 +676,14 @@ export function ApprovalRow({
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
           {mode !== 'reject' && mode !== 'ask' && (
             <label style={{ fontSize: 12, color: '#475569', display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input type="checkbox" checked={stopAtPr} onChange={(e) => setStopAtPr(e.target.checked)} /> Stop at PR
+              <input
+                type="checkbox"
+                checked={stopAtPr}
+                disabled={!r.canAutoMerge && r.approval.merge === 'pr-only'}
+                title={!r.canAutoMerge && r.approval.merge === 'pr-only' ? "Only the map's trusted list can let the fleet merge on its own" : undefined}
+                onChange={(e) => setStopAtPr(e.target.checked)}
+              />{' '}
+              Stop at PR
             </label>
           )}
           {mode === 'idle' && (
@@ -743,7 +751,9 @@ export function ApprovalRow({
           )}
         </div>
       )}
-      {readOnly && !r.canApprove && <WhoDecides deciders={r.deciders} />}
+      {readOnly && !r.canApprove && (
+        <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only people with edit access to the map (or on its trusted list) can decide — ask a map admin for edit access.</div>
+      )}
       {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
     </div>
   );
@@ -942,20 +952,6 @@ export function ProposalRow({
       )}
       {!p.canDecide && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only the map's owner and editors can decide.</div>}
       {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
-    </div>
-  );
-}
-
-/** Where a map admin puts people on the trusted list (WorkspaceSettings section 'trust-policy'). */
-export const TRUST_LIST_PLACE = 'Settings → Who may run the fleet → Trusted people';
-
-/** For a reader who may not decide: who can, and how to get on the list. */
-export function WhoDecides({ deciders }: { deciders?: string[] }) {
-  const who = deciders && deciders.length > 0 ? deciders.join(', ') : null;
-  return (
-    <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }} data-testid="who-decides">
-      Only people on the map's trusted list (with edit) decide proposed tickets{who ? ` — here: ${who}` : ''}. To decide yourself, ask a map admin to add you
-      under {TRUST_LIST_PLACE}.
     </div>
   );
 }

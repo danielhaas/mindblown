@@ -61,7 +61,7 @@ import { recordEvent } from '../db/events.js';
 import { getMapAiPolicy, resolveProviderForMap } from '../ai/policy.js';
 import type { ChatProvider } from '../ai/providers/types.js';
 import { broadcast } from '../ws.js';
-import { repoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
+import { readerRepoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
 
 export class ShowcaseWrongError extends Error {
   constructor(
@@ -219,7 +219,7 @@ export async function checkWrong(mapId: string, userId: string, input: ShowcaseW
   const read: string[] = [];
   try {
     const provider = opts.provider ?? (await resolveProviderForMap(mapId));
-    const io = opts.io ?? repoToolIo(mapId, provider);
+    const io = opts.io ?? readerRepoToolIo(mapId, provider);
     const recording: DocCheckIo = {
       executeTool(name, args) {
         if (name === 'read_repo_file' && typeof args.path === 'string') read.push(args.path);

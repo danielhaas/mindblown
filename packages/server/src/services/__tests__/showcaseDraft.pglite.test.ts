@@ -14,6 +14,7 @@ vi.mock('../../db/connection.js', async () => (await import('../../test/pgliteDb
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
 const files = vi.hoisted(() => ({ text: '' as string | null, reads: 0, forgotten: 0 }));
 vi.mock('../repoDocs.js', () => ({
+  readerOnlyBriefRule: async () => ['- **Only from files readers may see.** (stub)'],
   forgetRepoTree: () => {
     files.forgotten++;
   },

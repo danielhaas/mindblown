@@ -45,8 +45,8 @@ export type {
 
 export { FLAG_BLOCKER_KINDS } from './types.js';
 export type { FlagBlockerKind, BlockerInfo } from './types.js';
-export { FORGE_LINK_PROVIDERS, isForgeLink, forgeLabel, userReporter, isLeadTimeNode } from './types.js';
-export type { ApprovalState, ForgeKindName, ForgeProblem, NodeApproval, NodeReporter } from './types.js';
+export { FORGE_LINK_PROVIDERS, isForgeLink, forgeLabel, userReporter, isLeadTimeNode, withApproverRole } from './types.js';
+export type { ApprovalState, ApproverRole,ForgeKindName, ForgeProblem, NodeApproval, NodeReporter } from './types.js';
 
 // Computation engine
 export {
@@ -852,6 +852,7 @@ export {
   parseDocCheckVerdict,
   withinDocChangeLimit,
   docChangeMergeDecision,
+  hiddenCitationReason,
   docChangePrTitle,
   docChangePrBody,
   docChangeRevertBody,
@@ -910,6 +911,10 @@ export {
   readerHiddenByPath,
   readerHiddenReason,
   readerScanReason,
+  hiddenProbePath,
+  pathsNamedIn,
+  readerHiddenEntries,
+  readerOnlySourcesRule,
 } from './readerVisibility.js';
 export type { ReaderVisibility } from './readerVisibility.js';
 // Proposals (Contributions 1/5): a reader's change or addition, waiting in the approval gate

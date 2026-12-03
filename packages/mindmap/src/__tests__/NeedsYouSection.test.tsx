@@ -89,12 +89,9 @@ describe('NeedsYouSection', () => {
   });
 
   it('a person who may not decide sees the row read-only', async () => {
-    m.fetchApprovals.mockResolvedValue({ items: [{ ...PENDING, canApprove: false, deciders: ['Dan', 'Mia'] }], now: '' });
+    m.fetchApprovals.mockResolvedValue({ items: [{ ...PENDING, canApprove: false }], now: '' });
     section(APPROVE);
-    // Who can decide, and how to get on the list.
-    const who = await screen.findByTestId('who-decides');
-    expect(who.textContent).toContain("Only people on the map's trusted list (with edit) decide proposed tickets — here: Dan, Mia");
-    expect(who.textContent).toContain('ask a map admin to add you under Settings → Who may run the fleet → Trusted people');
+    await screen.findByText(/Only people with edit access to the map \(or on its trusted list\) can decide — ask a map admin/);
     expect(screen.queryByTestId('approve')).toBeNull();
   });
 

@@ -65,6 +65,7 @@ export const PENDING: PendingApproval = {
   hints: ['asks for credentials'],
   review: null,
   canApprove: true,
+  canAutoMerge: true,
   createdAt: '2026-10-30T00:00:00.000Z',
 };
 

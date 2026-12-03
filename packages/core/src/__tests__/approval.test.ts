@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { approvalHints } from '../approval.js';
+import { withApproverRole } from '../types.js';
+
+describe('withApproverRole (Dan 03.12.2026)', () => {
+  it('names the right a decider used, and stays the bare name on older stamps', () => {
+    expect(withApproverRole('Olga', 'editor')).toBe('Olga (editor)');
+    expect(withApproverRole('Dan', 'trusted')).toBe('Dan (trusted)');
+    expect(withApproverRole('Dan', undefined)).toBe('Dan');
+  });
+});
 
 describe('approvalHints (#494)', () => {
   it('flags nothing in a plain bug report', () => {

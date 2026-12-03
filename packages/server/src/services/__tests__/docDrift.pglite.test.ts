@@ -166,7 +166,7 @@ describe('doc-drift sweep', () => {
     expect(brief).not.toContain('github.com/o/navy/blob');
 
     // The model's search went to the repo tool with the map's id, as a remote consumer (Claude).
-    expect(searchRepo).toHaveBeenCalledWith(navy.map.id, 'clerk', undefined, 'remote');
+    expect(searchRepo).toHaveBeenCalledWith(navy.map.id, 'clerk', undefined, 'remote', undefined);
 
     const stored = await db.select().from(docDriftRuns).where(eq(docDriftRuns.mapId, navy.map.id));
     expect(stored).toHaveLength(1);
@@ -218,7 +218,7 @@ describe('doc-drift sweep', () => {
     resolveProviderForMap.mockResolvedValue(ollama.provider);
     const localRun = await runDocDriftForMap(local.map.id, { now: NOW, trigger: 'manual' });
     expect(localRun!.provider).toBe('ollama');
-    expect(searchRepo).toHaveBeenCalledWith(local.map.id, 'clerk', undefined, 'local');
+    expect(searchRepo).toHaveBeenCalledWith(local.map.id, 'clerk', undefined, 'local', undefined);
   });
 
   it('the schedule: only maps that opted in, with a repo, once a week', async () => {

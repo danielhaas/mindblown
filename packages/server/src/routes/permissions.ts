@@ -159,6 +159,8 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
   // editor who can set an assignee must be able to see the candidates —
   // /permissions is admin-only because it exposes the sharing surface,
   // which is a different question from "who works on this map".
+  // Emails only to the map's admins, and each caller their own: view
+  // access goes to outsiders, and a name is all the pickers need.
   app.get<{ Params: { mapId: string } }>('/api/maps/:mapId/members', async (req, reply) => {
     const userId = req.userId;
     if (!userId) {
@@ -179,8 +181,9 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
       members: rows.map((r) => ({
         userId: r.userId,
         name: r.userName,
-        email: r.userEmail,
+        ...(permDb.maySeeEmail(callerPerm, userId, r.userId) ? { email: r.userEmail } : {}),
         permission: r.permission,
+        roleLabel: r.roleLabel ?? null,
         // 'fleet' = a fleet's service user (#481): assignable, but not a person to hand a question to.
         kind: r.userKind ?? 'person',
       })),

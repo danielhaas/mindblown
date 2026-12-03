@@ -506,8 +506,11 @@ export function fetchPermissions(mapId: string): Promise<PermissionsResponse> {
 export interface MapMember {
   userId: string;
   name: string;
-  email: string;
+  /** Only for the map's admins, and on the caller's own row. */
+  email?: string;
   permission: 'view' | 'edit' | 'admin';
+  /** The role named in the invite ("Contributor") — display only. */
+  roleLabel?: string | null;
   /** 'fleet' = a fleet's service user (#481). */
   kind?: 'person' | 'fleet';
 }

@@ -177,3 +177,82 @@ export function readerHiddenReason(path: string, vis: ReaderVisibility, flagged:
   if (vis.hideFlagged && flagged) return flagged;
   return null;
 }
+
+// ── What AI doc and tour writers may cite ────────────────────────
+//
+// Text that ends up in a reader-visible doc or tour chapter is built only
+// from files a reader may see — whoever triggered the writer, the result is
+// published to every reader. The writers read through the reader gate; the
+// deterministic check below catches a text that still names or links a
+// hidden path (in its prose or its Sources line), so it never merges on its
+// own.
+
+/** `../deploy/ship.sh#L3`, `./a.ts:12` → `deploy/ship.sh`, `a.ts`; a forge web link → the repo path it points at; null for other URLs. */
+function citedPath(raw: string): string | null {
+  let p = raw.trim().replace(/^[<("'*_]+|[>)"'*_.,;:!?]+$/g, '');
+  if (/^[a-z][a-z0-9+.-]*:/i.test(p)) {
+    // https://forge/o/r/blob/main/deploy/ship.sh, …/src/branch/main/…, …/tree/main/…
+    const m = /\/(?:blob|tree|raw|src\/branch|src\/commit)\/[^/]+\/(.+)$/.exec(p.replace(/[#?].*$/, ''));
+    if (!m) return null;
+    p = decodeURIComponent(m[1]);
+  }
+  p = p.replace(/[#?].*$/, '').replace(/:\d+([-–]\d+)?$/, '').replace(/^(\.\.\/)+|^\.?\/+/, '');
+  return p && !/\s/.test(p) && p !== '.' && p !== '..' ? p : null;
+}
+
+/**
+ * The repo paths a markdown text names: back-ticked tokens, link targets,
+ * and bare words with a `/` in them (`deploy/ship.sh`, `.claude/`). A
+ * folder keeps its trailing `/`. Over-collects on purpose — each candidate
+ * is only checked against the reader gate.
+ */
+export function pathsNamedIn(text: string): string[] {
+  const out = new Set<string>();
+  const add = (raw: string) => {
+    const p = citedPath(raw);
+    if (p) out.add(p);
+  };
+  for (const m of text.matchAll(/`([^`\s]+)`/g)) add(m[1]);
+  for (const m of text.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) add(m[1]);
+  for (const m of text.matchAll(/^\s*\[[^\]]+\]:\s*(\S+)/gm)) add(m[1]);
+  for (const word of text.split(/[\s`()[\]<>"',;|]+/)) if (word.includes('/')) add(word);
+  return [...out];
+}
+
+/** What to ask a gate about a named path: a folder (`deploy/`) by a file in it, so a folder glob catches it. */
+export function hiddenProbePath(path: string): string {
+  return path.endsWith('/') ? `${path}_` : path;
+}
+
+/**
+ * The repo's paths the setting hides by path, for a writer's brief: a
+ * hidden folder once (`deploy/`), else the file; sorted, at most `max`.
+ * Text-scan hides are not listed (they need each file's text).
+ */
+export function readerHiddenEntries(paths: Iterable<string>, vis: ReaderVisibility, max = 40): { entries: string[]; more: number } {
+  const hits = new Set<string>();
+  for (const raw of paths) {
+    const p = clean(raw);
+    const glob = readerHiddenByPath(p, vis);
+    if (glob) hits.add(globHit(p, glob)!);
+  }
+  const all = [...hits].sort((a, b) => a.localeCompare(b));
+  return { entries: all.slice(0, max), more: Math.max(0, all.length - max) };
+}
+
+/**
+ * The rule for a writer whose text readers will see (the docs fill and
+ * tour draft briefs): only files readers may see, the hidden ones named.
+ */
+export function readerOnlySourcesRule(hidden: { entries: string[]; more: number }, vis: ReaderVisibility): string[] {
+  const lines = [
+    '- **Only from files readers may see.** Everyone the map is shared with reads this text, and some files are hidden from them. Do not read, quote, describe, link or cite these files, not even in a `Sources:` or `Where this lives:` line — MindBlown does not merge a text that names one on its own:',
+  ];
+  if (hidden.entries.length > 0) {
+    lines.push(...hidden.entries.map((e) => `  - \`${e}\``));
+    if (hidden.more > 0) lines.push(`  - … and ${hidden.more} more matching the rules below`);
+  }
+  if (vis.hidden.length > 0) lines.push(`  - anything matching: ${vis.hidden.map((g) => `\`${g}\``).join(', ')}${vis.shown.length > 0 ? ` (except ${vis.shown.map((g) => `\`${g}\``).join(', ')})` : ''}`);
+  if (vis.hideFlagged) lines.push('  - any doc whose text holds a secret or an internal host');
+  return lines;
+}

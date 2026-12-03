@@ -34,8 +34,8 @@ export function renderPendingApprovals(res: PendingApprovalList): string {
 export const listPendingApprovalsTool = defineTool({
   name: 'list_pending_approvals',
   description: [
-    'Proposed tickets (#492): work the fleet will not run until a trusted',
-    'person approves it — tickets from reporters off the map\'s trusted list,',
+    'Proposed tickets (#492): work the fleet will not run until a person',
+    'with edit access approves it — tickets from reporters off the map\'s trusted list,',
     'outside forge issues, follow-ups the fleet created. Each row names the',
     'reporter and trust level, the linked issue, the merge mode it gets once',
     'approved, and hints when the text reads as written at the agent (ignore',

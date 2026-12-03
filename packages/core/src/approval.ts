@@ -30,13 +30,10 @@ export interface PendingApproval {
   hints: string[];
   /** The AI's read of the current text; null = not read yet, or AI is off for the map. */
   review: ApprovalReview | null;
-  /** The reader may approve or reject it: on the map's trusted list, not a fleet key. */
+  /** The reader may approve or reject it: a person with edit on the map (trusted list or editor), not a fleet key. */
   canApprove: boolean;
-  /**
-   * Who may decide on this map: the people on its trusted list with edit
-   * (names). Shown to a reader who may not, with how to get on the list.
-   */
-  deciders?: string[];
+  /** The reader may let the fleet merge on its own ("full auto"): only the map's trusted list. An editor approves with the merge mode the policy gave the ticket. */
+  canAutoMerge: boolean;
   createdAt: string;
 }
 

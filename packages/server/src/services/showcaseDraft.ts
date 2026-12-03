@@ -38,7 +38,7 @@ import * as nodeDb from '../db/nodes.js';
 import * as showcaseDb from '../db/showcase.js';
 import { recordEvent } from '../db/events.js';
 import { broadcast } from '../ws.js';
-import { forgetRepoTree, readRepoDoc } from './repoDocs.js';
+import { forgetRepoTree, readerOnlyBriefRule, readRepoDoc } from './repoDocs.js';
 import { docsLinksForDraft, fillWithFirstDraft } from './docsFill.js';
 
 export class ShowcaseDraftError extends Error {
@@ -69,6 +69,8 @@ export function showcaseDraftBrief(ctx: {
   path?: string;
   /** The reference pages (Showcase 16 docs fill): each chapter links the ones it touches. */
   docsPages?: Array<{ title: string; path: string; pending: boolean }>;
+  /** The "only from files readers may see" rule with the map's hidden paths (repoDocs readerOnlyBriefRule). */
+  readerOnly?: string[];
 }): string {
   const path = ctx.path ?? SHOWCASE_DRAFT_PATH;
   const docsPages = ctx.docsPages ?? [];
@@ -108,6 +110,7 @@ export function showcaseDraftBrief(ctx: {
     '',
     '- **The code is the truth.** Docs, READMEs and comments can be stale: check every claim against the code, and where a doc disagrees, write what the code does and add an open question.',
     '- Only what is in the repository. No guesses about plans, users or numbers the code does not show.',
+    ...(ctx.readerOnly ?? []),
     '- Short: a chapter reads in 2–4 minutes. Plain words; explain a term the first time it appears.',
     '- **Link the wiki, do not repeat it.** The repo\'s `docs/` pages are the map\'s wiki, and the showcase is read as a tour through it: every `docs/` page in a chapter\'s `docs:` group shows as a "Read more in the wiki" link. Where a docs page already explains something, say in a sentence or two what it is and link the page — do not retell it.',
     `- Change only \`${path}\` — no code, no other docs.`,
@@ -183,7 +186,7 @@ export async function startShowcaseDraft(
     mapId,
     parentId: map.rootNodeId,
     text: showcaseDraftTicketTitle(map.name),
-    description: showcaseDraftBrief({ mapName: map.name, audience, docsPages: docsFill ? docsLinksForDraft(docsFill.gap) : [] }),
+    description: showcaseDraftBrief({ mapName: map.name, audience, docsPages: docsFill ? docsLinksForDraft(docsFill.gap) : [], readerOnly: await readerOnlyBriefRule(mapId) }),
     tags: [SHOWCASE_DRAFT_TAG],
     createdBy: reporter,
     reportedBy: userReporter(reporter),
