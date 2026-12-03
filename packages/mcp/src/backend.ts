@@ -98,6 +98,8 @@ export const httpBackend: ToolBackend = {
   commentOnProposal: (mapId, nodeId, text) => api.commentOnProposal(mapId, nodeId, text),
   supportProposal: (mapId, nodeId, support) => api.supportProposal(mapId, nodeId, support),
   decideProposal: (mapId, nodeId, input) => api.decideProposal(mapId, nodeId, input),
+  // ── Decisions (Onboarding 4/6) ──────────────────────────────────
+  listDecisions: (mapId, opts) => api.listDecisions(mapId, opts),
   listReporterChecks: (scope) => api.listReporterChecks(scope),
   markDeployed: (mapId) => api.markDeployed(mapId),
   // ── A person merges a fleet PR ──────────────────────────────────

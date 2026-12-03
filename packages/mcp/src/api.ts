@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
@@ -2366,4 +2366,14 @@ export function ackFleetNote(mapId: string, nodeId: string, commentId: string, d
     method: 'PATCH',
     body: JSON.stringify(deliveredAt ? { deliveredAt } : {}),
   });
+}
+
+// ── Decisions (Onboarding 4/6) ──────────────────────────────────
+
+export async function listDecisions(mapId: string, opts: { query?: string; docPath?: string } = {}): Promise<DecisionEntry[]> {
+  const qs = new URLSearchParams();
+  if (opts.query) qs.set('q', opts.query);
+  if (opts.docPath) qs.set('docPath', opts.docPath);
+  const tail = qs.toString();
+  return (await request<{ items: DecisionEntry[] }>(`/api/maps/${mapId}/decisions${tail ? `?${tail}` : ''}`)).items;
 }

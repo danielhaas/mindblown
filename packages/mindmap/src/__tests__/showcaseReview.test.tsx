@@ -298,7 +298,11 @@ describe('Showcase review', () => {
     // Only a merged one can be reverted.
     expect(region.getAllByRole('button', { name: /Revert/ })).toHaveLength(2);
     fireEvent.click(region.getByRole('button', { name: 'Revert docs/api.md' }));
-    await waitFor(() => expect(m.revertDocChange).toHaveBeenCalledWith('m1', 'dc1'));
+    // Why first (Onboarding 4/6): the reason goes to the wiki's Decisions page.
+    expect(m.revertDocChange).not.toHaveBeenCalled();
+    fireEvent.change(region.getByRole('textbox', { name: 'Why revert docs/api.md' }), { target: { value: 'The API page says it already' } });
+    fireEvent.click(region.getByRole('button', { name: 'Open the revert PR' }));
+    await waitFor(() => expect(m.revertDocChange).toHaveBeenCalledWith('m1', 'dc1', 'The API page says it already'));
   });
 
   it('kept dives (Wiki 3/5): only the ones the owner kept, each offered — not sent — to the docs; the outcome shows', async () => {

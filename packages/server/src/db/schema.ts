@@ -1192,6 +1192,10 @@ export const docChanges = pgTable(
     mergeCommit: text('merge_commit'),
     revertPrNumber: integer('revert_pr_number'),
     revertPrUrl: text('revert_pr_url'),
+    // Onboarding 4/6: why it was taken back, by whom, when — an entry of the wiki's Decisions page.
+    revertReason: text('revert_reason'),
+    revertedBy: uuid('reverted_by').references(() => users.id, { onDelete: 'set null' }),
+    revertedAt: timestamp('reverted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     mergedAt: timestamp('merged_at', { withTimezone: true }),
   },

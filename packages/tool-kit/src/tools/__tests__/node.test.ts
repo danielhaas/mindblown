@@ -194,6 +194,7 @@ function makeRecordingBackend(): {
     commentOnProposal: async () => { throw new Error('not implemented'); },
     supportProposal: async () => { throw new Error('not implemented'); },
     decideProposal: async () => { throw new Error('not implemented'); },
+    listDecisions: async () => { throw new Error('not implemented'); },
   };
   return {
     backend,

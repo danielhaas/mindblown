@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
@@ -816,6 +816,14 @@ export interface ToolBackend {
   supportProposal(mapId: string, nodeId: string, support: boolean): Promise<Proposal>;
   /** Accept, merge into a ticket, or decline with a reason (edit on the map; accept needs a web session). */
   decideProposal(mapId: string, nodeId: string, input: DecideProposalInput): Promise<Proposal>;
+
+  // ── Decisions (Onboarding 4/6) ──────────────────────────────────
+  /**
+   * The map's decisions, newest first (view on the map): decided proposals,
+   * answered asks, reverted doc changes. `query` searches them, `docPath`
+   * keeps the ones about one wiki page. A reader gets only what they may see.
+   */
+  listDecisions(mapId: string, opts?: { query?: string; docPath?: string }): Promise<DecisionEntry[]>;
 
   // ── Waiting on humans ───────────────────────────────────────────
   /** Is the fleet idle, and what waits on whom — one fleet, or (none) every fleet the caller can see. */

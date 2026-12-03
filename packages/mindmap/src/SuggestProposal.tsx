@@ -17,7 +17,7 @@
  * a plain text search — the same dialog, no questions.
  */
 import { useState } from 'react';
-import type { ProposalAnchor, ProposalDraftResult, ProposalKind, ProposalTicketMatch } from '@mindblown/core';
+import { decisionSummary, type ProposalAnchor, type ProposalDraftResult, type ProposalKind, type ProposalTicketMatch } from '@mindblown/core';
 import * as api from './api.js';
 import { EMPTY_URL_STATE, serializeUrlState } from './urlState.js';
 import { wikiPageHref } from './showcase.js';
@@ -257,6 +257,31 @@ function Review(p: {
   return (
     <div style={{ fontSize: 13 }}>
       {result.note && <div style={{ color: MUTED, fontSize: 12, marginBottom: 8 }}>{result.note}</div>}
+
+      {/* Onboarding 4/6: what was decided on this before — "Declined on 12.03.2026 because …". */}
+      {(result.decisions?.length ?? 0) > 0 && (
+        <section aria-label="Decided before" style={box}>
+          <div style={{ fontWeight: 600, color: INK, marginBottom: 4 }}>Decided before</div>
+          {result.decisions!.map((d) => {
+            const href = d.source === 'proposal' && d.nodeId ? proposalHref(p.mapId, d.nodeId) : (d.ticket?.url ?? d.link?.url ?? null);
+            return (
+              <div key={d.id} data-testid="earlier-decision" style={{ padding: '6px 0', borderTop: `1px solid ${HAIRLINE}` }}>
+                <div>
+                  {href ? (
+                    <a href={href} target="_blank" rel="noreferrer" style={{ color: ACCENT, fontWeight: 600 }}>
+                      {d.title}
+                    </a>
+                  ) : (
+                    <strong style={{ color: INK }}>{d.title}</strong>
+                  )}
+                  {d.by && <span style={{ color: FAINT, fontSize: 12 }}> · {d.by}</span>}
+                </div>
+                <div style={{ color: d.outcome === 'declined' ? BAD : MUTED, fontSize: 12 }}>{decisionSummary(d)}</div>
+              </div>
+            );
+          })}
+        </section>
+      )}
 
       {result.tickets.length > 0 && (
         <section aria-label="Already planned" style={box}>

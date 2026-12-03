@@ -34,6 +34,9 @@ function toChange(r: Row, askedByName: string | null): DocChange {
     branch: r.branch ?? null,
     mergeCommit: r.mergeCommit ?? null,
     revertPr: r.revertPrNumber != null && r.revertPrUrl ? { number: r.revertPrNumber, url: r.revertPrUrl } : null,
+    revertReason: r.revertReason ?? null,
+    revertedAt: r.revertedAt ? r.revertedAt.toISOString() : null,
+    revertedBy: r.revertedBy ?? null,
     createdAt: r.createdAt.toISOString(),
     mergedAt: r.mergedAt ? r.mergedAt.toISOString() : null,
   };
@@ -85,7 +88,7 @@ export async function headShaOf(id: string): Promise<string | null> {
 
 export async function updateDocChange(
   id: string,
-  patch: Partial<Pick<Row, 'status' | 'reasons' | 'mergeCommit' | 'mergedAt' | 'revertPrNumber' | 'revertPrUrl'>>,
+  patch: Partial<Pick<Row, 'status' | 'reasons' | 'mergeCommit' | 'mergedAt' | 'revertPrNumber' | 'revertPrUrl' | 'revertReason' | 'revertedBy' | 'revertedAt'>>,
 ): Promise<void> {
   await db.update(docChanges).set(patch).where(eq(docChanges.id, id));
 }

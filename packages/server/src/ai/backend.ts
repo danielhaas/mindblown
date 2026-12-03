@@ -14,7 +14,7 @@ import * as askDocs from '../services/askDocs.js';
 import * as docsFill from '../services/docsFill.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
-import { computeTree, parseTickWindow, validateLeaveInput, validateAnswererName } from '@mindblown/core';
+import { computeTree, pageDecisions, parseTickWindow, searchDecisions, validateLeaveInput, validateAnswererName } from '@mindblown/core';
 import * as leaveDb from '../db/leave.js';
 import * as answererDb from '../db/answerer.js';
 import * as slackService from '../services/slack.js';
@@ -51,6 +51,7 @@ import * as askRouting from '../services/askRouting.js';
 import * as asksInbox from '../services/asksInbox.js';
 import * as approvals from '../services/approvals.js';
 import * as proposals from '../services/proposals.js';
+import * as decisions from '../services/decisions.js';
 import { waitingOnHumansForUser } from '../services/waitingOnHumans.js';
 import * as reporterChecks from '../services/reporterCheck.js';
 import * as prMerge from '../services/prMerge.js';
@@ -658,6 +659,14 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       return orThrow(await proposals.decideProposal(mapId, nodeId, userId, input)).proposal;
     },
 
+    // ── Decisions (Onboarding 4/6): what this user may see, as the wiki shows it.
+    async listDecisions(mapId, opts) {
+      let items = await decisions.listDecisions(mapId, userId);
+      if (opts?.docPath) items = pageDecisions(items, opts.docPath);
+      if (opts?.query?.trim()) items = searchDecisions(items, opts.query);
+      return items;
+    },
+
     // ── Waiting on humans ─────────────────────────────────────────
     async waitingOnHumans(fleetId) {
       const fleets = await waitingOnHumansForUser(userId, fleetId);
@@ -869,6 +878,7 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'listShowcaseSuggestions',
   'listProposals',
   'getProposal',
+  'listDecisions',
 ]);
 
 /**
