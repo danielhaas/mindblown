@@ -133,6 +133,42 @@ describe('the guards', () => {
     expect(scanDocText('Deploy to build01.corp and api.internal.', '')[0]).toMatchObject({ kind: 'internal-host' });
   });
 
+  it('code that names a secret is not a secret: a variable, self.x, a call, an env lookup, an empty string, a public URL', () => {
+    const secrets = (t: string) => scanDocText(t, '').filter((f) => f.kind === 'secret');
+    const code = [
+      // Python (the Loke-Support sign-in files)
+      `payload = {\n    "client_id": self.client_id,\n    "client_secret": self.client_secret,\n}`,
+      `TOKEN_URL = "https://oauth2.googleapis.com/token"\nAUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"`,
+      `token = request.headers.get("Authorization", "").removeprefix("Bearer ")`,
+      `token = auth_header.split(" ")[1]\naccess_token = token\nrefresh_token2 = access_token_v2`,
+      `client_secret = os.environ["GOOGLE_CLIENT_SECRET"]\napi_key = os.getenv("API_KEY", "")`,
+      `password = ""\ntoken: Optional[str] = None\nif token == "expired_token_123":`,
+      `session_token = secrets.token_urlsafe(32)\nreturn {"token": session_token}`,
+      // JS / TS
+      `const body = { client_secret: this.clientSecret, token: getToken() };`,
+      `const TOKEN_URL = 'https://oauth2.googleapis.com/token';`,
+      `const token = req.headers.authorization?.slice(7);\nconst apiKey = process.env.API_KEY ?? '';`,
+      `const accessToken = await exchangeCode(code);\nlet refreshToken = tokens.refresh_token;`,
+      'const clientSecret = `${prefix}`;\nconst authToken = useAuthToken2();',
+    ];
+    for (const t of code) expect(secrets(t), t).toEqual([]);
+  });
+
+  it('a real literal secret is still flagged', () => {
+    const secrets = (t: string) => scanDocText(t, '').filter((f) => f.kind === 'secret' && f.blocking);
+    const real = [
+      `client_secret = "AbC9dEf2GhI7jKl4MnO1pQr8StU3vWx6YzA0bCd5"`,
+      `const clientSecret = 'AbC9dEf2GhI7jKl4MnO1pQr8StU3vWx6YzA0bCd5';`,
+      `"client_secret": "GOCSPX-a8F3k2J4h5G6d7S8q9W0e1R2"`,
+      `CLIENT_SECRET=a8f3k2j4h5g6d7s8q9w0`,
+      `BOT_TOKEN=123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`,
+      `token = "ghp_abcdefghijklmnopqrstuvwxyz0123"`,
+      `const key = "sk-abcdefghijklmnopqrstuvwxyz0123";`,
+      `WEBHOOK_TOKEN_URL = "https://hooks.example.com/services/T0A1B2C3/a8f3k2j4h5g6d7s8q9w0"`,
+    ];
+    for (const t of real) expect(secrets(t).length, t).toBeGreaterThan(0);
+  });
+
   it('a dotted file name is not an internal host; a well-known address is not a private IP', () => {
     const blocking = (t: string) => scanDocText(t, '').filter((f) => f.blocking);
     expect(blocking('Copy `.env.example` to `.env.local` and fill it in.')).toEqual([]);

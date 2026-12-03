@@ -284,11 +284,68 @@ const SECRETS: Array<{ re: RegExp; what: string }> = [
   { re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s:/@]+@/i, what: 'a URL with a password' },
 ];
 
-/** `API_KEY=abc123…`, `password: "hunter22x"` — a secret-named setting with a real-looking value. */
-const SECRET_ASSIGNMENT = /\b([A-Za-z_]*(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?key)[A-Za-z_]*)["']?\s*[:=]\s*["']?([^\s"'`,;)]+)/gi;
+/**
+ * `API_KEY=abc123…`, `password: "hunter22x"` — a secret-named setting and
+ * what it is set to: a quoted literal (group 2) or a bare value (group 3).
+ * `==` and `=>` are not assignments.
+ */
+const SECRET_ASSIGNMENT =
+  /\b([A-Za-z_]*(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?key)[A-Za-z_]*)["']?\s*(?::|=(?![=>]))\s*(?:(["'`])([^"'`\n]*)\2|([^\s"'`,;)]*))/gi;
 
 function placeholder(value: string): boolean {
-  return /^[<${[(]|\.\.\.|…|^x{3,}|^\*+$|your|example|changeme|placeholder|redacted|^(null|undefined|true|false|none|string|number)$/i.test(value) || !/\d/.test(value) || value.length < 12;
+  return /^[<${[(]|\.\.\.|…|^x{3,}|^\*+$|your|example|changeme|placeholder|redacted|^(null|undefined|true|false|none|string|number)$/i.test(value);
+}
+
+/** Bits per character: random keys score high, words and repeats low. */
+function entropy(value: string): number {
+  const counts = new Map<string, number>();
+  for (const c of value) counts.set(c, (counts.get(c) ?? 0) + 1);
+  let h = 0;
+  for (const n of counts.values()) h -= (n / value.length) * Math.log2(n / value.length);
+  return h;
+}
+
+/**
+ * Made of words, like a name in code: `client_secret`, `authToken`,
+ * `token_v2`. Each part is letters with at most a short number after them,
+ * or only digits. A random key mixes letters and digits all through.
+ */
+function wordLike(value: string): boolean {
+  return value
+    .split(/[_-]+|(?<=[a-z0-9])(?=[A-Z])/)
+    .filter(Boolean)
+    .every((part) => /^[A-Za-z]+\d{0,4}$|^\d+$/.test(part));
+}
+
+/** A literal that looks like a key or password: long enough, letters and digits, high entropy, not a name. */
+function looksLikeSecret(value: string): boolean {
+  return (
+    value.length >= 12 &&
+    !/\s/.test(value) &&
+    /[A-Za-z]/.test(value) &&
+    /\d/.test(value) &&
+    entropy(value) >= 3 &&
+    !wordLike(value) &&
+    !placeholder(value)
+  );
+}
+
+/**
+ * Is what the secret-named setting is set to a secret? Only a literal that
+ * looks like one. A bare value that is code — a name, `self.x`, a call, an
+ * env lookup — is not a value; nor is an empty string. A URL is a secret
+ * only when a part of its path or query looks like a key: the token
+ * endpoint `https://oauth2.googleapis.com/token` is public (a URL with a
+ * password, and internal hosts, have their own checks).
+ */
+function secretValue(quoted: string | undefined, bare: string | undefined): boolean {
+  const value = quoted ?? bare ?? '';
+  if (!value) return false;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    return value.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[/?&=#]+/).some(looksLikeSecret);
+  }
+  if (quoted === undefined && !/^[A-Za-z0-9_+/=:-]+$/.test(value)) return false;
+  return looksLikeSecret(value);
 }
 
 const PRIVATE_IP = /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b/g;
@@ -334,7 +391,7 @@ export function scanDocText(text: string, question: string): DocScanFinding[] {
   };
   for (const s of SECRETS) if (s.re.test(text)) add({ kind: 'secret', reason: `holds what looks like ${s.what}`, blocking: true });
   for (const m of text.matchAll(SECRET_ASSIGNMENT)) {
-    if (!placeholder(m[2])) add({ kind: 'secret', reason: `holds a value for ${m[1]}`, blocking: true });
+    if (secretValue(m[3], m[4])) add({ kind: 'secret', reason: `holds a value for ${m[1]}`, blocking: true });
   }
   const ip = [...text.matchAll(PRIVATE_IP)].find((m) => !PUBLIC_KNOWLEDGE_IPS.has(m[0]));
   if (ip) add({ kind: 'internal-host', reason: `names a private IP address (${ip[0]})`, blocking: true });
