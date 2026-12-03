@@ -814,6 +814,21 @@ export const askRoutes = pgTable(
   (t) => [primaryKey({ columns: [t.mapId, t.askId] }), index('ask_routes_user_idx').on(t.userId)],
 );
 
+// The People page (Onboarding 6/6): what each person says they know about
+// on a map (also feeds "Who knows?" on an ask), and whether they hide their
+// contribution list. Set by the person themselves; one row per (map, user).
+export const mapMemberProfiles = pgTable(
+  'map_member_profiles',
+  {
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    knowsAbout: text('knows_about'),
+    hideContributions: boolean('hide_contributions').notNull().default(false),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.userId] })],
+);
+
 // The last push's meta (tick id, generated_at, the collector's own counts)
 // — one row per (fleet, map) the push came for, map null for a fleet-wide
 // push; overwritten on every push.

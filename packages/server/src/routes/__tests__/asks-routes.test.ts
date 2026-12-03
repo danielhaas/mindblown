@@ -109,6 +109,8 @@ vi.mock('../../db/askRoutes.js', () => {
     getUserBrief: async (id: string) => routing.users[id] ?? null,
   };
 });
+// Nobody has said what they know about (People page, Onboarding 6/6): attribution alone suggests.
+vi.mock('../../db/people.js', () => ({ listProfiles: async () => [] }));
 const sendEmailMock = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ({ ok: true })));
 vi.mock('../../lib/email.js', () => ({ emailConfigured: () => true, sendEmail: sendEmailMock, escapeHtml: (s: string) => s }));
 vi.mock('../nodes.js', () => ({ syncNodeToGitHub: (...a: unknown[]) => syncMock(...(a as [])) }));

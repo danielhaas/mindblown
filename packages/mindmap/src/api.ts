@@ -36,6 +36,9 @@ import type {
   DecideProposalInput,
   Proposal,
   DecisionList,
+  PeoplePage,
+  PersonProfile,
+  PersonProfileInput,
   ProposalDetail,
   NodeComment as ProposalComment,
   ProposeInput,
@@ -1627,6 +1630,16 @@ export function decideProposal(mapId: string, nodeId: string, input: DecidePropo
 /** The wiki's Decisions page (Onboarding 4/6): what was decided, newest first — what this viewer may see (view). */
 export function listDecisions(mapId: string): Promise<DecisionList> {
   return request<DecisionList>(`/api/maps/${mapId}/decisions`);
+}
+
+/** The wiki's People page (Onboarding 6/6): people with role, knows about, contributions; the fleet apart (view). */
+export function listPeople(mapId: string): Promise<PeoplePage> {
+  return request<PeoplePage>(`/api/maps/${mapId}/people`);
+}
+
+/** Your own People entry: what you know about, whether others see your contributions (view). */
+export function setMyPeopleEntry(mapId: string, input: PersonProfileInput): Promise<PersonProfile> {
+  return request<PersonProfile>(`/api/maps/${mapId}/people/me`, { method: 'PUT', body: JSON.stringify(input) });
 }
 
 export function listMapProposals(mapId: string): Promise<{ items: Proposal[] }> {
