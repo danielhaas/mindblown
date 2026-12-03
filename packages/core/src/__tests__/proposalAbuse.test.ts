@@ -27,6 +27,24 @@ describe('proposal abuse controls (core)', () => {
     expect(nearIdenticalTitles('Dark mode', 'Calendar export')).toBe(false);
   });
 
+  it('near-identical titles: only plain numbers and version marks drop, not words with a digit', () => {
+    expect(nearIdenticalTitles('Show H1 headings', 'Show H2 headings')).toBe(false);
+    expect(nearIdenticalTitles('IPv4', 'IPv6')).toBe(false);
+    expect(nearIdenticalTitles('IPv4 support', 'IPv6 support')).toBe(false);
+    expect(nearIdenticalTitles('Dark mode v1', 'Dark mode #3')).toBe(true);
+    expect(nearIdenticalTitles('Release notes 1.2.0', 'Release notes 2.0')).toBe(true);
+  });
+
+  it('junk: short real requests pass — two-letter words in other scripts, acronyms as written', () => {
+    expect(isJunkRequest('다크 모드 추가')).toBe(false);
+    expect(isJunkRequest('RSS')).toBe(false);
+    expect(isJunkRequest('CSV + PDF')).toBe(false);
+    expect(isJunkRequest('HTML')).toBe(false);
+    expect(isJunkRequest('asdf asdf test test 123')).toBe(true);
+    expect(isJunkRequest('ASDF TEST')).toBe(true);
+    expect(isJunkRequest('rss')).toBe(true);
+  });
+
   it('junk: mashing and "test" ask for nothing; a real request in any script does', () => {
     expect(isJunkRequest('asdf asdf test test 123')).toBe(true);
     expect(isJunkRequest('sdfg hjkl')).toBe(true);

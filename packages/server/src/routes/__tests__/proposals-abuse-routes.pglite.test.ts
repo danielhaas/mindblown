@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import Fastify, { type FastifyInstance } from 'fastify';
 
 vi.mock('../../db/connection.js', async () => (await import('../../test/pgliteDb.js')).pgliteConnection());
-vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+vi.mock('../../ws.js', () => ({ broadcast: vi.fn(), broadcastPerViewer: vi.fn(), connectedUserIds: () => [] }));
 vi.mock('../../services/slackChannel.js', () => ({ slackChannelDecided: vi.fn(async () => {}) }));
 vi.mock('../../services/proposalLoop.js', () => ({ notifyDecision: vi.fn(async () => true) }));
 

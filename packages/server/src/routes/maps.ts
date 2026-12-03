@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, lte, desc } from 'drizzle-orm';
-import { computeTree, schedule, criticalPath, capacityCriticalPath, clampFocusFactor, scopedCapacityDays, assessCalibration, assessForecastConfidence, calibrationSamplesFromNodes, effectiveVersionId, nodesInVersion, ownCompletionStats, assessForecastEvidence, chooseTicketRate, forecastHeadline, withoutParked, parkedNodeIds, normalizeDeployProbe, PROPOSAL_SPAM_TAG } from '@mindblown/core';
+import { computeTree, schedule, criticalPath, capacityCriticalPath, clampFocusFactor, scopedCapacityDays, assessCalibration, assessForecastConfidence, calibrationSamplesFromNodes, effectiveVersionId, nodesInVersion, ownCompletionStats, assessForecastEvidence, chooseTicketRate, forecastHeadline, withoutParked, parkedNodeIds, normalizeDeployProbe } from '@mindblown/core';
 import { buildRegisterData, renderMarkdown, renderDocx } from '../export/requirementsDoc.js';
 import { buildTimelineMarkdown, TimelineOptionError } from '../export/timeline.js';
 import { listActiveAcceptances } from '../db/acceptances.js';
@@ -11,6 +11,7 @@ import * as fleetService from '../services/fleets.js';
 import { authorizeFleetCiChange, authorizeMapRepoBinding } from '../services/mapRepoBinding.js';
 import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
+import { visibleMapData } from '../services/proposalSpam.js';
 import { isFleetUser } from '../db/fleets.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import * as versionDb from '../db/versions.js';
@@ -229,18 +230,14 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string }; Querystring: { omit?: string } }>('/api/maps/:id', async (req, reply) => {
     const userId = req.userId;
 
-    const data = await mapDb.getMap(req.params.id);
-    if (!data) {
+    const loaded = await mapDb.getMap(req.params.id);
+    if (!loaded) {
       return reply.status(404).send({
         error: { code: 'MAP_NOT_FOUND', message: `Map ${req.params.id} not found` },
       });
     }
-
-    // Proposals marked spam are hidden from everyone below edit (abuse controls; services/proposals).
-    if (data.nodes.some((n) => n.tags.includes(PROPOSAL_SPAM_TAG))) {
-      const canEdit = !!userId && permDb.hasPermission(await permDb.getPermission(req.params.id, userId), 'edit');
-      if (!canEdit) data.nodes = data.nodes.filter((n) => !n.tags.includes(PROPOSAL_SPAM_TAG));
-    }
+    // Proposals marked spam are hidden from everyone below edit (abuse controls; services/proposalSpam).
+    const data = await visibleMapData(loaded, userId);
 
     // Compute rollups using @mindblown/core
     const computed = computeTree(data.nodes, data.map.healthThreshold);
@@ -434,7 +431,7 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
       }
       let markdown: string;
       try {
-        markdown = buildTimelineMarkdown(await leaveDb.withMapLeave(data), { rootNodeId: req.query.root, detail: req.query.detail, timeZone: req.query.tz });
+        markdown = buildTimelineMarkdown(await leaveDb.withMapLeave(await visibleMapData(data, req.userId)), { rootNodeId: req.query.root, detail: req.query.detail, timeZone: req.query.tz });
       } catch (err) {
         if (err instanceof TimelineOptionError) {
           return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: err.message } });
@@ -764,8 +761,8 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
       });
     }
 
-    // Personal leave (#664): the workers' and assignees' days off.
-    const { barDates: _barDates, barSpan: _barSpan, ...result } = computeMapSchedule(await leaveDb.withMapLeave(data), req.query);
+    // Personal leave (#664): the workers' and assignees' days off. Spam proposals left out below edit.
+    const { barDates: _barDates, barSpan: _barSpan, ...result } = computeMapSchedule(await leaveDb.withMapLeave(await visibleMapData(data, req.userId)), req.query);
     return reply.send(result);
   });
 

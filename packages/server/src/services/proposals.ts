@@ -84,7 +84,7 @@ import { recordEvent } from '../db/events.js';
 import { approvalForNewNode } from './trustPolicy.js';
 import { mapsInScope, writeStamp } from './approvals.js';
 import { toNodeComment } from './comments.js';
-import { broadcast } from '../ws.js';
+import { broadcast, broadcastPerViewer, connectedUserIds } from '../ws.js';
 
 export interface ProposalError {
   status: 400 | 403 | 404 | 409 | 429;
@@ -106,6 +106,30 @@ const RATE_COUNTS: Record<ProposalRateKind, (mapId: string, userId: string) => P
   support: (m, u) => proposalDb.recentSupportCounts(m, u),
   comment: (m, u) => proposalDb.recentCommentCounts(m, u),
 };
+
+/**
+ * One proposal write at a time per person and map. The rate limit and the
+ * duplicate check count rows in the DB and then write, a few round trips
+ * apart — two parallel requests would both pass the check. The API runs as
+ * one process, so an in-process promise chain per key is enough; the
+ * counts themselves stay in the DB. A key's entry goes once it is idle.
+ */
+const personLocks = new Map<string, Promise<void>>();
+
+async function onePerPerson<T>(mapId: string, userId: string, fn: () => Promise<T>): Promise<T> {
+  const key = `${mapId}:${userId}`;
+  const run =(personLocks.get(key) ?? Promise.resolve()).then(fn);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  personLocks.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (personLocks.get(key) === tail) personLocks.delete(key);
+  }
+}
 
 /** 429 when this person reached the map's limit for `kinds`; editors are never limited. */
 async function rateRefusal(mapId: string, userId: string, kinds: ProposalRateKind[]): Promise<ProposalError | null> {
@@ -358,6 +382,11 @@ async function duplicateCheck(mapId: string, userId: string, input: ProposeInput
 export async function propose(mapId: string, userId: string, input: ProposeInput): Promise<Proposal | ProposalError> {
   const err = validateProposeInput(input);
   if (err) return bad(err);
+  // Checks and the insert as one step per person: parallel requests cannot all pass the limit or the duplicate check.
+  return onePerPerson(mapId, userId, () => fileProposal(mapId, userId, input));
+}
+
+async function fileProposal(mapId: string, userId: string, input: ProposeInput): Promise<Proposal | ProposalError> {
   const limited = await rateRefusal(mapId, userId, ['proposal']);
   if (limited) return limited;
   if (isJunkRequest(`${input.title}\n${input.description ?? ''}`)) return { status: 400, code: 'UNCLEAR_REQUEST', message: UNCLEAR_REQUEST };
@@ -394,6 +423,11 @@ export async function propose(mapId: string, userId: string, input: ProposeInput
 export async function commentOnProposal(mapId: string, nodeId: string, userId: string, text: unknown): Promise<NodeComment | ProposalError> {
   const err = validateProposalComment(text);
   if (err) return bad(err);
+  return onePerPerson(mapId, userId, () => postComment(mapId, nodeId, userId, text as string));
+}
+
+/** commentOnProposal inside the person's lock (plusOne holds it already). */
+async function postComment(mapId: string, nodeId: string, userId: string, text: string): Promise<NodeComment | ProposalError> {
   const row = await visibleProposal(mapId, nodeId, userId);
   if ('code' in row) return row;
   const node = await nodeDb.getNode(nodeId);
@@ -403,7 +437,7 @@ export async function commentOnProposal(mapId: string, nodeId: string, userId: s
   }
   const limited = await rateRefusal(mapId, userId, ['comment']);
   if (limited) return limited;
-  const created = await commentDb.createComment({ nodeId, userId, text: (text as string).trim() });
+  const created = await commentDb.createComment({ nodeId, userId, text: text.trim() });
   const [me] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId));
   const comment = toNodeComment({ ...created, userName: me?.name ?? null });
   broadcast(mapId, { type: 'comment:created', nodeId, comment });
@@ -435,6 +469,10 @@ async function supportRefusal(mapId: string, node: CoreNode, userId: string): Pr
  * your own proposal, not on a decided one; taking a +1 back always works.
  */
 export async function supportProposal(mapId: string, nodeId: string, userId: string, support: boolean): Promise<Proposal | ProposalError> {
+  return onePerPerson(mapId, userId, () => setSupport(mapId, nodeId, userId, support));
+}
+
+async function setSupport(mapId: string, nodeId: string, userId: string, support: boolean): Promise<Proposal | ProposalError> {
   const row = await visibleProposal(mapId, nodeId, userId);
   if ('code' in row) return row;
   if (support) {
@@ -502,16 +540,32 @@ async function fileInInbox(mapId: string, userId: string, node: CoreNode): Promi
  * ticket the fleet may be working on (agents read its comments).
  */
 async function carryOver(mapId: string, from: CoreNode, target: CoreNode): Promise<void> {
-  const carried = (await proposalDb.listSupporters([from.id])).map((s) => s.userId);
-  if (from.reportedBy?.kind === 'user') carried.push(from.reportedBy.userId);
+  // Copies keep their original time: a merge is the decider's act, not a new +1 or comment
+  // the person made — stamped "now" it would count against their rate limit.
+  const at = new Map<string, Date>();
+  for (const s of await proposalDb.listSupporters([from.id])) at.set(s.userId, s.createdAt);
+  if (from.reportedBy?.kind === 'user' && !at.has(from.reportedBy.userId)) at.set(from.reportedBy.userId, new Date(from.createdAt));
   const targetProposer = target.reportedBy?.kind === 'user' ? target.reportedBy.userId : null;
-  await proposalDb.addSupporters(target.id, [...new Set(carried)].filter((u) => u !== targetProposer));
+  await proposalDb.addSupporters(target.id, [...at.keys()].filter((u) => u !== targetProposer), at);
   if (!(await proposalDb.getProposal(target.id))) return;
   for (const c of await commentDb.listComments(from.id, { kind: 'comment' })) {
-    const created = await commentDb.createComment({ nodeId: target.id, userId: c.userId, text: `(on “${from.text}”, merged here) ${c.text}` });
+    const created = await commentDb.createComment({ nodeId: target.id, userId: c.userId, text: `(on “${from.text}”, merged here) ${c.text}`, at: c.createdAt });
     broadcast(mapId, { type: 'comment:created', nodeId: target.id, comment: toNodeComment({ ...created, userName: c.userName ?? null }) });
   }
   broadcast(mapId, { type: 'proposals:updated', nodeId: target.id });
+}
+
+/**
+ * Spam leaves the map for everyone below edit (services/proposalSpam): an
+ * open editor gets the updated node, every other open client — the
+ * proposer too — a removal (node:deleted, what the map client drops a node
+ * on). Nobody below edit is sent the node itself.
+ */
+async function announceSpam(mapId: string, nodeId: string, updated: unknown): Promise<void> {
+  const editors = new Set<string>();
+  for (const u of connectedUserIds(mapId)) if (await canEditMap(mapId, u)) editors.add(u);
+  const removed = { type: 'node:deleted', nodeId, deletedIds: [nodeId] };
+  broadcastPerViewer(mapId, updated, (u) => (u && editors.has(u) ? updated : removed));
 }
 
 export interface DecideOutcome {
@@ -558,7 +612,7 @@ export async function decideProposal(mapId: string, nodeId: string, userId: stri
   const stamped = await writeStamp(userId, node, stamp, note);
   if ('code' in stamped) return stamped;
   // Accepted: normal work — filed where ticket intake files it, so it no longer sits among the waiting proposals.
-  // Spam: tagged, so the map itself leaves the node out for everyone below edit (routes/maps).
+  // Spam: tagged `proposal-spam` as a marker for editors; spam_at (below) is what hides it below edit (services/proposalSpam).
   const saved =
     input.decision === 'accept'
       ? ((await fileInInbox(mapId, userId, stamped)) ?? stamped)
@@ -569,7 +623,9 @@ export async function decideProposal(mapId: string, nodeId: string, userId: stri
 
   if (target) await carryOver(mapId, node, target);
   // The fan-out of an approval decision (routes/approvals announceApproval): open clients, the Approvals list, Slack channels.
-  broadcast(mapId, { type: 'node:updated', nodeId, fields: ['approval'], node: saved });
+  const updated = { type: 'node:updated', nodeId, fields: input.decision === 'spam' ? ['approval', 'tags'] : ['approval'], node: saved };
+  if (input.decision === 'spam') await announceSpam(mapId, nodeId, updated);
+  else broadcast(mapId, updated);
   broadcast(mapId, { type: 'asks:updated', kind: 'approval', nodeId });
   // Spam is not announced in the Slack channel — it is hidden from everyone but editors.
   if (input.decision !== 'spam') void import('./slackChannel.js').then((m) => m.slackChannelDecided(saved)).catch(() => {});
@@ -644,6 +700,12 @@ export async function plusOne(mapId: string, userId: string, input: ProposalPlus
     const commentErr = validateProposalComment(comment);
     if (commentErr) return bad(commentErr);
   }
+  return onePerPerson(mapId, userId, () => backExisting(mapId, userId, input.nodeId, comment));
+}
+
+/** plusOne inside the person's lock: the checks and the writes of one "+1 instead". */
+async function backExisting(mapId: string, userId: string, nodeId: string, comment: string): Promise<ProposalPlusOneResult | ProposalError> {
+  const input = { nodeId };
   const candidate = (await openTicketCandidates(mapId)).find((c) => c.nodeId === input.nodeId);
   if (!candidate) return { status: 404, code: 'NOT_FOUND', message: `No open ticket or proposal ${input.nodeId} on this map` };
   // A proposal: not your own, not a decided one — refused before anything is written.
@@ -674,7 +736,7 @@ export async function plusOne(mapId: string, userId: string, input: ProposalPlus
   let commented = false;
   if (comment && !repeat) {
     if (candidate.isProposal) {
-      const posted = await commentOnProposal(mapId, candidate.nodeId, userId, comment);
+      const posted = await postComment(mapId, candidate.nodeId, userId, comment);
       if ('code' in posted) return posted;
     } else {
       const created = await commentDb.createComment({ nodeId: candidate.nodeId, userId, text: comment });

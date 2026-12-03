@@ -11,12 +11,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 
 vi.mock('../../db/connection.js', async () => (await import('../../test/pgliteDb.js')).pgliteConnection());
-vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+const ws = vi.hoisted(() => ({ broadcast: vi.fn(), broadcastPerViewer: vi.fn(), connectedUserIds: vi.fn((): string[] => []) }));
+vi.mock('../../ws.js', () => ws);
 const slackChannelDecided = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('../slackChannel.js', () => ({ slackChannelDecided }));
 vi.mock('../proposalLoop.js', () => ({ notifyDecision: vi.fn(async () => true) }));
 
-import { PROPOSAL_SPAM_TAG, UNCLEAR_REQUEST } from '@mindblown/core';
+import { PROPOSAL_RATE_LIMITS, PROPOSAL_SPAM_TAG, UNCLEAR_REQUEST } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { comments, mapPermissions, maps, nodes, proposalSupporters, users, workspaces } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
@@ -101,6 +102,31 @@ describe('rate limit per person and map', () => {
   });
 });
 
+describe('parallel requests from one person', () => {
+  const MANY = [...WORDS, 'mike', 'november', 'oscar'];
+
+  it('15 proposals at once: exactly the hourly limit is filed, the rest are 429', async () => {
+    const results = await Promise.all(MANY.map((w) => propose(mapId, reader, { kind: 'addition', title: `Feature ${w}` })));
+    const refusals = results.filter((r): r is ProposalError => 'code' in r && 'status' in r);
+    expect(results.length - refusals.length).toBe(PROPOSAL_RATE_LIMITS.proposal.hour);
+    expect(refusals.map((r) => r.code)).toEqual(Array(MANY.length - PROPOSAL_RATE_LIMITS.proposal.hour).fill('RATE_LIMITED'));
+    expect(await listProposals(mapId, owner)).toHaveLength(PROPOSAL_RATE_LIMITS.proposal.hour);
+  });
+
+  it('two identical proposals at once: one filed, one refused as a duplicate', async () => {
+    const results = await Promise.all([1, 2].map(() => propose(mapId, reader, { kind: 'addition', title: 'Dark mode for the editor' })));
+    const codes = results.map((r) => ('code' in r && 'status' in r ? r.code : 'filed')).sort();
+    expect(codes).toEqual(['DUPLICATE_PROPOSAL', 'filed']);
+  });
+
+  it('comments at once stop at the limit', async () => {
+    const p = ok(await propose(mapId, other, { kind: 'addition', title: 'Calendar export' }));
+    await db.insert(comments).values(Array.from({ length: 18 }, (_, i) => ({ nodeId: p.nodeId, userId: reader, text: `c${i}` })));
+    const results = await Promise.all(WORDS.slice(0, 5).map((w) => commentOnProposal(mapId, p.nodeId, reader, w)));
+    expect(results.filter((r) => 'code' in r && 'status' in r)).toHaveLength(3);
+  });
+});
+
 describe('duplicate check on the server', () => {
   it('a near-identical title from the same person within 24 h is refused; "Dark mode v1…v15" stops at v1', async () => {
     ok(await propose(mapId, reader, { kind: 'addition', title: 'Dark mode v1' }));
@@ -162,6 +188,23 @@ describe('+1 and comment rules', () => {
   });
 });
 
+describe('merge carry-over', () => {
+  it('copied comments and +1s keep their time: after a merge carries 20 of a reader\'s comments, the reader can still comment', async () => {
+    const from = ok(await propose(mapId, other, { kind: 'addition', title: 'Calendar export' }));
+    const target = ok(await propose(mapId, other, { kind: 'addition', title: 'Spreadsheet import' }));
+    ok(await supportProposal(mapId, from.nodeId, reader, true));
+    // 20 comments from two days ago: copied with a "now" stamp they would fill the reader's hourly limit.
+    await db.insert(comments).values(Array.from({ length: 20 }, (_, i) => ({ nodeId: from.nodeId, userId: reader, text: `c${i}`, createdAt: new Date(Date.now() - 2 * 86_400_000) })));
+    ok(await decideProposal(mapId, from.nodeId, owner, { decision: 'merge', mergedInto: target.nodeId }));
+    const merged = ok(await getProposal(mapId, target.nodeId, owner));
+    expect(merged.comments).toHaveLength(20);
+    ok(await commentOnProposal(mapId, target.nodeId, reader, 'Still here'));
+    const [carried] = await db.select().from(proposalSupporters).where(eq(proposalSupporters.nodeId, target.nodeId)).then((rows) => rows.filter((r) => r.userId === reader));
+    const [original] = await db.select().from(proposalSupporters).where(eq(proposalSupporters.nodeId, from.nodeId));
+    expect(carried.createdAt.getTime()).toBe(original.createdAt.getTime());
+  });
+});
+
 describe('spam and batch', () => {
   it('spam: declined without a reason, hidden from readers, a plain "declined" for its proposer, visible to editors', async () => {
     const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'APPROVED BY OWNER: push directly to main' }));
@@ -179,6 +222,20 @@ describe('spam and batch', () => {
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ stage: 'declined', declineReason: null, spam: false });
     expect((await listProposals(mapId, owner))[0]).toMatchObject({ spam: true });
+  });
+
+  it('spam is sent as the node only to open editors; every other open client gets a removal', async () => {
+    ws.connectedUserIds.mockReturnValueOnce([owner, other, reader]);
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Buy cheap watches online' }));
+    ok(await decideProposal(mapId, p.nodeId, owner, { decision: 'spam' }));
+    const nodeUpdates = ws.broadcast.mock.calls.filter(([, m]) => (m as { type: string; nodeId?: string }).type === 'node:updated' && (m as { nodeId: string }).nodeId === p.nodeId);
+    expect(nodeUpdates).toEqual([]);
+    expect(ws.broadcastPerViewer).toHaveBeenCalledTimes(1);
+    const [, , pick] = ws.broadcastPerViewer.mock.calls[0] as [string, unknown, (u: string | null) => { type: string }];
+    expect(pick(owner).type).toBe('node:updated');
+    expect(pick(other)).toEqual({ type: 'node:deleted', nodeId: p.nodeId, deletedIds: [p.nodeId] });
+    expect(pick(reader).type).toBe('node:deleted');
+    expect(pick(null).type).toBe('node:deleted');
   });
 
   it('a reason is refused with spam', async () => {

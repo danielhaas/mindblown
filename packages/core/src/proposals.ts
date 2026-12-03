@@ -31,8 +31,12 @@ export interface ProposalAnchor {
 
 /** Tag on proposal nodes and on the node they are filed under. */
 export const PROPOSAL_TAG = 'proposal';
-/** Tag on a proposal node an editor marked spam: the map leaves it out for everyone below edit. */
-export const PROPOSAL_SPAM_TAG = 'spam';
+/**
+ * Reserved tag on a proposal node an editor marked spam — a marker for
+ * editors only. What hides it is node_proposals.spam_at, never a tag: a
+ * plain `spam` label mirrored from GitHub must not hide a ticket.
+ */
+export const PROPOSAL_SPAM_TAG = 'proposal-spam';
 /** The node under the root proposals are filed under (made on first use). */
 export const PROPOSALS_PARENT = 'Proposals';
 
@@ -219,17 +223,21 @@ export function proposalRateRefusal(kind: ProposalRateKind, counts: { hour: numb
 /** How long a near-identical title from the same person is refused. */
 export const DUPLICATE_WINDOW_MS = 24 * 3_600_000;
 
-/** A title's words for the near-identical check: lower case, no numbers or version marks ("v2", "#3"). */
+/** A plain number or version mark ("12", "v2", "#3", "1.2.0") — not a word like "H1" or "IPv6". */
+const NUMBER_TOKEN = /^(v|#)?\d+([.-]\d+)*$/;
+
+/** A title's words for the near-identical check: lower case, no plain numbers or version marks. */
 function titleTokens(title: string): string[] {
   return title
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
-    .filter((w) => w && !/\d/.test(w));
+    .filter((w) => w && !NUMBER_TOKEN.test(w));
 }
 
 /**
  * "Dark mode v1" and "Dark mode v15", "Add CSV export!" and "add csv
- * export": the same words once case, punctuation and numbers are gone —
+ * export": the same words once case, punctuation and plain numbers or
+ * version marks are gone ("H1"/"H2", "IPv4"/"IPv6" stay different) —
  * or all but one word shared on a title of four or more words.
  */
 export function nearIdenticalTitles(a: string, b: string): boolean {
@@ -259,12 +267,18 @@ const FILLER = new Set(
  * disabled; the server refuses it on every path.
  */
 export function isJunkRequest(text: string): boolean {
-  const words = text.toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
-  return !words.some((w) => {
+  const tokens = text.split(/[^\p{L}]+/u).filter(Boolean);
+  return !tokens.some((raw) => {
+    const w = raw.toLowerCase();
     if (JUNK_WORDS.has(w) || FILLER.has(w)) return false;
-    if (/^(.)\1+$/.test(w) || /(.)\1\1/.test(w)) return false;
+    if (/^(.)\1+$/u.test(w) || /(.)\1\1/u.test(w)) return false;
+    // Written in capitals, 2–5 letters: an acronym ("RSS", "CSV", "HTML").
+    if (/^\p{Lu}{2,5}$/u.test(raw)) return true;
+    const latin = /^[a-z]+$/.test(w);
+    // Latin words from 3 letters; other scripts carry a word in two ("다크 모드").
+    if (w.length < (latin ? 3 : 2)) return false;
     // A Latin word without a vowel is mashing ("sdfg"); other scripts pass.
-    if (/^[a-z]+$/.test(w) && !/[aeiouy]/.test(w)) return false;
+    if (latin && !/[aeiouy]/.test(w)) return false;
     return true;
   });
 }

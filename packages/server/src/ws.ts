@@ -62,6 +62,33 @@ export function broadcast(mapId: string, message: unknown, excludeWs?: WS): void
   }
 }
 
+/** The signed-in users with an open socket on the map, once each. */
+export function connectedUserIds(mapId: string): string[] {
+  const ids = new Set<string>();
+  for (const client of rooms.get(mapId) ?? []) if (client.userId) ids.add(client.userId);
+  return [...ids];
+}
+
+/**
+ * Broadcast where what a client may see depends on who it is: `pick`
+ * chooses each open client's message (null = nothing). In-process
+ * listeners (outgoing webhooks) hear `forListeners`.
+ */
+export function broadcastPerViewer(mapId: string, forListeners: unknown, pick: (userId: string | null) => unknown | null): void {
+  for (const listener of listeners) {
+    try {
+      listener(mapId, forListeners);
+    } catch {
+      // A listener never costs the viewers their update.
+    }
+  }
+  for (const client of rooms.get(mapId) ?? []) {
+    if (client.ws.readyState !== 1) continue; // WebSocket.OPEN
+    const message = pick(client.userId);
+    if (message !== null) client.ws.send(JSON.stringify(message));
+  }
+}
+
 /**
  * Register the WebSocket endpoint: /ws/maps/:id
  * Supports optional authentication via ?token=xxx query param.

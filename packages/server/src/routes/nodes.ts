@@ -29,6 +29,7 @@ import { guardMapRoutes, parentErrorForUser } from '../lib/mapAccess.js';
 import { issueCloseHeld } from '../db/reporterChecks.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap, MoveToMapError } from '../services/moveToMap.js';
+import { spamVisibleTo } from '../services/proposalSpam.js';
 
 /**
  * Ceiling for a file sent inline as base64 (`…/attachments/file`). 8 MB
@@ -448,7 +449,8 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     '/api/maps/:id/nodes/:nodeId',
     async (req, reply) => {
       const node = await nodeDb.getNode(req.params.nodeId);
-      if (!node || node.mapId !== req.params.id) {
+      // A spam proposal is not there for anyone below edit (services/proposalSpam).
+      if (!node || node.mapId !== req.params.id || !(await spamVisibleTo(req.params.id, req.userId, node))) {
         return reply.status(404).send({
           error: { code: 'NODE_NOT_FOUND', message: `Node ${req.params.nodeId} not found` },
         });

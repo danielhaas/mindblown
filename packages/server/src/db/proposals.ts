@@ -78,12 +78,16 @@ export async function setDecision(nodeId: string, fields: { declineReason: strin
   await db.update(nodeProposals).set(fields).where(eq(nodeProposals.nodeId, nodeId));
 }
 
-/** +1 — one per user; a repeat is a no-op. Returns how many were new. */
-export async function addSupporters(nodeId: string, userIds: string[]): Promise<number> {
+/**
+ * +1 — one per user; a repeat is a no-op. Returns how many were new.
+ * `at`: a carried-over +1 (a merge) keeps its original time, so it never
+ * counts against the person's rate limit again.
+ */
+export async function addSupporters(nodeId: string, userIds: string[], at?: Map<string, Date>): Promise<number> {
   if (userIds.length === 0) return 0;
   const rows = await db
     .insert(proposalSupporters)
-    .values(userIds.map((userId) => ({ nodeId, userId })))
+    .values(userIds.map((userId) => (at?.has(userId) ? { nodeId, userId, createdAt: at.get(userId)! } : { nodeId, userId })))
     .onConflictDoNothing()
     .returning({ userId: proposalSupporters.userId });
   return rows.length;
@@ -130,6 +134,15 @@ export async function proposalNodeIds(nodeIds: string[]): Promise<Set<string>> {
 }
 
 // ── Abuse controls ───────────────────────────────────────────────
+
+/** The map's proposal nodes an editor marked spam (spam_at set). */
+export async function spamProposalIds(mapId: string): Promise<Set<string>> {
+  const rows = await db
+    .select({ nodeId: nodeProposals.nodeId })
+    .from(nodeProposals)
+    .where(and(eq(nodeProposals.mapId, mapId), isNotNull(nodeProposals.spamAt)));
+  return new Set(rows.map((r) => r.nodeId));
+}
 
 /** How many since `since` — this person, this map. Deleted proposal nodes still count. */
 export interface RecentCounts {
