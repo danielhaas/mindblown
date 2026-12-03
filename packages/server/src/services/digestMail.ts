@@ -19,7 +19,10 @@
  * and, to a map's admins, one line per doc change written from a reader's
  * question that merged on its own since the last day (Showcase 15,
  * services/askDocs.ts), with the review's Revert one click away.
- * Nothing open and no hygiene line, no mail.
+ * And, to a map's deciders (owner or edit), one line for the proposals
+ * waiting there (Contributions 4/5): "3 new proposals on Navy, 1 with 4
+ * supporters" — a proposal never pings on its own, this line is its
+ * notification. Nothing open and no hygiene line, no mail.
  * Fleet service users get none; a person can switch it off
  * (routes/digestMail.ts).
  *
@@ -37,8 +40,8 @@
  * mail's, with the same retry rule; maps muted for Slack DMs are left out
  * of it. Without SLACK_BOT_TOKEN no DM goes.
  */
-import { docChangeLabel, isNoQuestion, lintDigestLine, notLiveLabel, showcaseSuggestionLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
-import type { AskRow, DocChange, LintRun, MergeReview, PendingApproval, SlackMessage, SuggestionView } from '@mindblown/core';
+import { docChangeLabel, isNoQuestion, lintDigestLine, notLiveLabel, proposalDigestLine, showcaseSuggestionLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
+import type { AskRow, DocChange, LintRun, MergeReview, OpenProposal, PendingApproval, SlackMessage, SuggestionView } from '@mindblown/core';
 import { paginateGitHub } from '@mindblown/integrations';
 import * as digestDb from '../db/digestMails.js';
 import * as slackDb from '../db/slack.js';
@@ -52,6 +55,7 @@ import { emailConfigured, escapeHtml, sendEmail } from '../lib/email.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
 import { checkMapAccess } from '../lib/mapAccess.js';
 import { listPendingApprovals } from './approvals.js';
+import { listOpenProposals } from './proposals.js';
 import { fleetInbox } from './asksInbox.js';
 import { listFleetsForUser } from './fleets.js';
 import { latestProbeResult, overThreshold } from './deployProbe.js';
@@ -132,6 +136,32 @@ export function approvalItems(list: PendingApproval[], maps: Map<string, string>
       since: p.approval.at ?? null,
       url: `${FRONTEND_URL}/?approvals`,
     }));
+}
+
+/**
+ * Proposals waiting on live maps in `maps` where the reader decides: one
+ * line per map (core proposalDigestLine), never one per proposal.
+ */
+export function proposalItems(list: OpenProposal[], maps: Map<string, string>, now: Date): DigestItem[] {
+  const byMap = new Map<string, OpenProposal[]>();
+  for (const p of list) {
+    if (!p.canDecide || p.stage !== 'proposed' || !maps.has(p.mapId)) continue;
+    byMap.set(p.mapId, [...(byMap.get(p.mapId) ?? []), p]);
+  }
+  const out: DigestItem[] = [];
+  for (const [mapId, ps] of byMap) {
+    const line = proposalDigestLine(maps.get(mapId)!, ps.map((p) => ({ createdAt: p.createdAt, supporters: p.supporters.length })), now);
+    if (!line) continue;
+    out.push({
+      groupId: mapId,
+      groupName: maps.get(mapId)!,
+      question: `${line} — accept, merge or decline?`,
+      title: null,
+      since: ps.map((p) => p.createdAt).sort()[0] ?? null,
+      url: `${FRONTEND_URL}/?approvals`,
+    });
+  }
+  return out;
 }
 
 const DAY_MS = 86_400_000;
@@ -551,6 +581,8 @@ export async function openItemsForUser(
   }
   const approvals = await listPendingApprovals(userId, {});
   if (!('status' in approvals)) items.push(...approvalItems(approvals.items, live));
+  // Best effort like the suggestions: a failed read leaves the proposals out, not the mail.
+  items.push(...proposalItems(await listOpenProposals(userId).catch(() => []), live, now));
   items.push(...(await stalePrItemsForUser(userId, liveMaps, now, cache)));
   items.push(...(await notLiveItemsForUser(userId, liveMaps, now)));
   // Best effort like the suggestions: a failed read leaves them out, not the mail.

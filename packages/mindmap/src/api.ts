@@ -28,6 +28,10 @@ import type {
   TrustPolicy,
   NodeApproval,
   PendingApprovalList,
+  OpenProposalList,
+  ProposalMergeTarget,
+  DecideProposalInput,
+  Proposal,
   ReporterCheckList,
   DeployedResult,
   ApproveInput,
@@ -1563,6 +1567,23 @@ export function approveTicket(mapId: string, nodeId: string, input: ApproveInput
 
 export function rejectTicket(mapId: string, nodeId: string, input: RejectInput): Promise<ApprovalResponse> {
   return request<ApprovalResponse>(`/api/maps/${mapId}/nodes/${nodeId}/reject`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+// ── Proposals: the decider's inbox (Contributions 4/5) ───────────
+
+/** Proposals waiting for a decision on every map the reader can view, each with canDecide. */
+export function fetchOpenProposals(): Promise<OpenProposalList> {
+  return request<OpenProposalList>('/api/proposals');
+}
+
+/** "Merge into…": the map's open tickets and other waiting proposals (edit). */
+export function fetchProposalMergeTargets(mapId: string, nodeId: string): Promise<{ items: ProposalMergeTarget[] }> {
+  return request<{ items: ProposalMergeTarget[] }>(`/api/maps/${mapId}/proposals/${nodeId}/merge-targets`);
+}
+
+/** Accept, merge into a ticket, or decline with a reason (required). */
+export function decideProposal(mapId: string, nodeId: string, input: DecideProposalInput): Promise<Proposal> {
+  return request<Proposal>(`/api/maps/${mapId}/proposals/${nodeId}/decide`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 // ── The reporter's check ─────────────────────────────────────────

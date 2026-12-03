@@ -908,6 +908,7 @@ export {
   validateDecideInput,
   validateProposalComment,
   proposalStage,
+  proposalDigestLine,
 } from './proposals.js';
 export type {
   ProposalKind,
@@ -919,4 +920,7 @@ export type {
   ProposeInput,
   ProposalDecision,
   DecideProposalInput,
+  OpenProposal,
+  OpenProposalList,
+  ProposalMergeTarget,
 } from './proposals.js';

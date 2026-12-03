@@ -103,3 +103,10 @@ export async function commentCounts(nodeIds: string[]): Promise<Map<string, numb
     .groupBy(comments.nodeId);
   return new Map(rows.map((r) => [r.nodeId, Number(r.n)]));
 }
+
+/** Which of these nodes are proposals (live or not) — they wait in the decider's inbox, not as approvals. */
+export async function proposalNodeIds(nodeIds: string[]): Promise<Set<string>> {
+  if (nodeIds.length === 0) return new Set();
+  const rows = await db.select({ nodeId: nodeProposals.nodeId }).from(nodeProposals).where(inArray(nodeProposals.nodeId, nodeIds));
+  return new Set(rows.map((r) => r.nodeId));
+}

@@ -22,6 +22,7 @@ import { maps, users } from '../db/schema.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
 import * as permDb from '../db/permissions.js';
+import { proposalNodeIds } from '../db/proposals.js';
 import { recordEvent, recordFieldChanges } from '../db/events.js';
 import { getGitHubContextForMap } from '../lib/githubContext.js';
 import { getFleetForUser } from './fleets.js';
@@ -95,14 +96,18 @@ function issueOf(node: CoreNode): PendingApproval['issue'] {
   return link ? { ref: link.externalId, url: link.url } : null;
 }
 
-/** The proposed tickets in scope, each with its reporter and whether the reader may decide. */
+/** The proposed tickets in scope (proposals left out — services/proposals listOpenProposals), each with its reporter and whether the reader may decide. */
 export async function listPendingApprovals(userId: string, scope: { mapId?: string; fleetId?: string }): Promise<PendingApprovalList | ApprovalError> {
   const inScope = await mapsInScope(userId, scope);
   if ('status' in inScope) return inScope;
   // Done by the map's own workflow (category or name), as the pull queue reads it.
   const isDone = new Map<string, (status: string | null) => boolean>();
   const nodes: CoreNode[] = [];
-  for (const n of await nodeDb.listProposedNodes(inScope.map((m) => m.id))) {
+  const proposed = await nodeDb.listProposedNodes(inScope.map((m) => m.id));
+  // Proposals (Contributions 4/5) wait in their own section — decided by anyone with edit, batched in the daily mail.
+  const proposals = await proposalNodeIds(proposed.map((n) => n.id));
+  for (const n of proposed) {
+    if (proposals.has(n.id)) continue;
     if (!isDone.has(n.mapId)) isDone.set(n.mapId, buildIsDonePredicate((await mapDb.getStatusWorkflow(n.mapId)) ?? []));
     if (n.status !== 'done' && n.status !== 'cancelled' && !isDone.get(n.mapId)!(n.status)) nodes.push(n);
   }

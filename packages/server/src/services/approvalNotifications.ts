@@ -6,7 +6,8 @@
  * and never more than one push per map per hour. A ticket still proposed
  * after 24 h is named in one more push, then never again. The recipient is
  * the configured Pushover user key — in v1 it stands for the map's trusted
- * people. State lives in approval_notifications (per map) and
+ * people. Proposals (Contributions 4/5) are left out: they never push —
+ * the deciders read them in the daily mail. State lives in approval_notifications (per map) and
  * approval_reminders (per node), so a restart does not re-send.
  */
 import { inArray, isNull } from 'drizzle-orm';
@@ -15,6 +16,7 @@ import { db } from '../db/connection.js';
 import { approvalNotifications, approvalReminders, maps } from '../db/schema.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
+import { proposalNodeIds } from '../db/proposals.js';
 import { pushoverConfigured, sendPush } from '../lib/pushover.js';
 
 export const RATE_LIMIT_MS = 60 * 60 * 1000;
@@ -66,7 +68,10 @@ export async function runApprovalNotifications(now: Date = new Date()): Promise<
   if (!pushoverConfigured()) return result;
 
   const activeMaps = await db.select({ id: maps.id, name: maps.name }).from(maps).where(isNull(maps.archivedAt));
-  const proposed = await nodeDb.listProposedNodes(activeMaps.map((m) => m.id));
+  const allProposed = await nodeDb.listProposedNodes(activeMaps.map((m) => m.id));
+  // Proposals (Contributions 4/5) push nobody: they go into the deciders' daily mail (services/digestMail).
+  const proposals = await proposalNodeIds(allProposed.map((n) => n.id));
+  const proposed = allProposed.filter((n) => !proposals.has(n.id));
   if (proposed.length === 0) return result;
 
   // Done by the map's own workflow is not waiting on anyone (as listPendingApprovals reads it).

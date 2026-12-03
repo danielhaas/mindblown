@@ -172,3 +172,56 @@ export function proposalStage(
   const p = progressOf(node.status, workflow);
   return p === 'todo' ? 'accepted' : p;
 }
+
+/**
+ * A proposal waiting for a decision, as the Approvals page lists it across
+ * maps (Contributions 4/5): which map, and whether the reader may decide —
+ * the map's owner or anyone with edit, never a fleet key.
+ */
+export interface OpenProposal extends Proposal {
+  mapName: string;
+  canDecide: boolean;
+}
+
+/** GET /api/proposals */
+export interface OpenProposalList {
+  items: OpenProposal[];
+}
+
+/** One entry of the "Merge into…" picker: an open ticket or proposal on the map. */
+export interface ProposalMergeTarget {
+  nodeId: string;
+  title: string;
+  /** A proposal still waiting, or any other open ticket. */
+  isProposal: boolean;
+  status: string | null;
+}
+
+/**
+ * The daily mail's one line for a map's waiting proposals (Contributions
+ * 4/5): "3 new proposals on Navy, 1 with 4 supporters". New = filed within
+ * `newSinceMs` before `now`; older ones still waiting are counted on.
+ * The most-supported proposals are named when any has a supporter.
+ * Null when nothing waits.
+ */
+export function proposalDigestLine(
+  mapName: string,
+  waiting: Array<{ createdAt: string; supporters: number }>,
+  now: Date,
+  newSinceMs: number = 86_400_000,
+): string | null {
+  if (waiting.length === 0) return null;
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const fresh = waiting.filter((p) => now.getTime() - Date.parse(p.createdAt) < newSinceMs).length;
+  const older = waiting.length - fresh;
+  let line =
+    fresh === 0
+      ? `${plural(older, 'proposal waits', 'proposals wait')} on ${mapName}`
+      : `${plural(fresh, 'new proposal', 'new proposals')} on ${mapName}${older > 0 ? ` (${older} older still waiting)` : ''}`;
+  const top = Math.max(...waiting.map((p) => p.supporters));
+  if (top > 0) {
+    const n = waiting.filter((p) => p.supporters === top).length;
+    line += `, ${n} with ${plural(top, 'supporter', 'supporters')}`;
+  }
+  return line;
+}
