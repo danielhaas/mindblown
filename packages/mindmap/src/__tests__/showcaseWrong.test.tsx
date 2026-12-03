@@ -68,6 +68,8 @@ const request = (over: Partial<ShowcaseChangeRequest> = {}): ShowcaseChangeReque
   showcaseId: 's1',
   chapterId: 'c1',
   paragraph: 1,
+  docPath: null,
+  quote: null,
   diveId: null,
   nodeId: 'n1',
   requestedBy: 'u2',

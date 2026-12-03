@@ -21,6 +21,10 @@
  *   POST   /api/maps/:id/showcase/wrong/check                  view   { chapterId, paragraph? | diveId, wanted } → ShowcaseWrongCheck
  *   POST   /api/maps/:id/showcase/wrong                        view   … + { case: product|text, title?, proposedText?, files?, reason? }
  *          → ShowcaseWrongOutcome ("This is wrong", Showcase 8/12 — services/showcaseWrong)
+ *          Wiki 4/5: the target may be a wiki paragraph { docPath, quote } instead — the text case
+ *          is then a docs change (outcome { case: 'text', docChange }), the product case the same ticket.
+ *   GET    /api/maps/:id/docs/change-requests                  view   → { changeRequests } the open tickets on wiki
+ *          paragraphs, for the badges (a done one is settled and dropped)
  *   GET    /api/maps/:id/showcase/draft                        admin  → ShowcaseDraftReadiness (can it draft, why not)
  *   POST   /api/maps/:id/showcase/draft                        admin  { audience? } → { node, created, docsFill } (services/showcaseDraft.ts;
  *          docsFill: the docs fill started with the first draft when the map's docsFill is on — services/docsFill.ts)
@@ -48,7 +52,7 @@ import * as showcase from '../services/showcase.js';
 import { askOwner, ShowcaseQuestionError } from '../services/showcaseQuestion.js';
 import * as showcaseDraft from '../services/showcaseDraft.js';
 import { buildQuickShowcase, ShowcaseQuickError } from '../services/showcaseQuick.js';
-import { checkWrong, reportWrong, ShowcaseWrongError } from '../services/showcaseWrong.js';
+import { checkWrong, listWikiChangeRequests, reportWrong, ShowcaseWrongError } from '../services/showcaseWrong.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
 
@@ -241,6 +245,9 @@ export async function showcaseRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       return wrongError(reply, err);
     }
+  });
+  app.get<MapParams>('/api/maps/:id/docs/change-requests', READER, async (req, reply) => {
+    return reply.send({ changeRequests: await listWikiChangeRequests(req.params.id) });
   });
 
   app.get<MapParams>('/api/maps/:id/showcase/draft', ADMIN, async (req, reply) => {

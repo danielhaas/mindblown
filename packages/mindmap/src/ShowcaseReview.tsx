@@ -737,11 +737,11 @@ function DocChangeRow({ change: c, busy, onRevert }: { change: DocChange; busy: 
     <div style={{ borderTop: `1px solid ${HAIRLINE}`, padding: '8px 0', fontSize: 12.5, color: INK }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
         <span style={{ flex: 1, minWidth: 200 }}>
-          <strong>{c.created ? `${c.path} (new)` : `“${c.heading}” in ${c.path}`}</strong>
+          <strong>{c.source === 'wrong' ? `A paragraph fixed in ${c.path}` : c.created ? `${c.path} (new)` : `“${c.heading}” in ${c.path}`}</strong>
           <span style={{ color: MUTED }}>
             {' '}
             · {DOC_STATUS[c.status]}
-            {c.source === 'fill' ? ' · docs fill' : c.askedByName ? ` · asked by ${c.askedByName}` : ''} · {new Date(c.createdAt).toLocaleDateString()}
+            {c.source === 'fill' ? ' · docs fill' : c.askedByName ? ` · ${c.source === 'wrong' ? 'marked wrong' : 'asked'} by ${c.askedByName}` : ''} · {new Date(c.createdAt).toLocaleDateString()}
           </span>
         </span>
         {c.pr && (
@@ -760,7 +760,7 @@ function DocChangeRow({ change: c, busy, onRevert }: { change: DocChange; busy: 
             </button>
           ))}
       </div>
-      <div style={{ color: FAINT, fontSize: 12, marginTop: 2 }}>{c.source === 'fill' ? `Reference page: ${c.topic}` : `Asked: ${c.topic}`}</div>
+      <div style={{ color: FAINT, fontSize: 12, marginTop: 2 }}>{c.source === 'fill' ? `Reference page: ${c.topic}` : c.source === 'wrong' ? `“This is wrong”: ${c.topic}` : `Asked: ${c.topic}`}</div>
       {c.reasons.length > 0 && (
         <ul style={{ margin: '4px 0 0 16px', padding: 0, color: MUTED, fontSize: 12 }}>
           {c.reasons.map((r) => (
