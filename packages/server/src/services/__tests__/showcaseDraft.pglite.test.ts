@@ -104,6 +104,8 @@ describe('Draft a showcase (PGlite)', () => {
     expect(brief).toContain(SHOWCASE_DRAFT_PATH);
     expect(brief).toMatch(/5–7 chapters/);
     expect(brief).toContain('Where this lives:');
+    // The tour links the wiki rather than repeating it (Wiki 3/5).
+    expect(brief).toContain('Link the wiki, do not repeat it.');
     expect(brief).toContain('```mermaid');
     expect(brief).toContain(':::live status');
     expect(brief).toContain(':::live open-by-area');

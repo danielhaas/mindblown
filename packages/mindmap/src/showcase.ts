@@ -6,7 +6,7 @@
 import type { Showcase, ShowcaseAudience, ShowcaseChapterView, ShowcaseSource, ShowcaseStaleFlag, ShowcaseSuggestion } from '@mindblown/core';
 import { showcaseFreshness, showcaseFreshnessLines, showcaseParagraphs, showcaseStaleCause } from '@mindblown/core';
 import { headingSlug } from './docs.js';
-import { EMPTY_URL_STATE, serializeUrlState } from './urlState.js';
+import { EMPTY_URL_STATE, TOUR_DEFAULT, serializeUrlState } from './urlState.js';
 
 /** In reading order. A draft chapter is the owner's work in progress: admins only. */
 export function readerChapters(chapters: ShowcaseChapterView[], isAdmin: boolean): ShowcaseChapterView[] {
@@ -53,6 +53,90 @@ export function sourceTarget(
  */
 export function wikiPageHref(mapId: string, path: string): string {
   return serializeUrlState('', { ...EMPTY_URL_STATE, map: mapId, view: 'wiki', page: path });
+}
+
+/** A source the chapter names that is a page of the wiki (`docs/…`): "Read more in the wiki: <title>". */
+export interface WikiSourceLink {
+  path: string;
+  hash: string | null;
+  title: string;
+}
+
+/**
+ * A chapter's sources split for the tour (Wiki 3/5): the `docs/` pages the
+ * repo has go to "Read more in the wiki" under their wiki title (one link
+ * per page, the first section named wins); every other source stays in
+ * "Where this lives". No repo: nothing is a wiki page.
+ */
+export function splitChapterSources(
+  sources: ShowcaseSource[],
+  repo: { docPaths: ReadonlySet<string>; fileWebUrlBase: string } | null,
+  pageTitle: (path: string) => string | null,
+): { wiki: WikiSourceLink[]; rest: ShowcaseSource[] } {
+  const wiki: WikiSourceLink[] = [];
+  const rest: ShowcaseSource[] = [];
+  for (const s of sources) {
+    const target = sourceTarget(s, repo);
+    if (target.kind === 'doc' && target.path.startsWith('docs/')) {
+      if (!wiki.some((w) => w.path === target.path)) {
+        wiki.push({ path: target.path, hash: target.hash, title: pageTitle(target.path) ?? target.path.slice('docs/'.length) });
+      }
+    } else {
+      rest.push(s);
+    }
+  }
+  return { wiki, rest };
+}
+
+/** One entry under "Tours" in the wiki sidebar (Wiki 3/5). */
+export interface TourEntry {
+  /** The `?tour=` value: an audience id, or TOUR_DEFAULT when the showcase lists one tour. */
+  id: string;
+  title: string;
+  /** The audience it reads for; null = the showcase without one. */
+  audienceId: string | null;
+}
+
+/**
+ * The map's showcase as tours: one per audience when it has several
+ * ("Newcomer tour", "Contributor tour"), else one tour named after the map
+ * ("Navy tour"). No showcase (or one held back from this reader): none.
+ */
+export function tourEntries(showcase: Pick<Showcase, 'audiences'> | null, mapName: string): TourEntry[] {
+  if (!showcase) return [];
+  if (showcase.audiences.length > 1) {
+    return showcase.audiences.map((a) => {
+      const label = a.label.trim();
+      return { id: a.id, title: `${label.charAt(0).toUpperCase()}${label.slice(1)} tour`, audienceId: a.id };
+    });
+  }
+  const name = mapName.trim() || 'Project';
+  return [{ id: TOUR_DEFAULT, title: `${name} tour`, audienceId: showcase.audiences[0]?.id ?? null }];
+}
+
+/**
+ * The audience an open `?tour=` reads for: the one it names, when the
+ * showcase still has it; else (TOUR_DEFAULT, an old link) the reader's
+ * stored pick — pickAudience settles the rest.
+ */
+export function tourAudienceId(audiences: ShowcaseAudience[], tour: string | null, stored: string | null): string | null {
+  return tour && audiences.some((a) => a.id === tour) ? tour : stored;
+}
+
+/** Is this sidebar entry the open tour? An entry per audience matches the audience being read. */
+export function isOpenTour(entry: TourEntry, tour: string | null, entries: TourEntry[], readingAudience: string | null): boolean {
+  if (!tour) return false;
+  if (entries.length === 1) return true;
+  return entry.audienceId === (entries.some((e) => e.id === tour) ? tour : readingAudience);
+}
+
+/**
+ * The topic a kept dive goes to "Add this to the docs" with (Wiki 3/5,
+ * the Showcase 15 path): its title, and the chapter it deepens. The writer
+ * works from the code, as for a reader's question.
+ */
+export function diveDocsQuestion(diveTitle: string, chapterTitle: string): string {
+  return `${diveTitle.trim()} (from the tour chapter “${chapterTitle.trim()}”)`.slice(0, 2000);
 }
 
 /** The label of a source: its path, then the section or test it points at. */

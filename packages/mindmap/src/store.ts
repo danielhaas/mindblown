@@ -70,7 +70,6 @@ export type ActiveView =
   | 'fleet'
   | 'files'
   | 'wiki'
-  | 'showcase'
   | 'setup';
 
 export interface VisibleNode {
@@ -182,7 +181,7 @@ export interface MindmapState {
 
   // UI state
   activeView: ActiveView;
-  /** Showcase suggestions waiting on this map's admins — the badge on the Showcase tab (App.tsx, ShowcaseView). */
+  /** Showcase suggestions waiting on this map's admins — the badge on the Wiki tab and its tour (App.tsx, ShowcaseView). */
   showcasePending: number;
   setShowcasePending: (n: number) => void;
   loading: boolean;
@@ -231,6 +230,9 @@ export interface MindmapState {
   /** The Wiki tab's open page (mirrored to `?page=`); null = its home page. */
   wikiPage: string | null;
   setWikiPage: (path: string | null) => void;
+  /** The Wiki tab's open tour (mirrored to `?tour=`): an audience id or TOUR_DEFAULT; null = a page shows. */
+  wikiTour: string | null;
+  setWikiTour: (tour: string | null) => void;
   /** Role lens (roles.ts): filters tabs/panels; never a permission. */
   viewRole: ViewRole;
   setViewRole: (role: ViewRole) => void;
@@ -514,6 +516,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
         editingNodeId: null,
         // Another map, another repo: its wiki opens on its own home page.
         wikiPage: null,
+        wikiTour: null,
         computed: recomputeValues(nodesMap),
         focusNodeId: null,
         maxDepth: DEFAULT_MAX_DEPTH,
@@ -889,6 +892,8 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   setActiveView: (view) => set({ activeView: view }),
   wikiPage: null,
   setWikiPage: (path) => set({ wikiPage: path }),
+  wikiTour: null,
+  setWikiTour: (tour) => set({ wikiTour: tour }),
   viewRole: readStoredRole(),
   setViewRole: (role) => {
     writeStoredRole(role);

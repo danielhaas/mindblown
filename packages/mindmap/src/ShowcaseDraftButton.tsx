@@ -5,8 +5,8 @@
  * the draft shows up as the map's draft showcase. A map without a repo or
  * a fleet gets the reason and "Start empty" instead.
  *
- * The showcase view (empty state, menu) mounts it; until that view exists
- * it sits at the top of the Docs tab.
+ * The tour in the wiki mounts it (ShowcaseView: its empty state when the
+ * quick version cannot be built, and beside a quick version).
  */
 import { useEffect, useState } from 'react';
 import type { ShowcaseDraftReadiness } from '@mindblown/core';

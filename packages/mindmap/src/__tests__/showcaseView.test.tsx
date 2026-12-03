@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 /**
- * The Showcase tab: in every lens after Today; the empty states for admins
+ * The tour (the showcase, read in the Wiki since Wiki 3/5 — the Showcase
+ * tab is gone, the Wiki is in every lens); the empty states for admins
  * and readers; a draft with Publish; the rail (audience, suggested path,
- * reading time, ✓ read); the chapter (body, example, "Where this lives"
- * links, Back / Next); and the pure rules behind it (showcase.ts).
+ * reading time, ✓ read); the chapter (body, example, "Read more in the
+ * wiki" and "Where this lives" links, Back / Next); and the pure rules behind it (showcase.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -48,9 +49,14 @@ import {
   readChapterIds,
   readerChapters,
   sourceLabel,
+  isOpenTour,
   sourceTarget,
+  splitChapterSources,
+  tourAudienceId,
+  tourEntries,
   wikiPageHref,
 } from '../showcase.js';
+import { TOUR_DEFAULT } from '../urlState.js';
 
 const showcase = (over: Partial<Showcase> = {}): Showcase => ({
   id: 's1',
@@ -113,7 +119,7 @@ function setMap({ admin }: { admin: boolean }) {
     membersMapId: 'm1',
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
-    activeView: 'showcase',
+    activeView: 'wiki',
   });
 }
 
@@ -130,20 +136,18 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe('Showcase tab', () => {
-  it('is in every role lens, right after Today, and a role change keeps it', () => {
+describe('Showcase as a tour', () => {
+  it('has no tab of its own: the Wiki, which carries the tour, is in every role lens, and a role change keeps it', () => {
     for (const role of ROLE_ORDER) {
       const r = render(<ViewSwitcher active="mindmap" role={role} isMapAdmin={false} onChange={() => {}} />);
-      expect(r.queryByRole('button', { name: 'Showcase' }), role).toBeTruthy();
+      expect(r.queryByRole('button', { name: 'Showcase' }), role).toBeNull();
+      expect(r.queryByRole('button', { name: 'Wiki' }), role).toBeTruthy();
       r.unmount();
     }
-    const { getAllByRole } = render(<ViewSwitcher active="mindmap" role="all" isMapAdmin={false} onChange={() => {}} />);
-    const labels = getAllByRole('button').map((b) => b.textContent);
-    expect(labels.indexOf('Showcase')).toBe(labels.indexOf('Today') + 1);
-    expect(reconcileView('stakeholder', 'showcase')).toBe('showcase');
+    expect(reconcileView('stakeholder', 'wiki')).toBe('wiki');
   });
 
-  it('no showcase: an admin\'s open builds the quick version at once; it says so, with "Draft a showcase from the code" beside it', async () => {
+  it('no showcase: an admin\'s open builds the quick version at once; it says so, with "Draft a tour from the code" beside it', async () => {
     const quick = { showcase: showcase({ status: 'draft', quick: true, publishedAt: null, publishedBy: null }), chapters: [chapter(0)] };
     getShowcase.mockResolvedValueOnce({ showcase: null, chapters: [] }).mockResolvedValue(quick);
     buildQuickShowcase.mockResolvedValue({ showcase: quick.showcase, chapters: 1, via: 'assembled', fallback: null });
@@ -153,7 +157,7 @@ describe('Showcase tab', () => {
     const note = await screen.findByRole('note', { name: 'Quick version' });
     expect(note.textContent).toContain('Quick version — written from the README, docs and map, not from the code');
     expect(note.textContent).toContain('The fleet’s full draft replaces it when it is imported.');
-    expect(await within(note).findByRole('button', { name: 'Draft a showcase from the code' })).toBeTruthy();
+    expect(await within(note).findByRole('button', { name: 'Draft a tour from the code' })).toBeTruthy();
     expect(buildQuickShowcase).toHaveBeenCalledTimes(1);
     expect(buildQuickShowcase).toHaveBeenCalledWith('m1');
   });
@@ -162,7 +166,7 @@ describe('Showcase tab', () => {
     getShowcase.mockResolvedValue({ showcase: null, chapters: [] });
     setMap({ admin: false });
     const reader = render(<ShowcaseView />);
-    await reader.findByText('No showcase yet');
+    await reader.findByText('No tour yet');
     expect(buildQuickShowcase).not.toHaveBeenCalled();
     reader.unmount();
 
@@ -176,12 +180,12 @@ describe('Showcase tab', () => {
     expect(buildQuickShowcase).not.toHaveBeenCalled();
   });
 
-  it('no showcase and the quick version fails: an admin gets the reason and a working "Draft a showcase" (asks who it is for), a reader "No showcase yet"', async () => {
+  it('no showcase and the quick version fails: an admin gets the reason and a working "Draft a tour" (asks who it is for), a reader "No tour yet"', async () => {
     getShowcase.mockResolvedValue({ showcase: null, chapters: [] });
     getShowcaseDraftReadiness.mockResolvedValue({ defaultAudience: 'a new teammate', openTicket: null, canDraft: true, reason: null, message: null });
     setMap({ admin: true });
     const admin = render(<ShowcaseView />);
-    const draft = await admin.findByRole('button', { name: 'Draft a showcase' });
+    const draft = await admin.findByRole('button', { name: 'Draft a tour' });
     expect(admin.getByRole('alert').textContent).toContain('not in this test');
     expect((draft as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(draft);
@@ -191,8 +195,8 @@ describe('Showcase tab', () => {
 
     setMap({ admin: false });
     render(<ShowcaseView />);
-    await screen.findByText('No showcase yet');
-    expect(screen.queryByRole('button', { name: 'Draft a showcase' })).toBeNull();
+    await screen.findByText('No tour yet');
+    expect(screen.queryByRole('button', { name: 'Draft a tour' })).toBeNull();
   });
 
   it('a draft shows admins a Publish button that publishes and reloads', async () => {
@@ -235,7 +239,7 @@ describe('Showcase tab', () => {
     expect(rail.getByText(/Published by Dana/)).toBeTruthy();
   });
 
-  it('chapter: body with a Mermaid diagram, the example box, and "Where this lives" links', async () => {
+  it('chapter: body with a Mermaid diagram, the example box, "Read more in the wiki" for docs/ pages and "Where this lives" for the rest', async () => {
     getShowcase.mockResolvedValue({
       showcase: showcase({ audiences: [] }),
       chapters: [
@@ -255,9 +259,45 @@ describe('Showcase tab', () => {
 
     const file = await screen.findByRole('link', { name: 'src/sync.ts (test: syncs)' });
     expect(file.getAttribute('href')).toBe('https://forge/o/r/blob/main/src/sync.ts');
-    fireEvent.click(screen.getByRole('link', { name: 'docs/sync.md § How it works' }));
+    expect(screen.queryByRole('link', { name: 'docs/sync.md § How it works' })).toBeNull();
+    const more = screen.getByLabelText('Read more in the wiki');
+    const page = within(more).getByRole('link', { name: 'sync.md' });
+    expect(page.getAttribute('href')).toBe(wikiPageHref('m1', 'docs/sync.md'));
+    useMindmapStore.setState({ wikiTour: 'showcase' });
+    fireEvent.click(page);
     expect(queuedDoc('m1')).toEqual({ path: 'docs/sync.md', hash: 'how-it-works' });
     expect(useMindmapStore.getState().activeView).toBe('wiki');
+    expect(useMindmapStore.getState().wikiTour).toBeNull();
+  });
+
+  it('inside the wiki: a docs/ source reads "Read more in the wiki: <page title>" and opens through the wiki', async () => {
+    getShowcase.mockResolvedValue({
+      showcase: showcase({ audiences: [] }),
+      chapters: [chapter(0, { body: 'Intro.', sources: [{ path: 'docs/sync.md' }, { path: 'README.md' }] })],
+    });
+    listRepoDocs.mockResolvedValue({ ...REPO, docs: [...REPO.docs, { path: 'README.md', sha: 'r', size: 1 }] });
+    const onOpenDoc = vi.fn();
+    setMap({ admin: false });
+    render(<ShowcaseView tour="showcase" onOpenDoc={onOpenDoc} pageTitle={(p) => (p === 'docs/sync.md' ? 'Sync' : null)} />);
+    await screen.findByText('Intro.');
+    const more = await screen.findByLabelText('Read more in the wiki');
+    expect(more.textContent).toBe('Read more in the wiki: Sync');
+    fireEvent.click(within(more).getByRole('link', { name: 'Sync' }));
+    expect(onOpenDoc).toHaveBeenCalledWith('docs/sync.md', null);
+    // A doc outside docs/ is no wiki page of its own: it stays under "Where this lives".
+    fireEvent.click(screen.getByRole('link', { name: 'README.md' }));
+    expect(onOpenDoc).toHaveBeenLastCalledWith('README.md', null);
+  });
+
+  it('a tour named by an audience reads for it; switching "I\'m a" follows the tour', async () => {
+    getShowcase.mockResolvedValue({ showcase: showcase(), chapters: [chapter(0), chapter(1), chapter(2)] });
+    const onAudienceChange = vi.fn();
+    setMap({ admin: false });
+    render(<ShowcaseView tour="pm" onAudienceChange={onAudienceChange} />);
+    const rail = within(await screen.findByRole('complementary', { name: 'Showcase chapters' }));
+    expect((rail.getByRole('combobox') as HTMLSelectElement).value).toBe('pm');
+    fireEvent.change(rail.getByRole('combobox'), { target: { value: 'dev' } });
+    expect(onAudienceChange).toHaveBeenCalledWith('dev');
   });
 
   it('freshness: the rail box says what waits and when it was checked; a flagged chapter carries a marker and a note', async () => {
@@ -339,6 +379,36 @@ describe('Showcase live blocks', () => {
 });
 
 describe('showcase rules', () => {
+  it('tours: one named after the map, or one per audience; none without a showcase', () => {
+    expect(tourEntries(null, 'Navy')).toEqual([]);
+    expect(tourEntries(showcase({ audiences: [] }), 'Navy')).toEqual([{ id: TOUR_DEFAULT, title: 'Navy tour', audienceId: null }]);
+    expect(tourEntries(showcase({ audiences: [{ id: 'dev', label: 'Developer', suggestedPath: [] }] }), 'Navy').map((t) => t.title)).toEqual(['Navy tour']);
+    const two = tourEntries(showcase(), 'Navy');
+    expect(two.map((t) => [t.id, t.title])).toEqual([
+      ['dev', 'Developer tour'],
+      ['pm', 'Product manager tour'],
+    ]);
+    // The open tour: the one named, else the reader's audience.
+    expect(isOpenTour(two[1], 'pm', two, 'dev')).toBe(true);
+    expect(isOpenTour(two[0], TOUR_DEFAULT, two, 'dev')).toBe(true);
+    expect(isOpenTour(two[0], null, two, 'dev')).toBe(false);
+    expect(tourAudienceId(showcase().audiences, 'pm', 'dev')).toBe('pm');
+    expect(tourAudienceId(showcase().audiences, TOUR_DEFAULT, 'dev')).toBe('dev');
+  });
+
+  it('a chapter\'s docs/ pages go to "Read more in the wiki" once each, by title; the rest stays where it lives', () => {
+    const repo = { docPaths: new Set(['docs/a.md', 'README.md']), fileWebUrlBase: 'https://f/' };
+    const split = splitChapterSources(
+      [{ path: 'docs/a.md', section: 'Parts' }, { path: './docs/a.md' }, { path: 'README.md' }, { path: 'src/x.ts' }, { path: 'docs/gone.md' }],
+      repo,
+      (p) => (p === 'docs/a.md' ? 'Architecture' : null),
+    );
+    expect(split.wiki).toEqual([{ path: 'docs/a.md', hash: 'parts', title: 'Architecture' }]);
+    expect(split.rest.map((s) => s.path)).toEqual(['README.md', 'src/x.ts', 'docs/gone.md']);
+    // No repo: no wiki to send the reader to.
+    expect(splitChapterSources([{ path: 'docs/a.md' }], null, () => 'A').wiki).toEqual([]);
+  });
+
   it('readers get published chapters in reading order; admins the drafts too', () => {
     const cs = [chapter(1), chapter(0, { status: 'draft' }), chapter(2)];
     expect(readerChapters(cs, false).map((c) => c.id)).toEqual(['c1', 'c2']);

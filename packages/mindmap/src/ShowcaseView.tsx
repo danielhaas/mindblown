@@ -1,6 +1,8 @@
 /**
- * The Showcase tab: the map's guided read-through of what was built
- * (core showcase.ts, GET /api/maps/:id/showcase).
+ * A tour: the map's guided read-through of what was built (core
+ * showcase.ts, GET /api/maps/:id/showcase), read inside the Wiki tab (Wiki
+ * 3/5: the Showcase tab is gone; DocsView lists the showcase under "Tours"
+ * and mounts this view for the open one, `?view=wiki&tour=…`).
  *
  * Left rail: the "I'm a" audience switch (its suggested chapters marked),
  * the chapters with reading time and a ✓ once read (this browser),
@@ -8,16 +10,17 @@
  * merge flagged, being re-checked or with a rewrite waiting, and when it was
  * last checked; a flagged chapter carries ⚠ and a note, and an admin may mark
  * it up to date). Right: one chapter — body (markdown, Mermaid
- * drawn), "Example from the code", "Where this lives" (a doc opens in the
- * Docs tab, any other file on the forge), Back / Next. At phone width the
- * rail stacks above the chapter.
+ * drawn), "Example from the code", "Read more in the wiki" (the chapter's
+ * `docs/` pages, by their wiki title, opened in the wiki), "Where this
+ * lives" (any other doc in the wiki too, any other file on the forge),
+ * Back / Next. At phone width the rail stacks above the chapter.
  *
  * No showcase: an admin's open builds the quick version at once (Showcase
  * 13, POST …/showcase/quick: from the README, docs and map, not the code);
  * a quick version says so, with "Draft a showcase from the code" beside it
  * (ShowcaseDraftButton: a ticket for the map's fleet, whose draft replaces
  * it). When the quick version cannot be built, "Draft a showcase" (or
- * "Start empty" without a repo or fleet). Everyone else "No showcase yet". A
+ * "Start empty" without a repo or fleet). Everyone else "No tour yet". A
  * draft reaches admins only (the server holds it back from the rest),
  * with a Publish button.
  *
@@ -62,7 +65,10 @@ import {
   readStoredAudience,
   sourceLabel,
   sourceTarget,
+  splitChapterSources,
   staleNote,
+  tourAudienceId,
+  wikiPageHref,
   suggestionOutcome,
   writeStoredAudience,
 } from './showcase.js';
@@ -82,7 +88,22 @@ const WARN = '#b45309';
 
 type RepoInfo = { docPaths: ReadonlySet<string>; fileWebUrlBase: string } | null;
 
-export function ShowcaseView() {
+export interface ShowcaseViewProps {
+  /** The open `?tour=`: an audience id (its tour), or TOUR_DEFAULT / null (the reader's stored audience). */
+  tour?: string | null;
+  /** The reader switched audience ("I'm a"): the tour follows. */
+  onAudienceChange?: (audienceId: string) => void;
+  /** Open a repo doc in the wiki (the tour lives there); without it, the doc is queued for the Wiki tab. */
+  onOpenDoc?: (path: string, hash: string | null) => void;
+  /** A wiki page's title, for "Read more in the wiki: <title>". */
+  pageTitle?: (path: string) => string | null;
+  /** Every load of the showcase, so the wiki's Tours list follows a publish or a quick build. */
+  onLoaded?: (data: ShowcaseData) => void;
+}
+
+const noTitle = () => null;
+
+export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTitle = noTitle, onLoaded }: ShowcaseViewProps = {}) {
   const mapId = useMindmapStore((s) => s.currentMapId);
   const members = useMindmapStore((s) => s.members);
   const user = useMindmapStore((s) => s.user);
@@ -116,6 +137,8 @@ export function ShowcaseView() {
   const mapRef = useRef(mapId);
   mapRef.current = mapId;
   const bodyRef = useRef<HTMLElement>(null);
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
 
   const load = useCallback(async () => {
     if (!mapId) return;
@@ -124,6 +147,7 @@ export function ShowcaseView() {
       if (mapRef.current !== mapId) return;
       setData(next);
       setError(null);
+      onLoadedRef.current?.(next);
       // The reader's own suggestions and what became of them (an admin's list holds everyone's: keep theirs).
       if (next.showcase) {
         api.listShowcaseSuggestions(mapId).then(
@@ -202,7 +226,7 @@ export function ShowcaseView() {
 
   const showcase = data?.showcase ?? null;
   const chapters = useMemo(() => readerChapters(data?.chapters ?? [], isAdmin), [data, isAdmin]);
-  const audience = pickAudience(showcase?.audiences ?? [], audienceId);
+  const audience = pickAudience(showcase?.audiences ?? [], tourAudienceId(showcase?.audiences ?? [], tour, audienceId));
   const current =
     chapters.find((c) => c.id === chapterId) ?? chapters.find((c) => isSuggested(audience, c)) ?? chapters[0] ?? null;
   const index = current ? chapters.indexOf(current) : -1;
@@ -262,8 +286,10 @@ export function ShowcaseView() {
   };
 
   const openDoc = (path: string, hash: string | null) => {
+    if (onOpenDoc) return onOpenDoc(path, hash);
     if (!mapId) return;
     queueDocOpen(mapId, path, hash);
+    useMindmapStore.getState().setWikiTour(null);
     setActiveView('wiki');
   };
 
@@ -293,9 +319,9 @@ export function ShowcaseView() {
       <div style={containerStyle}>
         {isAdmin ? (
           <div style={{ padding: '48px 24px', textAlign: 'center', color: MUTED }}>
-            <div style={{ fontSize: 14, fontWeight: 600, color: INK, marginBottom: 6 }}>No showcase yet</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: INK, marginBottom: 6 }}>No tour yet</div>
             <div style={{ fontSize: 13, maxWidth: 380, margin: '0 auto 14px', lineHeight: 1.6 }}>
-              A showcase walks a reader through what this map built, chapter by chapter, from the code in its repo.
+              A tour walks a reader through what this map built, chapter by chapter, from the code in its repo.
             </div>
             {quickError && (
               <div role="alert" style={{ fontSize: 12, color: '#b91c1c', maxWidth: 380, margin: '0 auto 12px' }}>
@@ -304,11 +330,11 @@ export function ShowcaseView() {
             )}
             {/* Drafting from the repo (Showcase 4/12): a ticket for the map's fleet, or "Start empty" without one. */}
             <div style={{ display: 'flex', justifyContent: 'center' }}>
-              <ShowcaseDraftButton />
+              <ShowcaseDraftButton label="Draft a tour" />
             </div>
           </div>
         ) : (
-          <Placeholder title="No showcase yet" body="This map has no showcase. When its owner publishes one, it shows up here." />
+          <Placeholder title="No tour yet" body="This map has no tour. When its owner publishes one, it shows up here." />
         )}
       </div>
     );
@@ -319,6 +345,8 @@ export function ShowcaseView() {
   const canSuggest = isAdmin || members.some((m) => m.userId === user?.id && (m.permission === 'edit' || m.permission === 'admin'));
   const myOnChapter = current ? mine.filter((s) => s.suggestedBy === me && s.chapterId === current.id) : [];
   const diveTitle = (diveId: string | null) => (current?.dives.find((d) => d.id === diveId)?.title ?? null);
+  // A chapter links the wiki page that explains a thing rather than repeating it (Wiki 3/5).
+  const sources = current ? splitChapterSources(current.sources, repo, pageTitle) : { wiki: [], rest: [] };
 
   return (
     <div style={{ ...containerStyle, display: 'flex', flexDirection: 'column' }}>
@@ -356,6 +384,7 @@ export function ShowcaseView() {
                   onChange={(e) => {
                     setAudienceId(e.target.value);
                     if (mapId) writeStoredAudience(mapId, e.target.value);
+                    onAudienceChange?.(e.target.value);
                   }}
                   style={selectStyle}
                 >
@@ -431,7 +460,7 @@ export function ShowcaseView() {
               <span style={{ flex: 1, minWidth: 200 }}>
                 <strong>{SHOWCASE_QUICK_NOTE}.</strong> {quickShowcaseReplaceNote(showcase, chapters)}
               </span>
-              <ShowcaseDraftButton label="Draft a showcase from the code" startEmpty={false} />
+              <ShowcaseDraftButton label="Draft a tour from the code" startEmpty={false} />
             </div>
           )}
           {showcase.status === 'draft' && (
@@ -490,10 +519,32 @@ export function ShowcaseView() {
                   </div>
                 </section>
               )}
-              {current.sources.length > 0 && (
+              {sources.wiki.length > 0 && mapId && (
+                <p style={{ fontSize: 13, color: MUTED, margin: '18px 0 0', lineHeight: 1.7 }} aria-label="Read more in the wiki">
+                  <span style={{ fontWeight: 600 }}>Read more in the wiki: </span>
+                  {sources.wiki.map((w, i) => (
+                    <span key={w.path}>
+                      {i > 0 && ', '}
+                      <a
+                        href={wikiPageHref(mapId, w.path)}
+                        title={w.path}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                          e.preventDefault();
+                          openDoc(w.path, w.hash);
+                        }}
+                        style={linkStyle}
+                      >
+                        {w.title}
+                      </a>
+                    </span>
+                  ))}
+                </p>
+              )}
+              {sources.rest.length > 0 && (
                 <p style={{ fontSize: 13, color: MUTED, margin: '18px 0 0', lineHeight: 1.7 }}>
                   <span style={{ fontWeight: 600 }}>Where this lives: </span>
-                  {current.sources.map((s, i) => {
+                  {sources.rest.map((s, i) => {
                     const target = sourceTarget(s, repo);
                     const label = sourceLabel(s);
                     return (

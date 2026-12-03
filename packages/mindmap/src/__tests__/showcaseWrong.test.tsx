@@ -94,7 +94,7 @@ beforeEach(() => {
     membersMapId: 'm1',
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
-    activeView: 'showcase',
+    activeView: 'wiki',
   });
 });
 afterEach(() => cleanup());

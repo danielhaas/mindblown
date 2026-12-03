@@ -8,6 +8,7 @@ import {
   resolveDepth,
   resolveView,
   serializeUrlState,
+  TOUR_DEFAULT,
   validateUrlState,
   type UrlState,
   type UrlStateContext,
@@ -102,6 +103,23 @@ describe('parseUrlState', () => {
     const s = state({ map: 'm1', view: 'wiki', page: 'docs/feature-tour/README.md' });
     expect(parseUrlState(serializeUrlState('', s))).toEqual(s);
     expect(serializeUrlState('?view=wiki&page=docs/api.md', state({ map: 'm1', view: 'list', page: 'docs/api.md' }))).toBe('?map=m1&view=list');
+  });
+
+  it('sends the retired showcase view to the tour in the wiki (pushes, mails and Slack links keep working)', () => {
+    expect(parseUrlState('?map=m1&view=showcase')).toEqual(state({ map: 'm1', view: 'wiki', tour: TOUR_DEFAULT }));
+    // Written back, the link is the wiki's, with the tour open.
+    expect(serializeUrlState('?map=m1&view=showcase', parseUrlState('?map=m1&view=showcase'))).toBe(`?map=m1&view=wiki&tour=${TOUR_DEFAULT}`);
+  });
+
+  it('reads the tour only with view=wiki, and round-trips it', () => {
+    expect(parseUrlState('?view=wiki&tour=newcomer').tour).toBe('newcomer');
+    expect(parseUrlState('?view=wiki').tour).toBeNull();
+    expect(parseUrlState('?view=list&tour=newcomer').tour).toBeNull();
+    const s = state({ map: 'm1', view: 'wiki', tour: 'newcomer' });
+    expect(parseUrlState(serializeUrlState('', s))).toEqual(s);
+    expect(serializeUrlState('?view=wiki&tour=newcomer', state({ map: 'm1', view: 'list', tour: 'newcomer' }))).toBe('?map=m1&view=list');
+    // Opening or closing a tour is navigation: Back returns to where the reader was.
+    expect(isNavChange(state({ view: 'wiki' }), state({ view: 'wiki', tour: TOUR_DEFAULT }))).toBe(true);
   });
 
   it('treats blank values as absent', () => {

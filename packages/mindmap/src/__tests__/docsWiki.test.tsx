@@ -15,6 +15,8 @@ vi.mock('../api.js', async (importOriginal) => ({
   readRepoDoc,
   getDocsFill,
   listDocDriftRuns,
+  // Tours (Wiki 3/5) are tested in wikiTours.test.tsx: no showcase here.
+  getShowcase: vi.fn(async () => ({ showcase: null, chapters: [] })),
   // The Ask box (Wiki 2/5, tested in wikiAsk.test.tsx) is off here: no test reaches the real network.
   aiConfig: vi.fn(async () => ({ capabilities: { chat: false } })),
 }));

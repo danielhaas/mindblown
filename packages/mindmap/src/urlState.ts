@@ -47,7 +47,16 @@ const PARAM = {
   reqVersionMode: 'rvm',
   // The Wiki tab's open page (a repo path); only with view=wiki.
   page: 'page',
+  // The Wiki tab's open tour (Wiki 3/5): an audience id, or TOUR_DEFAULT; only with view=wiki.
+  tour: 'tour',
 } as const;
+
+/**
+ * `?tour=` for "the map's showcase as a tour", no audience named: the
+ * reader's stored audience, else the first. What a retired
+ * `?view=showcase` link lands on.
+ */
+export const TOUR_DEFAULT = 'showcase';
 
 /** The literal `rv` value meaning "only requirements with no release". */
 export const REQ_VERSION_NONE = 'none';
@@ -79,7 +88,6 @@ const VIEW_IDS: ReadonlySet<string> = new Set<ActiveView>([
   'fleet',
   'files',
   'wiki',
-  'showcase',
   'setup',
 ]);
 
@@ -89,6 +97,8 @@ const LEGACY_VIEW: Record<string, ActiveView> = {
   asks: 'fleet',
   // The Docs tab became the Wiki tab (epic 99c56387).
   docs: 'wiki',
+  // The Showcase tab became a tour inside the wiki (Wiki 3/5): parseUrlState opens it.
+  showcase: 'wiki',
 };
 
 // ── Shape ──────────────────────────────────────────────────────
@@ -113,6 +123,8 @@ export interface UrlState {
   reqVersionMode: 'exact' | null;
   /** The Wiki tab's open page, a repo path (`docs/api.md`); null = its home page. */
   page: string | null;
+  /** The Wiki tab's open tour (an audience id, or TOUR_DEFAULT); null = none, a page shows. */
+  tour: string | null;
 }
 
 export const EMPTY_URL_STATE: UrlState = {
@@ -127,10 +139,11 @@ export const EMPTY_URL_STATE: UrlState = {
   reqVersion: null,
   reqVersionMode: null,
   page: null,
+  tour: null,
 };
 
 /** Keys that count as navigation — these push a history entry. */
-export const NAV_KEYS: readonly (keyof UrlState)[] = ['map', 'view', 'focus', 'node', 'page'];
+export const NAV_KEYS: readonly (keyof UrlState)[] = ['map', 'view', 'focus', 'node', 'page', 'tour'];
 
 // ── Parse ──────────────────────────────────────────────────────
 
@@ -178,6 +191,8 @@ export function parseUrlState(search: string): UrlState {
     reqVersionMode: readId(params, PARAM.reqVersionMode) === 'exact' ? 'exact' : null,
     // A page means something only on the wiki — a stray one on another view is dropped.
     page: view === 'wiki' ? readId(params, PARAM.page) : null,
+    // A retired `?view=showcase` link (pushes, mails, Slack) opens the tour.
+    tour: view === 'wiki' ? readId(params, PARAM.tour) ?? (rawView === 'showcase' ? TOUR_DEFAULT : null) : null,
   };
 }
 
@@ -217,6 +232,7 @@ export function serializeUrlState(search: string, state: UrlState): string {
   }
 
   if (state.page && state.view === 'wiki') params.set(PARAM.page, state.page);
+  if (state.tour && state.view === 'wiki') params.set(PARAM.tour, state.tour);
 
   const str = params.toString();
   return str === '' ? '' : `?${str}`;
@@ -265,6 +281,8 @@ export function validateUrlState(state: UrlState, ctx: UrlStateContext): UrlStat
     reqVersionMode: state.reqVersionMode,
     // Checked by the Wiki tab against the repo's files (a deleted page opens home).
     page: state.page,
+    // Checked by the tour against the showcase's audiences (an unknown one opens the default).
+    tour: state.tour,
   };
 }
 
