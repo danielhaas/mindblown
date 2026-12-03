@@ -35,6 +35,17 @@ describe('hiddenFromBoard', () => {
     expect(hiddenFromBoard({ status: 'todo' }, [todo])).toBe(false);
     expect(hiddenFromBoard({ status: null }, [todo])).toBe(false);
   });
+
+  it('keeps a proposal off the board until it is accepted (PM round, 03.12.2026)', () => {
+    const stamp = (state: 'proposed' | 'approved' | 'rejected') => ({ state });
+    expect(hiddenFromBoard({ status: null, tags: ['proposal'], approval: stamp('proposed') }, [todo])).toBe(true);
+    expect(hiddenFromBoard({ status: null, tags: ['proposal'], approval: null }, [todo])).toBe(true);
+    expect(hiddenFromBoard({ status: null, tags: ['Proposal'], approval: stamp('rejected') }, [todo])).toBe(true);
+    // Accepted: a ticket like any other.
+    expect(hiddenFromBoard({ status: 'todo', tags: ['proposal'], approval: stamp('approved') }, [todo])).toBe(false);
+    // A proposed stamp without the tag is an ordinary ticket waiting for approval — it stays.
+    expect(hiddenFromBoard({ status: null, tags: [], approval: stamp('proposed') }, [todo])).toBe(false);
+  });
 });
 
 describe('outsideGate — open tickets the fleet will not take', () => {

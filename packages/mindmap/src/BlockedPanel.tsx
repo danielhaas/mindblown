@@ -4,6 +4,8 @@ import { groupBlockers, resolveStatusDef, describeStalled, STALLED_GROUP_LABEL }
 import { useMindmapStore } from './store.js';
 import { useStalled } from './useStalled.js';
 import { dependencyNeighbourhood } from './blockedNeighbourhood.js';
+import { hiddenFromBoard, personHolds } from './kanban.js';
+import { useClock } from './useClock.js';
 
 type PanelMode = 'cause' | 'kind' | 'around';
 
@@ -61,7 +63,25 @@ export function useBlockedLeaves() {
     return out;
   }, [stalledLeaves, manual, depWaiting, nodes, computed]);
 
-  return { manual, depWaiting, stalled, total: manual.length + depWaiting.length + stalled.length };
+  // Held for a person (the Kanban's amber "Needs …" cards, kanban personHolds):
+  // not blocked by work, but "Nothing blocked 🎉" next to 17 of them read as
+  // all clear (PM round, 03.12.2026). Counted apart — open leaves on the
+  // board, not already listed above.
+  const now = useClock();
+  const waitOnPerson = useMemo(() => {
+    const listed = new Set([...manual, ...depWaiting, ...stalled].map((e) => e.node.id));
+    const isDone = (node: Node) =>
+      (computed.get(node.id)?.computedProgress ?? 0) >= 100 || resolveStatusDef(workflow ?? [], node.status)?.category === 'done';
+    let n = 0;
+    for (const id of personHolds(Object.values(nodes), workflow ?? [], new Date(now)).keys()) {
+      const node = nodes[id];
+      if (!node || node.childrenIds.length > 0 || listed.has(id) || isDone(node) || hiddenFromBoard(node, workflow ?? [])) continue;
+      n++;
+    }
+    return n;
+  }, [nodes, computed, workflow, manual, depWaiting, stalled, now]);
+
+  return { manual, depWaiting, stalled, total: manual.length + depWaiting.length + stalled.length, waitOnPerson };
 }
 
 /** `blocked` comes from the header's useBlockedLeaves(), so the panel opens with the button's count. */
@@ -72,7 +92,21 @@ export function BlockedPanel({ onClose, blocked }: { onClose: () => void; blocke
   const setFocusNode = useMindmapStore((s) => s.setFocusNode);
   const selectedNodeId = useMindmapStore((s) => s.selectedNodeId);
   const [mode, setMode] = useState<PanelMode>('cause');
-  const { manual, depWaiting, stalled, total } = blocked;
+  const setActiveView = useMindmapStore((s) => s.setActiveView);
+  const { manual, depWaiting, stalled, total, waitOnPerson } = blocked;
+  // The held cards are on the Kanban, each badged with who it needs.
+  const personLink = (lead: string) => (
+    <button
+      type="button"
+      data-testid="blocked-wait-on-person"
+      onClick={() => setActiveView('kanban')}
+      title="On the Kanban, each card says who it needs"
+      style={{ border: 'none', background: 'none', padding: 0, cursor: 'pointer', color: '#92400e', fontSize: 13, fontWeight: 600, fontFamily: 'inherit' }}
+    >
+      {lead}
+      {waitOnPerson} wait{waitOnPerson === 1 ? 's' : ''} on a person →
+    </button>
+  );
 
   // By cause and unblocker (#322) — the PM Cockpit's grouping (core
   // groupBlockers): one action for one person, not N free-text reasons.
@@ -181,6 +215,9 @@ export function BlockedPanel({ onClose, blocked }: { onClose: () => void; blocke
 
       {/* Body */}
       <div style={{ flex: 1, overflowY: 'auto' }}>
+        {mode !== 'around' && total > 0 && waitOnPerson > 0 && (
+          <div style={{ padding: '10px 16px', borderBottom: '1px solid #f1f5f9' }}>{personLink('Not listed here: ')}</div>
+        )}
         {mode === 'around' ? (
           !around ? (
             <div style={{ padding: 20, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>
@@ -209,7 +246,7 @@ export function BlockedPanel({ onClose, blocked }: { onClose: () => void; blocke
           )
         ) : total === 0 ? (
           <div style={{ padding: 20, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>
-            Nothing blocked. 🎉
+            {waitOnPerson > 0 ? personLink('Nothing blocked by work; ') : 'Nothing blocked. 🎉'}
           </div>
         ) : mode === 'cause' ? (
           <>
@@ -279,7 +316,7 @@ export function BlockedPanel({ onClose, blocked }: { onClose: () => void; blocke
       >
         {mode === 'around'
           ? 'Click a node to walk the chain from there.'
-          : <>"Manually blocked" reads <code>blockedReason</code>; "Waiting on dependencies" is derived from Finish-to-Start dependencies whose target is &lt; 100%.</>}
+          : 'Manually blocked: someone flagged what is in the way. Waiting on dependencies: a step it needs first is not finished yet.'}
       </div>
     </div>
   );

@@ -78,6 +78,8 @@ import {
   paragraphProposals,
   isOpenProposal,
   pageDecisions,
+  openDecisions,
+  buildIsDonePredicate,
   type DecisionEntry,
   type DocDriftRun,
   type Proposal,
@@ -744,6 +746,24 @@ export function DocsView() {
       window.removeEventListener('ws:docs', onPush);
     };
   }, [loadDecisions]);
+  // Decisions still to make (PM round, 03.12.2026): read off the map's tickets, owners by name.
+  const workflow = useMindmapStore((s) => s.currentMap?.statusWorkflow);
+  const computed = useMindmapStore((s) => s.computed);
+  const members = useMindmapStore((s) => (s.membersMapId === mapId ? s.members : null));
+  const loadMembers = useMindmapStore((s) => s.loadMembers);
+  useEffect(() => {
+    if (showDecisions && mapId) void loadMembers();
+  }, [showDecisions, mapId, loadMembers]);
+  const openDecisionList = useMemo(() => {
+    if (!showDecisions) return [];
+    const isDone = buildIsDonePredicate(workflow ?? []);
+    const nameOf = (id: string) => members?.find((m) => m.userId === id)?.name ?? null;
+    return openDecisions(
+      Object.values(nodes),
+      (n) => isDone(n.status) || (computed.get(n.id)?.computedProgress ?? 0) >= 100,
+      nameOf,
+    );
+  }, [showDecisions, nodes, workflow, computed, members]);
   const decisionLinks: DecisionLinks = {
     onOpenProposal: (nodeId) => {
       if (edit && !leaveEdit()) return;
@@ -1253,7 +1273,7 @@ export function DocsView() {
           {showPeople && mapId ? (
             <PeoplePane mapId={mapId} onBack={() => setShowPeople(false)} links={decisionLinks} />
           ) : showDecisions && mapId ? (
-            <DecisionsPane items={decisions} onBack={() => setShowDecisions(false)} links={decisionLinks} />
+            <DecisionsPane items={decisions} open={openDecisionList} onBack={() => setShowDecisions(false)} links={decisionLinks} />
           ) : proposalPane && mapId ? (
             <ProposalsPane
               mapId={mapId}

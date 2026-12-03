@@ -111,6 +111,13 @@ describe('parseUrlState', () => {
     expect(serializeUrlState('?map=m1&view=showcase', parseUrlState('?map=m1&view=showcase'))).toBe(`?map=m1&view=wiki&tour=${TOUR_DEFAULT}`);
   });
 
+  it('accepts the tabs\' on-screen names: ?view=overview is the Overview, ?view=today is Today (PM round, 03.12.2026)', () => {
+    expect(parseUrlState('?map=m1&view=overview').view).toBe('digest');
+    expect(parseUrlState('?map=m1&view=today').view).toBe('cockpit');
+    // Written back under the tab's id.
+    expect(serializeUrlState('?map=m1&view=overview', parseUrlState('?map=m1&view=overview'))).toBe('?map=m1&view=digest');
+  });
+
   it('reads the tour only with view=wiki, and round-trips it', () => {
     expect(parseUrlState('?view=wiki&tour=newcomer').tour).toBe('newcomer');
     expect(parseUrlState('?view=wiki').tour).toBeNull();

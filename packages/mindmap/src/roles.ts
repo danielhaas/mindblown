@@ -98,7 +98,9 @@ export const ROLE_CONFIG: Record<ViewRole, RoleConfig> = {
     // Gantt (Dan, 2026-11-19): without it the PM took List — a table with
     // dates — for the Gantt. On screen it sits next to Releases (VIEW_TABS).
     // Setup (#722): what the map could still switch on — shown to map admins only (App.tsx).
-    tabs: ['cockpit', 'fleet', 'gantt', 'releases', 'list', 'kanban', 'mindmap', 'files', 'wiki', 'setup'],
+    // Overview (PM round, 03.12.2026): the PM lens had dropped it — the one
+    // screen with release, pace and scope — and the PM missed it first.
+    tabs: ['cockpit', 'digest', 'fleet', 'gantt', 'releases', 'list', 'kanban', 'mindmap', 'files', 'wiki', 'setup'],
     panels: ['blocked', 'triage', 'sprint', 'planHealth', 'property', 'mapChat', 'aiChat'],
   },
   developer: {

@@ -24,9 +24,11 @@ import {
   SESSION_HOLD_TAG,
   FLEET_CHECK_TAG,
   FLEET_FIX_TAG,
+  holdTagPerson,
   hasBrief,
   matchesDispatchGate,
   parseGateEntry,
+  PROPOSAL_TAG,
   stepNotYetDue,
   type BlockedBy,
   type Node,
@@ -65,10 +67,26 @@ export function kanbanColumnId(
  * has no column for landed in Unset and counted as ready there (Navy,
  * 21.10.2026). A map whose workflow has a Cancelled column keeps showing it.
  */
-export function hiddenFromBoard(node: { status: string | null }, workflow: readonly StatusDef[]): boolean {
+export function hiddenFromBoard(
+  node: { status: string | null; tags?: string[]; approval?: { state: string } | null },
+  workflow: readonly StatusDef[],
+): boolean {
+  if (isUndecidedProposal(node)) return true;
   if (!node.status || !/^cancel+ed$/i.test(node.status)) return false;
   const status = node.status.toLowerCase();
   return !workflow.some((s) => s.id === node.status || s.name.toLowerCase() === status);
+}
+
+/**
+ * A proposal (tagged `proposal`) stays off the board until it is accepted:
+ * filed from the wiki with no status and no priority, open ones swelled
+ * "No status" from 20 to 43 in one session (PM round, 03.12.2026). They are
+ * decided on the wiki's Proposals pane; accepted, they come on as tickets.
+ * A declined one never does.
+ */
+export function isUndecidedProposal(node: { tags?: string[]; approval?: { state: string } | null }): boolean {
+  if (!(node.tags ?? []).some((t) => t.toLowerCase() === PROPOSAL_TAG)) return false;
+  return node.approval?.state !== 'approved';
 }
 
 export type DoneGroupKey = 'today' | 'week' | 'earlier';
@@ -315,6 +333,46 @@ function personHold(
     return { detail: hold.approval === 'rejected' ? 'Rejected: the fleet will not run it' : 'Needs a person: waits for approval', heldBy: null };
   }
   return null;
+}
+
+/**
+ * Who a person's hold waits on, by name: a `needs-<name>` tag on the ticket
+ * or on an ancestor ("needs-dan" → "Dan"), the nearest first. Null when no
+ * tag names anyone (needs-human, a proposed stamp) — then it is the map
+ * owner's, who answers by default (BlockerInfo.answerer).
+ */
+export function holdPersonName(node: Pick<Node, 'tags' | 'parentId'>, nodeMap: NodeMap): string | null {
+  const seen = new Set<string>();
+  for (let n: Pick<Node, 'tags' | 'parentId'> | undefined = node; n; n = n.parentId ? nodeMap.get(n.parentId) : undefined) {
+    for (const t of n.tags ?? []) {
+      const person = holdTagPerson(t);
+      if (person) return person;
+    }
+    if (!n.parentId || seen.has(n.parentId)) break;
+    seen.add(n.parentId);
+  }
+  return null;
+}
+
+const firstName = (name: string): string => name.trim().split(/\s+/)[0] ?? '';
+
+/**
+ * The amber card badge (PM round, 03.12.2026): "NEEDS YOU" read as "needs
+ * me" to every viewer. "Needs you" only when the viewer is the one it waits
+ * on, "Needs Dan" when that is someone else we can name, "Needs a person"
+ * otherwise. `named`: holdPersonName; `owner`: the map owner, who holds the
+ * unnamed ones — `name` null while the member list is not loaded.
+ */
+export function needsLabel(
+  named: string | null,
+  viewer: { id: string; name: string } | null,
+  owner: { id: string; name: string | null } | null,
+): string {
+  const viewerName = viewer ? firstName(viewer.name).toLowerCase() : null;
+  if (named) return viewerName && named.toLowerCase() === viewerName ? 'Needs you' : `Needs ${named}`;
+  if (owner && viewer && owner.id === viewer.id) return 'Needs you';
+  if (owner?.name && firstName(owner.name)) return `Needs ${firstName(owner.name)}`;
+  return 'Needs a person';
 }
 
 /**

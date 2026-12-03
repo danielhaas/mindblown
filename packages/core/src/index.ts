@@ -1009,8 +1009,11 @@ export {
   decisionSummary,
   MAX_DECISION_MATCHES,
   DECISION_MATCH_THRESHOLD,
+  DECISION_TAG,
+  decisionOptions,
+  openDecisions,
 } from './decisions.js';
-export type { DecisionSource, DecisionOutcome, DecisionEntry, DecisionList, DecisionLine, DecisionNode, AnsweredAsk, RevertedDocChange } from './decisions.js';
+export type { DecisionSource, DecisionOutcome, DecisionEntry, DecisionList, DecisionLine, DecisionNode, AnsweredAsk, RevertedDocChange, OpenDecision, OpenDecisionNode } from './decisions.js';
 export {
   WEEKLY_WINDOW_DAYS,
   WEEKLY_SECTION_MAX,
