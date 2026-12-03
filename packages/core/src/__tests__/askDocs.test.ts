@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   ASK_DOCS_PER_DAY,
+  cleanRepoPath,
+  CODE_OVER_COMMENTS_RULE,
   docChangeMergeDecision,
   docChangePrBody,
+  docMarkdownProblems,
+  stripSourcesLines,
   docChangeLabel,
   docChangeRevertBody,
   docFixPrTitle,
@@ -296,5 +300,85 @@ describe('a wiki paragraph fixed after "This is wrong" (Wiki 4/5)', () => {
     expect(docChangeLabel({ path: 'docs/glossary.md', heading: 'Node', created: false, askedByName: 'Rita', pr: { number: 4, url: 'u' }, source: 'wrong' })).toBe(
       'a paragraph of "Node" in docs/glossary.md fixed, marked wrong by Rita — PR #4',
     );
+  });
+});
+
+describe('the PR body tells the truth ("This is wrong" on a wiki paragraph)', () => {
+  const base = { askedBy: 'Rita', path: 'docs/data-model.md', created: false, check: { verdict: 'pass' as const, reasons: [] }, origin: 'wrong' as const };
+  const files = ['src/rows.ts', 'src/routes/boats.ts', 'src/db/schema.ts', 'src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'];
+
+  it('the check found the text misdescribes the code: says so, with its reason and every file it read', () => {
+    const body = docChangePrBody({ ...base, sources: files, waitReasons: [], checkVerdict: 'text', checkReason: 'The API accepts only 5, 6 or 10 rows.' });
+    expect(body).toContain('the check against the code found the text misdescribes it (“The API accepts only 5, 6 or 10 rows.”)');
+    expect(body).toContain(`Sources: ${files.map((f) => `\`${f}\``).join(', ')}`);
+    expect(body).not.toContain('(none named)');
+    expect(body).not.toContain('disagreed');
+  });
+
+  it('the reader overrode the check ("Only the text" against "matches the code"): the body says so, and it never merges on its own', () => {
+    const decision = docChangeMergeDecision({ files: [{ path: 'docs/data-model.md', additions: 1, deletions: 1 }], check: { verdict: 'pass', reasons: [] }, scan: [], usedToday: 0, readerOverrode: true });
+    expect(decision.merge).toBe(false);
+    expect(decision.reasons).toEqual(['the reader overrode the check, which found the text matches the code — a person decides']);
+    const body = docChangePrBody({ ...base, sources: files, waitReasons: decision.reasons, checkVerdict: 'product', checkReason: 'The text matches the code.' });
+    expect(body).toContain('The check against the code found the text matches the code (“The text matches the code.”); the reader disagreed with the check');
+    expect(body).not.toContain('found the text misdescribes it');
+    expect(body).toContain('- the reader overrode the check');
+    expect(body).not.toContain('Every guard held');
+  });
+
+  it('no verdict (the check failed): it does not claim the check found anything', () => {
+    const body = docChangePrBody({ ...base, sources: [], waitReasons: [], checkVerdict: null });
+    expect(body).toContain('The check against the code gave no verdict');
+    expect(body).not.toContain('misdescribes');
+  });
+
+  it('the wait reason for the new wording echoing the reader names the report, not a question', () => {
+    const wanted = 'boat rows accepts only five six or ten values';
+    const [finding] = scanDocText(`The column boat rows accepts only five six or ten values.`, wanted, 'report');
+    expect(finding.reason).toMatch(/from the reader's report \("How should it be\?"\)/);
+    expect(finding.reason).not.toContain('question');
+    expect(scanDocText(`The column boat rows accepts only five six or ten values.`, wanted)[0].reason).toBe("repeats the reader's question word for word");
+  });
+
+  it('repo paths the check names with lines or backticks still count as sources', () => {
+    expect(cleanRepoPath('./src/rows.ts:12-20')).toBe('src/rows.ts');
+    expect(cleanRepoPath('`src/rows.ts`')).toBe('src/rows.ts');
+    expect(cleanRepoPath('src/rows.ts#L4-L9')).toBe('src/rows.ts');
+  });
+});
+
+describe('generated markdown is valid before the PR', () => {
+  it('finds a code block left open, a bare `yaml` / `sh` line, and a doubled "Sources:" line', () => {
+    const broken = ['## CI and main', '', 'The workflow:', '', 'yaml', 'on: push', '', 'Run it:', '', 'sh', 'pnpm test', '', 'Sources: [`a.yml`](../a.yml)', 'Sources: [`a.yml`](../a.yml)'].join('\n');
+    expect(docMarkdownProblems(broken)).toEqual(['a bare `yaml` / `sh` line where a fenced code block (```yaml) should open', 'a section has more than one "Sources:" line']);
+    expect(docMarkdownProblems('Run:\n\n```sh\npnpm test\n')).toEqual(['a code block opened on line 3 is never closed']);
+  });
+
+  it('valid markdown passes: fenced blocks (a language name inside a fence is code), one Sources line per section', () => {
+    const ok = ['# A', '', '```yaml', 'yaml', 'on: push', '```', '', 'Sources: `a.yml`', '', '## B', '', '~~~sh', 'sh', '~~~', '', 'Sources: `b.sh`'].join('\n');
+    expect(docMarkdownProblems(ok)).toEqual([]);
+  });
+
+  it('broken markdown waits for a person', () => {
+    const d = docChangeMergeDecision({ files: [{ path: 'docs/ci-and-main.md', additions: 9, deletions: 0 }], check: { verdict: 'pass', reasons: [] }, scan: [], usedToday: 0, markdown: ['a section has more than one "Sources:" line'] });
+    expect(d).toEqual({ merge: false, reasons: ['the markdown is broken: a section has more than one "Sources:" line'] });
+  });
+
+  it("the writer's own Sources line goes: the section carries exactly one", () => {
+    expect(stripSourcesLines('Text.\n\nSources: `a.ts`\n**Sources:** `b.ts`')).toBe('Text.');
+    const draft = parseDocWriteReply(JSON.stringify({ path: 'docs/ci.md', heading: 'CI', after: '', body: 'Runs on push.\n\nSources: `ci.yml`', sources: ['ci.yml'] }));
+    expect(draft?.body).toBe('Runs on push.');
+    const { section } = newDocText(draft!);
+    expect(section.match(/^Sources:/gm)).toHaveLength(1);
+    expect(docMarkdownProblems(section)).toEqual([]);
+  });
+});
+
+describe('the code-over-comments rule', () => {
+  it('asks for the code that enforces a number, range or "every X" claim, never a comment', () => {
+    expect(CODE_OVER_COMMENTS_RULE).toMatch(/not its comments/);
+    expect(CODE_OVER_COMMENTS_RULE).toMatch(/a range/);
+    expect(CODE_OVER_COMMENTS_RULE).toMatch(/"every X does Y"/);
+    expect(CODE_OVER_COMMENTS_RULE).toMatch(/never a comment/);
   });
 });

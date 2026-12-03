@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   changeRequestBadge,
+  docBlockAt,
   parseShowcaseWrongReply,
+  reanchorWrongReport,
   showcaseChangeTicketBody,
   showcaseWrongTitle,
   ticketRef,
@@ -31,10 +33,65 @@ describe('validateShowcaseWrongInput', () => {
 describe('parseShowcaseWrongReply', () => {
   it('reads the JSON (fenced or not) and drops what is not asked for', () => {
     const raw = '```json\n{"verdict":"text","reason":" r ","title":"T","proposedText":"New.","files":["a.ts",3,""]}\n```';
-    expect(parseShowcaseWrongReply(raw)).toEqual({ verdict: 'text', reason: 'r', title: 'T', proposedText: 'New.', files: ['a.ts'] });
-    expect(parseShowcaseWrongReply('{"verdict":"product"}')).toEqual({ verdict: 'product', reason: '', title: '', proposedText: null, files: [] });
+    expect(parseShowcaseWrongReply(raw)).toEqual({ verdict: 'text', reason: 'r', title: 'T', proposedText: 'New.', files: ['a.ts'], anchor: null });
+    expect(parseShowcaseWrongReply('{"verdict":"product"}')).toEqual({ verdict: 'product', reason: '', title: '', proposedText: null, files: [], anchor: null });
     expect(parseShowcaseWrongReply('{"verdict":"maybe"}')).toBeNull();
     expect(parseShowcaseWrongReply('no json')).toBeNull();
+  });
+
+  it('a reply whose "does the text match the code" contradicts its verdict gives no verdict — the headline never says the opposite of the reason', () => {
+    const contradicts = parseShowcaseWrongReply('{"reason":"The text matches the code exactly.","textMatchesCode":true,"verdict":"text"}');
+    expect(contradicts?.verdict).toBeNull();
+    expect(contradicts?.reason).toMatch(/^The check contradicted itself.*What it said: The text matches the code exactly\.$/);
+    expect(parseShowcaseWrongReply('{"reason":"The code accepts 5, 6 or 10.","textMatchesCode":false,"verdict":"text"}')?.verdict).toBe('text');
+    expect(parseShowcaseWrongReply('{"reason":"Matches.","textMatchesCode":true,"verdict":"product"}')?.verdict).toBe('product');
+    expect(parseShowcaseWrongReply('{"reason":"No.","textMatchesCode":false,"verdict":"product"}')?.verdict).toBeNull();
+    expect(parseShowcaseWrongReply('{"verdict":"text","anchor":"  | boat_rows | 4–10 |  "}')?.anchor).toBe('| boat_rows | 4–10 |');
+  });
+});
+
+describe('a report on a table re-anchors to the table (anchor-table)', () => {
+  const PAGE = [
+    '# Data model',
+    '',
+    '| Column | Values |',
+    '| --- | --- |',
+    '| boat_rows | 4–10 |',
+    '| status | open, closed |',
+    '',
+    '## Enums',
+    '',
+    'Status is an enum of open and closed.',
+    '',
+    '```sh',
+    'pnpm db:migrate',
+    '',
+    'pnpm dev',
+    '```',
+    '',
+  ].join('\n');
+  const TABLE = PAGE.split('\n').slice(2, 6).join('\n');
+  const ENUMS = 'Status is an enum of open and closed.';
+
+  it('cuts the page into blocks as the Wiki tab does: a table whole, a heading alone, a code block whole', () => {
+    expect(docBlockAt(PAGE, PAGE.indexOf('boat_rows'))).toBe(TABLE);
+    expect(docBlockAt(PAGE, PAGE.indexOf('Enums'))).toBe('## Enums');
+    expect(docBlockAt(PAGE, PAGE.indexOf('pnpm dev'))).toBe('```sh\npnpm db:migrate\n\npnpm dev\n```');
+    expect(docBlockAt(PAGE, PAGE.length + 5)).toBeNull();
+  });
+
+  it('a complaint about a table cell filed under the paragraph after it moves to the table', () => {
+    expect(reanchorWrongReport(PAGE, ENUMS, '| boat_rows | 4–10 |')).toBe(TABLE);
+    // A piece of a row is enough.
+    expect(reanchorWrongReport(PAGE, ENUMS, 'boat_rows | 4–10')).toBe(TABLE);
+  });
+
+  it('stays where it was filed: no anchor, the same block, or text the page does not hold', () => {
+    expect(reanchorWrongReport(PAGE, ENUMS, null)).toBeNull();
+    expect(reanchorWrongReport(PAGE, ENUMS, '')).toBeNull();
+    expect(reanchorWrongReport(PAGE, ENUMS, 'an enum of open')).toBeNull();
+    expect(reanchorWrongReport(PAGE, TABLE, '| status | open, closed |')).toBeNull();
+    expect(reanchorWrongReport(PAGE, ENUMS, 'boat_rows accepts 5, 6 or 10')).toBeNull();
   });
 });
 

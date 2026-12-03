@@ -46,6 +46,8 @@ export interface DocDriftDocResult {
   path: string;
   /** Blob sha of the doc as checked; null when not read. */
   sha: string | null;
+  /** The default branch's commit the doc was checked against (the run's head); null/absent when the forge did not say or older runs. */
+  commit?: string | null;
   outcome: DocDriftOutcome;
   contradictions: DocDriftContradiction[];
   /** The sweep ticket: created by this run (stale) or still open (open). */

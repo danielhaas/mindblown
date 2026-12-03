@@ -15,7 +15,11 @@
  * On a wiki paragraph (Wiki 4/5, target `{ docPath, quote }`) "Only the
  * text" is a docs change (merged on its own when every guard holds, else a
  * PR), and with No AI on the map (`noAi`) there is no check at all: the
- * report is a ticket straight away.
+ * report is a ticket straight away. When the check finds the complaint is
+ * about another part of the page (the table above the link, say), the
+ * report moves there (`check.quote`) as a text fix. "Only the text" against
+ * a "matches the code" verdict is the reader overriding the check: allowed,
+ * said in the PR, and it never merges on its own.
  */
 import { useState } from 'react';
 import type { DocChange, ShowcaseChangeRequest, ShowcaseWrongCase, ShowcaseWrongCheck, ShowcaseWrongOutcome, ShowcaseWrongTarget } from '@mindblown/core';
@@ -97,7 +101,7 @@ export function ThisIsWrong({
       const check = await api.checkShowcaseWrong(mapId, { ...target, wanted });
       setChoice(check.verdict);
       setTitle(check.title);
-      setText(check.proposedText ?? quote);
+      setText(check.proposedText ?? check.quote ?? quote);
       setStep({ kind: 'decide', check });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -110,11 +114,20 @@ export function ThisIsWrong({
     setError(null);
     setStep({ kind: 'sending', check });
     try {
+      // The check moved the report to another part of the wiki page: it goes there.
+      const moved = target.docPath && check.quote ? { quote: check.quote } : {};
       const outcome = await api.reportShowcaseWrong(mapId, {
         ...target,
+        ...moved,
         wanted,
         case: picked,
-        ...(picked === 'product' ? { title: title || undefined, files: check.files, reason: check.reason || undefined } : { proposedText: text }),
+        ...(picked === 'product'
+          ? { title: title || undefined, files: check.files, reason: check.reason || undefined }
+          : {
+              proposedText: text,
+              // The PR body names what the check read and why — and, against its verdict, that the reader overrode it.
+              ...(target.docPath ? { files: check.files, reason: check.reason || undefined, checkVerdict: check.verdict } : {}),
+            }),
       });
       setStep({ kind: 'done', outcome });
       onFiled();
@@ -239,6 +252,11 @@ function Decide(p: {
     <div>
       <div role="status" style={{ margin: '4px 0 8px', color: INK }}>
         {verdictLine && <div style={{ fontWeight: 600 }}>{verdictLine}</div>}
+        {check.quote && (
+          <blockquote aria-label="The part this is about" style={{ margin: '4px 0', padding: '2px 8px', borderLeft: `3px solid ${HAIRLINE}`, color: MUTED, whiteSpace: 'pre-wrap', maxHeight: 120, overflow: 'auto' }}>
+            {check.quote}
+          </blockquote>
+        )}
         {check.reason && <div style={{ color: MUTED }}>{check.reason}</div>}
         {check.files.length > 0 && (
           <div style={{ color: FAINT, fontSize: 11.5, marginTop: 2 }}>
@@ -270,6 +288,11 @@ function Decide(p: {
           Ticket title
           <input value={p.title} onChange={(e) => p.setTitle(e.target.value)} disabled={p.sending} style={field} maxLength={200} />
         </label>
+      )}
+      {p.wiki && choice === 'text' && check.verdict === 'product' && (
+        <div role="note" style={{ color: MUTED, marginBottom: 8 }}>
+          You disagree with the check: your wording goes to the docs as a pull request that says so, and a person decides — it never merges on its own.
+        </div>
       )}
       {choice === 'text' && (
         <label style={{ display: 'block', color: MUTED, marginBottom: 8 }}>

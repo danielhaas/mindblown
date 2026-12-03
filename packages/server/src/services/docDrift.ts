@@ -35,6 +35,7 @@
  */
 import {
   buildIsDonePredicate,
+  CODE_OVER_COMMENTS_RULE,
   DOC_DRIFT_INTERVAL_DAYS,
   DOC_DRIFT_TAG,
   docDriftTicketBrief,
@@ -55,7 +56,7 @@ import { consumerOf, getMapAiPolicy, resolveProviderForMap } from '../ai/policy.
 import type { ChatProvider, NormalizedMessage, NormalizedToolCall } from '../ai/providers/types.js';
 import { listRepoDocs, readRepoDoc, snapshot } from './repoDocs.js';
 import { readRepoFile, searchRepo } from './repoCode.js';
-import { checkShowcaseForSweep, publishedShowcaseSections } from './showcaseFreshness.js';
+import { checkShowcaseForSweep, headCommit, publishedShowcaseSections } from './showcaseFreshness.js';
 import { broadcast } from '../ws.js';
 
 /** Docs checked per run. */
@@ -87,6 +88,8 @@ const NOT_CHECKED = /(^|\/)(node_modules|vendor|third_party|\.github)\/|(^|\/)(C
 export const DOC_DRIFT_SYSTEM_PROMPT = `You check one markdown document of a software repository against the repository's code. Docs drift: they keep describing a service, library, command, config key, file, endpoint or behaviour the code no longer has.
 
 You get the document. Use the tools to check its factual claims about the code: search_repo finds where something is (or that it is not), read_repo_file reads a file. Check the claims that matter to a reader — what the project uses (services, providers, frameworks), how to run, build, configure and deploy it, what files, commands, endpoints, env variables and features exist. Skip plans, roadmaps, opinions and history: a doc may say what is planned.
+
+${CODE_OVER_COMMENTS_RULE} So a doc's number, range or "every X does Y" claim is checked against the code that enforces it; a code comment saying the same is no evidence that it is true, and a code comment is never the evidence for a contradiction either.
 
 Report ONLY concrete contradictions: the doc says X, the code shows not-X, and you can name the file (and line) that shows it. A claim you could not check, or only suspect, is not a contradiction. Something the doc leaves out is not a contradiction. Do not report style, typos or broken links.
 
@@ -330,6 +333,8 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
     const list = await listRepoDocs(mapId);
     run.docsTotal = list.docs.length;
     const snap = await snapshot(mapId);
+    // The commit the docs are checked against — the wiki shows it per page ("checked against the code <date>, <commit>").
+    const commit = await headCommit(mapId);
     const previous = await runsDb.listRuns(mapId, 20);
     const lastChecked = new Map<string, string>();
     const sectionChecked = new Map<string, string>();
@@ -351,7 +356,7 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
 
     let checked = 0;
     for (const doc of docsToCheck(list.docs, lastChecked)) {
-      const result: DocDriftDocResult = { path: doc.path, sha: doc.sha, outcome: 'skipped', contradictions: [], nodeId: null, note: null };
+      const result: DocDriftDocResult = { path: doc.path, sha: doc.sha, outcome: 'skipped', contradictions: [], nodeId: null, note: null, commit };
       const open = openTicketFor(doc.path, live, filedIds.get(doc.path) ?? new Set(), isDone);
       if (open) {
         run.docs.push({ ...result, sha: null, outcome: 'open', nodeId: open.id, note: `Ticket "${open.text}" is still open.` });

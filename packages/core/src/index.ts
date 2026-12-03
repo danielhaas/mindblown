@@ -817,6 +817,8 @@ export {
   validateShowcaseWrongInput,
   showcaseWrongTitle,
   parseShowcaseWrongReply,
+  docBlockAt,
+  reanchorWrongReport,
   showcaseChangeTicketBody,
   ticketRef,
   changeRequestBadge,
@@ -855,6 +857,10 @@ export {
   hiddenCitationReason,
   docChangePrTitle,
   docChangePrBody,
+  docMarkdownProblems,
+  stripSourcesLines,
+  cleanRepoPath,
+  CODE_OVER_COMMENTS_RULE,
   docChangeRevertBody,
   docChangeLabel,
 } from './askDocs.js';
@@ -879,7 +885,7 @@ export {
 // The Wiki tab (epic 99c56387): home page, sidebar sections, search
 export { isWikiPagePath, wikiReadsText, wikiTitle, buildWiki, searchWiki } from './wiki.js';
 export type { WikiDocInput, WikiPageLink, WikiReferencePage, WikiGroup, WikiStructure, WikiSearchHit } from './wiki.js';
-export { wikiFreshness, wikiDriftReason } from './wikiFreshness.js';
+export { wikiFreshness, wikiDriftReason, wikiCheckedLine } from './wikiFreshness.js';
 export type { WikiFreshness } from './wikiFreshness.js';
 export type { DocsPageKind, DocsGapStatus, DocsPageSpec, DocsGapEntry, DocsGap, RepoDocInput, DocsFillPrFile, DocsFillReadiness, DocsFillStart } from './docsFill.js';
 // What readers may see (Onboarding 2/6): repo files hidden from users below edit (server services/readerVisibility.ts)
