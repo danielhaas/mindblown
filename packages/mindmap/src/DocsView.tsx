@@ -101,6 +101,7 @@ import { ShowcaseView } from './ShowcaseView.js';
 import { isOpenTour, pickAudience, readStoredAudience, tourEntries } from './showcase.js';
 import { TOUR_DEFAULT } from './urlState.js';
 import { DocsFillButton } from './DocsFillButton.js';
+import { WikiSetupCard } from './WikiSetupCard.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseWrong.js';
 import { SuggestChangeLink, SuggestIdeaButton } from './SuggestProposal.js';
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
@@ -1032,10 +1033,15 @@ export function DocsView() {
   if (listError) {
     const noRepo = listError.code === 'NO_REPO';
     const why = (
-      <Placeholder
-        title={noRepo ? 'No repository connected' : 'Could not read the repository'}
-        body={noRepo ? 'Connect a GitHub or Gitea repo to this map (account menu → GitHub integration…) and its docs show up here as a wiki.' : listError.message}
-      />
+      <>
+        <div style={{ maxWidth: 860, padding: '16px 24px 0' }}>
+          <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+        </div>
+        <Placeholder
+          title={noRepo ? 'No repository connected' : 'Could not read the repository'}
+          body={noRepo ? 'Connect a GitHub or Gitea repo to this map (account menu → GitHub integration…) and its docs show up here as a wiki.' : listError.message}
+        />
+      </>
     );
     // No repo and no tour: only the connect line and "Draft a tour".
     if (!toursSection && !tourPane) return <div style={containerStyle}>{why}</div>;
@@ -1204,6 +1210,10 @@ export function DocsView() {
 
         {tourPane || (
         <main className="mb-docs-body" ref={bodyRef}>
+          {/* The Wiki setup card (admins): what is still open before the wiki is ready for readers. */}
+          <div style={{ maxWidth: 860 }}>
+            <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+          </div>
           {askOn && mapId && (
             <ShowcaseAskPanel
               key={mapId}

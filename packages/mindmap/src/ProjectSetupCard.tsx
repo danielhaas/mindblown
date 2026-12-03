@@ -15,6 +15,7 @@
 import { useMemo, useState } from 'react';
 import { projectSetup, type SetupStepId } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
+import { WikiSetupCard } from './WikiSetupCard.js';
 
 /** Setup completed (or the card dismissed) this recently: the pointer shows. Older maps (the #557 backfill) never get it. */
 export const SETUP_POINTER_DAYS = 7;
@@ -128,6 +129,8 @@ export function ProjectSetupCard({ onContinue }: { onContinue: (step: SetupStepI
           </li>
         ))}
       </ul>
+      {/* The wiki's own setup (WikiSetupCard): one line here, the steps on the Wiki tab. */}
+      <WikiSetupCard compact />
       <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
         <button
           type="button"

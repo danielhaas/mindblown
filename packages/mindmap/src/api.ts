@@ -2,6 +2,9 @@ import type {
   ShowcaseDraftReadiness,
   DocsFillReadiness,
   DocsFillStart,
+  WikiSetupStatus,
+  WikiSetupStepId,
+  WikiCitationHit,
   CommentKind,
   LeaveRange,
   FlagBlockerKind,
@@ -1002,6 +1005,21 @@ export function getDocsFill(mapId: string): Promise<DocsFillReadiness> {
 /** "Fill the docs": the gap check and a ticket for the map's fleet (none when every page is covered). */
 export function startDocsFill(mapId: string): Promise<DocsFillStart> {
   return request(`/api/maps/${mapId}/showcase/docs-fill`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+/** The Wiki setup card (admin): every step before the map's wiki is ready for readers. */
+export function getWikiSetup(mapId: string): Promise<WikiSetupStatus> {
+  return request<WikiSetupStatus>(`/api/maps/${mapId}/wiki-setup`);
+}
+
+/** The steps the owner does not want on this map. */
+export function setWikiSetupDismissed(mapId: string, dismissed: WikiSetupStepId[]): Promise<{ dismissed: WikiSetupStepId[] }> {
+  return request(`/api/maps/${mapId}/wiki-setup/dismissed`, { method: 'PUT', body: JSON.stringify({ dismissed }) });
+}
+
+/** "File a fix": a ticket for the fleet to rewrite the docs and tour sections that cite files hidden from readers. */
+export function fileWikiReaderFix(mapId: string): Promise<{ node: Node | null; created: boolean; hits: WikiCitationHit[]; message: string }> {
+  return request(`/api/maps/${mapId}/wiki-setup/reader-fix`, { method: 'POST', body: JSON.stringify({}) });
 }
 
 /**
