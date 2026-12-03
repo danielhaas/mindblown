@@ -33,7 +33,7 @@ export const DOCS_COVERED_MARKER = 'Covered by the docs:';
 /** Runs of this many words from the question may not appear in the written text. */
 export const QUESTION_ECHO_WORDS = 6;
 
-export type DocChangeStatus = 'merged' | 'merging' | 'waiting' | 'refused';
+export type DocChangeStatus = 'merged' | 'merging' | 'waiting' | 'refused' | 'closed';
 
 /** The second check's verdict. */
 export interface DocChangeCheck {
@@ -76,6 +76,7 @@ export interface DocChange {
    * merging — every guard holds; the forge has not merged it yet (checks still running) — retried
    * waiting — the PR waits for a person (see reasons)
    * refused — no PR: the text holds something that may not even go to a branch (a secret, an internal host)
+   * closed  — a person closed the waiting PR unmerged (Approvals → Close, or on the forge)
    */
   status: DocChangeStatus;
   check: DocChangeCheck | null;
@@ -632,4 +633,58 @@ export function docChangeLabel(change: Pick<DocChange, 'path' | 'heading' | 'cre
         ? `, ${change.source === 'wrong' ? 'marked wrong' : change.source === 'proposal' ? 'after a suggestion' : 'asked'} by ${change.askedByName}`
         : '';
   return `${what}${who}${change.pr ? ` — PR #${change.pr.number}` : ''}`;
+}
+
+// ── Docs PRs waiting for a person (the Approvals page) ───────────
+
+/** A docs PR that waits for a person — one row per PR (a docs fill writes several pages in one). */
+export interface WaitingDocPr {
+  mapId: string;
+  mapName: string;
+  pr: { number: number; url: string };
+  /** What it changes: one line per page or paragraph (docChangeLabel without the PR). */
+  changes: Array<{ id: string; path: string; source: DocChange['source']; label: string }>;
+  /** Why it waits — the doc changes' reasons, each once. */
+  reasons: string[];
+  createdAt: string;
+  /** The reader may merge or close it: a person with edit on the map. */
+  canDecide: boolean;
+}
+
+export interface WaitingDocPrList {
+  items: WaitingDocPr[];
+}
+
+/** POST /api/maps/:id/doc-prs/:prNumber/{merge,close} → the PR's rows after it. */
+export interface DocPrDecision {
+  status: 'merged' | 'closed';
+  pr: { number: number; url: string };
+}
+
+/** The wiki's "a fix is waiting" marker: a docs change of a page whose PR waits for a person. */
+export interface WaitingDocChange {
+  id: string;
+  path: string;
+  source: DocChange['source'];
+  /** A "This is wrong" fix: the paragraph it replaces (the marker sits on it). Null: the page as a whole. */
+  quote: string | null;
+  pr: { number: number; url: string };
+}
+
+/** Waiting doc changes grouped by PR, oldest PR first; rows without a PR are left out. */
+export function groupWaitingDocChanges<T extends Pick<DocChange, 'pr' | 'createdAt'>>(changes: readonly T[]): Array<{ pr: { number: number; url: string }; changes: T[] }> {
+  const byPr = new Map<number, { pr: { number: number; url: string }; changes: T[] }>();
+  for (const c of changes) {
+    if (!c.pr) continue;
+    const g = byPr.get(c.pr.number) ?? { pr: c.pr, changes: [] };
+    g.changes.push(c);
+    byPr.set(c.pr.number, g);
+  }
+  const first = (g: { changes: T[] }) => Math.min(...g.changes.map((c) => Date.parse(c.createdAt) || 0));
+  return [...byPr.values()].sort((a, b) => first(a) - first(b));
+}
+
+/** The wiki marker's text. */
+export function waitingDocFixLabel(pr: { number: number }): string {
+  return `A fix is waiting · PR #${pr.number}`;
 }

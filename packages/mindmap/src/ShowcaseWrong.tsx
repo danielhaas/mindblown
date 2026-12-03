@@ -23,7 +23,7 @@
  */
 import { useState } from 'react';
 import type { DocChange, ShowcaseChangeRequest, ShowcaseWrongCase, ShowcaseWrongCheck, ShowcaseWrongOutcome, ShowcaseWrongTarget } from '@mindblown/core';
-import { changeRequestBadge } from '@mindblown/core';
+import { changeRequestBadge, waitingDocFixLabel } from '@mindblown/core';
 import * as api from './api.js';
 
 const INK = '#1e293b';
@@ -360,6 +360,15 @@ export function ChangeRequestBadge({ request }: { request: ShowcaseChangeRequest
     <span className="mb-change-badge" title={title}>
       {label}
     </span>
+  );
+}
+
+/** "A fix is waiting · PR #N" on a wiki paragraph whose docs fix waits for a person — the PR, a link. */
+export function WaitingFixBadge({ pr }: { pr: { number: number; url: string } }) {
+  return (
+    <a className="mb-change-badge" href={pr.url} target="_blank" rel="noreferrer" title="A docs fix of this paragraph waits for a person to merge it" data-testid="waiting-fix-badge">
+      {waitingDocFixLabel(pr)}
+    </a>
   );
 }
 

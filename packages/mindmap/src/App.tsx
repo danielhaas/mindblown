@@ -1942,6 +1942,10 @@ export function App() {
             Maps
           </button>
 
+          {/* The only way into the inbox: at the start of the bar, where an
+              overflowing row of tabs and buttons never pushes it off screen. */}
+          <ApprovalsBadge />
+
           <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
 
           <EditableMapName
@@ -2308,8 +2312,6 @@ export function App() {
             )}
           </button>
           )}
-
-          <ApprovalsBadge />
 
           <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
 

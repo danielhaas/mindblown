@@ -143,6 +143,17 @@ describe('proposals in the wiki', () => {
     expect(titles()[0]).toContain('+2');
   });
 
+  it('one count everywhere: "waiting for a decision" — an accepted one is not waiting, in the list and in the sidebar', async () => {
+    api.listMapProposals.mockResolvedValue({ items: [...ITEMS, proposal({ nodeId: 'p6', title: 'Accepted already', stage: 'accepted' })] });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    const nav = await screen.findByRole('navigation', { name: 'Proposals' });
+    // p1, p2, p4, p5 wait; the declined p3 and the accepted p6 do not.
+    expect(await within(nav).findByLabelText('4 waiting for a decision')).toBeTruthy();
+    fireEvent.click(within(nav).getByRole('button', { name: /Proposals/ }));
+    expect(screen.getByTestId('proposals-count').textContent).toBe('4 waiting for a decision · 6 proposals');
+  });
+
   it('a reader +1s and comments; the proposal shows its paragraph with a link to the page', async () => {
     const p = ITEMS[0];
     api.supportProposal.mockResolvedValue(p);

@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   readRepoDoc: vi.fn(),
   getDocsFill: vi.fn(),
   listWikiChangeRequests: vi.fn(),
+  listWaitingDocChanges: vi.fn(),
   checkShowcaseWrong: vi.fn(),
   reportShowcaseWrong: vi.fn(),
 }));
@@ -52,6 +53,7 @@ beforeEach(() => {
   api.readRepoDoc.mockReset().mockResolvedValue({ path: PAGE, sha: 'sha-g', size: 10, text: TEXT, utf8: true, webUrl: `https://f/o/r/blob/main/${PAGE}` });
   api.getDocsFill.mockReset().mockResolvedValue({ enabled: false, canFill: true, reason: null, message: null, openTicket: null, started: false, offer: false });
   api.listWikiChangeRequests.mockReset().mockResolvedValue([]);
+  api.listWaitingDocChanges.mockReset().mockResolvedValue([]);
   api.checkShowcaseWrong.mockReset();
   api.reportShowcaseWrong.mockReset();
   useMindmapStore.setState({
@@ -110,6 +112,32 @@ describe('"This is wrong" on the Wiki tab', () => {
     expect(screen.getAllByText('Change requested · #9')).toHaveLength(1);
     // Right under the first paragraph.
     expect(badge.closest('.mb-wrong-row')?.previousElementSibling?.textContent).toBe('A node is a task.\nIt has no estimate.');
+  });
+
+  it('a docs fix waiting for a person marks the paragraph it replaces — "A fix is waiting", the PR a link', async () => {
+    const pr = { number: 4, url: 'https://f/o/r/pull/4' };
+    api.listWaitingDocChanges.mockResolvedValue([
+      { id: 'c1', path: PAGE, source: 'wrong', quote: PARA, pr },
+      { id: 'c2', path: PAGE, source: 'wrong', quote: 'A paragraph no longer there.', pr: { number: 5, url: 'https://f/o/r/pull/5' } },
+      { id: 'c3', path: 'docs/other.md', source: 'wrong', quote: PARA, pr: { number: 6, url: 'https://f/o/r/pull/6' } },
+    ]);
+    render(<DocsView />);
+    const badge = await screen.findByRole('link', { name: 'A fix is waiting · PR #4' });
+    expect(badge.getAttribute('href')).toBe(pr.url);
+    expect(screen.getAllByTestId('waiting-fix-badge')).toHaveLength(1);
+    expect(badge.closest('.mb-wrong-row')?.previousElementSibling?.textContent).toBe('A node is a task.\nIt has no estimate.');
+    // No paragraph fix: no page banner.
+    expect(screen.queryByTestId('waiting-doc-change')).toBeNull();
+    expect(api.listWaitingDocChanges).toHaveBeenCalledWith('m1');
+  });
+
+  it('a waiting change that is no paragraph fix (a new section) puts a banner on the page', async () => {
+    api.listWaitingDocChanges.mockResolvedValue([{ id: 'c1', path: PAGE, source: 'ask', quote: null, pr: { number: 3, url: 'https://f/o/r/pull/3' } }]);
+    render(<DocsView />);
+    const banner = await screen.findByTestId('waiting-doc-change');
+    expect(banner.textContent).toContain('A change to this page waits for a person: PR #3');
+    expect(screen.getByRole('link', { name: 'PR #3' }).getAttribute('href')).toBe('https://f/o/r/pull/3');
+    expect(screen.queryByTestId('waiting-fix-badge')).toBeNull();
   });
 
   it('No AI on the map: no check — "Create ticket" files it straight away', async () => {

@@ -34,12 +34,14 @@ import {
   buildIsDonePredicate,
   DUPLICATE_WINDOW_MS,
   EPIC_HOLD_TAG,
+  MAX_TICKET_MATCHES,
+  PLAIN_MATCH_THRESHOLD,
+  plainMatchReason,
   PROPOSAL_SPAM_TAG,
   isJunkRequest,
   isProposer,
   nearIdenticalTitles,
   proposalRateRefusal,
-  rankTicketCandidates,
   UNCLEAR_REQUEST,
   validateDecideBatchInput,
   type DecideProposalsInput,
@@ -49,6 +51,7 @@ import {
   PROPOSALS_PARENT,
   proposalStage,
   proseMirrorToPlainText,
+  rankTicketCandidates,
   resolveStatusDef,
   ticketRef,
   userReporter,
@@ -272,7 +275,9 @@ export async function listOpenProposals(userId: string): Promise<OpenProposal[]>
 /**
  * What "Merge into…" offers for this proposal: the map's open tickets and
  * the other waiting proposals — not done, not declined or merged away,
- * not the root or the Proposals container.
+ * not the root or the Proposals container. The duplicate check's matches
+ * (the plain search "Suggest a change" ranks with) come first, each with
+ * its reason; the rest follow in map order.
  */
 export async function mergeTargets(mapId: string, nodeId: string): Promise<ProposalMergeTarget[] | ProposalError> {
   const row = await proposalOnMap(mapId, nodeId);
@@ -287,9 +292,20 @@ export async function mergeTargets(mapId: string, nodeId: string): Promise<Propo
     if (n.status === 'done' || n.status === 'cancelled' || isDone(n.status)) continue;
     const isProposal = proposals.has(n.id);
     if (!isProposal && n.text === PROPOSALS_PARENT && n.tags.includes(PROPOSAL_TAG)) continue;
-    out.push({ nodeId: n.id, title: n.text, isProposal, status: n.status ?? null });
+    out.push({ nodeId: n.id, title: n.text, isProposal, status: n.status ?? null, match: null });
   }
-  return out;
+  const self = data.nodes.find((n) => n.id === nodeId);
+  const text = self ? `${self.text}\n${proseMirrorToPlainText(self.description)}` : '';
+  const described = new Map(data.nodes.map((n) => [n.id, proseMirrorToPlainText(n.description)]));
+  const ranked = rankTicketCandidates(
+    text,
+    out.map((t) => ({ nodeId: t.nodeId, title: t.title, description: described.get(t.nodeId) ?? '', isProposal: t.isProposal, status: t.status, supporters: 0 })),
+  )
+    .filter((r) => r.score >= PLAIN_MATCH_THRESHOLD)
+    .slice(0, MAX_TICKET_MATCHES);
+  const matches = new Map(ranked.map((r) => [r.candidate.nodeId, plainMatchReason(r.words)]));
+  const first = ranked.map((r) => out.find((t) => t.nodeId === r.candidate.nodeId)!).map((t) => ({ ...t, match: matches.get(t.nodeId)! }));
+  return [...first, ...out.filter((t) => !matches.has(t.nodeId))];
 }
 
 async function proposalOnMap(mapId: string, nodeId: string): Promise<proposalDb.ProposalRow | ProposalError> {
