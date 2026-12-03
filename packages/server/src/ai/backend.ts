@@ -12,6 +12,7 @@ import * as showcaseDraft from '../services/showcaseDraft.js';
 import { buildQuickShowcase } from '../services/showcaseQuick.js';
 import * as askDocs from '../services/askDocs.js';
 import * as docsFill from '../services/docsFill.js';
+import * as wikiSetup from '../services/wikiSetup.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, pageDecisions, parseTickWindow, searchDecisions, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -377,6 +378,12 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       return ready;
     },
     startDocsFill: (mapId) => docsFill.startDocsFill(mapId, userId),
+    async getWikiSetup(mapId) {
+      const status = await wikiSetup.wikiSetupStatus(mapId);
+      if (!status) throw new Error(`Map ${mapId} not found`);
+      return status;
+    },
+    fileWikiReaderFix: (mapId) => wikiSetup.fileReaderFix(mapId, userId),
 
     async createNode(mapId, parentId, text, fields) {
       // Wrong-map guard: same as the REST create — created, held, reported.
@@ -929,6 +936,9 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   // Fill the docs: GET/POST /api/maps/:id/showcase/docs-fill ask admin.
   'getDocsFill',
   'startDocsFill',
+  // The Wiki setup card: GET /api/maps/:id/wiki-setup and POST …/reader-fix ask admin.
+  'getWikiSetup',
+  'fileWikiReaderFix',
   // What readers may see: GET/PUT /api/maps/:id/docs/visibility ask admin.
   'getReaderVisibility',
   'setReaderVisibility',
