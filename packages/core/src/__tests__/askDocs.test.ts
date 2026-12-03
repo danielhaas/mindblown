@@ -161,6 +161,7 @@ describe('the guards', () => {
       `const clientSecret = 'AbC9dEf2GhI7jKl4MnO1pQr8StU3vWx6YzA0bCd5';`,
       `"client_secret": "GOCSPX-a8F3k2J4h5G6d7S8q9W0e1R2"`,
       `CLIENT_SECRET=a8f3k2j4h5g6d7s8q9w0`,
+      `BOT_TOKEN=123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`,
       `token = "ghp_abcdefghijklmnopqrstuvwxyz0123"`,
       `const key = "sk-abcdefghijklmnopqrstuvwxyz0123";`,
       `WEBHOOK_TOKEN_URL = "https://hooks.example.com/services/T0A1B2C3/a8f3k2j4h5g6d7s8q9w0"`,

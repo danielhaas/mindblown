@@ -344,7 +344,7 @@ function secretValue(quoted: string | undefined, bare: string | undefined): bool
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
     return value.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[/?&=#]+/).some(looksLikeSecret);
   }
-  if (quoted === undefined && !/^[A-Za-z0-9_+/=-]+$/.test(value)) return false;
+  if (quoted === undefined && !/^[A-Za-z0-9_+/=:-]+$/.test(value)) return false;
   return looksLikeSecret(value);
 }
 
