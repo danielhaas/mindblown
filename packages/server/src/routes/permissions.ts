@@ -7,6 +7,10 @@ import { isFleetUser } from '../db/fleets.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { sendMapInvitationEmail } from '../lib/email.js';
 
+/** Onboarding 1/6: an invite's role label and personal line are short. */
+const ROLE_LABEL_MAX = 60;
+const NOTE_MAX = 500;
+
 export async function permissionRoutes(app: FastifyInstance): Promise<void> {
   // 401 anonymous, 403 non-member, before the handlers' own admin checks (#403).
   guardMapRoutes(app);
@@ -29,7 +33,7 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
         });
       }
 
-      const body = req.body as { email?: string; permission?: string };
+      const body = req.body as { email?: string; permission?: string; roleLabel?: unknown; note?: unknown };
       if (!body.email || !body.permission) {
         return reply.status(400).send({
           error: { code: 'VALIDATION_ERROR', message: 'email and permission are required' },
@@ -41,6 +45,16 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
           error: { code: 'VALIDATION_ERROR', message: 'permission must be view, edit, or admin' },
         });
       }
+
+      // Onboarding 1/6: the role named to the invitee (display only) and a personal line for the mail.
+      if ((body.roleLabel !== undefined && body.roleLabel !== null && typeof body.roleLabel !== 'string') ||
+          (body.note !== undefined && body.note !== null && typeof body.note !== 'string')) {
+        return reply.status(400).send({
+          error: { code: 'VALIDATION_ERROR', message: 'roleLabel and note are text' },
+        });
+      }
+      const roleLabel = typeof body.roleLabel === 'string' ? body.roleLabel.trim().slice(0, ROLE_LABEL_MAX) || null : null;
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, NOTE_MAX) || null : null;
 
       // Find user by email
       const [targetUser] = await db
@@ -65,6 +79,7 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
               body.email,
               body.permission as permDb.PermissionLevel,
               userId,
+              roleLabel,
             )),
             pending: true as const,
           }
@@ -72,6 +87,7 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
             req.params.mapId,
             targetUser!.id,
             body.permission as permDb.PermissionLevel,
+            { roleLabel, invitedBy: userId },
           );
 
       // Fire-and-forget invitation email. Errors are logged inside the
@@ -81,11 +97,36 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
         inviterId: userId,
         recipientEmail: body.email,
         isNewUser,
+        roleLabel,
+        note,
       }).catch((err) => console.warn('[share] Email not sent:', err));
 
       return reply.status(201).send(response);
     },
   );
+
+  // ── GET /api/maps/:mapId/access — The caller's own membership ──
+  // Onboarding 1/6: the access level picks the landing view (view-only
+  // opens on the Wiki), and an invited person's first visit shows a
+  // one-line welcome naming who invited them and as what.
+  app.get<{ Params: { mapId: string } }>('/api/maps/:mapId/access', async (req, reply) => {
+    const userId = req.userId;
+    if (!userId) {
+      return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+    }
+    return reply.send(await permDb.getMyAccess(req.params.mapId, userId));
+  });
+
+  // ── POST /api/maps/:mapId/access/welcome-seen — Dismiss the welcome ──
+  // A view-only member dismisses their own welcome: view, not the POST default of edit.
+  app.post<{ Params: { mapId: string } }>('/api/maps/:mapId/access/welcome-seen', { config: { mapAccess: 'view' as const } }, async (req, reply) => {
+    const userId = req.userId;
+    if (!userId) {
+      return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+    }
+    await permDb.markWelcomeSeen(req.params.mapId, userId);
+    return reply.status(204).send();
+  });
 
   // ── GET /api/maps/:mapId/permissions — List permissions ─────────
   app.get<{ Params: { mapId: string } }>(

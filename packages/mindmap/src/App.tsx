@@ -22,6 +22,7 @@ import { RequirementsView } from './RequirementsView.js';
 import { GuideView } from './GuideView.js';
 import { FilesView } from './FilesView.js';
 import { DocsView } from './DocsView.js';
+import { InviteWelcome } from './InviteWelcome.js';
 import { ImportExport } from './ImportExport.js';
 import { AuthScreen } from './AuthScreen.js';
 import { downloadWithSession } from './mediaDownload.js';
@@ -1514,6 +1515,7 @@ export function App() {
 
   const loadMaps = useMindmapStore((s) => s.loadMaps);
   const loadMap = useMindmapStore((s) => s.loadMap);
+  const openMap = useMindmapStore((s) => s.openMap);
   const closeMap = useMindmapStore((s) => s.closeMap);
   const updateMapName = useMindmapStore((s) => s.updateMapName);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
@@ -1804,7 +1806,7 @@ export function App() {
           maps={maps}
           loading={loading}
           error={error}
-          onSelect={loadMap}
+          onSelect={openMap}
           onCreate={handleCreateMap}
           onRetry={loadMaps}
           onSettings={openWorkspaceSettings}
@@ -2395,7 +2397,8 @@ export function App() {
           {activeView === 'requirements' && <RequirementsView />}
           {activeView === 'guide' && <GuideView />}
           {activeView === 'files' && <FilesView />}
-          {activeView === 'wiki' && <DocsView />}
+          {/* The one-line welcome on an invited person's first visit sits above the wiki and its tour (Onboarding 1/6). */}
+          {activeView === 'wiki' && (<div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}><InviteWelcome /><div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}><DocsView /></div></div>)}
           {activeView === 'setup' && <SetupView onOpenSettings={openSettingsAt} />}
           {activeView === 'list' && (<div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}><PaceStrip /><div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}><ListView /></div></div>)}
           {activeView === 'calendar' && <CalendarView />}

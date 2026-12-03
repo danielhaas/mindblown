@@ -620,6 +620,7 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
                   </button>
                 )}
               </div>
+              {index === chapters.length - 1 && <TourEnd askOn={askOn} />}
             </article>
           ) : (
             <Placeholder title="No chapters yet" body={isAdmin ? 'Add chapters through the API or an agent (update_showcase_chapter).' : ''} />
@@ -643,6 +644,32 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
       </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The tour's last word (Onboarding 1/6): "Anything unclear? Anything you'd
+ * do differently?" — Ask goes to the Ask box. "Suggest an idea"
+ * (Contributions 2/5) joins it once that exists; until then only Ask.
+ * Without the map's AI the Ask box isn't there, so neither is the button.
+ */
+export function TourEnd({ askOn }: { askOn: boolean }) {
+  const openAsk = () => {
+    const input = document.querySelector<HTMLInputElement>('input[data-mb-ask-input]');
+    input?.scrollIntoView?.({ block: 'center' });
+    input?.focus();
+  };
+  return (
+    <section aria-label="End of the tour" style={{ marginTop: 20, padding: '14px 16px', borderRadius: 8, background: '#f8fafc', border: `1px solid ${HAIRLINE}` }}>
+      <div style={{ fontSize: 14, fontWeight: 600, color: INK }}>Anything unclear? Anything you'd do differently?</div>
+      {askOn && (
+        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+          <button type="button" onClick={openAsk} style={primaryButtonStyle}>
+            Ask
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 

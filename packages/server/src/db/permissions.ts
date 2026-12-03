@@ -5,7 +5,17 @@ import { randomBytes } from 'node:crypto';
 
 export type PermissionLevel = 'view' | 'edit' | 'admin';
 
-export async function setPermission(mapId: string, userId: string, permission: PermissionLevel) {
+/** Onboarding 1/6: what an invite adds to the membership. Absent keys keep what is stored. */
+export interface InviteMeta {
+  /** The role named to the invitee ("Contributor", free text) — display only, never access. */
+  roleLabel?: string | null;
+  invitedBy?: string | null;
+}
+
+export async function setPermission(mapId: string, userId: string, permission: PermissionLevel, meta: InviteMeta = {}) {
+  const extra: { roleLabel?: string | null; invitedBy?: string | null } = {};
+  if (meta.roleLabel !== undefined) extra.roleLabel = meta.roleLabel;
+  if (meta.invitedBy !== undefined) extra.invitedBy = meta.invitedBy;
   // Upsert: try insert, on conflict update
   const existing = await db
     .select()
@@ -16,13 +26,51 @@ export async function setPermission(mapId: string, userId: string, permission: P
   if (existing.length > 0) {
     await db
       .update(mapPermissions)
-      .set({ permission })
+      .set({ permission, ...extra })
       .where(and(eq(mapPermissions.mapId, mapId), eq(mapPermissions.userId, userId)));
   } else {
-    await db.insert(mapPermissions).values({ mapId, userId, permission });
+    await db.insert(mapPermissions).values({ mapId, userId, permission, ...extra });
   }
 
-  return { mapId, userId, permission };
+  return { mapId, userId, permission, roleLabel: extra.roleLabel ?? existing[0]?.roleLabel ?? null };
+}
+
+/** What the signed-in person sees about their own membership (Onboarding 1/6). */
+export interface MyMapAccess {
+  permission: PermissionLevel | null;
+  roleLabel: string | null;
+  invitedByName: string | null;
+  /** True until they dismiss the one-line welcome — only for people someone invited. */
+  welcome: boolean;
+}
+
+export async function getMyAccess(mapId: string, userId: string): Promise<MyMapAccess> {
+  const permission = await getPermission(mapId, userId);
+  const [row] = await db
+    .select({
+      roleLabel: mapPermissions.roleLabel,
+      invitedBy: mapPermissions.invitedBy,
+      welcomeSeenAt: mapPermissions.welcomeSeenAt,
+      inviterName: users.name,
+    })
+    .from(mapPermissions)
+    .leftJoin(users, eq(users.id, mapPermissions.invitedBy))
+    .where(and(eq(mapPermissions.mapId, mapId), eq(mapPermissions.userId, userId)))
+    .limit(1);
+  return {
+    permission,
+    roleLabel: row?.roleLabel ?? null,
+    invitedByName: row?.inviterName ?? null,
+    welcome: !!row && !!row.invitedBy && row.welcomeSeenAt === null && row.invitedBy !== userId,
+  };
+}
+
+/** The welcome was dismissed: never again for this person on this map. */
+export async function markWelcomeSeen(mapId: string, userId: string): Promise<void> {
+  await db
+    .update(mapPermissions)
+    .set({ welcomeSeenAt: new Date() })
+    .where(and(eq(mapPermissions.mapId, mapId), eq(mapPermissions.userId, userId)));
 }
 
 /**
@@ -52,6 +100,7 @@ export async function listPermissions(mapId: string) {
       mapId: mapPermissions.mapId,
       userId: mapPermissions.userId,
       permission: mapPermissions.permission,
+      roleLabel: mapPermissions.roleLabel,
       userName: users.name,
       userEmail: users.email,
       userKind: users.kind,
@@ -107,6 +156,7 @@ export async function createPendingInvite(
   email: string,
   permission: PermissionLevel,
   invitedBy: string,
+  roleLabel: string | null = null,
 ) {
   const normalizedEmail = email.toLowerCase();
   // Upsert: update permission if invite already exists for this map+email
@@ -119,7 +169,7 @@ export async function createPendingInvite(
   if (existing) {
     const [updated] = await db
       .update(pendingInvites)
-      .set({ permission })
+      .set({ permission, roleLabel, invitedBy })
       .where(eq(pendingInvites.id, existing.id))
       .returning();
     return updated;
@@ -127,7 +177,7 @@ export async function createPendingInvite(
 
   const [invite] = await db
     .insert(pendingInvites)
-    .values({ mapId, email: normalizedEmail, permission, invitedBy })
+    .values({ mapId, email: normalizedEmail, permission, invitedBy, roleLabel })
     .returning();
   return invite;
 }
@@ -139,6 +189,7 @@ export async function listPendingInvites(mapId: string) {
       mapId: pendingInvites.mapId,
       email: pendingInvites.email,
       permission: pendingInvites.permission,
+      roleLabel: pendingInvites.roleLabel,
       invitedBy: pendingInvites.invitedBy,
       createdAt: pendingInvites.createdAt,
     })
@@ -164,7 +215,10 @@ export async function resolvePendingInvites(email: string, userId: string): Prom
   if (invites.length === 0) return 0;
 
   for (const invite of invites) {
-    await setPermission(invite.mapId, userId, invite.permission as PermissionLevel);
+    await setPermission(invite.mapId, userId, invite.permission as PermissionLevel, {
+      roleLabel: invite.roleLabel ?? null,
+      invitedBy: invite.invitedBy,
+    });
     await db.delete(pendingInvites).where(eq(pendingInvites.id, invite.id));
   }
 

@@ -10,6 +10,7 @@ import type { WsClient } from './ws.js';
 import { collectScopeMatches, hasActiveScopeFilter } from './scopeFilter.js';
 import { readStoredRole, writeStoredRole, reconcileView, defaultViewForRole } from './roles.js';
 import type { ViewRole } from './roles.js';
+import { landingView } from './urlState.js';
 
 // ── Helpers ────────────────────────────────────────────────────
 
@@ -229,6 +230,15 @@ export interface MindmapState {
   setActiveView: (view: ActiveView) => void;
   /** The Wiki tab's open page (mirrored to `?page=`); null = its home page. */
   wikiPage: string | null;
+  /**
+   * The signed-in person's own membership on the open map (Onboarding 1/6):
+   * view-only lands on the Wiki; an invited person's first visit shows the
+   * one-line welcome. Null until loaded, or when the fetch failed.
+   */
+  mapAccess: (api.MyMapAccess & { mapId: string }) | null;
+  loadMapAccess: (mapId: string) => Promise<api.MyMapAccess | null>;
+  /** Open a map from the list: view-only access lands on the Wiki (Onboarding 1/6). */
+  openMap: (mapId: string) => Promise<void>;
   setWikiPage: (path: string | null) => void;
   /** The Wiki tab's open tour (mirrored to `?tour=`): an audience id or TOUR_DEFAULT; null = a page shows. */
   wikiTour: string | null;
@@ -892,6 +902,24 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   setActiveView: (view) => set({ activeView: view }),
   wikiPage: null,
   setWikiPage: (path) => set({ wikiPage: path }),
+  mapAccess: null,
+  loadMapAccess: async (mapId) => {
+    try {
+      const access = await api.fetchMyMapAccess(mapId);
+      if (get().currentMapId === mapId) set({ mapAccess: { ...access, mapId } });
+      return access;
+    } catch {
+      return null;
+    }
+  },
+  openMap: async (mapId) => {
+    await get().loadMap(mapId);
+    if (get().currentMapId !== mapId) return;
+    const access = await get().loadMapAccess(mapId);
+    if (get().currentMapId !== mapId) return;
+    const view = landingView(null, access?.permission ?? null, get().viewRole);
+    if (view === 'wiki') set({ activeView: view });
+  },
   wikiTour: null,
   setWikiTour: (tour) => set({ wikiTour: tour }),
   viewRole: readStoredRole(),
