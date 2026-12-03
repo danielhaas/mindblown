@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+/**
+ * Proposals in the wiki (Contributions 3/5): a paragraph with open change
+ * proposals shows "N proposals" in its badge row (closed ones and other
+ * paragraphs don't count) and opens them; "Proposals" in the sidebar lists
+ * them open first, sortable; a proposal takes a +1 and a comment from a
+ * reader; someone with edit merges it into another; a merged one says
+ * "Merged into #N".
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { Proposal, ProposalDetail } from '@mindblown/core';
+
+const api = vi.hoisted(() => ({
+  listRepoDocs: vi.fn(),
+  readRepoDoc: vi.fn(),
+  getDocsFill: vi.fn(),
+  listWikiChangeRequests: vi.fn(),
+  listMapProposals: vi.fn(),
+  fetchProposal: vi.fn(),
+  supportProposal: vi.fn(),
+  commentOnProposal: vi.fn(),
+  fetchProposalMergeTargets: vi.fn(),
+  decideProposal: vi.fn(),
+}));
+vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...api }));
+vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg></svg>') }));
+
+import { DocsView } from '../DocsView.js';
+import { useMindmapStore } from '../store.js';
+
+const PAGE = 'docs/api.md';
+const PARA = 'The API answers with JSON only.';
+const OTHER = 'Every route needs a token.';
+const TEXT = `# API\n\n${PARA}\n\n${OTHER}\n`;
+
+const proposal = (over: Partial<Proposal>): Proposal => ({
+  nodeId: 'p1',
+  mapId: 'm1',
+  title: 'Answer in CSV too',
+  description: 'Readers load results into sheets.',
+  kind: 'change',
+  anchor: { docPath: PAGE, quote: PARA },
+  proposer: { kind: 'user', userId: 'u3' },
+  proposerName: 'Maren',
+  stage: 'proposed',
+  approval: { state: 'proposed', merge: 'pr-only', by: null, at: '2026-12-01T00:00:00Z' },
+  declineReason: null,
+  mergedInto: null,
+  supporters: [],
+  commentCount: 0,
+  createdAt: '2026-12-01T00:00:00Z',
+  ...over,
+});
+
+const ITEMS: Proposal[] = [
+  proposal({ nodeId: 'p1', title: 'Answer in CSV too', createdAt: '2026-12-01T00:00:00Z', supporters: [{ userId: 'a', userName: 'A', at: 'x' }, { userId: 'b', userName: 'B', at: 'x' }] }),
+  proposal({ nodeId: 'p2', title: 'XML as well', createdAt: '2026-12-02T00:00:00Z', commentCount: 3 }),
+  proposal({ nodeId: 'p3', title: 'Old declined idea', stage: 'declined', declineReason: 'Out of scope', createdAt: '2026-12-03T00:00:00Z' }),
+  proposal({ nodeId: 'p4', title: 'Tokens optional', anchor: { docPath: PAGE, quote: OTHER } }),
+  proposal({ nodeId: 'p5', title: 'Dark mode', kind: 'addition', anchor: null, createdAt: '2026-11-01T00:00:00Z' }),
+];
+
+const detail = (p: Proposal, over: Partial<ProposalDetail> = {}): ProposalDetail => ({ ...p, comments: [], ...over });
+
+function setUser(permission: 'view' | 'edit') {
+  useMindmapStore.setState({
+    currentMapId: 'm1',
+    currentMap: { id: 'm1', createdBy: 'u1', aiPolicy: 'any' } as never,
+    user: { id: 'u2' } as never,
+    members: [{ userId: 'u2', name: 'Rita', email: 'r@x', permission }],
+    membersMapId: 'm1',
+    membersError: null,
+    loadMembers: vi.fn(async () => {}) as never,
+    wikiPage: PAGE,
+  });
+}
+
+beforeEach(() => {
+  Element.prototype.scrollTo ??= () => {};
+  api.listRepoDocs.mockReset().mockResolvedValue({
+    repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/o/r', fileWebUrlBase: 'https://f/o/r/blob/main/' },
+    treeSha: 't',
+    docs: [{ path: PAGE, sha: 's', size: 10 }],
+    truncated: false,
+  });
+  api.readRepoDoc.mockReset().mockResolvedValue({ path: PAGE, sha: 's', size: 10, text: TEXT, utf8: true, webUrl: `https://f/o/r/blob/main/${PAGE}` });
+  api.getDocsFill.mockReset().mockResolvedValue({ enabled: false, canFill: true, reason: null, message: null, openTicket: null, started: false, offer: false });
+  api.listWikiChangeRequests.mockReset().mockResolvedValue([]);
+  api.listMapProposals.mockReset().mockResolvedValue({ items: ITEMS });
+  api.fetchProposal.mockReset().mockImplementation(async (_m: string, id: string) => detail(ITEMS.find((p) => p.nodeId === id)!));
+  api.supportProposal.mockReset();
+  api.commentOnProposal.mockReset();
+  api.fetchProposalMergeTargets.mockReset();
+  api.decideProposal.mockReset();
+  setUser('view');
+});
+afterEach(() => cleanup());
+
+const rowOf = (text: string) => screen.getByText(text).closest('p')!.nextElementSibling as HTMLElement;
+
+describe('proposals in the wiki', () => {
+  it('a paragraph shows how many open change proposals it has, and opening the marker lists them', async () => {
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    // p1 and p2 are open on the paragraph; the declined p3 does not count.
+    const marker = await within(rowOf(PARA)).findByRole('button', { name: '2 proposals' });
+    expect(marker.closest('.mb-wrong-row')?.textContent).toContain('This is wrong');
+    expect(within(rowOf(OTHER)).getByRole('button', { name: '1 proposal' })).toBeTruthy();
+
+    fireEvent.click(marker);
+    const list = screen.getByRole('region', { name: 'Proposals' });
+    expect(within(list).getByText('Proposals on this paragraph')).toBeTruthy();
+    const rows = within(list).getAllByTestId('wiki-proposal-row').map((r) => r.textContent);
+    // Open first, newest first — the declined one last, still listed.
+    expect(rows[0]).toContain('XML as well');
+    expect(rows[1]).toContain('Answer in CSV too');
+    expect(rows[2]).toContain('Old declined idea');
+    expect(rows).toHaveLength(3);
+  });
+
+  it('"Proposals" in the sidebar: open first, by newest or most supported; each row says proposer, +1s, comments and status', async () => {
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    const nav = await screen.findByRole('navigation', { name: 'Proposals' });
+    fireEvent.click(await within(nav).findByRole('button', { name: /Proposals/ }));
+    const list = screen.getByRole('region', { name: 'Proposals' });
+    const titles = () => within(list).getAllByTestId('wiki-proposal-row').map((r) => r.textContent ?? '');
+    expect(titles().map((t) => t.split('Maren')[0])).toEqual(['ChangeXML as well', 'ChangeAnswer in CSV too', 'ChangeTokens optional', 'IdeaDark mode', 'ChangeOld declined idea']);
+    expect(titles()[0]).toContain('Maren · +0 · 3 comments · Waiting for a decision');
+    expect(titles()[4]).toContain('Declined');
+    fireEvent.click(within(list).getByRole('button', { name: 'Most supported' }));
+    expect(titles()[0]).toContain('Answer in CSV too');
+    expect(titles()[0]).toContain('+2');
+  });
+
+  it('a reader +1s and comments; the proposal shows its paragraph with a link to the page', async () => {
+    const p = ITEMS[0];
+    api.supportProposal.mockResolvedValue(p);
+    api.commentOnProposal.mockResolvedValue({ id: 'c1' });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    fireEvent.click(await within(rowOf(PARA)).findByRole('button', { name: '2 proposals' }));
+    fireEvent.click(screen.getByText('Answer in CSV too'));
+    const view = await screen.findByRole('article', { name: 'Answer in CSV too' });
+    expect(within(view).getByText(PARA)).toBeTruthy();
+    expect(within(view).getByRole('button', { name: PAGE })).toBeTruthy();
+    expect(within(view).getByTestId('proposal-supporters').textContent).toBe('2 supporters: A, B');
+    // No merge for a reader.
+    expect(within(view).queryByRole('button', { name: 'Merge into…' })).toBeNull();
+
+    fireEvent.click(within(view).getByRole('button', { name: '+1' }));
+    await waitFor(() => expect(api.supportProposal).toHaveBeenCalledWith('m1', 'p1', true));
+    fireEvent.change(within(view).getByLabelText('Comment'), { target: { value: '  We need this for sheets  ' } });
+    fireEvent.click(within(view).getByRole('button', { name: 'Comment' }));
+    await waitFor(() => expect(api.commentOnProposal).toHaveBeenCalledWith('m1', 'p1', 'We need this for sheets'));
+  });
+
+  it('someone with edit merges a duplicate into another proposal; a merged one says "Merged into #N" and stays readable', async () => {
+    setUser('edit');
+    api.fetchProposalMergeTargets.mockResolvedValue({ items: [{ nodeId: 'p1', title: 'Answer in CSV too', isProposal: true, status: null }] });
+    api.decideProposal.mockResolvedValue(ITEMS[1]);
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    fireEvent.click(await within(rowOf(PARA)).findByRole('button', { name: '2 proposals' }));
+    fireEvent.click(screen.getByText('XML as well'));
+    const view = await screen.findByRole('article', { name: 'XML as well' });
+    fireEvent.click(within(view).getByRole('button', { name: 'Merge into…' }));
+    fireEvent.click(await within(view).findByRole('radio'));
+    const merged = detail({ ...ITEMS[1], stage: 'merged', mergedInto: { nodeId: 'p1', title: 'Answer in CSV too', ref: '#42' } }, { comments: [{ id: 'c', nodeId: 'p2', userId: 'u3', userName: 'Maren', text: 'Still here', kind: 'comment', deliveredAt: null, createdAt: '2026-12-02T00:00:00Z', updatedAt: '2026-12-02T00:00:00Z' }] });
+    api.fetchProposal.mockImplementation(async (_m: string, id: string) => (id === 'p2' ? merged : detail(ITEMS.find((x) => x.nodeId === id)!)));
+    fireEvent.click(within(view).getByRole('button', { name: 'Merge into Answer in CSV too' }));
+    await waitFor(() => expect(api.decideProposal).toHaveBeenCalledWith('m1', 'p2', { decision: 'merge', mergedInto: 'p1' }));
+    const status = await within(view).findByRole('status', { name: 'Status' });
+    await waitFor(() => expect(status.textContent).toContain('Merged into #42'));
+    expect(within(view).getByText('Still here')).toBeTruthy();
+    fireEvent.click(within(status).getByRole('button', { name: 'Open it' }));
+    await screen.findByRole('article', { name: 'Answer in CSV too' });
+  });
+});

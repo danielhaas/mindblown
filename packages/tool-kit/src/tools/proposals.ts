@@ -27,7 +27,7 @@ const STAGE_LABEL: Record<Proposal['stage'], string> = {
 export function renderProposal(p: Proposal): string {
   const stage =
     p.mergedInto && (p.stage === 'merged' || p.stage === 'in_progress' || p.stage === 'done')
-      ? `merged into ${p.mergedInto.nodeId}${p.mergedInto.title ? ` «${p.mergedInto.title.slice(0, 80)}»` : ''}${p.stage === 'merged' ? '' : ` — ${STAGE_LABEL[p.stage]}`}`
+      ? `merged into ${p.mergedInto.nodeId}${p.mergedInto.ref ? ` (${p.mergedInto.ref})` : ''}${p.mergedInto.title ? ` «${p.mergedInto.title.slice(0, 80)}»` : ''}${p.stage === 'merged' ? '' : ` — ${STAGE_LABEL[p.stage]}`}`
       : STAGE_LABEL[p.stage];
   const who = p.proposerName ?? (p.proposer?.kind === 'forge' ? `${p.proposer.provider}:${p.proposer.login}` : 'unknown');
   const lines = [
@@ -135,8 +135,9 @@ export const decideProposalTool = defineTool({
   description: [
     'Decide on a proposal (edit on the map, only while it is proposed):',
     '  merge   — it duplicates a ticket on the same map: pass mergedInto (that',
-    '            ticket\'s node ID). The proposal is closed pointing at it; a',
-    '            proposal target keeps this one\'s supporters.',
+    '            ticket\'s node ID). The proposal is closed pointing at it; the',
+    '            target keeps this one\'s supporters (once each), a proposal',
+    '            target its comments too.',
     '  decline — pass reason; the proposer sees it.',
     '  accept  — the proposal becomes an approved ticket the fleet can take.',
     '            Accepting lets the proposer\'s text through to the fleet, so',

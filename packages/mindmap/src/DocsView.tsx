@@ -46,6 +46,11 @@
  * the paragraph), and "Suggest an idea" in the page header, the sidebar and
  * under every tour chapter (SuggestProposal.tsx).
  *
+ * Contributions 3/5: "Proposals" in the sidebar — the map's proposals,
+ * read, +1'd, discussed and (with edit) merged in the main pane — and a
+ * paragraph with open change proposals shows "2 proposals" in its badge
+ * row (WikiProposals.tsx).
+ *
  * Freshness (Wiki 5/5): the doc-drift sweep's stored runs say which pages
  * contradict the code (core wikiFreshness.ts) — a flagged page shows "May
  * be out of date" with the reason and its ticket, and a dot in the sidebar;
@@ -62,7 +67,10 @@ import {
   searchWiki,
   wikiFreshness,
   wikiReadsText,
+  paragraphProposals,
+  isOpenProposal,
   type DocDriftRun,
+  type Proposal,
   type ShowcaseChangeRequest,
   type ShowcaseView as ShowcaseData,
   type WikiFreshness,
@@ -89,6 +97,7 @@ import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { DocChangesSection } from './ShowcaseReview.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
+import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, type ProposalsPaneState } from './WikiProposals.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -210,6 +219,8 @@ export function DocsView() {
   const [showChanges, setShowChanges] = useState(false);
   /** The main pane shows "What readers may see" (admins, Team onboarding 2/6). */
   const [showVisibility, setShowVisibility] = useState(false);
+  /** The main pane shows the proposals (Contributions 3/5): the list, one paragraph's, or one. */
+  const [proposalPane, setProposalPane] = useState<ProposalsPaneState | null>(null);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState<{ code?: string; message: string } | null>(null);
@@ -300,6 +311,7 @@ export function DocsView() {
     setWikiTour(null);
     setShowChanges(false);
     setShowVisibility(false);
+    setProposalPane(null);
     setDocError(null);
     if (path === selected) setRetry((n) => n + 1);
     else setSelected(path);
@@ -610,6 +622,7 @@ export function DocsView() {
     if (path === selected) {
       setShowChanges(false);
       setShowVisibility(false);
+      setProposalPane(null);
       // After the render: coming from a tour, the page is not mounted yet.
       if (hash) requestAnimationFrame(() => scrollToAnchor(bodyRef.current, hash));
       return;
@@ -617,6 +630,7 @@ export function DocsView() {
     if (edit && !leaveEdit()) return;
     setShowChanges(false);
     setShowVisibility(false);
+    setProposalPane(null);
     setDocError(null);
     pendingHash.current = hash;
     setSelected(path);
@@ -637,16 +651,54 @@ export function DocsView() {
     window.addEventListener('ws:docs', onPush);
     return () => window.removeEventListener('ws:docs', onPush);
   }, [loadChangeRequests]);
+  // Proposals (Contributions 3/5): the sidebar list and the paragraph markers.
+  const [proposals, setProposals] = useState<Proposal[] | null>(null);
+  const loadProposals = useCallback(async () => {
+    if (!mapId) return;
+    const next = await api.listMapProposals(mapId).catch(() => null);
+    if (next && mapRef.current === mapId) setProposals(next.items);
+  }, [mapId]);
+  useEffect(() => {
+    setProposals(null);
+    setProposalPane(null);
+    void loadProposals();
+    const onPush = () => void loadProposals();
+    window.addEventListener('ws:proposals', onPush);
+    return () => window.removeEventListener('ws:proposals', onPush);
+  }, [loadProposals]);
+  const userId = useMindmapStore((s) => s.user?.id ?? null);
+  /** A paragraph's marker: one proposal opens straight away, more open as a list. */
+  const openParagraphProposals = (paragraph: { docPath: string; quote: string }, ids: string[]) => {
+    if (edit && !leaveEdit()) return;
+    setShowChanges(false);
+    setShowVisibility(false);
+    setProposalPane({ nodeId: ids.length === 1 ? ids[0] : null, paragraph });
+    bodyRef.current?.scrollTo({ top: 0 });
+  };
+
   const onFiled = useCallback(() => {
     void loadChangeRequests();
     void loadList();
-  }, [loadChangeRequests, loadList]);
+    void loadProposals();
+  }, [loadChangeRequests, loadList, loadProposals]);
 
   // The renderers below read the current doc through this ref, so their
   // identities never change: a new identity makes React remount every
   // heading, link and image of the open doc (images blank and refetch).
-  const live = useRef({ doc, docPaths, mapId, treeSha: list?.treeSha ?? '', changeRequests, noAi, onFiled, openDoc: (path: string) => void openFromAsk(path, null) });
-  live.current = { doc, docPaths, mapId, treeSha: list?.treeSha ?? '', changeRequests, noAi, onFiled, openDoc: (path: string) => void openFromAsk(path, null) };
+  const liveNow = {
+    doc,
+    docPaths,
+    mapId,
+    treeSha: list?.treeSha ?? '',
+    changeRequests,
+    proposals: proposals ?? [],
+    noAi,
+    onFiled,
+    openDoc: (path: string) => void openFromAsk(path, null),
+    openProposals: openParagraphProposals,
+  };
+  const live = useRef(liveNow);
+  live.current = liveNow;
 
   // Heading ids come from `remarkHeadingIds` (GitHub's numbering of repeats).
   const components = useMemo<Components>(() => {
@@ -709,6 +761,7 @@ export function DocsView() {
     if (edit && !leaveEdit()) return;
     setShowChanges(false);
     setShowVisibility(false);
+    setProposalPane(null);
     setWikiTour(id);
   };
   /** A doc a chapter names: the tour closes, the page opens. */
@@ -751,6 +804,31 @@ export function DocsView() {
       {draftTour}
     </nav>
   );
+  const openCount = (proposals ?? []).filter(isOpenProposal).length;
+  const proposalsSection = mapId && (
+    <nav aria-label="Proposals" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
+      <button
+        type="button"
+        className="mb-docs-item"
+        onClick={() => {
+          if (edit && !leaveEdit()) return;
+          setWikiTour(null);
+          setShowChanges(false);
+          setShowVisibility(false);
+          setProposalPane({ nodeId: null, paragraph: null });
+        }}
+        aria-current={proposalPane ? 'page' : undefined}
+        style={{ background: proposalPane ? ACCENT_SOFT : 'transparent', color: proposalPane ? ACCENT : INK, fontWeight: 600 }}
+      >
+        Proposals
+        {openCount > 0 && (
+          <span aria-label={`${openCount} open`} style={pendingBadgeStyle}>
+            {openCount}
+          </span>
+        )}
+      </button>
+    </nav>
+  );
   const tourPane = tour !== null && (
     <div className="mb-docs-tour">
       <ShowcaseView
@@ -768,11 +846,12 @@ export function DocsView() {
     () => ({
       ...components,
       p: ({ node, children, ...props }) => {
-        const { doc, mapId, changeRequests, noAi, onFiled } = live.current;
+        const { doc, mapId, changeRequests, proposals, noAi, onFiled } = live.current;
         const openDoc = (path: string) => live.current.openDoc(path);
         const start = node?.position?.start.offset;
         const end = node?.position?.end.offset;
         const quote = doc && start != null && end != null ? doc.text.slice(start, end) : '';
+        const proposed = doc && quote.trim() ? paragraphProposals(proposals, doc.path, quote) : [];
         return (
           <>
             <p {...props}>{children}</p>
@@ -784,11 +863,21 @@ export function DocsView() {
                 noAi={noAi}
                 onFiled={onFiled}
                 extra={<SuggestChangeLink mapId={mapId} anchor={{ docPath: doc.path, quote }} noAi={noAi} onOpenDoc={openDoc} />}
-                badges={changeRequests
-                  .filter((r) => r.docPath === doc.path && r.quote === quote)
-                  .map((r) => (
-                    <ChangeRequestBadge key={r.id} request={r} />
-                  ))}
+                badges={
+                  <>
+                    {changeRequests
+                      .filter((r) => r.docPath === doc.path && r.quote === quote)
+                      .map((r) => (
+                        <ChangeRequestBadge key={r.id} request={r} />
+                      ))}
+                    {proposed.length > 0 && (
+                      <ProposalMarker
+                        count={proposed.length}
+                        onOpen={() => live.current.openProposals({ docPath: doc.path, quote }, proposed.map((x) => x.nodeId))}
+                      />
+                    )}
+                  </>
+                }
               />
             )}
           </>
@@ -892,6 +981,7 @@ export function DocsView() {
                 type="button"
                 onClick={() => {
                   setShowVisibility(false);
+                  setProposalPane(null);
                   setShowChanges((v) => !v);
                 }}
                 aria-pressed={showChanges}
@@ -905,6 +995,7 @@ export function DocsView() {
                 type="button"
                 onClick={() => {
                   setShowChanges(false);
+                  setProposalPane(null);
                   setShowVisibility((v) => !v);
                 }}
                 aria-pressed={showVisibility}
@@ -915,6 +1006,7 @@ export function DocsView() {
             )}
           </div>
           {toursSection}
+          {proposalsSection}
           <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
             {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
             {hits ? (
@@ -972,7 +1064,19 @@ export function DocsView() {
               onDocsChanged={() => void loadList()}
             />
           )}
-          {showVisibility && mapId ? (
+          {proposalPane && mapId ? (
+            <ProposalsPane
+              mapId={mapId}
+              proposals={proposals}
+              state={proposalPane}
+              canEdit={canEdit}
+              userId={userId}
+              onState={setProposalPane}
+              onBack={() => setProposalPane(null)}
+              onOpenDoc={(path) => void openFromAsk(path, null)}
+              onChanged={() => void loadProposals()}
+            />
+          ) : showVisibility && mapId ? (
             <div style={{ maxWidth: 860 }}>
               <button type="button" onClick={() => setShowVisibility(false)} style={{ ...linkButtonStyle, marginBottom: 12 }}>
                 ← Back to the page
@@ -1381,6 +1485,7 @@ const docsCss = `
   ${MARKDOWN_CSS}
   ${SHOWCASE_WRONG_CSS}
   ${SHOWCASE_ASK_CSS}
+  ${WIKI_PROPOSALS_CSS}
   .mb-docs-editor { max-width: 860px; }
   .mb-docs-editor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
   .mb-docs-textarea { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; padding: 12px 14px; font-family: Menlo, Monaco, monospace; font-size: 13px; line-height: 1.55; color: ${INK}; background: ${RAISED}; border: 1px solid ${HAIRLINE}; border-radius: 8px; resize: vertical; }

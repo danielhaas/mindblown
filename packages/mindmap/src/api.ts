@@ -32,6 +32,8 @@ import type {
   ProposalMergeTarget,
   DecideProposalInput,
   Proposal,
+  ProposalDetail,
+  NodeComment as ProposalComment,
   ProposeInput,
   ProposalDraftInput,
   ProposalDraftResult,
@@ -1589,6 +1591,28 @@ export function fetchProposalMergeTargets(mapId: string, nodeId: string): Promis
 /** Accept, merge into a ticket, or decline with a reason (required). */
 export function decideProposal(mapId: string, nodeId: string, input: DecideProposalInput): Promise<Proposal> {
   return request<Proposal>(`/api/maps/${mapId}/proposals/${nodeId}/decide`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+// ── Proposals in the wiki (Contributions 3/5) ────────────────────
+
+/** Every proposal on the map, open or closed (view). */
+export function listMapProposals(mapId: string): Promise<{ items: Proposal[] }> {
+  return request<{ items: Proposal[] }>(`/api/maps/${mapId}/proposals`);
+}
+
+/** One proposal with its comments (view). */
+export function fetchProposal(mapId: string, nodeId: string): Promise<ProposalDetail> {
+  return request<ProposalDetail>(`/api/maps/${mapId}/proposals/${nodeId}`);
+}
+
+/** +1 a proposal, or take the +1 back (view). */
+export function supportProposal(mapId: string, nodeId: string, support: boolean): Promise<Proposal> {
+  return request<Proposal>(`/api/maps/${mapId}/proposals/${nodeId}/support`, { method: support ? 'POST' : 'DELETE' });
+}
+
+/** A plain-text comment on a proposal (view). */
+export function commentOnProposal(mapId: string, nodeId: string, text: string): Promise<ProposalComment> {
+  return request<ProposalComment>(`/api/maps/${mapId}/proposals/${nodeId}/comments`, { method: 'POST', body: JSON.stringify({ text }) });
 }
 
 // ── Suggest a change / an idea (Contributions 2/5) ───────────────
