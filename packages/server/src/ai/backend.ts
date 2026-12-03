@@ -52,6 +52,7 @@ import * as askRouting from '../services/askRouting.js';
 import * as asksInbox from '../services/asksInbox.js';
 import * as approvals from '../services/approvals.js';
 import * as proposals from '../services/proposals.js';
+import { visibleMapData } from '../services/proposalSpam.js';
 import * as decisions from '../services/decisions.js';
 import * as people from '../services/people.js';
 import { waitingOnHumansForUser } from '../services/waitingOnHumans.js';
@@ -193,8 +194,10 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     },
 
     async getMap(mapId: string): Promise<MapDetail> {
-      const data = await mapDb.getMap(mapId);
-      if (!data) throw new Error(`Map ${mapId} not found`);
+      const loaded = await mapDb.getMap(mapId);
+      if (!loaded) throw new Error(`Map ${mapId} not found`);
+      // Spam proposals left out below edit, as on GET /api/maps/:id (services/proposalSpam).
+      const data = await visibleMapData(loaded, userId);
       const computed = computeTree(data.nodes, data.map.healthThreshold);
       const nodesWithComputed = data.nodes.map((node) => toNodeWithComputed(node, computed.get(node.id)));
       const rootComputed = computed.get(data.map.rootNodeId);
@@ -306,7 +309,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     async exportMarkdown(mapId, opts) {
       const data = await mapDb.getMap(mapId);
       if (!data) throw new Error(`Map ${mapId} not found`);
-      return buildTimelineMarkdown(await leaveDb.withMapLeave(data), opts ?? {});
+      return buildTimelineMarkdown(await leaveDb.withMapLeave(await visibleMapData(data, userId)), opts ?? {});
     },
 
     // Personal leave (#664): the chatting user's own.
@@ -649,9 +652,9 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     // need view (CHAT_BACKEND_VIEW_WRITE_METHODS); deciding edit. Accepting
     // is refused here as over an API key (#606): the chat model has just
     // read the proposer's untrusted text and must not let it through.
-    listProposals: (mapId) => proposals.listProposals(mapId),
+    listProposals: (mapId) => proposals.listProposals(mapId, userId),
     async getProposal(mapId, nodeId) {
-      return orThrow(await proposals.getProposal(mapId, nodeId));
+      return orThrow(await proposals.getProposal(mapId, nodeId, userId));
     },
     async propose(mapId, input) {
       return orThrow(await proposals.propose(mapId, userId, input));

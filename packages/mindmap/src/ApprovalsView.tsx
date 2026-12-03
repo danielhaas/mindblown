@@ -22,6 +22,11 @@
  * or proposal (the supporters move along), Decline with a reason the
  * proposer sees. They never ping anyone; the header count includes them.
  *
+ * Moderation: Spam (declined without a public reason, hidden from
+ * everyone but editors), a row flagged "possible duplicate of X" by the
+ * server's duplicate check, "Merge all similar" on X for that cluster,
+ * and a batch — tick several of one project, then Merge into… / Decline / Spam.
+ *
  * Docs PRs that wait for a person (services/docPrInbox) have a section
  * too: what each changes, why it waits, the PR, and Merge / Close through
  * the map's forge connection — decided by anyone with edit.
@@ -242,6 +247,12 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
     if (!docGroups.some((g) => g.mapId === d.mapId)) docGroups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
   }
   docGroups.sort((a, b) => a.mapName.localeCompare(b.mapName));
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const markDecided = (decided: Array<{ p: OpenProposal } & DoneLine>) => {
+    setDecidedProposals((d) => ({ ...d, ...Object.fromEntries(decided.map(({ p, ...done }) => [p.nodeId, { mapId: p.mapId, mapName: p.mapName, ...done }])) }));
+    setSelected((sel) => Object.fromEntries(Object.entries(sel).filter(([id]) => !decided.some((x) => x.p.nodeId === id))));
+    proposals.refetch();
+  };
   const waiting = countToDecide(rows, openProposals, openDocPrs);
 
   const status = error && !data ? (
@@ -256,15 +267,22 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
     const decided = Object.entries(decidedProposals).filter(([, d]) => d.mapId === g.mapId);
     const body = (
       <div data-testid="proposal-group" data-map-id={g.mapId}>
+        <ProposalBatchBar
+          rows={g.rows.filter((p) => selected[p.nodeId])}
+          mobile={mobile}
+          onDone={markDecided}
+          onClear={() => setSelected((sel) => Object.fromEntries(Object.entries(sel).filter(([id]) => !g.rows.some((p) => p.nodeId === id))))}
+        />
         {g.rows.map((p) => (
           <ProposalRow
             key={p.nodeId}
             proposal={p}
             mobile={mobile}
-            onDone={(done) => {
-              setDecidedProposals((d) => ({ ...d, [p.nodeId]: { mapId: p.mapId, mapName: p.mapName, ...done } }));
-              proposals.refetch();
-            }}
+            selected={!!selected[p.nodeId]}
+            onSelect={(on) => setSelected((sel) => ({ ...sel, [p.nodeId]: on }))}
+            similar={g.rows.filter((q) => q.possibleDuplicateOf?.nodeId === p.nodeId)}
+            onDone={(done) => markDecided([{ p, ...done }])}
+            onBatchDone={markDecided}
             onStale={proposals.refetch}
           />
         ))}
@@ -295,7 +313,7 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
       <div data-testid="proposals-section">
         <h2 style={{ margin: '20px 0 4px', fontSize: 16, fontWeight: 700, color: '#1e293b' }}>Proposals</h2>
         <p style={{ margin: '0 0 12px', fontSize: 13, color: '#64748b' }}>
-          Changes and additions readers proposed. Accept files one in the map's inbox, ready for the fleet; merge folds it into an open ticket or proposal with its supporters (a proposal also gets its comments); a decline needs a reason the proposer sees.
+          Changes and additions readers proposed. Accept files one in the map's inbox, ready for the fleet; merge folds it into an open ticket or proposal with its supporters (a proposal also gets its comments); a decline needs a reason the proposer sees. Spam hides junk from everyone but editors, with no public reason. Tick several to decide them at once.
         </p>
         {proposals.error && !proposals.items && <Muted>Proposals unavailable: {proposals.error}</Muted>}
         {proposalCards}
@@ -773,12 +791,22 @@ export function ProposalRow({
   mobile,
   onDone,
   onStale,
+  selected = false,
+  onSelect,
+  similar = [],
+  onBatchDone,
 }: {
   proposal: OpenProposal;
   mobile: boolean;
   onDone: (done: DoneLine) => void;
   /** Decided elsewhere in the meantime: refetch. */
   onStale: () => void;
+  /** Ticked for the batch. */
+  selected?: boolean;
+  onSelect?: (on: boolean) => void;
+  /** The waiting proposals the duplicate check flagged as copies of this one. */
+  similar?: OpenProposal[];
+  onBatchDone?: (decided: Array<{ p: OpenProposal; line: string }>) => void;
 }) {
   const [mode, setMode] = useState<'idle' | 'merge' | 'decline'>('idle');
   const [reason, setReason] = useState('');
@@ -819,6 +847,19 @@ export function ProposalRow({
       (e: unknown) => setError(e instanceof Error ? e.message : 'could not load the tickets'),
     );
   }
+  async function mergeSimilar() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.decideProposals(p.mapId, { nodeIds: similar.map((x) => x.nodeId), decision: 'merge', mergedInto: p.nodeId });
+      onBatchDone?.(r.decided.map((d) => ({ p: similar.find((x) => x.nodeId === d.nodeId)!, line: `↪ Merged: ${d.title} into ${p.title}` })));
+      if (r.failed.length > 0) setError(r.failed.map((f) => f.message).join(' · '));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+    } finally {
+      setBusy(false);
+    }
+  }
   const q = filter.trim().toLowerCase();
   const shown = (targets ?? []).filter((t) => !q || t.title.toLowerCase().includes(q));
   const matches = shown.filter((t) => t.match);
@@ -836,6 +877,16 @@ export function ProposalRow({
   return (
     <div style={{ borderTop: '1px solid #f1f5f9', padding: '10px 0' }} data-testid="proposal-row">
       <div style={{ fontSize: 14, color: '#0f172a' }}>
+        {p.canDecide && onSelect && (
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={(e) => onSelect(e.target.checked)}
+            aria-label={`Select ${p.title}`}
+            style={{ marginRight: 6 }}
+            data-testid="proposal-select"
+          />
+        )}
         <span style={{ ...projectTag, background: p.kind === 'change' ? '#eff6ff' : '#f0fdf4', color: p.kind === 'change' ? '#1e40af' : '#166534' }}>{KIND_LABEL[p.kind]}</span>
         <b>{p.title}</b>
       </div>
@@ -843,6 +894,11 @@ export function ProposalRow({
         from {p.proposerName ?? 'unknown'} · +{supporters} {supporters === 1 ? 'supporter' : 'supporters'}
         {p.commentCount > 0 && ` · ${p.commentCount} ${p.commentCount === 1 ? 'comment' : 'comments'}`} · {new Date(p.createdAt).toLocaleDateString()}
       </div>
+      {p.possibleDuplicateOf && (
+        <div style={{ fontSize: 12, color: '#92400e', marginTop: 2 }} data-testid="proposal-duplicate">
+          Possible duplicate of «{p.possibleDuplicateOf.title}»
+        </div>
+      )}
       {p.description && (
         <details style={{ marginTop: 6 }}>
           <summary style={{ fontSize: 12, color: '#475569', cursor: 'pointer' }}>{p.anchor ? `About a paragraph of ${p.anchor.docPath}` : 'The proposal'}</summary>
@@ -910,6 +966,20 @@ export function ProposalRow({
               <button disabled={busy} onClick={() => setMode('decline')} style={btn('danger', busy)} data-testid="proposal-decline">
                 Decline
               </button>
+              <button
+                disabled={busy}
+                onClick={() => decide({ decision: 'spam' }, { line: `⊘ Spam: ${p.title} — hidden, no public reason` })}
+                style={btn('plain', busy)}
+                title="Junk or abuse: declined without a reason, hidden from everyone but editors"
+                data-testid="proposal-spam"
+              >
+                Spam
+              </button>
+              {similar.length > 0 && (
+                <button disabled={busy} onClick={() => void mergeSimilar()} style={btn('plain', busy)} data-testid="proposal-merge-similar">
+                  Merge all similar ({similar.length}) into this
+                </button>
+              )}
             </>
           )}
           {mode === 'merge' && (
@@ -1019,6 +1089,131 @@ export function DocPrRow({ docPr: d, onDone, onStale }: { docPr: WaitingDocPr; o
         </div>
       ) : (
         <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only the map's owner and editors can merge or close it.</div>
+      )}
+      {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
+    </div>
+  );
+}
+
+/**
+ * The batch for one project's ticked proposals: Merge into… one target,
+ * Decline with one reason, or Spam. Accept stays one by one.
+ */
+function ProposalBatchBar({
+  rows,
+  mobile,
+  onDone,
+  onClear,
+}: {
+  rows: OpenProposal[];
+  mobile: boolean;
+  onDone: (decided: Array<{ p: OpenProposal; line: string }>) => void;
+  onClear: () => void;
+}) {
+  const [mode, setMode] = useState<'idle' | 'merge' | 'decline'>('idle');
+  const [reason, setReason] = useState('');
+  const [targets, setTargets] = useState<ProposalMergeTarget[] | null>(null);
+  const [filter, setFilter] = useState('');
+  const [target, setTarget] = useState<ProposalMergeTarget | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (rows.length === 0) return null;
+  const mapId = rows[0].mapId;
+  const ids = new Set(rows.map((r) => r.nodeId));
+
+  async function run(input: { decision: 'merge' | 'decline' | 'spam'; reason?: string; mergedInto?: string }, line: (p: OpenProposal) => string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.decideProposals(mapId, { nodeIds: [...ids], ...input });
+      onDone(r.decided.map((d) => ({ p: rows.find((x) => x.nodeId === d.nodeId)!, line: line(rows.find((x) => x.nodeId === d.nodeId)!) })));
+      setMode('idle');
+      setReason('');
+      if (r.failed.length > 0) setError(r.failed.map((f) => f.message).join(' · '));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+  function openMerge() {
+    setMode('merge');
+    setTarget(null);
+    setFilter('');
+    api.fetchProposalMergeTargets(mapId, rows[0].nodeId).then(
+      (r) => setTargets(r.items),
+      (e: unknown) => setError(e instanceof Error ? e.message : 'could not load the tickets'),
+    );
+  }
+  const q = filter.trim().toLowerCase();
+  const shown = (targets ?? []).filter((t) => !ids.has(t.nodeId) && (!q || t.title.toLowerCase().includes(q)));
+
+  return (
+    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: 8, margin: '4px 0 8px' }} data-testid="proposal-batch">
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <b style={{ fontSize: 13 }}>{rows.length} selected</b>
+        {mode === 'idle' && (
+          <>
+            <button disabled={busy} onClick={openMerge} style={btn('plain', busy)} data-testid="batch-merge">
+              Merge into…
+            </button>
+            <button disabled={busy} onClick={() => setMode('decline')} style={btn('danger', busy)} data-testid="batch-decline">
+              Decline
+            </button>
+            <button disabled={busy} onClick={() => void run({ decision: 'spam' }, (p) => `⊘ Spam: ${p.title} — hidden, no public reason`)} style={btn('plain', busy)} data-testid="batch-spam">
+              Spam
+            </button>
+            <button disabled={busy} onClick={onClear} style={btn('plain', busy)}>
+              Clear
+            </button>
+          </>
+        )}
+      </div>
+      {mode === 'decline' && (
+        <>
+          <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} style={field} placeholder="Why not — each proposer sees this (required)" aria-label="Batch decline reason" />
+          <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+            <button
+              disabled={busy || !reason.trim()}
+              onClick={() => void run({ decision: 'decline', reason: reason.trim() }, (p) => `✗ Declined: ${p.title} — the proposer sees why`)}
+              style={btn('danger', busy || !reason.trim())}
+              data-testid="batch-confirm-decline"
+            >
+              Decline {rows.length}
+            </button>
+            <button disabled={busy} onClick={() => setMode('idle')} style={btn('plain', busy)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+      {mode === 'merge' && (
+        <>
+          <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find an open ticket or proposal" aria-label="Find a ticket to merge the selected into" style={field} />
+          {!targets && !error && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Loading…</div>}
+          <div style={{ maxHeight: mobile ? 200 : 240, overflowY: 'auto', marginTop: 4 }}>
+            {shown.slice(0, MERGE_PICKER_MAX).map((t) => (
+              <label key={t.nodeId} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, padding: '3px 0', cursor: 'pointer' }} data-testid="batch-merge-target">
+                <input type="radio" name={`batch-merge-${mapId}`} checked={target?.nodeId === t.nodeId} onChange={() => setTarget(t)} />
+                {t.isProposal && <span style={projectTag}>proposal</span>}
+                {t.title}
+              </label>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+            <button
+              disabled={busy || !target}
+              onClick={() => target && void run({ decision: 'merge', mergedInto: target.nodeId }, (p) => `↪ Merged: ${p.title} into ${target.title}`)}
+              style={btn('primary', busy || !target)}
+              data-testid="batch-confirm-merge"
+            >
+              {target ? `Merge ${rows.length} into ${target.title}` : 'Pick a ticket'}
+            </button>
+            <button disabled={busy} onClick={() => setMode('idle')} style={btn('plain', busy)}>
+              Cancel
+            </button>
+          </div>
+        </>
       )}
       {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
     </div>

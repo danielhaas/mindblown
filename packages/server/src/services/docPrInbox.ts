@@ -29,7 +29,7 @@ import { tryMerge } from './askDocs.js';
 import { deciderRefusal } from './proposals.js';
 
 export interface DocPrError {
-  status: 400 | 403 | 404 | 409;
+  status: 400 | 403 | 404 | 409 | 429;
   code: string;
   message: string;
 }

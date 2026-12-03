@@ -167,6 +167,23 @@ describe('proposals in the wiki', () => {
     await waitFor(() => expect(api.commentOnProposal).toHaveBeenCalledWith('m1', 'p1', 'We need this for sheets'));
   });
 
+  it('no +1 button on your own proposal; a decided one says so and a declined one takes no comment', async () => {
+    const own = proposal({ nodeId: 'p1', title: 'Answer in CSV too', proposer: { kind: 'user', userId: 'u2' } });
+    const declined = proposal({ nodeId: 'p1', title: 'Answer in CSV too', stage: 'declined', declineReason: 'No', approval: { state: 'rejected', merge: 'pr-only', by: 'u1', at: 'x' } });
+    for (const [p, comments] of [[own, true], [declined, false]] as const) {
+      api.fetchProposal.mockResolvedValue(detail(p));
+      render(<DocsView />);
+      await screen.findByRole('heading', { name: 'API' });
+      fireEvent.click(await within(rowOf(PARA)).findByRole('button', { name: '2 proposals' }));
+      fireEvent.click(screen.getByText('Answer in CSV too'));
+      const view = await screen.findByRole('article', { name: 'Answer in CSV too' });
+      expect(within(view).queryByRole('button', { name: '+1' })).toBeNull();
+      expect(!!within(view).queryByLabelText('Comment')).toBe(comments);
+      if (!comments) expect(within(view).getByTestId('proposal-decided').textContent).toContain('no new +1s or comments');
+      cleanup();
+    }
+  });
+
   it('someone with edit merges a duplicate into another proposal; a merged one says "Merged into #N" and stays readable', async () => {
     setUser('edit');
     api.fetchProposalMergeTargets.mockResolvedValue({ items: [{ nodeId: 'p1', title: 'Answer in CSV too', isProposal: true, status: null }] });

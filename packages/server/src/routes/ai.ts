@@ -54,6 +54,7 @@ import {
 } from '../ai/policy.js';
 import type { ChatProvider, NormalizedMessage, NormalizedToolCall } from '../ai/providers/types.js';
 import { semanticSearch, backfillMapEmbeddings, scheduleEmbedNode } from '../ai/embeddings.js';
+import { hiddenSpamIds } from '../services/proposalSpam.js';
 import * as nodeDb from '../db/nodes.js';
 import * as mapDb from '../db/maps.js';
 import { broadcast } from '../ws.js';
@@ -908,7 +909,10 @@ Rules:
     }
     const limit = query.limit ? parseInt(query.limit, 10) : 10;
     try {
-      const matches = await semanticSearch(query.mapId, query.q, Number.isFinite(limit) ? limit : 10);
+      const found = await semanticSearch(query.mapId, query.q, Number.isFinite(limit) ? limit : 10);
+      // Spam proposals left out below edit (services/proposalSpam).
+      const hidden = found.length > 0 ? await hiddenSpamIds(query.mapId, req.userId) : new Set<string>();
+      const matches = hidden.size === 0 ? found : found.filter((m) => !hidden.has(m.nodeId));
       return { matches };
     } catch (err: any) {
       if (policyDenied(reply, err)) return;

@@ -1,4 +1,6 @@
 import type {
+  DecideProposalsInput,
+  DecideProposalsResult,
   ShowcaseDraftReadiness,
   DocsFillReadiness,
   DocsFillStart,
@@ -1713,6 +1715,11 @@ export function decideDocPr(mapId: string, prNumber: number, decision: 'merge' |
 /** One map's doc changes whose PR waits — the wiki's "a fix is waiting" marker (view). */
 export async function listWaitingDocChanges(mapId: string): Promise<WaitingDocChange[]> {
   return (await request<{ items: WaitingDocChange[] }>(`/api/maps/${mapId}/docs/waiting-changes`)).items;
+}
+
+/** Several proposals of one map at once: merge into one target, decline with one reason, or spam (edit). */
+export function decideProposals(mapId: string, input: DecideProposalsInput): Promise<DecideProposalsResult> {
+  return request<DecideProposalsResult>(`/api/maps/${mapId}/proposals/decide-batch`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 // ── Proposals in the wiki (Contributions 3/5) ────────────────────

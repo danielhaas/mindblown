@@ -169,6 +169,22 @@ describe('Suggest a change / an idea in the wiki', () => {
     expect(api.proposeOnMap).toHaveBeenCalledWith('m1', { kind: 'addition', title: 'Dark mode', description: 'Dark mode. At night.' });
   });
 
+  it('junk: the dialog says it cannot tell what is wanted, and filing stays disabled until the text says something', async () => {
+    api.draftProposal.mockResolvedValue(draft({ ai: true, unclear: true, note: "I can't tell what you want changed — say what should be different, or what is missing.", title: '', description: '', tickets: [], pages: [] }));
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Suggest an idea' })[0]);
+    const dialog = screen.getByRole('dialog', { name: 'Suggest an idea' });
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'asdf asdf test test 123' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continue' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain("I can't tell what you want changed");
+    const fileButton = within(dialog).getByRole('button', { name: 'File the proposal' }) as HTMLButtonElement;
+    fireEvent.change(within(dialog).getAllByRole('textbox')[0], { target: { value: 'test test' } });
+    expect(fileButton.disabled).toBe(true);
+    fireEvent.change(within(dialog).getAllByRole('textbox')[0], { target: { value: 'Dark mode for the editor' } });
+    expect(fileButton.disabled).toBe(false);
+  });
+
   it('Drop it files nothing', async () => {
     render(<DocsView />);
     await screen.findByRole('heading', { name: 'API' });
