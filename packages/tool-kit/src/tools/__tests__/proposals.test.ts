@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import type { Proposal } from '@mindblown/core';
 import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
-import { commentOnProposalTool, decideProposalTool, listProposalsTool, proposeTool, proposalTools, supportProposalTool } from '../proposals.js';
+import { commentOnProposalTool, decideProposalTool, listProposalsTool, proposeTool, proposalTools, renderProposal, supportProposalTool } from '../proposals.js';
 
 function proposal(over: Partial<Proposal> = {}): Proposal {
   return {
@@ -90,5 +90,17 @@ describe('proposal tools', () => {
     const out = await decideProposalTool.handler(backend, { mapId: 'm1', nodeId: 'p1', decision: 'merge', mergedInto: 'n9' } as never);
     expect(calls).toEqual([['decideProposal', ['m1', 'p1', { decision: 'merge', reason: undefined, mergedInto: 'n9' }]]]);
     expect(out).toContain('merged into n9 «PDF export» — in progress');
+  });
+
+  it('a shipped proposal says what changed (Contributions 5/5)', () => {
+    const out = renderProposal(
+      proposal({
+        stage: 'done',
+        approval: { state: 'approved', merge: 'pr-only', by: 'u1', at: 'x' },
+        shipped: { at: '2026-12-04T00:00:00Z', changes: [{ label: 'Pull request #12', url: 'https://forge/pr/12' }, { label: 'Wiki: docs/glossary.md', url: 'https://forge/pr/13' }] },
+      }),
+    );
+    expect(out).toContain('done (shipped)');
+    expect(out).toContain('what changed: Pull request #12 https://forge/pr/12 · Wiki: docs/glossary.md https://forge/pr/13');
   });
 });

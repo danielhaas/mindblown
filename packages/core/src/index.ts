@@ -917,6 +917,12 @@ export {
   sortProposals,
   paragraphProposals,
   proposalMarkerLabel,
+  proposalStatusLabel,
+  yourInput,
+  proposalUrl,
+  proposalCreditLine,
+  proposalDecisionNotice,
+  proposalShippedNotice,
 } from './proposals.js';
 export type {
   ProposalKind,
@@ -932,6 +938,9 @@ export type {
   OpenProposalList,
   ProposalMergeTarget,
   ProposalSort,
+  ProposalShipped,
+  ProposalChangeLink,
+  ProposalNotice,
 } from './proposals.js';
 // "Suggest a change" / "Suggest an idea" (Contributions 2/5): the AI step and the duplicate offer
 export {

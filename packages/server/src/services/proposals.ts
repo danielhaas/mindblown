@@ -38,8 +38,11 @@ import {
   type Node as CoreNode,
   type NodeApproval,
   type NodeComment,
+  type DocChange,
   type OpenProposal,
   type Proposal,
+  type ProposalChangeLink,
+  type ProposalShipped,
   type ProposalMergeTarget,
   type ProposalDetail,
   type ProposeInput,
@@ -51,6 +54,7 @@ import {
 import { db } from '../db/connection.js';
 import { maps, users } from '../db/schema.js';
 import * as commentDb from '../db/comments.js';
+import * as docChangesDb from '../db/docChanges.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
 import * as permDb from '../db/permissions.js';
@@ -77,18 +81,34 @@ async function names(ids: string[]): Promise<Map<string, string>> {
   return new Map(rows.map((r) => [r.id, r.name]));
 }
 
+/**
+ * What changed once a proposal shipped (Contributions 5/5): the pull
+ * requests of the node that did it (a merged one: the target), and the
+ * wiki change that credits the proposer.
+ */
+function shippedOf(row: proposalDb.ProposalRow, done: CoreNode, docChange: DocChange | null): ProposalShipped {
+  const changes: ProposalChangeLink[] = done.externalLinks
+    .filter((l) => l.isPullRequest)
+    .map((l) => ({ label: `Pull request ${/#(\d+)$/.exec(l.externalId)?.[0] ?? l.externalId}`, url: l.url }));
+  if (docChange?.pr && docChange.status !== 'refused') changes.push({ label: `Wiki: ${docChange.path}`, url: docChange.pr.url });
+  return { at: row.shippedAt ? row.shippedAt.toISOString() : null, changes };
+}
+
 /** The proposals as the reader sees them: node, data, stage, supporters. */
-async function assemble(mapId: string, rows: proposalDb.ProposalRow[]): Promise<Proposal[]> {
+export async function assembleProposals(mapId: string, rows: proposalDb.ProposalRow[]): Promise<Proposal[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.nodeId);
   const targetIds = rows.flatMap((r) => (r.mergedInto ? [r.mergedInto] : []));
-  const [nodeList, targetList, supporters, counts, workflow] = await Promise.all([
+  const docChangeIds = rows.flatMap((r) => (r.shipDocChangeId ? [r.shipDocChangeId] : []));
+  const [nodeList, targetList, supporters, counts, workflow, docChangeList] = await Promise.all([
     Promise.all(ids.map((id) => nodeDb.getNode(id))),
     Promise.all(targetIds.map((id) => nodeDb.getNode(id))),
     proposalDb.listSupporters(ids),
     proposalDb.commentCounts(ids),
     mapDb.getStatusWorkflow(mapId).then((w): StatusDef[] => w ?? []),
+    Promise.all(docChangeIds.map((id) => docChangesDb.getDocChange(mapId, id))),
   ]);
+  const docChanges = new Map(docChangeList.filter((c): c is DocChange => c !== null).map((c) => [c.id, c]));
   const byId = new Map(nodeList.filter((n): n is CoreNode => n !== null).map((n) => [n.id, n]));
   const targets = new Map(targetList.filter((n): n is CoreNode => n !== null).map((n) => [n.id, n]));
   const proposerNames = await names([...byId.values()].flatMap((n) => (n.reportedBy?.kind === 'user' ? [n.reportedBy.userId] : [])));
@@ -97,6 +117,7 @@ async function assemble(mapId: string, rows: proposalDb.ProposalRow[]): Promise<
     const node = byId.get(r.nodeId);
     if (!node) continue;
     const target = r.mergedInto ? (targets.get(r.mergedInto) ?? null) : null;
+    const stage = proposalStage(node, r.mergedInto, target, workflow);
     out.push({
       nodeId: node.id,
       mapId: node.mapId,
@@ -106,7 +127,7 @@ async function assemble(mapId: string, rows: proposalDb.ProposalRow[]): Promise<
       anchor: r.anchor,
       proposer: node.reportedBy,
       proposerName: node.reportedBy?.kind === 'user' ? (proposerNames.get(node.reportedBy.userId) ?? null) : null,
-      stage: proposalStage(node, r.mergedInto, target, workflow),
+      stage,
       approval: node.approval,
       declineReason: r.declineReason,
       mergedInto: r.mergedInto ? { nodeId: r.mergedInto, title: target?.text ?? '', ref: target ? (ticketRef(target.externalLinks)?.ref ?? null) : null } : null,
@@ -115,6 +136,7 @@ async function assemble(mapId: string, rows: proposalDb.ProposalRow[]): Promise<
         .map((s) => ({ userId: s.userId, userName: s.userName, at: s.createdAt.toISOString() })),
       commentCount: counts.get(r.nodeId) ?? 0,
       createdAt: node.createdAt,
+      shipped: stage === 'done' ? shippedOf(r, target ?? node, r.shipDocChangeId ? (docChanges.get(r.shipDocChangeId) ?? null) : null) : null,
     });
   }
   return out;
@@ -122,7 +144,7 @@ async function assemble(mapId: string, rows: proposalDb.ProposalRow[]): Promise<
 
 /** Every live proposal on the map, oldest first. */
 export async function listProposals(mapId: string): Promise<Proposal[]> {
-  return assemble(mapId, await proposalDb.listProposals(mapId));
+  return assembleProposals(mapId, await proposalDb.listProposals(mapId));
 }
 
 /**
@@ -176,7 +198,7 @@ async function proposalOnMap(mapId: string, nodeId: string): Promise<proposalDb.
 }
 
 async function one(mapId: string, row: proposalDb.ProposalRow): Promise<Proposal> {
-  const [p] = await assemble(mapId, [row]);
+  const [p] = await assembleProposals(mapId, [row]);
   return p;
 }
 
@@ -403,6 +425,10 @@ export async function decideProposal(mapId: string, nodeId: string, userId: stri
   broadcast(mapId, { type: 'node:updated', nodeId, fields: ['approval'], node: saved });
   broadcast(mapId, { type: 'asks:updated', kind: 'approval', nodeId });
   void import('./slackChannel.js').then((m) => m.slackChannelDecided(saved)).catch(() => {});
+  // The proposer hears once (Contributions 5/5): accepted, merged into #N, or declined with the reason.
+  void import('./proposalLoop.js')
+    .then((m) => m.notifyDecision(mapId, nodeId))
+    .catch((e) => console.warn(`[proposals] telling the proposer of ${nodeId} about the decision failed:`, e instanceof Error ? e.message : e));
   broadcast(mapId, { type: 'proposals:updated', nodeId });
   return { proposal: await one(mapId, (await proposalDb.getProposal(nodeId)) ?? row), node: saved };
 }

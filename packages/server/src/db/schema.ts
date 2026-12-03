@@ -1346,6 +1346,12 @@ export const nodeProposals = pgTable(
     declineReason: text('decline_reason'),
     mergedInto: uuid('merged_into').references((): AnyPgColumn => nodes.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    // Contributions 5/5: the proposer heard about the decision (claimed once).
+    decisionNotifiedAt: timestamp('decision_notified_at', { withTimezone: true }),
+    // Contributions 5/5: seen done — the ship message went out and the docs update ran (claimed once).
+    shippedAt: timestamp('shipped_at', { withTimezone: true }),
+    // The wiki change that credits the proposer, when the docs update made one.
+    shipDocChangeId: uuid('ship_doc_change_id').references((): AnyPgColumn => docChanges.id, { onDelete: 'set null' }),
   },
   (t) => [index('node_proposals_map_idx').on(t.mapId)],
 );

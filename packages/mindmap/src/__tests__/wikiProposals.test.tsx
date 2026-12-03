@@ -177,4 +177,49 @@ describe('proposals in the wiki', () => {
     fireEvent.click(within(status).getByRole('button', { name: 'Open it' }));
     await screen.findByRole('article', { name: 'Answer in CSV too' });
   });
+
+  it('"Your input" (Contributions 5/5): the reader\'s proposals and +1s, each with what became of it; shipped links what changed', async () => {
+    const mine = (over: Partial<Proposal>) => proposal({ proposer: { kind: 'user', userId: 'u2' }, proposerName: 'Rita', ...over });
+    const supported = proposal({ nodeId: 'o1', title: 'Faster sync', stage: 'accepted', supporters: [{ userId: 'u2', userName: 'Rita', at: 'x' }] });
+    api.fetchProposal.mockResolvedValue(detail(supported));
+    api.listMapProposals.mockResolvedValue({
+      items: [
+        ...ITEMS,
+        mine({ nodeId: 'm1', title: 'Rename nodes', stage: 'done', createdAt: '2026-12-05T00:00:00Z', shipped: { at: 'x', changes: [{ label: 'Wiki: docs/api.md', url: 'https://f/o/r/pull/9' }] } }),
+        mine({ nodeId: 'm2', title: 'Kill the API', stage: 'declined', declineReason: 'Customers rely on it', createdAt: '2026-12-04T00:00:00Z' }),
+        mine({ nodeId: 'm3', title: 'PDF', kind: 'addition', anchor: null, stage: 'in_progress', mergedInto: { nodeId: 't', title: 'Export', ref: '#42' }, createdAt: '2026-12-03T00:00:00Z' }),
+        supported,
+      ],
+    });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    const nav = await screen.findByRole('navigation', { name: 'Your input' });
+    const status = (group: string) => within(within(nav).getByRole('group', { name: group })).getAllByTestId('your-input-row').map((r) => r.textContent);
+    expect(status('Your proposals')).toEqual([
+      'Rename nodesshipped — what changed: Wiki: docs/api.md',
+      'Kill the APIdeclined: Customers rely on it',
+      'PDFmerged into #42 · in progress',
+    ]);
+    expect(status("You +1'd")).toEqual(['Faster syncaccepted']);
+    expect(within(nav).getByRole('link', { name: 'Wiki: docs/api.md' }).getAttribute('href')).toBe('https://f/o/r/pull/9');
+    // A row opens the proposal.
+    fireEvent.click(within(nav).getByRole('button', { name: 'Faster sync' }));
+    await waitFor(() => expect(api.fetchProposal).toHaveBeenCalledWith('m1', 'o1'));
+  });
+
+  it('"Your input" is not there for a reader with no proposals and no +1s', async () => {
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    await screen.findByRole('navigation', { name: 'Proposals' });
+    expect(screen.queryByRole('navigation', { name: 'Your input' })).toBeNull();
+  });
+
+  it('a link with ?proposal= (the message, the credit line) opens that proposal', async () => {
+    window.history.replaceState(null, '', '/?map=m1&view=wiki&proposal=p2');
+    render(<DocsView />);
+    await waitFor(() => expect(api.fetchProposal).toHaveBeenCalledWith('m1', 'p2'));
+    expect(await screen.findByRole('heading', { name: 'XML as well' })).toBeTruthy();
+    expect(window.location.search).not.toContain('proposal=');
+  });
 });
+

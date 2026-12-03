@@ -3,7 +3,7 @@
  * proposal node, and its +1s. The node itself — title, text, reporter,
  * approval stamp, status — lives in `nodes`; comments in `comments`.
  */
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { ProposalAnchor, ProposalKind } from '@mindblown/core';
 import { db } from './connection.js';
 import { comments, nodeProposals, nodes, proposalSupporters, users } from './schema.js';
@@ -16,6 +16,10 @@ export interface ProposalRow {
   declineReason: string | null;
   mergedInto: string | null;
   createdAt: Date;
+  /** Contributions 5/5: when the ship was seen (and told); null before. */
+  shippedAt: Date | null;
+  /** The wiki change that credits the proposer, if the docs update made one. */
+  shipDocChangeId: string | null;
 }
 
 function toRow(r: typeof nodeProposals.$inferSelect): ProposalRow {
@@ -27,6 +31,8 @@ function toRow(r: typeof nodeProposals.$inferSelect): ProposalRow {
     declineReason: r.declineReason,
     mergedInto: r.mergedInto,
     createdAt: r.createdAt,
+    shippedAt: r.shippedAt ?? null,
+    shipDocChangeId: r.shipDocChangeId ?? null,
   };
 }
 
@@ -109,4 +115,50 @@ export async function proposalNodeIds(nodeIds: string[]): Promise<Set<string>> {
   if (nodeIds.length === 0) return new Set();
   const rows = await db.select({ nodeId: nodeProposals.nodeId }).from(nodeProposals).where(inArray(nodeProposals.nodeId, nodeIds));
   return new Set(rows.map((r) => r.nodeId));
+}
+
+// ── Closing the loop (Contributions 5/5) ─────────────────────────
+
+/** Claim the decision message: true once per proposal, false after. */
+export async function claimDecisionNotice(nodeId: string, at: Date = new Date()): Promise<boolean> {
+  const rows = await db
+    .update(nodeProposals)
+    .set({ decisionNotifiedAt: at })
+    .where(and(eq(nodeProposals.nodeId, nodeId), isNull(nodeProposals.decisionNotifiedAt)))
+    .returning({ nodeId: nodeProposals.nodeId });
+  return rows.length > 0;
+}
+
+/** Claim the ship: true once per proposal, false after — the one ship message, the one docs update. */
+export async function claimShipped(nodeId: string, at: Date = new Date()): Promise<boolean> {
+  const rows = await db
+    .update(nodeProposals)
+    .set({ shippedAt: at })
+    .where(and(eq(nodeProposals.nodeId, nodeId), isNull(nodeProposals.shippedAt)))
+    .returning({ nodeId: nodeProposals.nodeId });
+  return rows.length > 0;
+}
+
+export async function setShipDocChange(nodeId: string, docChangeId: string): Promise<void> {
+  await db.update(nodeProposals).set({ shipDocChangeId: docChangeId }).where(eq(nodeProposals.nodeId, nodeId));
+}
+
+/**
+ * Live proposals that may still ship: not seen shipped yet, decided —
+ * accepted (approved) or merged into a ticket. Declined ones never ship.
+ */
+export async function listShipCandidates(): Promise<ProposalRow[]> {
+  const rows = await db
+    .select({ p: nodeProposals })
+    .from(nodeProposals)
+    .innerJoin(nodes, eq(nodes.id, nodeProposals.nodeId))
+    .where(
+      and(
+        isNull(nodes.deletedAt),
+        isNull(nodeProposals.shippedAt),
+        or(isNotNull(nodeProposals.mergedInto), sql`${nodes.approval}->>'state' = 'approved'`),
+      ),
+    )
+    .orderBy(asc(nodeProposals.createdAt));
+  return rows.map((r) => toRow(r.p));
 }
