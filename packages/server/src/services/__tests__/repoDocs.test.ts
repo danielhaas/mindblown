@@ -38,11 +38,17 @@ vi.mock('@mindblown/integrations', () => {
   return { getRepoDefaultBranch: mocks.defaultBranch, ForgeApiError };
 });
 vi.mock('../../ws.js', () => ({ broadcast: mocks.broadcast }));
+vi.mock('../../db/permissions.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../db/permissions.js')>()),
+  // Team onboarding 2/6: the viewer 'editor' has edit on the map, anyone else view.
+  getPermission: async (_mapId: string, userId: string) => (userId === 'editor' ? 'edit' : 'view'),
+}));
 vi.mock('../../db/connection.js', () => ({
   // The binding read selects `installation`; the push lookup selects `id`.
   db: {
     select: (fields: Record<string, unknown>) => ({
-      from: () => ({ where: async () => ('installation' in fields ? [mocks.binding] : mocks.boundMaps) }),
+      // The reader-visibility read (Team onboarding 2/6) selects `v`: unset = the defaults.
+      from: () => ({ where: async () => ('installation' in fields ? [mocks.binding] : 'v' in fields ? [{ v: null }] : mocks.boundMaps) }),
     }),
   },
 }));
@@ -348,5 +354,64 @@ describe('onRepoPush', () => {
     mocks.boundMaps = [{ id: 'm1' }];
     expect(await onRepoPush('o/r', { ref: 'refs/heads/feature', repository: { default_branch: 'main' } })).toBe(0);
     expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+});
+
+describe('what readers see (Team onboarding 2/6)', () => {
+  const SHARED = {
+    sha: 'tree2',
+    truncated: false,
+    files: [
+      { path: 'README.md', sha: 'ok1', size: 20 },
+      { path: 'deploy/README.md', sha: 'ok2', size: 20 },
+      { path: 'docs/hosting.md', sha: 'ip1', size: 30 },
+      { path: 'deploy/topology.png', sha: 'png', size: 4 },
+      { path: 'docs/img/flow.png', sha: 'png2', size: 4 },
+    ],
+  };
+  const TEXT: Record<string, string> = { ok1: '# Project\n\nHello.', ok2: '# Deploy\n\nOn navy.example.com.', ip1: 'The API runs on 10.0.20.167.' };
+
+  beforeEach(() => {
+    mocks.getRepoTree.mockResolvedValue(SHARED);
+    mocks.getBlob.mockImplementation(async (_o: string, _r: string, sha: string) => new TextEncoder().encode(TEXT[sha] ?? 'png'));
+  });
+
+  it('a reader gets no operational doc and none holding an internal host', async () => {
+    const list = await listRepoDocs('m1', 'reader');
+    expect(list.docs.map((d) => d.path)).toEqual(['README.md']);
+  });
+
+  it('an editor sees every doc, the hidden ones marked with why', async () => {
+    const list = await listRepoDocs('m1', 'editor');
+    expect(list.docs.map((d) => [d.path, d.readerHidden ?? null])).toEqual([
+      ['deploy/README.md', expect.stringContaining('deploy/')],
+      ['docs/hosting.md', expect.stringContaining('private IP')],
+      ['README.md', null],
+    ]);
+  });
+
+  it('internal callers (no audience) see the repo as it is, without reading every blob', async () => {
+    const list = await listRepoDocs('m1');
+    expect(list.docs).toHaveLength(3);
+    expect(list.docs.every((d) => d.readerHidden === undefined)).toBe(true);
+    expect(mocks.getBlob).not.toHaveBeenCalled();
+  });
+
+  it('a hidden doc is, to a reader, not there; an editor opens it', async () => {
+    await expect(readRepoDoc('m1', 'deploy/README.md', 'reader')).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(readRepoDoc('m1', 'docs/hosting.md', 'reader')).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect((await readRepoDoc('m1', 'README.md', 'reader')).text).toContain('Hello');
+    expect((await readRepoDoc('m1', 'deploy/README.md', 'editor')).text).toContain('navy');
+  });
+
+  it('a doc that cannot be checked is kept from readers', async () => {
+    mocks.getBlob.mockRejectedValue(new Error('forge down'));
+    expect((await listRepoDocs('m1', 'reader')).docs).toEqual([]);
+  });
+
+  it('an image under an operations folder is not served to a reader', async () => {
+    await expect(readRepoImage('m1', 'deploy/topology.png', 'reader')).rejects.toMatchObject({ status: 404 });
+    expect((await readRepoImage('m1', 'docs/img/flow.png', 'reader')).contentType).toBe('image/png');
+    expect((await readRepoImage('m1', 'deploy/topology.png', 'editor')).contentType).toBe('image/png');
   });
 });

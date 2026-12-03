@@ -904,10 +904,10 @@ export interface RepoDocsList {
   treeSha: string;
   /**
    * Sorted by path. `sha` is the blob's — it changes exactly when the file does.
-   * `hiddenFromReaders`: why users below edit do not see it (only edit and admin
+   * `readerHidden`: why users below edit do not see it (only edit and admin
    * users get such a doc at all — for readers it is left out).
    */
-  docs: { path: string; sha: string; size: number; hiddenFromReaders?: string }[];
+  docs: { path: string; sha: string; size: number; readerHidden?: string }[];
   /** The forge cut a very large tree short; `docs` is incomplete. */
   truncated: boolean;
 }
@@ -922,7 +922,7 @@ export interface RepoDocText {
   /** The file on the forge's web UI. */
   webUrl: string;
   /** Why users below edit do not see this doc (set for edit and admin users only — a reader gets a 404). */
-  hiddenFromReaders?: string;
+  readerHidden?: string;
 }
 
 /** The map's reader visibility (Onboarding 2/6): the setting, the defaults, the docs it hides now. */

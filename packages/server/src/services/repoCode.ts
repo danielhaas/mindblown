@@ -115,7 +115,7 @@ export async function readRepoFile(
   rawPath: string,
   opts: ReadRepoFileOptions,
   consumer: AiConsumer,
-  viewer?: string,
+  viewer?: string | null,
 ): Promise<RepoFilePage> {
   await assertMapContentMayReach(mapId, consumer);
   const path = checkRepoPath(rawPath);
@@ -178,10 +178,10 @@ export async function searchRepo(
   rawQuery: string,
   pathGlob: string | undefined,
   consumer: AiConsumer,
-  viewer?: string,
+  viewer?: string | null,
 ): Promise<RepoSearchResult> {
   const result = await searchAll(mapId, rawQuery, pathGlob, consumer);
-  if (!viewer || result.matches.length === 0) return result;
+  if (viewer === undefined || result.matches.length === 0) return result;
   const snap = await snapshot(mapId);
   const gate = await gateFor(mapId, viewer, snap);
   if (!gate?.reader) return result;

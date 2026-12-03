@@ -27,7 +27,7 @@ vi.mock('@mindblown/integrations', async (importOriginal) => ({
 }));
 
 import { ForgeApiError } from '@mindblown/integrations';
-import { READER_VISIBILITY_DEFAULT } from '@mindblown/core';
+import { READER_VISIBILITY_DEFAULT, READER_VISIBILITY_DEFAULT_HIDDEN } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { mapPermissions, maps, users, workspaces } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
@@ -120,16 +120,16 @@ describe('the doc list and read routes', () => {
   it('an edit user sees everything, the hidden docs marked with the reason', async () => {
     const app = await buildApp();
     const list = await get(app, ids.editor, `/api/maps/${mapId}/docs`);
-    const docs = list.json().docs as Array<{ path: string; hiddenFromReaders?: string }>;
+    const docs = list.json().docs as Array<{ path: string; readerHidden?: string }>;
     expect(docs.map((d) => d.path)).toEqual(['deploy/README.md', 'docs/guide.md', 'docs/hosting.md', 'README.md']);
-    expect(docs.find((d) => d.path === 'deploy/README.md')?.hiddenFromReaders).toBe('matches deploy/**');
-    expect(docs.find((d) => d.path === 'docs/hosting.md')?.hiddenFromReaders).toMatch(/internal host \(api\.navy\.internal\)/);
-    expect(docs.find((d) => d.path === 'README.md')?.hiddenFromReaders).toBeUndefined();
+    expect(docs.find((d) => d.path === 'deploy/README.md')?.readerHidden).toBe('it sits in deploy/, which is hidden from readers');
+    expect(docs.find((d) => d.path === 'docs/hosting.md')?.readerHidden).toMatch(/internal host \(api\.navy\.internal\)/);
+    expect(docs.find((d) => d.path === 'README.md')?.readerHidden).toBeUndefined();
 
     const doc = await get(app, ids.editor, `/api/maps/${mapId}/docs/file?path=${encodeURIComponent('deploy/README.md')}`);
     expect(doc.statusCode).toBe(200);
     expect(doc.json().text).toContain('hosting details');
-    expect(doc.json().hiddenFromReaders).toBe('matches deploy/**');
+    expect(doc.json().readerHidden).toMatch(/deploy\//);
   });
 });
 
@@ -171,7 +171,7 @@ describe('the AI repo tools (read_repo_file / search_repo over MCP)', () => {
     // An editor's Ask sees it, marked.
     const editorList = await executeTool('list_docs', {}, { userId: ids.editor, mapId, surface: 'showcase' });
     expect(editorList).toContain('deploy/README.md');
-    expect(editorList).toContain('hidden from readers: matches deploy/**');
+    expect(editorList).toContain('hidden from readers: it sits in deploy/');
   });
 });
 
@@ -182,7 +182,7 @@ describe('the setting (admin, from the Wiki tab)', () => {
     expect(view.statusCode).toBe(200);
     expect(view.json().isDefault).toBe(true);
     expect(view.json().setting).toEqual(READER_VISIBILITY_DEFAULT);
-    expect(view.json().setting.hidden).toEqual(['deploy/**', 'ops/**', 'infra/**', '.github/**', '**/secrets*', '**/*.env*']);
+    expect(view.json().setting.hidden).toEqual(READER_VISIBILITY_DEFAULT_HIDDEN);
     expect(view.json().hiddenDocs.map((d: { path: string }) => d.path)).toEqual(['deploy/README.md', 'docs/hosting.md']);
 
     expect((await get(app, ids.editor, `/api/maps/${mapId}/docs/visibility`)).statusCode).toBe(403);
@@ -208,6 +208,57 @@ describe('the setting (admin, from the Wiki tab)', () => {
 
     const bad = await app.inject({ method: 'PUT', url: `/api/maps/${mapId}/docs/visibility`, headers: { 'x-user': ids.owner }, payload: { hidden: 'deploy' } });
     expect(bad.statusCode).toBe(400);
+  });
+
+  async function put(app: FastifyInstance, payload: unknown) {
+    const res = await app.inject({ method: 'PUT', url: `/api/maps/${mapId}/docs/visibility`, headers: { 'x-user': ids.owner }, payload: payload as object });
+    expect(res.statusCode).toBe(200);
+    return res;
+  }
+  const readerPaths = async (app: FastifyInstance, user: string) =>
+    ((await get(app, user, `/api/maps/${mapId}/docs`)).json().docs as Array<{ path: string; readerHidden?: string }>);
+  const searchPaths = async (app: FastifyInstance, user: string, q: string) =>
+    new Set(((await get(app, user, `/api/maps/${mapId}/repo/search?q=${q}`)).json().matches as Array<{ path: string }>).map((m) => m.path));
+
+  it('a path the owner hides is gone for a view user — list, read, AI read and search; an edit user sees it marked', async () => {
+    const app = await buildApp();
+    await put(app, { ...READER_VISIBILITY_DEFAULT, hidden: [...READER_VISIBILITY_DEFAULT.hidden, 'docs/guide.md', 'src/**'] });
+
+    expect((await readerPaths(app, ids.viewer)).map((d) => d.path)).toEqual(['README.md']);
+    expect((await get(app, ids.viewer, `/api/maps/${mapId}/docs/file?path=${encodeURIComponent('docs/guide.md')}`)).statusCode).toBe(404);
+    expect((await get(app, ids.viewer, `/api/maps/${mapId}/repo/file?path=${encodeURIComponent('src/app.ts')}`)).statusCode).toBe(404);
+    expect([...(await searchPaths(app, ids.viewer, 'navy'))]).toEqual(['README.md']);
+
+    const marked = await readerPaths(app, ids.editor);
+    expect(marked.find((d) => d.path === 'docs/guide.md')?.readerHidden).toBe('it matches docs/guide.md');
+    expect((await get(app, ids.editor, `/api/maps/${mapId}/docs/file?path=${encodeURIComponent('docs/guide.md')}`)).statusCode).toBe(200);
+    expect((await get(app, ids.editor, `/api/maps/${mapId}/repo/file?path=${encodeURIComponent('src/app.ts')}`)).statusCode).toBe(200);
+    expect((await searchPaths(app, ids.editor, 'navy')).has('src/app.ts')).toBe(true);
+  });
+
+  it('a default the owner unhides becomes visible to a view user — list, read, AI read and search', async () => {
+    const app = await buildApp();
+    // Drop the folder rule for deploy/ … and unhide the doc the text scan flags.
+    await put(app, {
+      ...READER_VISIBILITY_DEFAULT,
+      hidden: READER_VISIBILITY_DEFAULT.hidden.filter((g) => !g.includes('deploy')),
+      shown: [...READER_VISIBILITY_DEFAULT.shown, 'docs/hosting.md'],
+    });
+    expect((await readerPaths(app, ids.viewer)).map((d) => d.path)).toEqual(['deploy/README.md', 'docs/guide.md', 'docs/hosting.md', 'README.md']);
+    expect((await get(app, ids.viewer, `/api/maps/${mapId}/docs/file?path=${encodeURIComponent('deploy/README.md')}`)).statusCode).toBe(200);
+    expect((await get(app, ids.viewer, `/api/maps/${mapId}/repo/file?path=${encodeURIComponent('deploy/README.md')}`)).json().text).toContain('navy-deploy.sh');
+    const hits = await searchPaths(app, ids.viewer, 'navy');
+    expect(hits.has('deploy/README.md')).toBe(true);
+    expect(hits.has('docs/hosting.md')).toBe(true);
+    // The .env stays hidden: its rule was not touched.
+    expect(hits.has('.env')).toBe(false);
+    expect((await get(app, ids.viewer, `/api/maps/${mapId}/repo/file?path=.env`)).statusCode).toBe(404);
+    // Nothing is marked for the editor any more but the .env (not a doc).
+    expect((await readerPaths(app, ids.editor)).every((d) => !d.readerHidden)).toBe(true);
+
+    // Back to the defaults: hidden again.
+    await put(app, null);
+    expect((await readerPaths(app, ids.viewer)).map((d) => d.path)).toEqual(['docs/guide.md', 'README.md']);
   });
 });
 

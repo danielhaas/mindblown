@@ -28,6 +28,11 @@ vi.mock('@mindblown/integrations', () => {
   return { getRepoDefaultBranch: async () => 'main', ForgeApiError };
 });
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+vi.mock('../../db/permissions.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../db/permissions.js')>()),
+  // Team onboarding 2/6: the viewer 'editor' has edit on the map, anyone else view.
+  getPermission: async (_mapId: string, userId: string) => (userId === 'editor' ? 'edit' : 'view'),
+}));
 vi.mock('../../db/connection.js', () => ({
   db: { select: () => ({ from: () => ({ where: async () => [{ installation: null, owner: 'o', name: 'r' }] }) }) },
 }));
@@ -243,5 +248,33 @@ describe('the AI-policy gate runs first', () => {
   it('passes the consumer through', async () => {
     await searchRepo('m1', 'sendPush', undefined, 'local');
     expect(mocks.gate).toHaveBeenCalledWith('m1', 'local');
+  });
+});
+
+describe('a reader of the map (Team onboarding 2/6)', () => {
+  const SHARED = {
+    ...TREE,
+    sha: 'tree-reader',
+    files: [...TREE.files, { path: 'deploy/README.md', sha: 'ops', size: 40 }, { path: 'src/config.ts', sha: 'key', size: 60 }],
+  };
+  beforeEach(() => {
+    BLOBS.ops = enc('sendPush runs on push.example.com\n');
+    BLOBS.key = enc('// sendPush key\nconst API_KEY = "sk-abcdefghijklmnopqrstuvwxyz123456";\n');
+    mocks.getRepoTree.mockResolvedValue(SHARED);
+    useForge('gitea');
+  });
+
+  it('cannot read a file under an operations folder or one holding a secret; an editor can', async () => {
+    await expect(readRepoFile('m1', 'deploy/README.md', {}, 'remote', 'reader')).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    await expect(readRepoFile('m1', 'src/config.ts', {}, 'remote', 'reader')).rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    expect((await readRepoFile('m1', 'src/push.ts', {}, 'remote', 'reader')).text).toContain('sendPush');
+    expect((await readRepoFile('m1', 'deploy/README.md', {}, 'remote', 'editor')).text).toContain('push.example.com');
+  });
+
+  it("search finds nothing in those files for a reader; an editor's search does", async () => {
+    const reader = await searchRepo('m1', 'sendPush', undefined, 'remote', 'reader');
+    expect(new Set(reader.matches.map((m) => m.path))).toEqual(new Set(['src/index.ts', 'src/push.ts', 'docs/push.md']));
+    const editor = await searchRepo('m1', 'sendPush', undefined, 'remote', 'editor');
+    expect(editor.matches.map((m) => m.path)).toEqual(expect.arrayContaining(['deploy/README.md', 'src/config.ts']));
   });
 });

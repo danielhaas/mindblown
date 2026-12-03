@@ -13,8 +13,12 @@
  * refuse (503 AI_POLICY, as routes/ai). The in-app chat calls the service
  * directly with the provider it runs on.
  *
+ *   GET/PUT /api/maps/:id/docs/visibility  → what readers may see (admin, Team onboarding 2/6)
+ *
  * Reads need view on the map (#403), the proposal edit. Rules and caching
- * live in services/repoDocs.
+ * live in services/repoDocs. A reader (below edit) is served only what the
+ * map's reader-visibility setting lets them see (services/readerVisibility);
+ * an editor's list marks the docs readers don't see.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { guardMapRoutes } from '../lib/mapAccess.js';
@@ -54,7 +58,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
 
   app.get<{ Params: { id: string } }>('/api/maps/:id/docs', async (req, reply) => {
     try {
-      return reply.send(await listRepoDocs(req.params.id, req.userId));
+      return reply.send(await listRepoDocs(req.params.id, req.userId ?? null));
     } catch (err) {
       return sendError(reply, err);
     }
@@ -64,7 +68,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
     const path = pathParam(req.query.path, reply);
     if (!path) return reply;
     try {
-      return reply.send(await readRepoDoc(req.params.id, path, req.userId));
+      return reply.send(await readRepoDoc(req.params.id, path, req.userId ?? null));
     } catch (err) {
       return sendError(reply, err);
     }
@@ -74,7 +78,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
     const path = pathParam(req.query.path, reply);
     if (!path) return reply;
     try {
-      const img = await readRepoImage(req.params.id, path, req.userId);
+      const img = await readRepoImage(req.params.id, path, req.userId ?? null);
       const etag = `"${img.sha}"`;
       // no-cache = revalidate every time: an image changed upstream under the
       // same path shows at once, an unchanged one costs a 304.
@@ -101,7 +105,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
       return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'offset and limit must be positive integers' } });
     }
     try {
-      return reply.send(await readRepoFile(req.params.id, path, { offset, limit }, 'remote', req.userId));
+      return reply.send(await readRepoFile(req.params.id, path, { offset, limit }, 'remote', req.userId ?? null));
     } catch (err) {
       return sendError(reply, err);
     }
@@ -110,7 +114,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string }; Querystring: { q?: string; pathGlob?: string } }>('/api/maps/:id/repo/search', async (req, reply) => {
     if (!req.query.q) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'q is required' } });
     try {
-      return reply.send(await searchRepo(req.params.id, req.query.q, req.query.pathGlob, 'remote', req.userId));
+      return reply.send(await searchRepo(req.params.id, req.query.q, req.query.pathGlob, 'remote', req.userId ?? null));
     } catch (err) {
       return sendError(reply, err);
     }

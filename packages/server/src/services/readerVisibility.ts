@@ -62,16 +62,16 @@ export function _resetReaderScansForTests(): void {
 }
 
 /**
- * The gate for one viewer. `scanDoc(path)` reads a doc's text (null: not a
+ * The gate for one viewer (null = not signed in: a reader). `scanDoc(path)` reads a doc's text (null: not a
  * doc, or not in the tree) under `key(path)` — the cache key, null when
  * the file is not one to scan.
  */
 export async function readerGate(
   mapId: string,
-  viewer: string,
+  viewer: string | null,
   doc: { key(path: string): string | null; text(path: string): Promise<string> },
 ): Promise<ReaderGate> {
-  const [reader, { setting }] = await Promise.all([isReader(mapId, viewer), getReaderVisibility(mapId)]);
+  const [reader, { setting }] = await Promise.all([viewer ? isReader(mapId, viewer) : true, getReaderVisibility(mapId)]);
   return {
     reader,
     async hiddenReason(path) {

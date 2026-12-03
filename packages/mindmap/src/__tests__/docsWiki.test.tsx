@@ -207,3 +207,22 @@ describe('Wiki freshness (doc-drift sweep)', () => {
     expect(within(nav()).queryByRole('img', { name: 'May be out of date' })).toBeNull();
   });
 });
+
+describe('Wiki tab — what readers see (Team onboarding 2/6)', () => {
+  it("an editor sees which pages readers don't, and why", async () => {
+    setRepo(Object.keys(TEXT));
+    const list = await listRepoDocs.getMockImplementation()!();
+    listRepoDocs.mockResolvedValue({
+      ...list,
+      docs: list.docs.map((d: { path: string }) => (d.path === 'docs/api.md' ? { ...d, readerHidden: 'the text names a private IP address (10.0.0.4)' } : d)),
+    });
+    useMindmapStore.setState({ wikiPage: 'docs/api.md' });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    expect(within(nav()).getAllByRole('img', { name: "Readers don't see this" })).toHaveLength(1);
+    expect(screen.getByRole('note', { name: "Readers don't see this" }).textContent).toContain('private IP address');
+    useMindmapStore.setState({ wikiPage: null });
+    await screen.findByRole('heading', { name: 'Navy' });
+    expect(screen.queryByRole('note', { name: "Readers don't see this" })).toBeNull();
+  });
+});

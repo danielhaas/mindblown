@@ -28,7 +28,7 @@ export const listDocsTool = defineTool({
   handler: async (backend, args) => {
     const res = await backend.listRepoDocs(args.mapId);
     const head = `${res.docs.length} doc${res.docs.length === 1 ? '' : 's'} in ${res.repo.owner}/${res.repo.name} @ ${res.repo.branch}`;
-    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})${d.hiddenFromReaders ? ` — hidden from readers: ${d.hiddenFromReaders}` : ''}`);
+    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})${d.readerHidden ? ` — hidden from readers: ${d.readerHidden}` : ''}`);
     const note = res.truncated ? '\n\nNOTE: the repo tree is too large for one listing — some docs are missing.' : '';
     return `${head}\n\n${lines.join('\n')}${note}`;
   },
@@ -58,7 +58,7 @@ export const readDocTool = defineTool({
     const range = total === 0 ? 'empty file' : offset === total ? `end of file (${total} chars in total)` : `chars ${offset}–${end - 1} of ${total}`;
     const header =
       `# ${doc.path} (${formatBytes(doc.size)}) — ${range}\nsha ${doc.sha} · ${doc.webUrl}` +
-      (doc.hiddenFromReaders ? `\n[Hidden from readers (${doc.hiddenFromReaders}) — do not quote it to users below edit on this map.]` : '') +
+      (doc.readerHidden ? `\n[Hidden from readers (${doc.readerHidden}) — do not quote it to users below edit on this map.]` : '') +
       (doc.utf8 === false ? '\n[Not UTF-8 text — shown with U+FFFD; propose_doc_edit refuses it. Edit it in the repo instead.]' : '');
     const tail =
       end < total

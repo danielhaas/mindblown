@@ -18,8 +18,8 @@ import { db } from '../db/connection.js';
 import { maps, users } from '../db/schema.js';
 import { getForgeContextForMap } from '../lib/githubContext.js';
 import { broadcast } from '../ws.js';
-import { READER_VISIBILITY_DEFAULT, readerHiddenReason } from '@mindblown/core';
-import { getReaderVisibility, readerGate, type ReaderGate } from './readerVisibility.js';
+import { READER_VISIBILITY_DEFAULT } from '@mindblown/core';
+import { _resetReaderScansForTests, getReaderVisibility, readerGate, type ReaderGate } from './readerVisibility.js';
 
 export const DOC_PATH = /\.(md|markdown)$/i;
 
@@ -80,6 +80,7 @@ export function _resetRepoDocsCacheForTests(): void {
   blobs.clear();
   blobsInFlight.clear();
   blobBytes = 0;
+  _resetReaderScansForTests();
 }
 
 function imageType(path: string): string | undefined {
@@ -230,14 +231,15 @@ export function webUrl(snap: Snapshot, path?: string): string {
 
 /**
  * The reader gate (Onboarding 2/6) for `viewer` on this snapshot — shared
- * with services/repoCode. No viewer = a system read (the sweeps, the
- * owner's drafts): no gate. The scan reads only docs within DOC_MAX_BYTES.
+ * with services/repoCode. `undefined` = a system read (the sweeps, the
+ * owner's drafts): no gate; null = not signed in: a reader. The scan reads any text file within
+ * DOC_MAX_BYTES (read_repo_file serves code too); images go by path alone.
  */
-export async function gateFor(mapId: string, viewer: string | undefined, snap: Snapshot): Promise<ReaderGate | null> {
-  if (!viewer) return null;
+export async function gateFor(mapId: string, viewer: string | null | undefined, snap: Snapshot): Promise<ReaderGate | null> {
+  if (viewer === undefined) return null;
   return readerGate(mapId, viewer, {
     key: (path) => {
-      const f = DOC_PATH.test(path) ? snap.files.get(path) : undefined;
+      const f = imageType(path) ? undefined : snap.files.get(path);
       return f && f.size <= DOC_MAX_BYTES ? `${snap.owner}/${snap.repo}@${f.sha}`.toLowerCase() : null;
     },
     text: async (path) => new TextDecoder().decode(await blob(snap, snap.files.get(path)!)),
@@ -251,10 +253,8 @@ export async function gateFor(mapId: string, viewer: string | undefined, snap: S
  */
 export async function readerGateForMap(mapId: string, viewer: string | null): Promise<ReaderGate> {
   const snap = await snapshot(mapId).catch(() => null);
-  if (snap && viewer) return (await gateFor(mapId, viewer, snap))!;
-  const { setting } = await getReaderVisibility(mapId);
-  const reader = viewer ? (await readerGate(mapId, viewer, { key: () => null, text: async () => '' })).reader : true;
-  return { reader, hiddenReason: async (path) => readerHiddenReason(path, setting) };
+  if (snap) return (await gateFor(mapId, viewer, snap))!;
+  return readerGate(mapId, viewer, { key: () => null, text: async () => '' });
 }
 
 /** Each path's reason it is hidden from readers (null = shown), eight at a time. */
@@ -272,7 +272,7 @@ export async function hiddenReasons(gate: ReaderGate, paths: string[]): Promise<
  * hidden from readers are left out; edit and admin users get them all,
  * each hidden one marked with its reason.
  */
-export async function listRepoDocs(mapId: string, viewer?: string): Promise<RepoDocsList> {
+export async function listRepoDocs(mapId: string, viewer?: string | null): Promise<RepoDocsList> {
   const snap = await snapshot(mapId);
   let docs: RepoDocsList['docs'] = [...snap.files.values()]
     .filter((f) => DOC_PATH.test(f.path))
@@ -281,7 +281,7 @@ export async function listRepoDocs(mapId: string, viewer?: string): Promise<Repo
   const gate = await gateFor(mapId, viewer, snap);
   if (gate) {
     const reasons = await hiddenReasons(gate, docs.map((d) => d.path));
-    docs = gate.reader ? docs.filter((_, i) => !reasons[i]) : docs.map((d, i) => (reasons[i] ? { ...d, hiddenFromReaders: reasons[i]! } : d));
+    docs = gate.reader ? docs.filter((_, i) => !reasons[i]) : docs.map((d, i) => (reasons[i] ? { ...d, readerHidden: reasons[i]! } : d));
   }
   return {
     repo: { owner: snap.owner, name: snap.repo, branch: snap.branch, webUrl: webUrl(snap), fileWebUrlBase: webUrl(snap, '') },
@@ -296,7 +296,7 @@ export async function listRepoDocs(mapId: string, viewer?: string): Promise<Repo
  * blob of the repo. A doc hidden from readers is "no such document" for a
  * `viewer` below edit, the same answer as a path that does not exist.
  */
-export async function readRepoDoc(mapId: string, path: string, viewer?: string): Promise<RepoDocText> {
+export async function readRepoDoc(mapId: string, path: string, viewer?: string | null): Promise<RepoDocText> {
   const snap = await snapshot(mapId);
   const file = DOC_PATH.test(path) ? snap.files.get(path) : undefined;
   const notFound = () => new RepoDocsError(404, 'NOT_FOUND', `No document '${path}' on ${snap.branch}`);
@@ -315,7 +315,7 @@ export async function readRepoDoc(mapId: string, path: string, viewer?: string):
     text = new TextDecoder().decode(bytes);
     utf8 = false;
   }
-  return { path, sha: file.sha, size: file.size, text, utf8, webUrl: webUrl(snap, path), ...(hidden ? { hiddenFromReaders: hidden } : {}) };
+  return { path, sha: file.sha, size: file.size, text, utf8, webUrl: webUrl(snap, path), ...(hidden ? { readerHidden: hidden } : {}) };
 }
 
 /** What readers may see, for the owner: the setting, the defaults beside it, the docs it hides now (none without a repo). */
@@ -324,7 +324,7 @@ export async function readerVisibilityView(mapId: string, userId: string): Promi
   let hiddenDocs: ReaderVisibilityView['hiddenDocs'] = [];
   try {
     const list = await listRepoDocs(mapId, userId);
-    hiddenDocs = list.docs.filter((d) => d.hiddenFromReaders).map((d) => ({ path: d.path, reason: d.hiddenFromReaders! }));
+    hiddenDocs = list.docs.filter((d) => d.readerHidden).map((d) => ({ path: d.path, reason: d.readerHidden! }));
   } catch (err) {
     if (!(err instanceof RepoDocsError && err.code === 'NO_REPO')) throw err;
   }
@@ -471,7 +471,7 @@ function forgeWriteError(err: unknown, repo: string): RepoDocsError {
 }
 
 /** An image a doc embeds by a relative path. */
-export async function readRepoImage(mapId: string, path: string, viewer?: string): Promise<{ bytes: Uint8Array; contentType: string; sha: string }> {
+export async function readRepoImage(mapId: string, path: string, viewer?: string | null): Promise<{ bytes: Uint8Array; contentType: string; sha: string }> {
   const contentType = imageType(path);
   const snap = await snapshot(mapId);
   const file = contentType ? snap.files.get(path) : undefined;
