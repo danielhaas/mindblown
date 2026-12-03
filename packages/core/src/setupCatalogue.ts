@@ -36,6 +36,7 @@ export const SETTINGS_ANCHORS = {
   'deploy-probe': 'map',
   'slack-channels': 'map',
   'ai-policy': 'map',
+  'weekly-mail': 'map',
   slack: 'person',
   'daily-mail': 'person',
 } as const satisfies Record<string, SetupScope>;

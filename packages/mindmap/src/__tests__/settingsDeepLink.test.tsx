@@ -115,7 +115,7 @@ describe('?settings=deploy-probe', () => {
   it('every map panel the catalogue links to has its anchor', () => {
     const { container } = render(<WorkspaceSettings onClose={() => {}} mapId="m1" />);
     const anchors = [...container.querySelectorAll('[data-settings-anchor]')].map((e) => e.getAttribute('data-settings-anchor'));
-    expect(anchors).toEqual(['repository', 'fleet', 'trust-policy', 'ai-policy', 'deploy-probe', 'slack-channels']);
+    expect(anchors).toEqual(['repository', 'fleet', 'trust-policy', 'ai-policy', 'deploy-probe', 'weekly-mail', 'slack-channels']);
     expect(scrolled).toEqual([]);
   });
 

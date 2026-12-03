@@ -2147,5 +2147,21 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS ask_routes_user_idx ON ask_routes (user_id)`);
 
+  // Onboarding 5/6: the weekly "what changed" message — the map's switch and
+  // weekday, and per (person, map) the opt-out and the last round.
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS weekly_digest BOOLEAN NOT NULL DEFAULT TRUE`);
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS weekly_digest_day INTEGER`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS weekly_digests (
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      last_sent_on DATE,
+      failed_on DATE,
+      failures INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, map_id)
+    )
+  `);
+
   console.log('[db] Migrations complete.');
 }

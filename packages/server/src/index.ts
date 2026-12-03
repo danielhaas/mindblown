@@ -64,6 +64,7 @@ import { decisionRoutes } from './routes/decisions.js';
 import { reporterChecksRoutes } from './routes/reporterChecks.js';
 import { prMergeRoutes } from './routes/prMerge.js';
 import { digestMailRoutes } from './routes/digestMail.js';
+import { weeklyDigestRoutes } from './routes/weeklyDigest.js';
 import { leaveRoutes } from './routes/leave.js';
 import { answererRoutes } from './routes/answerer.js';
 import { setupCatalogueRoutes } from './routes/setupCatalogue.js';
@@ -87,6 +88,7 @@ import { runApprovalReviews } from './services/approvalReview.js';
 import { runReporterChecks } from './services/reporterCheck.js';
 import { pinnedGit, setRunningGit, signalSelfDeploy } from './services/selfDeploy.js';
 import { digestConfig, runDigestMails } from './services/digestMail.js';
+import { runWeeklyDigests } from './services/weeklyDigest.js';
 import { dailyLintConfig, runDailyLint } from './lint/daily.js';
 import { localDay, localHour } from './lib/localDay.js';
 import { pushoverConfigured } from './lib/pushover.js';
@@ -202,6 +204,7 @@ async function main(): Promise<void> {
   await app.register(reporterChecksRoutes);
   await app.register(prMergeRoutes);
   await app.register(digestMailRoutes);
+  await app.register(weeklyDigestRoutes);
   await app.register(leaveRoutes);
   await app.register(answererRoutes);
   await app.register(setupCatalogueRoutes);
@@ -824,6 +827,14 @@ async function main(): Promise<void> {
       for (const err of r.errors.slice(0, 5)) console.warn(`[digest-mail] ${err}`);
     } catch (err) {
       console.error('[digest-mail] tick caught unexpected error:', err);
+    }
+    // The weekly "what changed" message (Onboarding 5/6): same hour, on each map's weekday.
+    try {
+      const r = await runWeeklyDigests(new Date(), digestCfg);
+      if (r.checked > 0) console.log(`[weekly-digest] checked=${r.checked} sent=${r.sent} slack=${r.slackSent} empty=${r.empty} errors=${r.errors.length}`);
+      for (const err of r.errors.slice(0, 5)) console.warn(`[weekly-digest] ${err}`);
+    } catch (err) {
+      console.error('[weekly-digest] tick caught unexpected error:', err);
     }
   };
   setInterval(digestMailTick, DIGEST_MAIL_INTERVAL_MS);

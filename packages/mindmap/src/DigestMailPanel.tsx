@@ -2,10 +2,15 @@
  * The daily mail with open questions (#597) — the signed-in person's
  * on/off switch. Rendered inside WorkspaceSettings (workspace-wide view);
  * the mail's footer links here (?settings=account).
+ *
+ * Below it, the weekly "what changed" message (Onboarding 5/6): one switch
+ * per map the person is on — the weekly message's footer links here
+ * (?settings=daily-mail).
  */
 
 import { useEffect, useState } from 'react';
-import { getDigestMail, setDigestMail } from './api.js';
+import { WEEKDAY_NAMES } from '@mindblown/core';
+import { getDigestMail, getMyWeekly, setDigestMail, setMyWeekly, type MyWeeklyMap } from './api.js';
 
 export function DigestMailPanel() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -65,6 +70,66 @@ export function DigestMailPanel() {
           </span>
         </span>
       </label>
+      <WeeklySwitches />
+    </div>
+  );
+}
+
+/** The weekly message, per map: the person's own opt-out. */
+export function WeeklySwitches() {
+  const [maps, setMaps] = useState<MyWeeklyMap[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    getMyWeekly()
+      .then((r) => live && setMaps(r.maps))
+      .catch((err) => live && setError(err instanceof Error ? err.message : 'Failed to load'));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const onToggle = async (mapId: string, next: boolean) => {
+    setBusy(mapId);
+    setError(null);
+    try {
+      const r = await setMyWeekly(mapId, next);
+      setMaps((ms) => ms?.map((m) => (m.mapId === mapId ? { ...m, enabled: r.enabled } : m)) ?? ms);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (!maps || maps.length === 0) return error ? <div style={{ fontSize: 12, color: '#dc2626', marginTop: 12 }}>{error}</div> : null;
+  return (
+    <div style={{ marginTop: 16 }} data-testid="weekly-switches">
+      <div style={{ fontSize: 13, fontWeight: 600, color: '#1e293b' }}>Weekly “what changed”</div>
+      <div style={{ fontSize: 12, color: '#64748b', margin: '2px 0 8px' }}>
+        Once a week per map: what shipped, wiki pages that changed, your proposals, what waits on you, new decisions. By mail, or as a Slack DM when
+        your Slack is linked. Nothing in a quiet week.
+      </div>
+      {error && <div style={{ fontSize: 12, color: '#dc2626', marginBottom: 8 }}>{error}</div>}
+      {maps.map((m) => (
+        <label key={m.mapId} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#1e293b', padding: '3px 0', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            data-testid={`weekly-${m.mapId}`}
+            checked={m.enabled && m.mapEnabled}
+            disabled={!m.mapEnabled || busy === m.mapId}
+            onChange={(e) => onToggle(m.mapId, e.target.checked)}
+          />
+          <span>
+            {m.mapName}
+            <span style={{ fontSize: 12, color: '#64748b' }}>
+              {m.mapEnabled ? ` — ${WEEKDAY_NAMES[m.weekday] ?? ''}s` : ' — switched off by the map owner'}
+            </span>
+          </span>
+        </label>
+      ))}
     </div>
   );
 }
