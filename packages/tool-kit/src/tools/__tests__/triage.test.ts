@@ -168,6 +168,8 @@ function makeRecorder(): Recorder {
     proposeRepoDocEdit: async () => { throw new Error('not used'); },
     readRepoFile: async () => { throw new Error('not used'); },
     searchRepo: async () => { throw new Error('not used'); },
+    getReaderVisibility: async () => { throw new Error('not used'); },
+    setReaderVisibility: async () => { throw new Error('not used'); },
     listDocDriftRuns: async () => { throw new Error('not used'); },
     runDocDriftNow: async () => { throw new Error('not used'); },
     listWebhooks: async () => { throw new Error('not used'); },

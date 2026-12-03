@@ -148,20 +148,21 @@ const headingsOf = (text: string) =>
     .map((l) => l.replace(/^#+\s+/, '').trim())
     .slice(0, DOC_HEADINGS_MAX);
 
-async function docsUnderDocs(mapId: string): Promise<{ docs: Array<{ path: string; headings: string[] }>; sample: { path: string; text: string } | null; all: Set<string> }> {
-  const list = await listRepoDocs(mapId).catch(repoError);
+async function docsUnderDocs(mapId: string, viewer: string): Promise<{ docs: Array<{ path: string; headings: string[] }>; sample: { path: string; text: string } | null; all: Set<string> }> {
+  // The reader's view: a page hidden from them lends no headings or style (Onboarding 2/6).
+  const list = await listRepoDocs(mapId, viewer).catch(repoError);
   const all = new Set(list.docs.map((d) => d.path));
   const under = list.docs.filter((d) => isDocsMarkdownPath(d.path)).slice(0, 30);
   const docs: Array<{ path: string; headings: string[] }> = [];
   let sample: { path: string; text: string } | null = null;
   for (const d of under) {
-    const doc = await readRepoDoc(mapId, d.path).catch(() => null);
+    const doc = await readRepoDoc(mapId, d.path, viewer).catch(() => null);
     docs.push({ path: d.path, headings: doc ? headingsOf(doc.text) : [] });
     if (!sample && doc && doc.text.trim()) sample = { path: d.path, text: doc.text.slice(0, STYLE_SAMPLE_CHARS) };
   }
   if (!sample) {
     const readme = list.docs.find((d) => /^readme\.(md|markdown)$/i.test(d.path));
-    const doc = readme ? await readRepoDoc(mapId, readme.path).catch(() => null) : null;
+    const doc = readme ? await readRepoDoc(mapId, readme.path, viewer).catch(() => null) : null;
     if (doc) sample = { path: doc.path, text: doc.text.slice(0, STYLE_SAMPLE_CHARS) };
   }
   return { docs, sample, all };
@@ -210,7 +211,7 @@ export async function addAnswerToDocs(mapId: string, userId: string, input: DocC
     throw new AskDocsError(429, 'RATE_LIMITED', `You started ${usedToday} doc changes on this map today — that is the most there can be in a day.`);
   }
 
-  const { docs, sample, all } = await docsUnderDocs(mapId);
+  const { docs, sample, all } = await docsUnderDocs(mapId, userId);
 
   // 1. The writer.
   const provider = opts.provider ?? (await resolveProviderForMap(mapId));
@@ -347,7 +348,7 @@ export async function fixDocParagraph(mapId: string, userId: string, input: DocF
   }
 
   forgetRepoTree(mapId);
-  const doc = await readRepoDoc(mapId, input.path).catch(repoError);
+  const doc = await readRepoDoc(mapId, input.path, userId).catch(repoError);
   if (!doc.utf8) throw new AskDocsError(422, 'NOT_UTF8', `'${input.path}' is not UTF-8 text — it cannot be edited here.`);
   const text = replaceDocParagraph(doc.text, input.quote, replacement);
   if (text === null) throw new AskDocsError(409, 'CONFLICT', `'${input.path}' changed since you read it — that paragraph is no longer in it. Reload the page.`);

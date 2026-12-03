@@ -109,10 +109,11 @@ async function isAdmin(mapId: string, userId: string): Promise<boolean> {
 }
 
 /** The wiki paragraph the reader means: it must stand in the page as it is on the branch now. */
-async function resolveDocSection(mapId: string, docPath: string, quote: string): Promise<Section> {
+async function resolveDocSection(mapId: string, docPath: string, quote: string, viewer: string): Promise<Section> {
   let text: string;
   try {
-    const doc = await readRepoDoc(mapId, docPath);
+    // A page hidden from this reader is no page for them (Onboarding 2/6).
+    const doc = await readRepoDoc(mapId, docPath, viewer);
     text = doc.text;
   } catch (err) {
     if (err instanceof RepoDocsError) throw new ShowcaseWrongError(err.status === 404 ? 404 : err.status, err.code, err.message);
@@ -126,7 +127,7 @@ async function resolveDocSection(mapId: string, docPath: string, quote: string):
 
 /** The paragraph or dive the reader means, as they may see it. */
 async function resolveSection(mapId: string, userId: string, input: ShowcaseWrongCheckInput): Promise<Section> {
-  if (input.docPath) return resolveDocSection(mapId, input.docPath, input.quote!);
+  if (input.docPath) return resolveDocSection(mapId, input.docPath, input.quote!, userId);
   const showcase = await showcaseDb.getShowcase(mapId);
   const admin = await isAdmin(mapId, userId);
   // A draft is the owner's: a reader cannot see it, so cannot report on it.

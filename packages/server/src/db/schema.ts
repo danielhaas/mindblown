@@ -230,6 +230,9 @@ export const maps = pgTable('maps', {
   // MergeRiskPolicy | null (#740, core mergeRisk.ts) — from which level a
   // reviewed fleet PR waits for a person. NULL = the defaults.
   mergeRisk: jsonb('merge_risk'),
+  // ReaderVisibility | null (Onboarding 2/6, core readerVisibility.ts) — repo
+  // files hidden from users below edit. NULL = the defaults.
+  readerVisibility: jsonb('reader_visibility'),
 });
 
 // ── Fleets (#477) ──────────────────────────────────────────────────

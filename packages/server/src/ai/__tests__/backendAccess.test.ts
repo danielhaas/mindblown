@@ -153,9 +153,9 @@ describe('chat backend — map guard', () => {
 describe('chat backend — repo code goes out as the provider the chat runs on', () => {
   it('passes the consumer to the service (which applies the map AI policy); unknown = remote', async () => {
     await createChatBackend('u1', { aiConsumer: 'local' }).readRepoFile('map-view', 'src/a.ts', { offset: 3 });
-    expect(repoCode.readRepoFile).toHaveBeenLastCalledWith('map-view', 'src/a.ts', { offset: 3 }, 'local');
+    expect(repoCode.readRepoFile).toHaveBeenLastCalledWith('map-view', 'src/a.ts', { offset: 3 }, 'local', 'u1');
     await createChatBackend('u1').searchRepo('map-view', 'push', '*.ts');
-    expect(repoCode.searchRepo).toHaveBeenLastCalledWith('map-view', 'push', '*.ts', 'remote');
+    expect(repoCode.searchRepo).toHaveBeenLastCalledWith('map-view', 'push', '*.ts', 'remote', 'u1');
   });
 
   it('needs view on the map named — a map the user cannot see is refused before the service', async () => {

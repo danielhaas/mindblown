@@ -10,12 +10,16 @@
  * What comes out is map content: every call passes the map's AI policy
  * first (`assertMapContentMayReach`) — `none` refuses, `local` refuses any
  * consumer but the local model.
+ *
+ * With a `viewer` below edit on the map, files hidden from readers
+ * (services/readerVisibility) do not exist: a read is the same 404 as a
+ * path not in the repo, a search drops their lines.
  */
 
 import type { ReadRepoFileOptions, RepoFilePage, RepoSearchMatch, RepoSearchResult } from '@mindblown/tool-kit';
 import type { RepoTreeFile } from '@mindblown/integrations';
 import { assertMapContentMayReach, type AiConsumer } from '../ai/policy.js';
-import { blob, RepoDocsError, snapshot, webUrl, type Snapshot } from './repoDocs.js';
+import { blob, gateFor, hiddenReasons, RepoDocsError, snapshot, webUrl, type Snapshot } from './repoDocs.js';
 
 /** Larger files are refused outright — generated bundles, data dumps. */
 export const FILE_MAX_BYTES = 1024 * 1024;
@@ -111,12 +115,15 @@ export async function readRepoFile(
   rawPath: string,
   opts: ReadRepoFileOptions,
   consumer: AiConsumer,
+  viewer?: string,
 ): Promise<RepoFilePage> {
   await assertMapContentMayReach(mapId, consumer);
   const path = checkRepoPath(rawPath);
   const snap = await snapshot(mapId);
   const file = snap.files.get(path);
-  if (!file) throw new RepoDocsError(404, 'NOT_FOUND', `No file '${path}' in ${snap.owner}/${snap.repo} on ${snap.branch}`);
+  const gate = file ? await gateFor(mapId, viewer, snap) : null;
+  const hidden = gate?.reader ? await gate.hiddenReason(path) : null;
+  if (!file || hidden) throw new RepoDocsError(404, 'NOT_FOUND', `No file '${path}' in ${snap.owner}/${snap.repo} on ${snap.branch}`);
   if (file.size > FILE_MAX_BYTES) throw new RepoDocsError(413, 'TOO_LARGE', `'${path}' is larger than ${FILE_MAX_BYTES / 1024 / 1024} MB`);
   const text = textOf(await blob(snap, file));
   if (text === null) throw new RepoDocsError(415, 'BINARY', `'${path}' is a binary file — only text files can be read`);
@@ -171,7 +178,21 @@ export async function searchRepo(
   rawQuery: string,
   pathGlob: string | undefined,
   consumer: AiConsumer,
+  viewer?: string,
 ): Promise<RepoSearchResult> {
+  const result = await searchAll(mapId, rawQuery, pathGlob, consumer);
+  if (!viewer || result.matches.length === 0) return result;
+  const snap = await snapshot(mapId);
+  const gate = await gateFor(mapId, viewer, snap);
+  if (!gate?.reader) return result;
+  const paths = [...new Set(result.matches.map((m) => m.path))];
+  const reasons = await hiddenReasons(gate, paths);
+  const hidden = new Set(paths.filter((_, i) => reasons[i]));
+  return hidden.size ? { ...result, matches: result.matches.filter((m) => !hidden.has(m.path)) } : result;
+}
+
+/** Every match, hidden files included — cached per tree; searchRepo filters for a reader. */
+async function searchAll(mapId: string, rawQuery: string, pathGlob: string | undefined, consumer: AiConsumer): Promise<RepoSearchResult> {
   await assertMapContentMayReach(mapId, consumer);
   const query = rawQuery.trim();
   if (query.length < 2 || query.length > 200) {

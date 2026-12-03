@@ -48,6 +48,7 @@ export type {
   // Repo docs
   RepoDocsList,
   RepoDocText,
+  ReaderVisibilityView,
   ProposeDocEditInput,
   ProposeDocEditResult,
   // Repo code

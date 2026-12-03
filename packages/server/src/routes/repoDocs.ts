@@ -20,10 +20,13 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { AiPolicyError } from '../ai/policy.js';
 import { readRepoFile, searchRepo } from '../services/repoCode.js';
-import { listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc, readRepoImage, RepoDocsError } from '../services/repoDocs.js';
+import { listRepoDocs, proposeRepoDocEdit, proposerName, readerVisibilityView, readRepoDoc, readRepoImage, RepoDocsError } from '../services/repoDocs.js';
+import { ReaderVisibilityError, saveReaderVisibility } from '../services/readerVisibility.js';
+
+const ADMIN = { config: { mapAccess: 'admin' as const } };
 
 function sendError(reply: FastifyReply, err: unknown) {
-  if (err instanceof RepoDocsError) {
+  if (err instanceof RepoDocsError || err instanceof ReaderVisibilityError) {
     return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
   }
   if (err instanceof AiPolicyError) {
@@ -51,7 +54,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
 
   app.get<{ Params: { id: string } }>('/api/maps/:id/docs', async (req, reply) => {
     try {
-      return reply.send(await listRepoDocs(req.params.id));
+      return reply.send(await listRepoDocs(req.params.id, req.userId));
     } catch (err) {
       return sendError(reply, err);
     }
@@ -61,7 +64,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
     const path = pathParam(req.query.path, reply);
     if (!path) return reply;
     try {
-      return reply.send(await readRepoDoc(req.params.id, path));
+      return reply.send(await readRepoDoc(req.params.id, path, req.userId));
     } catch (err) {
       return sendError(reply, err);
     }
@@ -71,7 +74,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
     const path = pathParam(req.query.path, reply);
     if (!path) return reply;
     try {
-      const img = await readRepoImage(req.params.id, path);
+      const img = await readRepoImage(req.params.id, path, req.userId);
       const etag = `"${img.sha}"`;
       // no-cache = revalidate every time: an image changed upstream under the
       // same path shows at once, an unchanged one costs a 304.
@@ -98,7 +101,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
       return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'offset and limit must be positive integers' } });
     }
     try {
-      return reply.send(await readRepoFile(req.params.id, path, { offset, limit }, 'remote'));
+      return reply.send(await readRepoFile(req.params.id, path, { offset, limit }, 'remote', req.userId));
     } catch (err) {
       return sendError(reply, err);
     }
@@ -107,7 +110,25 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
   app.get<{ Params: { id: string }; Querystring: { q?: string; pathGlob?: string } }>('/api/maps/:id/repo/search', async (req, reply) => {
     if (!req.query.q) return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'q is required' } });
     try {
-      return reply.send(await searchRepo(req.params.id, req.query.q, req.query.pathGlob, 'remote'));
+      return reply.send(await searchRepo(req.params.id, req.query.q, req.query.pathGlob, 'remote', req.userId));
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  // What readers may see: the owner's setting, edited from the Wiki tab.
+  app.get<{ Params: { id: string } }>('/api/maps/:id/docs/visibility', ADMIN, async (req, reply) => {
+    try {
+      return reply.send(await readerVisibilityView(req.params.id, req.userId!));
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.put<{ Params: { id: string }; Body: unknown }>('/api/maps/:id/docs/visibility', ADMIN, async (req, reply) => {
+    try {
+      await saveReaderVisibility(req.params.id, req.body ?? null);
+      return reply.send(await readerVisibilityView(req.params.id, req.userId!));
     } catch (err) {
       return sendError(reply, err);
     }
@@ -132,3 +153,4 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 }
+

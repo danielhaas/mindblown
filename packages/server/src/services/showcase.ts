@@ -28,6 +28,7 @@ import {
   type ShowcaseDiveOpenResult,
   type ShowcaseReview,
   type ShowcaseSettingsInput,
+  type ShowcaseSource,
   type ShowcaseSuggestion,
   type ShowcaseSuggestionInput,
   type ShowcaseSuggestionStatus,
@@ -37,6 +38,7 @@ import {
 import * as showcaseDb from '../db/showcase.js';
 import * as permDb from '../db/permissions.js';
 import { settleChangeRequests } from './showcaseWrong.js';
+import { readerGateForMap } from './repoDocs.js';
 
 export class ShowcaseValidationError extends Error {}
 export class ShowcaseNotFoundError extends Error {}
@@ -64,6 +66,14 @@ async function requireChapter(mapId: string, chapterId: string): Promise<Showcas
   return chapter;
 }
 
+/** For a viewer below edit: sources with the hidden ones as `{ path: '', internal: true }`. Null for edit and admin. */
+async function readerRedactor(mapId: string, userId: string | null): Promise<((sources: ShowcaseSource[]) => Promise<ShowcaseSource[]>) | null> {
+  const gate = await readerGateForMap(mapId, userId);
+  if (!gate.reader) return null;
+  return async (sources) =>
+    Promise.all(sources.map(async (s) => ((await gate.hiddenReason(s.path.trim().replace(/^\.?\/+/, ''))) ? { path: '', internal: true } : s)));
+}
+
 /** The showcase as this reader sees it: every chapter, the dives canSeeDive lets through. A draft only for admins. */
 export async function getShowcaseView(mapId: string, userId: string | null): Promise<ShowcaseView> {
   const showcase = await showcaseDb.getShowcase(mapId);
@@ -76,9 +86,18 @@ export async function getShowcaseView(mapId: string, userId: string | null): Pro
   const chapters = await showcaseDb.listChapters(showcase.id);
   const dives = await showcaseDb.listDives(chapters.map((c) => c.id));
   const visible = dives.filter((d) => canSeeDive(d, userId, admin));
+  // What readers may see (Onboarding 2/6): a source hidden from readers is cited as "an internal file".
+  const redact = admin ? null : await readerRedactor(mapId, userId);
+  const view = (sources: ShowcaseSource[]) => (redact ? redact(sources) : Promise.resolve(sources));
   return {
     showcase,
-    chapters: chapters.map((c) => ({ ...c, dives: visible.filter((d) => d.chapterId === c.id) })),
+    chapters: await Promise.all(
+      chapters.map(async (c) => ({
+        ...c,
+        sources: await view(c.sources),
+        dives: await Promise.all(visible.filter((d) => d.chapterId === c.id).map(async (d) => ({ ...d, sources: await view(d.sources) }))),
+      })),
+    ),
     // A badge on a dive the reader cannot see would name what they cannot read.
     changeRequests: changeRequests.filter((r) => !r.diveId || visible.some((d) => d.id === r.diveId)),
   };

@@ -44,6 +44,8 @@ export interface ShowcaseSource {
   path: string;
   section?: string | null;
   test?: string | null;
+  /** Set for a reader when the file is hidden from readers (core readerVisibility): `path` is then empty — show INTERNAL_FILE_LABEL. */
+  internal?: boolean;
 }
 
 export interface Showcase {
