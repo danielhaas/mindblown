@@ -908,6 +908,7 @@ export {
   PROPOSAL_KINDS,
   PROPOSAL_DECISIONS,
   PROPOSAL_TAG,
+  PROPOSAL_SPAM_TAG,
   PROPOSALS_PARENT,
   MAX_PROPOSAL_TITLE,
   MAX_PROPOSAL_TEXT,
@@ -928,6 +929,17 @@ export {
   proposalCreditLine,
   proposalDecisionNotice,
   proposalShippedNotice,
+  validateDecideBatchInput,
+  MAX_BATCH_DECISIONS,
+  PROPOSAL_RATE_LIMITS,
+  proposalRateRefusal,
+  DUPLICATE_WINDOW_MS,
+  nearIdenticalTitles,
+  isJunkRequest,
+  UNCLEAR_REQUEST,
+  proposalTakesSupport,
+  proposalTakesComments,
+  isProposer,
 } from './proposals.js';
 export type {
   ProposalKind,
@@ -946,6 +958,9 @@ export type {
   ProposalShipped,
   ProposalChangeLink,
   ProposalNotice,
+  DecideProposalsInput,
+  DecideProposalsResult,
+  ProposalRateKind,
 } from './proposals.js';
 // "Suggest a change" / "Suggest an idea" (Contributions 2/5): the AI step and the duplicate offer
 export {
@@ -1041,3 +1056,6 @@ export {
 } from './people.js';
 export type { PersonProfile, PeopleMember, ContributionLink, Contributions, PersonEntry, AgentBuild, AgentEntry, PeoplePage, PersonProfileInput, FinishedClaim } from './people.js';
 export { markdownToPlain, htmlImagesToMarkdown } from './markdownText.js';
+// The Wiki setup card: what is open before a map's wiki is ready (server services/wikiSetup.ts)
+export { WIKI_SETUP_STEPS, WIKI_READER_FIX_TAG, isWikiSetupStepId, wikiSetupSteps, checkWikiSetupDismissed, readWikiSetupDismissed } from './wikiSetup.js';
+export type { WikiSetupStepId, WikiSetupState, WikiSetupAction, WikiSetupTicket, WikiSetupStep, WikiCitationHit, WikiReaderSummary, WikiSetupInput, WikiSetupStatus } from './wikiSetup.js';

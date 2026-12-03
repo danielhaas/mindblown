@@ -17,7 +17,7 @@
  * a plain text search — the same dialog, no questions.
  */
 import { useState } from 'react';
-import { decisionSummary, markdownToPlain, type ProposalAnchor, type ProposalDraftResult, type ProposalKind, type ProposalTicketMatch } from '@mindblown/core';
+import { decisionSummary, isJunkRequest, markdownToPlain, type ProposalAnchor, type ProposalDraftResult, type ProposalKind, type ProposalTicketMatch } from '@mindblown/core';
 import * as api from './api.js';
 import { EMPTY_URL_STATE, serializeUrlState } from './urlState.js';
 import { wikiPageHref } from './showcase.js';
@@ -56,9 +56,12 @@ export function SuggestDialog({
   noAi = false,
   onOpenDoc,
   onClose,
+  initialText = '',
 }: {
   mapId: string;
   kind: ProposalKind;
+  /** What the idea starts with (the tour's "Tell the team": "From the tour: "). */
+  initialText?: string;
   /** The wiki paragraph a change is about. */
   anchor?: ProposalAnchor | null;
   /** No AI on the map: the words are filed as written. */
@@ -68,7 +71,7 @@ export function SuggestDialog({
   onClose: () => void;
 }) {
   const [step, setStep] = useState<Step>({ kind: 'write' });
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -163,6 +166,7 @@ export function SuggestDialog({
                 onChange={(e) => setText(e.target.value)}
                 rows={5}
                 autoFocus
+                onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
                 disabled={busy}
                 placeholder="In your own words — it doesn't have to be polished."
                 style={field}
@@ -254,9 +258,15 @@ function Review(p: {
 }) {
   const { result } = p;
   const answered = result.questions.some((q) => p.answers[q.id]?.trim());
+  // Junk ("asdf test 123"): filing stays disabled until the text says something.
+  const saysNothing = isJunkRequest(`${p.title}\n${p.description}`);
   return (
     <div style={{ fontSize: 13 }}>
-      {result.note && <div style={{ color: MUTED, fontSize: 12, marginBottom: 8 }}>{result.note}</div>}
+      {result.note && (
+        <div role={result.unclear ? 'alert' : undefined} style={{ color: result.unclear ? '#92400e' : MUTED, fontSize: result.unclear ? 13 : 12, marginBottom: 8 }}>
+          {result.note}
+        </div>
+      )}
 
       {/* Onboarding 4/6: what was decided on this before — "Declined on 12.03.2026 because …". */}
       {(result.decisions?.length ?? 0) > 0 && (
@@ -322,6 +332,8 @@ function Review(p: {
                     </button>
                   </div>
                 </div>
+              ) : t.decided ? (
+                <div style={{ color: FAINT, fontSize: 12, marginTop: 4 }}>Decided already — it takes no new +1s.</div>
               ) : (
                 <button type="button" onClick={() => p.setPlusFor(t.nodeId)} disabled={p.busy} style={{ ...secondaryButton, marginTop: 4 }}>
                   +1 instead
@@ -390,7 +402,13 @@ function Review(p: {
         <textarea value={p.description} onChange={(e) => p.setDescription(e.target.value)} rows={5} disabled={p.busy} style={field} />
       </label>
       <div style={actions}>
-        <button type="button" onClick={p.onFile} disabled={p.busy || !p.title.trim()} style={primaryButton}>
+        <button
+          type="button"
+          onClick={p.onFile}
+          disabled={p.busy || !p.title.trim() || saysNothing}
+          title={saysNothing ? "Say what should be different, or what is missing" : undefined}
+          style={primaryButton}
+        >
           {p.busy ? 'Sending…' : result.tickets.length > 0 ? 'File it as new anyway' : 'File the proposal'}
         </button>
         <button type="button" onClick={p.onDrop} disabled={p.busy} style={secondaryButton}>

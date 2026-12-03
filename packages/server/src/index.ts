@@ -24,6 +24,7 @@ import { retryDocChangeMerges } from './services/askDocs.js';
 import { runProposalShipping } from './services/proposalLoop.js';
 import { askDocsRoutes } from './routes/askDocs.js';
 import { docsFillRoutes } from './routes/docsFill.js';
+import { wikiSetupRoutes } from './routes/wikiSetup.js';
 import { docDriftRoutes } from './routes/docDrift.js';
 import { runEstimateDrafts } from './sync/estimateDrafts.js';
 import { runTriageLifecycle } from './sync/triageLifecycle.js';
@@ -223,6 +224,7 @@ async function main(): Promise<void> {
   await app.register(showcaseRoutes);
   await app.register(askDocsRoutes);
   await app.register(docsFillRoutes);
+  await app.register(wikiSetupRoutes);
   await app.register(deployDriftRoutes);
   await app.register(systemRoutes);
   await registerWebSocket(app);

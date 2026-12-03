@@ -52,9 +52,11 @@ import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseW
 import { ShowcaseDraftButton } from './ShowcaseDraftButton.js';
 import { ChapterBody, StatusStrip } from './LiveBlocks.js';
 import { LIVE_JOURNAL_DAYS, type LiveInput } from './liveBlocks.js';
+import { SuggestDialog } from './SuggestProposal.js';
 import {
   aboutLines,
   bodyBlocks,
+  chapterReadMinutes,
   freshnessLines,
   isSuggested,
   markChapterRead,
@@ -101,11 +103,15 @@ export interface ShowcaseViewProps {
   onLoaded?: (data: ShowcaseData) => void;
   /** Shown under every chapter: the wiki's "Suggest an idea" (Contributions 2/5). */
   chapterFooter?: React.ReactNode;
+  /** After Finish, "See what's open": the wiki's open proposals. */
+  onSeeOpen?: () => void;
+  /** After Finish, back to the wiki's home page. */
+  onHome?: () => void;
 }
 
 const noTitle = () => null;
 
-export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTitle = noTitle, onLoaded, chapterFooter }: ShowcaseViewProps = {}) {
+export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTitle = noTitle, onLoaded, chapterFooter, onSeeOpen, onHome }: ShowcaseViewProps = {}) {
   const mapId = useMindmapStore((s) => s.currentMapId);
   const members = useMindmapStore((s) => s.members);
   const user = useMindmapStore((s) => s.user);
@@ -434,7 +440,7 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
                       ⚠
                     </span>
                   )}
-                  <span style={{ fontSize: 11, color: FAINT, flex: 'none' }}>{Math.max(1, Math.round(c.readingMinutes))} min</span>
+                  <span style={{ fontSize: 11, color: FAINT, flex: 'none' }}>{chapterReadMinutes(c)} min</span>
                   <span style={{ width: 14, color: GOOD, flex: 'none', textAlign: 'right' }} aria-label={read.has(c.id) ? 'Read' : undefined}>
                     {read.has(c.id) ? '✓' : ''}
                   </span>
@@ -477,7 +483,7 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
           {current ? (
             <article className="mb-showcase-chapter">
               <div style={{ fontSize: 12, color: FAINT, marginBottom: 4 }}>
-                Chapter {index + 1} of {chapters.length} · {Math.max(1, Math.round(current.readingMinutes))} min read
+                Chapter {index + 1} of {chapters.length} · {chapterReadMinutes(current)} min read
               </div>
               <h1 style={{ fontSize: 24, fontWeight: 700, color: '#0f172a', margin: '0 0 18px' }}>{current.title}</h1>
               {current.stale && (
@@ -491,7 +497,8 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
                   {freshError && <span style={{ flexBasis: '100%', color: '#b91c1c', fontSize: 12 }}>{freshError}</span>}
                 </div>
               )}
-              {live && <StatusStrip input={live} />}
+              {/* "Live from the map" once, at the top of the tour — not on every chapter. */}
+              {live && index === 0 && <StatusStrip input={live} />}
               {/* Paragraph by paragraph, each with "This is wrong" and its open change tickets (Showcase 8/12). */}
               <div className="mb-md">
                 {bodyBlocks(current.body).map((block, i) => (
@@ -623,7 +630,9 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
                   </button>
                 )}
               </div>
-              {index === chapters.length - 1 && <TourEnd askOn={askOn} />}
+              {index === chapters.length - 1 && mapId && (
+                <TourEnd mapId={mapId} askOn={askOn} finished={read.has(current.id)} onSeeOpen={onSeeOpen} onHome={onHome} />
+              )}
             </article>
           ) : (
             <Placeholder title="No chapters yet" body={isAdmin ? 'Add chapters through the API or an agent (update_showcase_chapter).' : ''} />
@@ -650,27 +659,89 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
   );
 }
 
+/** "From the tour: …" — what "Tell the team" starts the idea with. */
+export const FROM_THE_TOUR = 'From the tour: ';
+
+/** Focus the Ask box (the tour's, or the wiki page's): only you see what you ask there. */
+export function focusAskBox(): boolean {
+  const input = document.querySelector<HTMLInputElement>('input[data-mb-ask-input]');
+  input?.scrollIntoView?.({ block: 'center' });
+  input?.focus();
+  return !!input;
+}
+
 /**
  * The tour's last word (Onboarding 1/6): "Anything unclear? Anything you'd
- * do differently?" — Ask goes to the Ask box. "Suggest an idea"
- * (Contributions 2/5) joins it once that exists; until then only Ask.
- * Without the map's AI the Ask box isn't there, so neither is the button.
+ * do differently?" with two ways to answer — Ask (the private Ask box;
+ * without the map's AI there is none, so no button) and Tell the team
+ * ("Suggest an idea", started with "From the tour: "). Once the reader
+ * pressed Finish: what to do next — Ask, see what's open, suggest
+ * something — and the way back to the wiki home.
  */
-export function TourEnd({ askOn }: { askOn: boolean }) {
-  const openAsk = () => {
-    const input = document.querySelector<HTMLInputElement>('input[data-mb-ask-input]');
-    input?.scrollIntoView?.({ block: 'center' });
-    input?.focus();
-  };
+export function TourEnd({
+  mapId,
+  askOn,
+  finished = false,
+  onSeeOpen,
+  onHome,
+}: {
+  mapId: string;
+  askOn: boolean;
+  finished?: boolean;
+  onSeeOpen?: () => void;
+  onHome?: () => void;
+}) {
+  const [suggesting, setSuggesting] = useState(false);
+  const noAi = useMindmapStore((s) => s.currentMap?.aiPolicy === 'none');
   return (
     <section aria-label="End of the tour" style={{ marginTop: 20, padding: '14px 16px', borderRadius: 8, background: '#f8fafc', border: `1px solid ${HAIRLINE}` }}>
-      <div style={{ fontSize: 14, fontWeight: 600, color: INK }}>Anything unclear? Anything you'd do differently?</div>
-      {askOn && (
-        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-          <button type="button" onClick={openAsk} style={primaryButtonStyle}>
-            Ask
-          </button>
-        </div>
+      {finished ? (
+        <>
+          <div style={{ fontSize: 14, fontWeight: 600, color: GOOD }}>Done ✓</div>
+          <div style={{ fontSize: 13, color: INK, marginTop: 4 }}>
+            Next, try {askOn ? 'Ask, ' : ''}see what's open, or suggest something.
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+            {askOn && (
+              <button type="button" onClick={focusAskBox} style={primaryButtonStyle}>
+                Ask
+              </button>
+            )}
+            {onSeeOpen && (
+              <button type="button" onClick={onSeeOpen} style={secondaryButtonStyle}>
+                See what's open
+              </button>
+            )}
+            <button type="button" onClick={() => setSuggesting(true)} style={secondaryButtonStyle}>
+              Suggest something
+            </button>
+            {onHome && (
+              <button type="button" onClick={onHome} style={secondaryButtonStyle}>
+                Back to the wiki home
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={{ fontSize: 14, fontWeight: 600, color: INK }}>Anything unclear? Anything you'd do differently?</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 10 }}>
+            {askOn && (
+              <button type="button" onClick={focusAskBox} title="Only you see what you ask" style={primaryButtonStyle}>
+                Ask
+              </button>
+            )}
+            <button type="button" onClick={() => setSuggesting(true)} title="Everyone on the map sees it" style={askOn ? secondaryButtonStyle : primaryButtonStyle}>
+              Tell the team
+            </button>
+            <span style={{ fontSize: 12, color: MUTED }}>
+              {askOn ? 'Ask is private, only you see it. Tell the team files an idea everyone sees.' : 'Tell the team files an idea everyone sees.'}
+            </span>
+          </div>
+        </>
+      )}
+      {suggesting && (
+        <SuggestDialog mapId={mapId} kind="addition" noAi={noAi} initialText={finished ? '' : FROM_THE_TOUR} onClose={() => setSuggesting(false)} />
       )}
     </section>
   );

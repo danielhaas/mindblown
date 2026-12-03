@@ -101,6 +101,7 @@ import { ShowcaseView } from './ShowcaseView.js';
 import { isOpenTour, pickAudience, readStoredAudience, tourEntries } from './showcase.js';
 import { TOUR_DEFAULT } from './urlState.js';
 import { DocsFillButton } from './DocsFillButton.js';
+import { WikiSetupCard } from './WikiSetupCard.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseWrong.js';
 import { SuggestChangeLink, SuggestIdeaButton } from './SuggestProposal.js';
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
@@ -111,6 +112,7 @@ import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, type Prop
 import { CanYouHelp } from './CanYouHelp.js';
 import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
 import { PeoplePane } from './WikiPeople.js';
+import { landsOnTour } from './InviteWelcome.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -202,6 +204,8 @@ interface Proposed {
  */
 const pendingProposals = new Map<string, Promise<Proposed>>();
 const unseenProposals = new Map<string, Proposed>();
+/** Maps whose first visit already opened the tour (this page load): once, not on every return to the Wiki tab. */
+const landedOnTour = new Set<string>();
 
 function startProposal(mapId: string, input: Parameters<typeof api.proposeRepoDocEdit>[1]): Promise<Proposed> {
   const p = api.proposeRepoDocEdit(mapId, input).then((res) => {
@@ -284,6 +288,9 @@ export function DocsView() {
   const setWikiTour = useMindmapStore((s) => s.setWikiTour);
   const mapName = useMindmapStore((s) => s.currentMap?.name ?? '');
   const showcasePending = useMindmapStore((s) => s.showcasePending);
+  const access = useMindmapStore((s) => s.mapAccess);
+  /** The Wiki was opened on a named page, doc or tour (a link): the first visit doesn't redirect to the tour. */
+  const deepLinked = useRef(false);
   /** The map's showcase, for the Tours list; null until read (or unreadable). */
   const [showcase, setShowcase] = useState<ShowcaseData | null>(null);
   /** The page this view last wrote to the store — a different one came from outside (Back, a link). */
@@ -450,6 +457,7 @@ export function DocsView() {
     pendingHash.current = queued?.hash ?? null;
     // A deep link (`?page=`) names the page too.
     const linked = useMindmapStore.getState().wikiPage;
+    deepLinked.current = !!(queued || linked || useMindmapStore.getState().wikiTour !== null);
     wrotePage.current = linked;
     setSelected(queued?.path ?? linked ?? saved?.path ?? done?.path ?? null);
     setTexts(new Map());
@@ -503,6 +511,15 @@ export function DocsView() {
       cancelled = true;
     };
   }, [mapId, isAdmin]);
+
+  // First visit of an invited person (their welcome still up) to a map with
+  // a published tour: the tour, not the README (pnpm, Keycloak, SQL).
+  useEffect(() => {
+    if (!mapId || landedOnTour.has(mapId) || !access || access.mapId !== mapId || !showcase) return;
+    if (!landsOnTour({ welcome: access.welcome, published: showcase.showcase?.mapId === mapId && showcase.showcase.status === 'published', deepLinked: deepLinked.current })) return;
+    landedOnTour.add(mapId);
+    if (tour === null && !edit) setWikiTour(TOUR_DEFAULT);
+  }, [mapId, access, showcase, tour, edit, setWikiTour]);
 
   useEffect(() => {
     if (proposed && mapId) unseenProposals.delete(mapId);
@@ -980,6 +997,11 @@ export function DocsView() {
         pageTitle={(path) => titles.get(path) ?? null}
         onLoaded={setShowcase}
         chapterFooter={mapId && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => openFromTour(path, null)} />}
+        onSeeOpen={() => {
+          setWikiTour(null);
+          setProposalPane({ nodeId: null, paragraph: null });
+        }}
+        onHome={() => (home ? select(home) : setWikiTour(null))}
       />
     </div>
   );
@@ -1032,10 +1054,15 @@ export function DocsView() {
   if (listError) {
     const noRepo = listError.code === 'NO_REPO';
     const why = (
-      <Placeholder
-        title={noRepo ? 'No repository connected' : 'Could not read the repository'}
-        body={noRepo ? 'Connect a GitHub or Gitea repo to this map (account menu → GitHub integration…) and its docs show up here as a wiki.' : listError.message}
-      />
+      <>
+        <div style={{ maxWidth: 860, padding: '16px 24px 0' }}>
+          <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+        </div>
+        <Placeholder
+          title={noRepo ? 'No repository connected' : 'Could not read the repository'}
+          body={noRepo ? 'Connect a GitHub or Gitea repo to this map (account menu → GitHub integration…) and its docs show up here as a wiki.' : listError.message}
+        />
+      </>
     );
     // No repo and no tour: only the connect line and "Draft a tour".
     if (!toursSection && !tourPane) return <div style={containerStyle}>{why}</div>;
@@ -1204,6 +1231,10 @@ export function DocsView() {
 
         {tourPane || (
         <main className="mb-docs-body" ref={bodyRef}>
+          {/* The Wiki setup card (admins): what is still open before the wiki is ready for readers. */}
+          <div style={{ maxWidth: 860 }}>
+            <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+          </div>
           {askOn && mapId && (
             <ShowcaseAskPanel
               key={mapId}

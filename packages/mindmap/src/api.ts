@@ -1,7 +1,12 @@
 import type {
+  DecideProposalsInput,
+  DecideProposalsResult,
   ShowcaseDraftReadiness,
   DocsFillReadiness,
   DocsFillStart,
+  WikiSetupStatus,
+  WikiSetupStepId,
+  WikiCitationHit,
   CommentKind,
   LeaveRange,
   FlagBlockerKind,
@@ -1030,6 +1035,21 @@ export function startDocsFill(mapId: string): Promise<DocsFillStart> {
   return request(`/api/maps/${mapId}/showcase/docs-fill`, { method: 'POST', body: JSON.stringify({}) });
 }
 
+/** The Wiki setup card (admin): every step before the map's wiki is ready for readers. */
+export function getWikiSetup(mapId: string): Promise<WikiSetupStatus> {
+  return request<WikiSetupStatus>(`/api/maps/${mapId}/wiki-setup`);
+}
+
+/** The steps the owner does not want on this map. */
+export function setWikiSetupDismissed(mapId: string, dismissed: WikiSetupStepId[]): Promise<{ dismissed: WikiSetupStepId[] }> {
+  return request(`/api/maps/${mapId}/wiki-setup/dismissed`, { method: 'PUT', body: JSON.stringify({ dismissed }) });
+}
+
+/** "File a fix": a ticket for the fleet to rewrite the docs and tour sections that cite files hidden from readers. */
+export function fileWikiReaderFix(mapId: string): Promise<{ node: Node | null; created: boolean; hits: WikiCitationHit[]; message: string }> {
+  return request(`/api/maps/${mapId}/wiki-setup/reader-fix`, { method: 'POST', body: JSON.stringify({}) });
+}
+
 /**
  * The quick version of a map with no showcase (Showcase 13, admin): written in seconds from the README,
  * docs and map, stored as the draft showcase. 409 when the map already has one.
@@ -1701,6 +1721,11 @@ export function fetchProposalMergeTargets(mapId: string, nodeId: string): Promis
 /** Accept, merge into a ticket, or decline with a reason (required). */
 export function decideProposal(mapId: string, nodeId: string, input: DecideProposalInput): Promise<Proposal> {
   return request<Proposal>(`/api/maps/${mapId}/proposals/${nodeId}/decide`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** Several proposals of one map at once: merge into one target, decline with one reason, or spam (edit). */
+export function decideProposals(mapId: string, input: DecideProposalsInput): Promise<DecideProposalsResult> {
+  return request<DecideProposalsResult>(`/api/maps/${mapId}/proposals/decide-batch`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 // ── Proposals in the wiki (Contributions 3/5) ────────────────────

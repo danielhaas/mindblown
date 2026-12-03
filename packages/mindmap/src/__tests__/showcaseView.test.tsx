@@ -212,14 +212,14 @@ describe('Showcase as a tour', () => {
   });
 
   it('rail: audience switch marks its suggested chapters, reading time, ✓ after Next; About names commit and publisher', async () => {
-    const data: ShowcaseData = { showcase: showcase(), chapters: [chapter(2), chapter(0), chapter(1, { readingMinutes: 7 })] };
+    const data: ShowcaseData = { showcase: showcase(), chapters: [chapter(2), chapter(0), chapter(1, { readingMinutes: 1, body: 'word '.repeat(1400) })] };
     getShowcase.mockResolvedValue(data);
     setMap({ admin: false });
     render(<ShowcaseView />);
     const rail = within(await screen.findByRole('complementary', { name: 'Showcase chapters' }));
     const items = () => rail.getAllByRole('button');
-    // Reading order, reading time.
-    expect(items().map((b) => b.textContent)).toEqual(['1. Chapter 03 min', '●2. Chapter 17 min', '3. Chapter 23 min']);
+    // Reading order, reading time — from the words (1,400 = 7 min), not the stored minutes.
+    expect(items().map((b) => b.textContent)).toEqual(['1. Chapter 01 min', '●2. Chapter 17 min', '3. Chapter 21 min']);
     // The first audience (Developer) opens on its suggested chapter.
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Chapter 1');
 
@@ -357,17 +357,19 @@ describe('Showcase live blocks', () => {
   it('a status strip above the chapter; markers become blocks; an unknown marker shows nothing', async () => {
     getShowcase.mockResolvedValue({
       showcase: showcase({ audiences: [] }),
-      chapters: [chapter(0, { body: 'Where we are.\n\n:::live open-by-area\n\n:::live weather\n\n:::live in-progress\n\n:::live recently-shipped\n\nThe end.' })],
+      chapters: [chapter(0, { body: 'Where we are.\n\n:::live status\n\n:::live open-by-area\n\n:::live weather\n\n:::live in-progress\n\n:::live recently-shipped\n\nThe end.' })],
     });
     setMap({ admin: false });
     useMindmapStore.setState({ nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), computed: computeTree(nodes) });
     render(<ShowcaseView />);
     await screen.findByText('Where we are.');
+    // Once, at the top of the tour — a `:::live status` marker doesn't draw it again.
+    expect(screen.getAllByRole('region', { name: 'Live from the map' })).toHaveLength(1);
     const strip = screen.getByRole('region', { name: 'Live from the map' });
     expect(strip.textContent).toContain('50% done');
     expect(strip.textContent).toContain('1 open');
     expect(strip.textContent).toContain('— delivered in 7 days'); // journal not readable
-    const areas = screen.getByRole('region', { name: 'Open work by area' });
+    const areas = screen.getByRole('region', { name: 'Open work: the top areas by priority' });
     expect(areas.textContent).toContain('Checkout');
     expect(areas.textContent).toContain('1 open');
     expect(screen.getByRole('region', { name: 'In progress right now' }).textContent).toContain('Invoicesnjoerd · worker-3');
