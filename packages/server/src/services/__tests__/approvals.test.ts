@@ -232,6 +232,13 @@ describe('approveTicket', () => {
     warn.mockRestore();
   });
 
+  it('an editor off the trusted list approves to the PR, never full auto (unless the policy gave it)', async () => {
+    expect(await approveTicket(JOE, MAP, 'n1', { merge: 'auto' })).toMatchObject({ status: 403, code: 'AUTO_MERGE_NEEDS_TRUST' });
+    expect(setApprovalMock).not.toHaveBeenCalled();
+    expect('code' in (await approveTicket(JOE, MAP, 'n1', { merge: 'pr-only' }))).toBe(false);
+    expect(setApprovalMock.mock.calls[0][1]).toMatchObject({ merge: 'pr-only', role: 'editor' });
+  });
+
   it('takes full auto when asked', async () => {
     await approveTicket(DAN, MAP, 'n1', { merge: 'auto' });
     expect(setApprovalMock.mock.calls[0][1]).toMatchObject({ merge: 'auto' });

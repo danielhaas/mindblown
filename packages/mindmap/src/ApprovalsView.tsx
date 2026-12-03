@@ -540,7 +540,14 @@ export function ApprovalRow({
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
           {mode !== 'reject' && mode !== 'ask' && (
             <label style={{ fontSize: 12, color: '#475569', display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input type="checkbox" checked={stopAtPr} onChange={(e) => setStopAtPr(e.target.checked)} /> Stop at PR
+              <input
+                type="checkbox"
+                checked={stopAtPr}
+                disabled={!r.canAutoMerge && r.approval.merge === 'pr-only'}
+                title={!r.canAutoMerge && r.approval.merge === 'pr-only' ? "Only the map's trusted list can let the fleet merge on its own" : undefined}
+                onChange={(e) => setStopAtPr(e.target.checked)}
+              />{' '}
+              Stop at PR
             </label>
           )}
           {mode === 'idle' && (

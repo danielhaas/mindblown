@@ -131,11 +131,16 @@ export async function listPendingApprovals(userId: string, scope: { mapId?: stri
   );
   const items: PendingApproval[] = [];
   const mayDecide = new Map<string, boolean>();
+  const trusted = new Map<string, boolean>();
   const reviews = await currentReviews(nodes);
   for (const node of nodes) {
     const ctx = await loadTrustContext(node.mapId);
     if (!ctx || !node.approval) continue;
-    if (!mayDecide.has(node.mapId)) mayDecide.set(node.mapId, (await approverRefusal(userId, node.mapId)) === null);
+    if (!mayDecide.has(node.mapId)) {
+      const right = await approverRight(userId, node.mapId);
+      mayDecide.set(node.mapId, !('code' in right));
+      trusted.set(node.mapId, !('code' in right) && right.role === 'trusted');
+    }
     const r = node.reportedBy;
     const description = proseMirrorToPlainText(node.description);
     items.push({
@@ -153,6 +158,7 @@ export async function listPendingApprovals(userId: string, scope: { mapId?: stri
       hints: approvalHints(`${node.text}\n${description}`),
       review: reviews.get(node.id) ?? null,
       canApprove: mayDecide.get(node.mapId)!,
+      canAutoMerge: trusted.get(node.mapId)!,
       createdAt: node.createdAt,
     });
   }
@@ -211,6 +217,10 @@ export async function approveTicket(userId: string, mapId: string, nodeId: strin
   if ('code' in found) return found;
   const { node, role } = found;
   if (node.approval?.state === 'approved') return { status: 409, code: 'ALREADY_APPROVED', message: 'This ticket is already approved' };
+  // Editors approve; only the trusted list lets the fleet merge on its own. A merge mode the policy already gave the ticket stays.
+  if (role !== 'trusted' && input.merge === 'auto' && (node.approval?.merge ?? 'pr-only') !== 'auto') {
+    return { status: 403, code: 'AUTO_MERGE_NEEDS_TRUST', message: "Only people on the map's trusted list can let the fleet merge on its own — approve it to stop at the PR" };
+  }
   if (input.expectedRevision !== undefined && node.revision !== input.expectedRevision) {
     return { status: 409, code: 'TEXT_CHANGED', message: 'The ticket changed since you read it — reload and read it again' };
   }
