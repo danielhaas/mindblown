@@ -110,6 +110,38 @@ describe('decisions in the wiki', () => {
     expect(api.fetchProposal).toHaveBeenCalledWith('m1', 'p1');
   });
 
+  it('"Open decisions" on the page (PM round, 03.12.2026): tickets titled "Decide …" or tagged decision, with owner, due date and options', async () => {
+    const leaf = (id: string, text: string, over: Record<string, unknown> = {}) => ({
+      id, text, parentId: 'root', childrenIds: [], tags: [], description: null, dueDate: null, assigneeIds: [], status: null, ...over,
+    });
+    useMindmapStore.setState({
+      nodes: {
+        root: { ...leaf('root', 'Navy'), parentId: null, childrenIds: ['d1', 'd2', 't1'] },
+        d1: leaf('d1', 'Decide the brand name', { assigneeIds: ['u2'], dueDate: '2026-12-12', description: 'Options:\n- Navy\n- Harbour' }),
+        d2: leaf('d2', 'Legal entity', { tags: ['decision'] }),
+        t1: leaf('t1', 'Build the login page'),
+      } as never,
+    });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'API' });
+    const nav = await screen.findByRole('navigation', { name: 'Decisions' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'Decisions' }));
+    const open = within(screen.getByRole('region', { name: 'Decisions' })).getByRole('region', { name: 'Open decisions' });
+    const rows = within(open).getAllByTestId('open-decision-row');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain('Decide the brand name');
+    expect(rows[0].textContent).toContain('Owner: Maren');
+    expect(rows[0].textContent).toMatch(/due (12 Dec|Dec 12)/);
+    expect(rows[0].textContent).toContain('Options: Navy · Harbour');
+    expect(rows[1].textContent).toContain('Legal entity');
+    expect(rows[1].textContent).toContain('No owner yet · no due date');
+    // The decided ones still follow.
+    expect(screen.getAllByTestId('decision-row')).toHaveLength(3);
+    // Search narrows the open ones too.
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the decisions' }), { target: { value: 'harbour' } });
+    expect(within(open).getAllByTestId('open-decision-row')).toHaveLength(1);
+  });
+
   it('the anchored page lists its decision at the bottom', async () => {
     render(<DocsView />);
     await screen.findByRole('heading', { name: 'API' });

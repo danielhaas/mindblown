@@ -99,6 +99,10 @@ const LEGACY_VIEW: Record<string, ActiveView> = {
   docs: 'wiki',
   // The Showcase tab became a tour inside the wiki (Wiki 3/5): parseUrlState opens it.
   showcase: 'wiki',
+  // The tabs' on-screen names (ViewSwitcher): a hand-typed `?view=overview`
+  // or `?view=today` fell back to the role's landing page (the Wiki for a view user).
+  overview: 'digest',
+  today: 'cockpit',
 };
 
 // ── Shape ──────────────────────────────────────────────────────

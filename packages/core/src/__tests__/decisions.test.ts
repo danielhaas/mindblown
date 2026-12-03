@@ -12,7 +12,10 @@ import {
   searchDecisions,
   sortDecisions,
   visibleDecisions,
+  decisionOptions,
+  openDecisions,
   type DecisionEntry,
+  type OpenDecisionNode,
 } from '../decisions.js';
 import type { Proposal } from '../proposals.js';
 
@@ -134,5 +137,46 @@ describe('reading them', () => {
   it('the one line a suggestion shows', () => {
     expect(decisionSummary(proposalDecisionEntry(proposal(), 'Dan')!)).toBe('Declined on 12.03.2026 because Tasks is the word customers use');
     expect(decisionSummary(entry({ outcome: 'decided', decision: 'skip', at: '2026-09-03T00:00:00Z' }))).toBe('Decided on 03.09.2026: skip');
+  });
+});
+
+describe('open decisions (PM round, 03.12.2026)', () => {
+  const node = (over: Partial<OpenDecisionNode>): OpenDecisionNode => ({
+    id: 'n', text: 'Something', tags: [], description: null, dueDate: null, assigneeIds: [], status: null, parentId: 'root', ...over,
+  });
+  const names: Record<string, string> = { u1: 'Rita Meier' };
+  const run = (nodes: OpenDecisionNode[]) => openDecisions(nodes, (n) => n.status === 'done', (id) => names[id] ?? null);
+
+  it('lists tickets titled "Decide …" or tagged decision, due first, with owner and options', () => {
+    const out = run([
+      node({ id: 'brand', text: 'Decide the brand name', assigneeIds: ['u1'], description: 'Options:\n- Navy\n- Harbour\n\nBy Friday.' }),
+      node({ id: 'legal', text: 'Legal entity', tags: ['Decision', 'needs-dan'], dueDate: '2026-12-10' }),
+      node({ id: 'price', text: '🔶 decide pricing tiers', description: 'Option A: flat fee\nOption B: per seat' }),
+      node({ id: 'other', text: 'Build the login page' }),
+      node({ id: 'decided', text: 'Decide the logo', description: 'Decision (Dan, 01.12.2026): the blue one' }),
+      node({ id: 'done', text: 'Decide the host', status: 'done' }),
+      node({ id: 'root', text: 'Decide everything', parentId: null }),
+    ]);
+    expect(out.map((d) => d.nodeId)).toEqual(['legal', 'price', 'brand']);
+    expect(out[0]).toEqual({ nodeId: 'legal', title: 'Legal entity', owner: 'Dan', due: '2026-12-10', options: [] });
+    expect(out[2].owner).toBe('Rita Meier');
+    expect(out[2].options).toEqual(['Navy', 'Harbour']);
+    expect(out[1].options).toEqual(['A: flat fee', 'B: per seat']);
+    expect(out[1].owner).toBeNull();
+  });
+
+  it('reads options from a ProseMirror or HTML description', () => {
+    const pm = {
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Options:' }] },
+        { type: 'bulletList', content: [
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: '- GmbH' }] }] },
+        ] },
+      ],
+    };
+    expect(decisionOptions(pm)).toEqual(['GmbH']);
+    expect(decisionOptions('<p>Options:</p><ul><li>AG</li><li>GmbH</li></ul>')).toEqual(['AG', 'GmbH']);
+    expect(decisionOptions('Just a paragraph.')).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useClock } from './useClock.js';
 import { useMindmapStore } from './store.js';
 import { collectScopeMatches, hasActiveScopeFilter } from './scopeFilter.js';
@@ -8,7 +8,7 @@ import { ForgeIcon } from './icons/ForgeIcon.js';
 import { useTicketPhases, type CardPhase } from './useTicketPhases.js';
 import { StopTicketButton } from './StopTicketButton.js';
 import { NoteToAgentButton } from './NoteToAgent.js';
-import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, durationLabels, outsideGate, personHolds, type CardBlock } from './kanban.js';
+import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, durationLabels, outsideGate, personHolds, holdPersonName, needsLabel, type CardBlock } from './kanban.js';
 
 // ── Constants ────────────────────────────────────────────────────
 
@@ -75,10 +75,10 @@ function formatDate(iso: string): string {
 // ── Card Component ───────────────────────────────────────────────
 
 /** Card + badge colours per block kind: grey in the way, amber yours (a brief is too), indigo a later version. */
-function blockLook(block: CardBlock) {
+function blockLook(block: CardBlock, who = 'Needs a person') {
   if (!block) return null;
   if (block.kind === 'human' || block.kind === 'brief') {
-    return { label: block.kind === 'brief' ? 'Needs brief' : 'Needs you', card: '#fffbeb', border: '#f59e0b', badge: '#fde68a', text: '#92400e' };
+    return { label: block.kind === 'brief' ? 'Needs brief' : who, card: '#fffbeb', border: '#f59e0b', badge: '#fde68a', text: '#92400e' };
   }
   if (block.kind === 'later') return { label: 'Later', card: '#eef2ff', border: '#a5b4fc', badge: '#e0e7ff', text: '#3730a3' };
   if (block.kind === 'session') return { label: 'Session', card: '#eef2ff', border: '#a5b4fc', badge: '#e0e7ff', text: '#3730a3' };
@@ -98,6 +98,7 @@ function Card({
   effortUnit,
   selected,
   block,
+  who,
   showStarted,
   phase,
   onClick,
@@ -111,6 +112,8 @@ function Card({
    * for a person — amber, it is yours to act on. Detail on hover.
    */
   block: CardBlock;
+  /** A person's hold: who it waits on (`needsLabel`) — "Needs you" only for that person. */
+  who?: string;
   /** In-progress columns show when the work started. */
   showStarted: boolean;
   /** Where the fleet is with this ticket (#546); null for a ticket no fresh rollup reports. */
@@ -130,7 +133,7 @@ function Card({
   const human = block?.kind === 'human' || block?.kind === 'brief';
   const later = block?.kind === 'later';
   const greyed = block !== null && !human && !later && block.kind !== 'fleet' && block.kind !== 'session';
-  const look = blockLook(block);
+  const look = blockLook(block, who);
 
   return (
     <div
@@ -418,6 +421,7 @@ function Column({
   swimlanes,
   nodes,
   holds,
+  who,
   later,
   phases,
   onSelectNode,
@@ -432,6 +436,8 @@ function Column({
   nodes: Record<string, Node>;
   /** Tickets held for a person (`personHolds`) → hover text. */
   holds: Map<string, string>;
+  /** Held tickets → the badge naming who they wait on (`needsLabel`). */
+  who: Map<string, string>;
   /** Tickets outside the dispatch gate (`outsideGate`) → hover text. */
   later: Map<string, string>;
   /** Fleet tickets' phases (`useTicketPhases`), shown in in-progress columns. */
@@ -496,6 +502,7 @@ function Column({
       effortUnit={effortUnit}
       selected={card.node.id === selectedNodeId}
       block={blocks.get(card.node.id) ?? null}
+      who={who.get(card.node.id)}
       showStarted={column.category === 'in_progress'}
       phase={column.category === 'in_progress' ? phases.get(card.node.id) ?? null : null}
       onClick={() => onSelectNode(card.node.id)}
@@ -760,6 +767,26 @@ export function KanbanView() {
   // The clock too: a step whose start date passes turns from Later to "Needs you" on an open board.
   const now = useClock();
   const holds = useMemo(() => personHolds(Object.values(nodes), workflow ?? [], new Date(now)), [nodes, workflow, now]);
+  // Who each hold waits on (PM round, 03.12.2026): a needs-<name> tag names
+  // them; otherwise the map owner — the map's one admin, when there is just one.
+  const viewer = useMindmapStore((s) => s.user);
+  const currentMapId = useMindmapStore((s) => s.currentMapId);
+  const members = useMindmapStore((s) => (s.membersMapId === currentMapId ? s.members : null));
+  const loadMembers = useMindmapStore((s) => s.loadMembers);
+  useEffect(() => {
+    if (currentMapId) void loadMembers();
+  }, [currentMapId, loadMembers]);
+  const who = useMemo(() => {
+    const admins = (members ?? []).filter((m) => m.permission === 'admin' && m.kind !== 'fleet');
+    const owner = admins.length === 1 ? { id: admins[0].userId, name: admins[0].name } : null;
+    const nodeMap = new Map(Object.values(nodes).map((n) => [n.id, n]));
+    const out = new Map<string, string>();
+    for (const id of holds.keys()) {
+      const node = nodes[id];
+      if (node) out.set(id, needsLabel(holdPersonName(node, nodeMap), viewer, owner));
+    }
+    return out;
+  }, [holds, nodes, members, viewer]);
   const phases = useTicketPhases();
   const versions = useMindmapStore((s) => s.versions);
   const gate = currentMap?.dispatchGate;
@@ -975,6 +1002,7 @@ export function KanbanView() {
             swimlanes={swimlanes}
             nodes={nodes}
             holds={holds}
+            who={who}
             later={later}
             phases={phases}
             onSelectNode={selectNode}
