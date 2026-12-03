@@ -172,7 +172,7 @@ describe('Wiki freshness (doc-drift sweep)', () => {
       runs: [
         run([
           { path: 'README.md', sha: 'sha-README.md', outcome: 'stale', contradictions: [{ claim: 'Clerk', actual: 'Keycloak', evidence: [] }], nodeId: 'n1', note: null },
-          { path: 'docs/api.md', sha: 'sha-docs/api.md', outcome: 'clean', contradictions: [], nodeId: null, note: null },
+          { path: 'docs/api.md', sha: 'sha-docs/api.md', outcome: 'clean', contradictions: [], nodeId: null, note: null, commit: '0123456789abcdef' },
         ]),
       ],
     });
@@ -192,7 +192,13 @@ describe('Wiki freshness (doc-drift sweep)', () => {
     fireEvent.click(within(nav()).getByRole('button', { name: /^API/ }));
     await screen.findByRole('heading', { name: 'API' });
     expect(screen.queryByRole('status', { name: 'May be out of date' })).toBeNull();
-    expect(screen.getByText(/^Checked against the code/)).toBeTruthy();
+    // The commit the sweep read, beside the date.
+    expect(screen.getByText(/^Checked against the code .* at 0123456$/)).toBeTruthy();
+
+    // A page no run checked says so.
+    fireEvent.click(within(nav()).getByRole('button', { name: /^Architecture/ }));
+    await screen.findByRole('heading', { name: 'Architecture' });
+    expect(screen.getByText('Never checked against the code')).toBeTruthy();
   });
 
   it('a page edited after the finding is not flagged', async () => {

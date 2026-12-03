@@ -4,7 +4,8 @@
  *
  *   People  — everyone on the project: name, the role from their invite,
  *             what they know about (their own words), and what they
- *             contributed — proposals accepted / shipped, wiki pages
+ *             contributed — proposals accepted / merged / declined /
+ *             shipped, wiki pages
  *             credited to them, asks answered, decisions made — each a
  *             count that opens the list of links.
  *   You     — your own row lets you say what you know about and hide your
@@ -30,6 +31,8 @@ const DANGER = '#b91c1c';
 
 const KINDS: Array<{ key: keyof Contributions; one: string; many: string }> = [
   { key: 'proposalsAccepted', one: 'proposal accepted', many: 'proposals accepted' },
+  { key: 'proposalsMerged', one: 'proposal merged', many: 'proposals merged' },
+  { key: 'proposalsDeclined', one: 'proposal declined', many: 'proposals declined' },
   { key: 'proposalsShipped', one: 'proposal shipped', many: 'proposals shipped' },
   { key: 'wikiPages', one: 'wiki page credited', many: 'wiki pages credited' },
   { key: 'asksAnswered', one: 'ask answered', many: 'asks answered' },
@@ -123,11 +126,15 @@ function YourEntry({ mapId, person, onSaved }: { mapId: string; person: PersonEn
   const [text, setText] = useState(person.knowsAbout ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** "Saved" under the field once the server took it; gone on the next keystroke. */
+  const [saved, setSaved] = useState(false);
   const save = async (patch: { knowsAbout?: string; hideContributions?: boolean }) => {
     setBusy(true);
     setError(null);
+    setSaved(false);
     try {
       await api.setMyPeopleEntry(mapId, patch);
+      if (patch.knowsAbout !== undefined) setSaved(true);
       onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -144,7 +151,10 @@ function YourEntry({ mapId, person, onSaved }: { mapId: string; person: PersonEn
             type="text"
             value={text}
             maxLength={MAX_KNOWS_ABOUT}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setSaved(false);
+            }}
             placeholder="e.g. billing, the Stripe import, German law"
             aria-label="What you know about"
             style={{ flex: 1, maxWidth: 480, padding: '4px 8px', fontSize: 13, border: `1px solid ${HAIRLINE}`, borderRadius: 6 }}
@@ -152,11 +162,19 @@ function YourEntry({ mapId, person, onSaved }: { mapId: string; person: PersonEn
           <button type="button" disabled={busy || text.trim() === (person.knowsAbout ?? '')} onClick={() => void save({ knowsAbout: text })} style={smallButton}>
             Save
           </button>
+          {saved && (
+            <span role="status" style={{ color: '#15803d', fontSize: 12, alignSelf: 'center' }}>
+              Saved
+            </span>
+          )}
         </div>
+        <span style={{ display: 'block', fontSize: 11.5, color: FAINT, marginTop: 2 }}>
+          Everyone on this map sees it here, and it helps route questions to you.
+        </span>
       </label>
       <label style={{ fontSize: 12, color: MUTED, display: 'flex', gap: 6, alignItems: 'center' }}>
         <input type="checkbox" checked={person.hidden} disabled={busy} onChange={(e) => void save({ hideContributions: e.target.checked })} />
-        Hide my contributions from others
+        Hide my contributions from the People page (your proposals and decisions stay on Proposals and Decisions)
       </label>
       {error && <div style={{ color: DANGER, fontSize: 12 }}>{error}</div>}
       {/* Your weekly "what changed" for this map — the day, where it goes, the switch, a preview */}
@@ -181,7 +199,7 @@ function PersonRow({ mapId, person: p, links, onSaved }: { mapId: string; person
       )}
       {p.contributions ? (
         <>
-          {p.you && p.hidden && <div style={{ color: FAINT, fontSize: 12 }}>Only you see your contributions.</div>}
+          {p.you && p.hidden && <div style={{ color: FAINT, fontSize: 12 }}>Hidden from the People page.</div>}
           <ContributionList c={p.contributions} links={links} />
         </>
       ) : (

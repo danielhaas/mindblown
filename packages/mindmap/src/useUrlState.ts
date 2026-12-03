@@ -68,6 +68,9 @@ function readStoreUrlState(): UrlState {
     reqVersionMode: s.reqVersionMode === 'exact' ? 'exact' : null,
     page: s.activeView === 'wiki' ? s.wikiPage : null,
     tour: s.activeView === 'wiki' ? s.wikiTour : null,
+    proposal: s.activeView === 'wiki' ? s.wikiProposal : null,
+    chapter: s.activeView === 'wiki' && s.wikiTour ? s.wikiChapter : null,
+    dive: s.activeView === 'wiki' && s.wikiTour && s.wikiChapter ? s.wikiDive : null,
   };
 }
 
@@ -83,6 +86,9 @@ function applyToStore(state: UrlState): void {
   s.setActiveView(resolveView(state.view, s.viewRole));
   s.setWikiPage(state.page);
   s.setWikiTour(state.tour);
+  s.setWikiProposal(state.proposal ?? null);
+  s.setWikiChapter(state.chapter ?? null);
+  s.setWikiDive(state.dive ?? null);
   s.setMaxDepth(resolveDepth(state.depth));
   s.setActiveVersionFilter(state.version);
   s.setActiveCycleFilter(state.sprint);

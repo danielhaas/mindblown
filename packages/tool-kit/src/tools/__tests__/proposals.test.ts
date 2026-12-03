@@ -92,6 +92,15 @@ describe('proposal tools', () => {
     expect(out).toContain('merged into n9 «PDF export» — in progress');
   });
 
+  it('decide_proposal: a merge passes the optional note on; the proposal shows it', async () => {
+    const { backend, calls } = recorder();
+    await decideProposalTool.handler(backend, { mapId: 'm1', nodeId: 'p1', decision: 'merge', mergedInto: 'n9', note: 'The CSV part is ticket #12' } as never);
+    expect(calls).toEqual([['decideProposal', ['m1', 'p1', { decision: 'merge', reason: undefined, mergedInto: 'n9', note: 'The CSV part is ticket #12' }]]]);
+    expect(decideProposalTool.schema.note).toBeDefined();
+    const out = renderProposal(proposal({ stage: 'merged', mergedInto: { nodeId: 'n9', title: 'PDF export' }, mergeNote: 'The CSV part is ticket #12' }));
+    expect(out).toContain('merge note: The CSV part is ticket #12');
+  });
+
   it('a shipped proposal says what changed (Contributions 5/5)', () => {
     const out = renderProposal(
       proposal({

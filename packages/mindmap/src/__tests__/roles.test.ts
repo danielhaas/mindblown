@@ -74,6 +74,11 @@ describe('ROLE_CONFIG invariants', () => {
     expect(defaultViewForRole('pm')).toBe('cockpit');
   });
 
+  it('PM lens keeps Overview (PM round, 03.12.2026), Today stays the landing page', () => {
+    expect(isTabVisible('pm', 'digest')).toBe(true);
+    expect(defaultViewForRole('pm')).toBe('cockpit');
+  });
+
   it('Files tab: PM and developer see it, stakeholder does not', () => {
     expect(isTabVisible('pm', 'files')).toBe(true);
     expect(isTabVisible('developer', 'files')).toBe(true);

@@ -243,6 +243,15 @@ export interface MindmapState {
   /** The Wiki tab's open tour (mirrored to `?tour=`): an audience id or TOUR_DEFAULT; null = a page shows. */
   wikiTour: string | null;
   setWikiTour: (tour: string | null) => void;
+  /** The wiki's open proposal (mirrored to `?proposal=`); null = none. */
+  wikiProposal: string | null;
+  setWikiProposal: (nodeId: string | null) => void;
+  /** The open tour's chapter (mirrored to `?chapter=`); null = the tour picks. */
+  wikiChapter: string | null;
+  setWikiChapter: (chapterId: string | null) => void;
+  /** The chapter's open dive-in (mirrored to `?dive=`); null = none. */
+  wikiDive: string | null;
+  setWikiDive: (diveId: string | null) => void;
   /** Role lens (roles.ts): filters tabs/panels; never a permission. */
   viewRole: ViewRole;
   setViewRole: (role: ViewRole) => void;
@@ -527,6 +536,9 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
         // Another map, another repo: its wiki opens on its own home page.
         wikiPage: null,
         wikiTour: null,
+        wikiProposal: null,
+        wikiChapter: null,
+        wikiDive: null,
         computed: recomputeValues(nodesMap),
         focusNodeId: null,
         maxDepth: DEFAULT_MAX_DEPTH,
@@ -922,6 +934,12 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   },
   wikiTour: null,
   setWikiTour: (tour) => set({ wikiTour: tour }),
+  wikiProposal: null,
+  setWikiProposal: (nodeId) => set({ wikiProposal: nodeId }),
+  wikiChapter: null,
+  setWikiChapter: (chapterId) => set({ wikiChapter: chapterId }),
+  wikiDive: null,
+  setWikiDive: (diveId) => set({ wikiDive: diveId }),
   viewRole: readStoredRole(),
   setViewRole: (role) => {
     writeStoredRole(role);

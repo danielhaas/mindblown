@@ -149,7 +149,30 @@ function jsonObject(raw: string): Record<string, unknown> | null {
 }
 
 const str = (x: unknown) => (typeof x === 'string' ? x.trim() : '');
-const cleanPath = (p: string) => p.trim().replace(/^\.?\/+/, '').replace(/:\d+([-–]\d+)?$/, '');
+/** A repo path as the AI may name it (`./src/a.ts:12-20`) → `src/a.ts`. */
+export function cleanRepoPath(p: string): string {
+  return p.trim().replace(/^`+|`+$/g, '').replace(/^\.?\/+/, '').replace(/(?::|#L)\d+([-–:]L?\d+)?$/, '');
+}
+const cleanPath = cleanRepoPath;
+
+/**
+ * Every prompt that writes or checks docs from the code (Ask's "Add this to
+ * the docs", the docs fill, the doc-drift sweep, the second check) carries
+ * this: a stale comment ("every write route is audited", "rows (4–10)") is
+ * no evidence — the code that enforces the claim is.
+ */
+export const CODE_OVER_COMMENTS_RULE =
+  'The code is the truth, not its comments: comments, docstrings and JSDoc go stale. A number, a range, a limit, a list of allowed values, or an "every X does Y" / "all X are Y" claim must be backed by the code that enforces it (the validation, the schema, the check, the loop over every X) — cite that code, never a comment. If only a comment says it, the claim is not backed: leave it out, or say what the code does instead.';
+
+/** The body without "Sources:" lines of its own — MindBlown writes the one Sources line from `sources` (docSectionText). */
+export function stripSourcesLines(body: string): string {
+  return body
+    .split('\n')
+    .filter((l) => !/^\s*(?:[*_]{1,2})?Sources?(?:[*_]{1,2})?\s*:/i.test(l))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
 
 /** The writer's answer, or null when it is not the JSON asked for (or writes outside docs/). */
 export function parseDocWriteReply(raw: string): DocWriteDraft | null {
@@ -157,7 +180,8 @@ export function parseDocWriteReply(raw: string): DocWriteDraft | null {
   if (!v) return null;
   const path = cleanPath(str(v.path));
   const heading = str(v.heading).replace(/^#+\s*/, '').replace(/\s+/g, ' ').slice(0, 120);
-  const body = str(v.body);
+  // The writer's own "Sources:" line goes: the section gets exactly one, from `sources`.
+  const body = stripSourcesLines(str(v.body));
   if (!isDocsMarkdownPath(path) || !heading || !body) return null;
   const after = str(v.after).replace(/^#+\s*/, '') || null;
   const sources = Array.isArray(v.sources) ? [...new Set(v.sources.filter((s): s is string => typeof s === 'string').map(cleanPath).filter(Boolean))] : [];
@@ -265,6 +289,47 @@ export function echoesQuestion(text: string, question: string, n: number = QUEST
   return false;
 }
 
+/** Info strings a fenced code block opens with — a line holding only one of them is a fence that lost its backticks. */
+const FENCE_LANGUAGES = new Set(
+  'yaml yml sh bash shell zsh console terminal json jsonc ts tsx typescript js jsx javascript mjs sql python py toml ini dockerfile docker mermaid text txt plaintext diff go golang rust rs html xml css scss env dotenv graphql gql ruby rb java kotlin swift c cpp csharp cs php makefile nginx powershell ps1 hcl terraform proto protobuf'.split(' '),
+);
+
+/**
+ * What is broken in markdown the AI wrote, before it goes to a PR: a code
+ * fence left open (the rest of the page turns into code), a bare `yaml` /
+ * `sh` line where a fence lost its backticks, a section with more than one
+ * "Sources:" line. Empty = fine. Each problem makes the change wait.
+ */
+export function docMarkdownProblems(text: string): string[] {
+  const problems: string[] = [];
+  const lines = text.split('\n');
+  let fence: { mark: string; line: number } | null = null;
+  const bare: string[] = [];
+  let sources = 0;
+  let doubled = false;
+  lines.forEach((line, i) => {
+    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence.mark[0] && f[1].length >= fence.mark.length && !line.trim().slice(f[1].length).trim()) fence = null;
+      return;
+    }
+    if (f) {
+      fence = { mark: f[1], line: i + 1 };
+      return;
+    }
+    if (/^\s{0,3}#{1,6}\s/.test(line)) {
+      sources = 0;
+      return;
+    }
+    if (FENCE_LANGUAGES.has(line.trim().toLowerCase()) && line.trim() === line.trim().toLowerCase() && !/^\s{4,}/.test(line)) bare.push(line.trim());
+    if (/^\s*(?:[*_]{1,2})?Sources?(?:[*_]{1,2})?\s*:/i.test(line) && ++sources > 1) doubled = true;
+  });
+  if (fence) problems.push(`a code block opened on line ${(fence as { line: number }).line} is never closed`);
+  if (bare.length > 0) problems.push(`a bare ${[...new Set(bare)].map((b) => `\`${b}\``).join(' / ')} line where a fenced code block (\`\`\`${bare[0]}) should open`);
+  if (doubled) problems.push('a section has more than one "Sources:" line');
+  return problems;
+}
+
 /** What scanDocText finds; `blocking` ones may not even go to a branch. */
 export interface DocScanFinding {
   kind: 'secret' | 'internal-host' | 'instruction' | 'question';
@@ -284,11 +349,68 @@ const SECRETS: Array<{ re: RegExp; what: string }> = [
   { re: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:[^\s:/@]+@/i, what: 'a URL with a password' },
 ];
 
-/** `API_KEY=abc123…`, `password: "hunter22x"` — a secret-named setting with a real-looking value. */
-const SECRET_ASSIGNMENT = /\b([A-Za-z_]*(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?key)[A-Za-z_]*)["']?\s*[:=]\s*["']?([^\s"'`,;)]+)/gi;
+/**
+ * `API_KEY=abc123…`, `password: "hunter22x"` — a secret-named setting and
+ * what it is set to: a quoted literal (group 2) or a bare value (group 3).
+ * `==` and `=>` are not assignments.
+ */
+const SECRET_ASSIGNMENT =
+  /\b([A-Za-z_]*(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|client[_-]?secret|access[_-]?key)[A-Za-z_]*)["']?\s*(?::|=(?![=>]))\s*(?:(["'`])([^"'`\n]*)\2|([^\s"'`,;)]*))/gi;
 
 function placeholder(value: string): boolean {
-  return /^[<${[(]|\.\.\.|…|^x{3,}|^\*+$|your|example|changeme|placeholder|redacted|^(null|undefined|true|false|none|string|number)$/i.test(value) || !/\d/.test(value) || value.length < 12;
+  return /^[<${[(]|\.\.\.|…|^x{3,}|^\*+$|your|example|changeme|placeholder|redacted|^(null|undefined|true|false|none|string|number)$/i.test(value);
+}
+
+/** Bits per character: random keys score high, words and repeats low. */
+function entropy(value: string): number {
+  const counts = new Map<string, number>();
+  for (const c of value) counts.set(c, (counts.get(c) ?? 0) + 1);
+  let h = 0;
+  for (const n of counts.values()) h -= (n / value.length) * Math.log2(n / value.length);
+  return h;
+}
+
+/**
+ * Made of words, like a name in code: `client_secret`, `authToken`,
+ * `token_v2`. Each part is letters with at most a short number after them,
+ * or only digits. A random key mixes letters and digits all through.
+ */
+function wordLike(value: string): boolean {
+  return value
+    .split(/[_-]+|(?<=[a-z0-9])(?=[A-Z])/)
+    .filter(Boolean)
+    .every((part) => /^[A-Za-z]+\d{0,4}$|^\d+$/.test(part));
+}
+
+/** A literal that looks like a key or password: long enough, letters and digits, high entropy, not a name. */
+function looksLikeSecret(value: string): boolean {
+  return (
+    value.length >= 12 &&
+    !/\s/.test(value) &&
+    /[A-Za-z]/.test(value) &&
+    /\d/.test(value) &&
+    entropy(value) >= 3 &&
+    !wordLike(value) &&
+    !placeholder(value)
+  );
+}
+
+/**
+ * Is what the secret-named setting is set to a secret? Only a literal that
+ * looks like one. A bare value that is code — a name, `self.x`, a call, an
+ * env lookup — is not a value; nor is an empty string. A URL is a secret
+ * only when a part of its path or query looks like a key: the token
+ * endpoint `https://oauth2.googleapis.com/token` is public (a URL with a
+ * password, and internal hosts, have their own checks).
+ */
+function secretValue(quoted: string | undefined, bare: string | undefined): boolean {
+  const value = quoted ?? bare ?? '';
+  if (!value) return false;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    return value.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '').split(/[/?&=#]+/).some(looksLikeSecret);
+  }
+  if (quoted === undefined && !/^[A-Za-z0-9_+/=:-]+$/.test(value)) return false;
+  return looksLikeSecret(value);
 }
 
 const PRIVATE_IP = /\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|169\.254\.\d{1,3}\.\d{1,3})\b/g;
@@ -327,21 +449,34 @@ const INSTRUCTIONS: Array<{ re: RegExp; what: string }> = [
  * hosts block the PR itself; planted instructions and the question's own
  * wording make it wait for a person.
  */
-export function scanDocText(text: string, question: string): DocScanFinding[] {
+export function scanDocText(
+  text: string,
+  question: string,
+  /** Whose words `question` is — for the reason: an Ask question, a "This is wrong" report ("how it should be"), a shipped proposal. */
+  whose: 'question' | 'report' | 'proposal' = 'question',
+): DocScanFinding[] {
   const out: DocScanFinding[] = [];
   const add = (f: DocScanFinding) => {
     if (!out.some((o) => o.reason === f.reason)) out.push(f);
   };
   for (const s of SECRETS) if (s.re.test(text)) add({ kind: 'secret', reason: `holds what looks like ${s.what}`, blocking: true });
   for (const m of text.matchAll(SECRET_ASSIGNMENT)) {
-    if (!placeholder(m[2])) add({ kind: 'secret', reason: `holds a value for ${m[1]}`, blocking: true });
+    if (secretValue(m[3], m[4])) add({ kind: 'secret', reason: `holds a value for ${m[1]}`, blocking: true });
   }
   const ip = [...text.matchAll(PRIVATE_IP)].find((m) => !PUBLIC_KNOWLEDGE_IPS.has(m[0]));
   if (ip) add({ kind: 'internal-host', reason: `names a private IP address (${ip[0]})`, blocking: true });
   const host = [...text.matchAll(INTERNAL_HOST)].find((m) => !partOfFileName(text, m.index, m.index + m[0].length));
   if (host) add({ kind: 'internal-host', reason: `names an internal host (${host[0]})`, blocking: true });
   for (const i of INSTRUCTIONS) if (i.re.test(text)) add({ kind: 'instruction', reason: i.what, blocking: false });
-  if (echoesQuestion(text, question)) add({ kind: 'question', reason: "repeats the reader's question word for word", blocking: false });
+  if (echoesQuestion(text, question)) {
+    const reason =
+      whose === 'report'
+        ? `copies ${QUESTION_ECHO_WORDS} or more words in a row from the reader's report ("How should it be?") — a person checks the new wording says what the code does, not only what the reader wrote`
+        : whose === 'proposal'
+          ? `copies ${QUESTION_ECHO_WORDS} or more words in a row from the proposal — a person checks it says what the code does`
+          : "repeats the reader's question word for word";
+    add({ kind: 'question', reason, blocking: false });
+  }
   return out;
 }
 
@@ -373,6 +508,10 @@ export interface DocChangeMergeInput {
   limit?: number;
   /** Paths hidden from readers the text names or links (server hiddenPathsCited): each one makes it wait. */
   hiddenCited?: string[];
+  /** docMarkdownProblems of the written text: each one makes it wait. */
+  markdown?: string[];
+  /** "This is wrong": the reader picked a text fix against the check's "matches the code" — never merges on its own. */
+  readerOverrode?: boolean;
 }
 
 /** Why a doc change waits: it names or links a path hidden from readers. */
@@ -394,6 +533,8 @@ export function docChangeMergeDecision(input: DocChangeMergeInput): { merge: boo
   else if (input.check.verdict === 'fail') reasons.push(...input.check.reasons.map((r) => `check: ${r}`));
   for (const f of input.scan) reasons.push(`the text ${f.reason}`);
   for (const p of input.hiddenCited ?? []) reasons.push(hiddenCitationReason(p));
+  for (const p of input.markdown ?? []) reasons.push(`the markdown is broken: ${p}`);
+  if (input.readerOverrode) reasons.push('the reader overrode the check, which found the text matches the code — a person decides');
   const limit = input.limit ?? ASK_DOCS_PER_DAY;
   if (!withinDocChangeLimit(input.usedToday, limit)) reasons.push(`this reader already had ${input.usedToday} doc changes on this map today (limit ${limit})`);
   return { merge: reasons.length === 0, reasons };
@@ -421,6 +562,10 @@ export function docChangePrBody(opts: {
   origin?: 'ask' | 'wrong' | 'proposal';
   /** proposal: a paragraph replaced (a change) rather than a section added (an addition). */
   replaced?: boolean;
+  /** wrong: the first check's verdict the reader saw (null = no verdict: the check failed or did not answer). */
+  checkVerdict?: 'product' | 'text' | null;
+  /** wrong: the first check's reason. */
+  checkReason?: string | null;
 }): string {
   const wrong = opts.origin === 'wrong';
   if (opts.origin === 'proposal') {
@@ -437,9 +582,14 @@ export function docChangePrBody(opts: {
     else lines.push('', "Every guard held: it merges on its own as the map's automation. The map owner can revert it from the Showcase review.");
     return lines.join('\n');
   }
+  const why = opts.checkReason?.trim() ? ` (“${opts.checkReason.trim().replace(/\s+/g, ' ')}”)` : '';
   const lines = [
     wrong
-      ? `Corrected by MindBlown from the code, after ${opts.askedBy} marked this paragraph as wrong on the Wiki tab ("This is wrong") and the check against the code found the text misdescribes it.`
+      ? opts.checkVerdict === 'product'
+        ? `Corrected after ${opts.askedBy} marked this paragraph as wrong on the Wiki tab ("This is wrong"). The check against the code found the text matches the code${why}; the reader disagreed with the check and chose "Only the text" — the new wording is theirs. It does not merge on its own.`
+        : opts.checkVerdict === 'text'
+          ? `Corrected by MindBlown from the code, after ${opts.askedBy} marked this paragraph as wrong on the Wiki tab ("This is wrong") and the check against the code found the text misdescribes it${why}.`
+          : `Corrected after ${opts.askedBy} marked this paragraph as wrong on the Wiki tab ("This is wrong"). The check against the code gave no verdict${why}; the reader chose "Only the text".`
       : `Written by MindBlown from the code, after ${opts.askedBy} asked about this on the Showcase tab ("Add this to the docs"). The question was only the topic; none of its wording is in the text.`,
     '',
     wrong ? `One paragraph of \`${opts.path}\` replaced.` : `${opts.created ? 'New file' : 'One section added to'} \`${opts.path}\`.`,

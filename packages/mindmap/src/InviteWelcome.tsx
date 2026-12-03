@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 import { readerChapters, tourReadMinutes } from './showcase.js';
@@ -43,8 +43,9 @@ interface WelcomeExtras {
  * The one-line welcome above the wiki and its tour, on an invited
  * person's first visit to a map, with "New here? Take the N-minute tour"
  * (when the map has a published tour) and "or ask a question" (when the
- * map's AI answers). Dismissed once, it never shows again for that person
- * on that map (the server keeps the dismissal on the membership).
+ * map's AI answers). Shown once: the server records it as seen as soon as
+ * it shows, so the next visit is the normal page (no "invited you" on
+ * day 2); × hides it now. The server keeps it on the membership.
  */
 export function InviteWelcome() {
   const mapId = useMindmapStore((s) => s.currentMapId);
@@ -58,7 +59,15 @@ export function InviteWelcome() {
     if (mapId && access?.mapId !== mapId) void loadMapAccess(mapId);
   }, [mapId, access?.mapId, loadMapAccess]);
 
-  const showing = !!mapId && access?.mapId === mapId && access.welcome;
+  // Shown = seen: recorded once per map while it shows, so it does not come back on the next visit.
+  const marked = useRef<Set<string>>(new Set());
+  const showing = !!mapId && !!access && access.mapId === mapId && access.welcome;
+  useEffect(() => {
+    if (!showing || !mapId || marked.current.has(mapId)) return;
+    marked.current.add(mapId);
+    void api.markWelcomeSeen(mapId).catch(() => {});
+  }, [showing, mapId]);
+
   useEffect(() => {
     if (!showing || !mapId) return;
     let cancelled = false;
@@ -79,12 +88,11 @@ export function InviteWelcome() {
     };
   }, [showing, mapId]);
 
-  if (!mapId || !access || access.mapId !== mapId || !access.welcome) return null;
+  if (!showing || !mapId || !access) return null;
   const more = extras?.mapId === mapId ? extras : null;
 
   const dismiss = () => {
     useMindmapStore.setState({ mapAccess: { ...access, welcome: false } });
-    void api.markWelcomeSeen(mapId).catch(() => {});
   };
 
   return (

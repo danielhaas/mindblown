@@ -31,7 +31,7 @@ import { useMindmapStore } from '../store.js';
 
 const PAGE = 'docs/api.md';
 const TEXT = '# API\n\nThe API answers with JSON only.\n';
-const empty = { proposalsAccepted: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
+const empty = { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
 
 const PEOPLE: PeoplePage = {
   people: [
@@ -89,6 +89,7 @@ beforeEach(() => {
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
     wikiPage: PAGE,
+    wikiProposal: null,
   });
 });
 afterEach(() => cleanup());
@@ -143,7 +144,10 @@ describe('people in the wiki', () => {
     fireEvent.change(input, { target: { value: 'Stripe, invoices' } });
     fireEvent.click(within(rita).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.setMyPeopleEntry).toHaveBeenCalledWith('m1', { knowsAbout: 'Stripe, invoices' }));
-    fireEvent.click(within(rita).getByRole('checkbox', { name: 'Hide my contributions from others' }));
+    // Confirmed, and it says who sees it.
+    expect((await within(rita).findByRole('status')).textContent).toBe('Saved');
+    expect(rita.textContent).toContain('Everyone on this map sees it here');
+    fireEvent.click(within(rita).getByRole('checkbox', { name: /Hide my contributions from the People page/ }));
     await waitFor(() => expect(api.setMyPeopleEntry).toHaveBeenCalledWith('m1', { hideContributions: true }));
     await waitFor(() => expect(api.listPeople).toHaveBeenCalledTimes(3));
   });
@@ -163,6 +167,27 @@ describe('people in the wiki', () => {
     expect(mail.textContent).toContain('What changed on M this week');
     expect(mail.querySelector('iframe')?.getAttribute('srcdoc')).toBe('<h2>Shipped</h2>');
     expect(mail.textContent).not.toContain('**');
+  });
+
+  it('accepted, merged and declined proposals count apart; hiding says "Hidden from the People page"', async () => {
+    const link = (id: string) => ({ title: `Idea ${id}`, at: '2026-03-14T00:00:00Z', proposalId: id, docPath: null, nodeId: null, url: null });
+    api.listPeople.mockResolvedValue({
+      ...PEOPLE,
+      people: [
+        {
+          ...PEOPLE.people[1],
+          hidden: true,
+          contributions: { ...empty, proposalsAccepted: [link('a1'), link('a2')], proposalsMerged: [link('m1')], proposalsDeclined: [link('d1')] },
+        },
+      ],
+    });
+    const pane = await openPeople();
+    const ida = within(pane).getAllByTestId('person-row')[0];
+    expect(within(ida).getByTestId('contrib-proposalsAccepted').textContent).toBe('2 proposals accepted');
+    expect(within(ida).getByTestId('contrib-proposalsMerged').textContent).toBe('1 proposal merged');
+    expect(within(ida).getByTestId('contrib-proposalsDeclined').textContent).toBe('1 proposal declined');
+    expect(ida.textContent).toContain('Hidden from the People page.');
+    expect(ida.textContent).not.toContain('Only you see');
   });
 
   it('the fleet shows apart under Agents with what it built', async () => {

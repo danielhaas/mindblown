@@ -17,6 +17,8 @@
  * No AI: the search is plain words (proposalIntake's ranking).
  */
 import type { Proposal } from './proposals.js';
+import { holdTagPerson } from './dispatch.js';
+import { proseMirrorToPlainText } from './richtext.js';
 import { proposalMatchScore, proposalWords } from './proposalIntake.js';
 
 export type DecisionSource = 'proposal' | 'ask' | 'revert';
@@ -337,4 +339,113 @@ export function decisionSummary(e: Pick<DecisionEntry, 'outcome' | 'decision' | 
   const day = Number.isNaN(d.getTime()) ? '' : ` on ${String(d.getUTCDate()).padStart(2, '0')}.${String(d.getUTCMonth() + 1).padStart(2, '0')}.${d.getUTCFullYear()}`;
   const head = e.outcome === 'decided' ? `Decided${day}: ${e.decision}` : e.outcome === 'reverted' ? `Taken back${day}` : `${e.decision}${day}`;
   return e.reason ? `${head} because ${e.reason}` : head;
+}
+
+// ── Open decisions ────────────────────────────────────────────
+
+/**
+ * Decisions still to make (PM round, 03.12.2026): the page listed only what
+ * was decided, so the brand, legal-entity and pricing decisions were
+ * nowhere to find. An open decision is a ticket titled "Decide …" or tagged
+ * `decision`, not done and without a «Decision (…)» line yet — with who
+ * owns it, when it is due, and the options when the description lists them.
+ */
+export interface OpenDecision {
+  nodeId: string;
+  title: string;
+  /** An assignee's name, else the person a `needs-<name>` tag names; null when nobody is. */
+  owner: string | null;
+  /** ISO 8601 date; null when none is set. */
+  due: string | null;
+  /** The options the description lists; [] when it lists none. */
+  options: string[];
+}
+
+export const DECISION_TAG = 'decision';
+const DECIDE_TITLE = /^[^\p{L}\p{N}]*decide\b/iu;
+const MAX_OPTIONS = 8;
+
+/** A node's description as plain lines — stored as ProseMirror JSON, or as an HTML / plain string. */
+function descriptionLines(description: unknown): string[] {
+  let text = proseMirrorToPlainText(description);
+  if (typeof description === 'string' && /<[a-z][^>]*>/i.test(text)) {
+    text = text
+      .replace(/<li[^>]*>/gi, '\n- ')
+      .replace(/<(br|\/p|\/li|\/h\d|\/div)[^>]*>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&');
+  }
+  return text.split('\n').map((l) => l.trim());
+}
+
+const LIST_ITEM = /^(?:[-*•]|\d+[.)]|[A-Za-z][.)])\s+(.+)$/;
+const NAMED_OPTION = /^option\s+([A-Za-z0-9]+)\s*[:.)\-–—]\s*(.+)$/i;
+const OPTIONS_HEADING = /^(?:#+\s*)?(?:the\s+)?(?:options?|choices|alternatives)\b[^:]*:?\s*$/i;
+
+/**
+ * The options a description lists: lines "Option A: …", or the list items
+ * under a line "Options:" (also "Choices", "Alternatives"). [] when none.
+ */
+export function decisionOptions(description: unknown): string[] {
+  const out: string[] = [];
+  let underHeading = false;
+  for (const line of descriptionLines(description)) {
+    const named = NAMED_OPTION.exec(line);
+    if (named) {
+      out.push(`${named[1]}: ${named[2].trim()}`);
+      continue;
+    }
+    if (OPTIONS_HEADING.test(line)) {
+      underHeading = true;
+      continue;
+    }
+    if (underHeading) {
+      const item = LIST_ITEM.exec(line);
+      if (item) out.push(item[1].trim());
+      else if (line !== '') underHeading = false;
+    }
+  }
+  return out.slice(0, MAX_OPTIONS);
+}
+
+export interface OpenDecisionNode {
+  id: string;
+  text: string;
+  tags: string[];
+  description: unknown;
+  dueDate: string | null;
+  assigneeIds: string[];
+  status: string | null;
+  parentId: string | null;
+}
+
+/**
+ * The map's open decisions, due first (no date last), then by title.
+ * `isDone`: the map's done rule; `nameOf`: a user id's name, null if unknown.
+ */
+export function openDecisions(
+  nodes: Iterable<OpenDecisionNode>,
+  isDone: (n: OpenDecisionNode) => boolean,
+  nameOf: (userId: string) => string | null,
+): OpenDecision[] {
+  const out: OpenDecision[] = [];
+  for (const n of nodes) {
+    if (n.parentId === null) continue;
+    const tags = (n.tags ?? []).map((t) => t.toLowerCase());
+    if (!DECIDE_TITLE.test(n.text) && !tags.includes(DECISION_TAG)) continue;
+    if (isDone(n) || (n.status && /^cancel+ed$/i.test(n.status))) continue;
+    if (parseDecisionLines(proseMirrorToPlainText(n.description)).length > 0) continue;
+    const assignee = n.assigneeIds.map(nameOf).find((name): name is string => !!name) ?? null;
+    const tagged = (n.tags ?? []).map(holdTagPerson).find((p): p is string => p !== null) ?? null;
+    out.push({ nodeId: n.id, title: n.text, owner: assignee ?? tagged, due: n.dueDate, options: decisionOptions(n.description) });
+  }
+  return out.sort((a, b) => {
+    if (a.due !== b.due) {
+      if (a.due === null) return 1;
+      if (b.due === null) return -1;
+      return a.due < b.due ? -1 : 1;
+    }
+    return a.title.localeCompare(b.title);
+  });
 }

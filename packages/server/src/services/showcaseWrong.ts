@@ -33,6 +33,9 @@
  */
 import {
   canSeeDive,
+  cleanRepoPath,
+  CODE_OVER_COMMENTS_RULE,
+  reanchorWrongReport,
   showcaseChangeTicketBody,
   showcaseParagraphs,
   showcaseWrongTitle,
@@ -85,10 +88,14 @@ A reader read one paragraph (or one deeper "dive" section) — or one paragraph 
 - "product": the text describes the code correctly — the code really does what the text says. What the reader wants is a CHANGE TO THE PRODUCT. Draft a short ticket title for that change (imperative, at most 80 characters, e.g. "Let readers export the map as PDF").
 - "text": the text misdescribes the code — the code does not do what the text says. What is needed is a TEXT FIX. Give the corrected text in "proposedText": the same markdown, length and tone, only what is untrue changed, describing what the code actually does (not what the reader wishes). For a paragraph give only that paragraph; for a dive its full text.
 
-Read the anchored files (read_repo_file) and search the code (search_repo) before you decide; never decide from the text alone. Never invent: only what the code shows.
+Read the anchored files (read_repo_file) and search the code (search_repo) before you decide; never decide from the text alone. Never invent: only what the code shows. ${CODE_OVER_COMMENTS_RULE}
+
+A wiki page comes whole, with the paragraph the reader's link sat under. The link may sit under the paragraph AFTER the one they mean — e.g. their complaint is about a table, a list or a code block above it. If the complaint is about another part of the page, put a verbatim piece of that part (a line of it, exactly as the page has it) in "anchor", and judge THAT part: it is then a text fix of that part. Otherwise leave "anchor" empty.
+
+Write the reason first, then decide: "textMatchesCode" is true when the text (the anchored part, if any) says what the code does, false when it does not — and the verdict must follow from it (true → "product", false → "text"). The reason must say the same.
 
 Answer with ONLY this JSON object, no markdown fences:
-{"verdict": "product" | "text", "reason": "<one or two sentences: what the code does, and so which case>", "title": "<ticket title; also for text>", "proposedText": "<corrected text; empty for product>", "files": ["<repo paths you checked>"]}`;
+{"reason": "<one or two sentences: what the code does, and so which case>", "textMatchesCode": true | false, "verdict": "product" | "text", "anchor": "<a verbatim line of the part the complaint is really about; empty when it is the paragraph given>", "title": "<ticket title; also for text>", "proposedText": "<corrected text of the paragraph (or the anchored part); empty for product>", "files": ["<repo paths you checked>"]}`;
 
 interface Section {
   /** null for a wiki page. */
@@ -102,6 +109,8 @@ interface Section {
   /** "chapter “X”, paragraph 2" — for the ticket and the prompt. */
   where: string;
   sources: string[];
+  /** A wiki page: the whole page, so the check can tell which part the complaint is about. */
+  pageText?: string;
 }
 
 async function isAdmin(mapId: string, userId: string): Promise<boolean> {
@@ -122,7 +131,7 @@ async function resolveDocSection(mapId: string, docPath: string, quote: string, 
   if (!text.includes(quote)) {
     throw new ShowcaseWrongError(409, 'CONFLICT', `'${docPath}' changed since you read it — that paragraph is no longer in it. Reload the page.`);
   }
-  return { chapter: null, dive: null, paragraph: null, docPath, quote, where: `wiki page ${docPath}`, sources: [] };
+  return { chapter: null, dive: null, paragraph: null, docPath, quote, where: `wiki page ${docPath}`, sources: [], pageText: text };
 }
 
 /** The paragraph or dive the reader means, as they may see it. */
@@ -172,7 +181,7 @@ function check(input: unknown, confirmed: boolean): void {
   if (err) throw new ShowcaseWrongError(400, 'VALIDATION_ERROR', err);
 }
 
-const unique = (xs: string[]) => [...new Set(xs.map((x) => x.trim().replace(/^\.?\//, '')).filter(Boolean))];
+const unique = (xs: string[]) => [...new Set(xs.map(cleanRepoPath).filter(Boolean))];
 
 export function wrongCheckMessage(section: Section, wanted: string): string {
   const text = section.quote.length > SECTION_TEXT_MAX ? `${section.quote.slice(0, SECTION_TEXT_MAX)}\n[… the rest is cut]` : section.quote;
@@ -181,9 +190,21 @@ export function wrongCheckMessage(section: Section, wanted: string): string {
     '',
     text,
     '',
-    section.docPath
-      ? `It is a page of the docs, ${section.docPath} — search the code for what it describes.`
-      : `Anchored to: ${section.sources.length > 0 ? section.sources.join(', ') : '(no sources recorded — search the code)'}`,
+    ...(section.docPath
+      ? [
+          `It is a page of the docs, ${section.docPath} — search the code for what it describes.`,
+          ...(section.pageText
+            ? [
+                '',
+                'The whole page (the reader may mean another part of it — see "anchor"):',
+                '',
+                '<page>',
+                section.pageText.length > SECTION_TEXT_MAX ? `${section.pageText.slice(0, SECTION_TEXT_MAX)}\n[… the rest is cut]` : section.pageText,
+                '</page>',
+              ]
+            : []),
+        ]
+      : [`Anchored to: ${section.sources.length > 0 ? section.sources.join(', ') : '(no sources recorded — search the code)'}`]),
     '',
     'The reader says it should be:',
     '',
@@ -229,12 +250,25 @@ export async function checkWrong(mapId: string, userId: string, input: ShowcaseW
     const { answer } = await runRepoToolTurns(provider, WRONG_CHECK_SYSTEM_PROMPT, wrongCheckMessage(section, input.wanted), recording, WRONG_CHECK_TOKEN_BUDGET);
     const parsed = parseShowcaseWrongReply(answer);
     if (!parsed) return fallback('The check did not answer as asked. Pick the case yourself.', read);
+    const files = unique([...section.sources, ...read, ...parsed.files]);
+    // The complaint is about another part of the wiki page: the report moves there, as a text fix.
+    const moved = section.pageText ? reanchorWrongReport(section.pageText, section.quote, parsed.anchor) : null;
+    if (moved) {
+      return {
+        verdict: 'text',
+        reason: `This is about another part of the page, not the paragraph the link sat under — the report moves there.${parsed.reason ? ` ${parsed.reason}` : ''}`,
+        title: parsed.title || showcaseWrongTitle(input.wanted),
+        proposedText: parsed.proposedText,
+        files,
+        quote: moved,
+      };
+    }
     return {
       verdict: parsed.verdict,
       reason: parsed.reason,
       title: parsed.title || showcaseWrongTitle(input.wanted),
       proposedText: parsed.proposedText,
-      files: unique([...section.sources, ...read, ...parsed.files]),
+      files,
     };
   } catch (err) {
     console.warn(`[showcase] "This is wrong" check on map ${mapId} failed:`, err instanceof Error ? err.message : err);
@@ -268,7 +302,15 @@ export async function reportWrong(mapId: string, userId: string, input: Showcase
       const docChange = await fixDocParagraph(
         mapId,
         userId,
-        { path: section.docPath, quote: section.quote, text: input.proposedText!, wanted: input.wanted, sources: input.files ?? [] },
+        {
+          path: section.docPath,
+          quote: section.quote,
+          text: input.proposedText!,
+          wanted: input.wanted,
+          sources: input.files ?? [],
+          checkVerdict: input.checkVerdict ?? null,
+          checkReason: input.reason?.trim() || null,
+        },
         opts,
       );
       return { case: 'text', docChange };

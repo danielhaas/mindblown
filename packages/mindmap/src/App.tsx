@@ -105,7 +105,8 @@ const HEALTH_DOT: Record<string, string> = {
   behind: '#dc2626',
 };
 
-function HealthChip({
+/** Exported for its component test. */
+export function HealthChip({
   nodeCount,
   progress,
   effort,
@@ -175,7 +176,7 @@ function HealthChip({
 
       <button
         onClick={() => setOpen((o) => !o)}
-        title="Map health — click for details"
+        title="Map progress (% done, effort-weighted) and health — click for details"
         style={{
           padding: '3px 10px',
           borderRadius: 4,
@@ -202,7 +203,7 @@ function HealthChip({
             flexShrink: 0,
           }}
         />
-        <span>{pct}%</span>
+        <span>{pct}% done</span>
         {healthInfo && (
           <span style={{ color: '#64748b', fontWeight: 500 }}>· {healthInfo.text}</span>
         )}
@@ -551,7 +552,8 @@ function MenuDivider() {
 
 // ── Map List / Landing ──────────────────────────────────────────
 
-function MapList({
+/** Exported for its component test. */
+export function MapList({
   maps,
   loading,
   error,
@@ -803,7 +805,7 @@ function MapList({
                         />
                       </div>
                       <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 500 }}>
-                        {Math.round(map.computedProgress)}%
+                        {Math.round(map.computedProgress)}% done
                       </span>
                     </div>
                   </div>
@@ -1734,6 +1736,15 @@ export function App() {
   useEffect(() => {
     if (user) loadMaps();
   }, [user, loadMaps]);
+
+  // Back on the map list after a map was open: fetch it again, so a map's
+  // "% done" there is today's, not the one from sign-in — the open map's
+  // header said 91% while the list still said 86% (PM round, 03.12.2026).
+  const lastMapId = useRef(currentMapId);
+  useEffect(() => {
+    if (user && currentMapId === null && lastMapId.current !== null) loadMaps();
+    lastMapId.current = currentMapId;
+  }, [user, currentMapId, loadMaps]);
 
   // Load cycles and versions when map is opened
   useEffect(() => {

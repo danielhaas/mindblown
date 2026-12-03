@@ -40,6 +40,7 @@ const DONE_PREVIEW = 5;
 export function DigestView() {
   const currentMapId = useMindmapStore((s) => s.currentMapId);
   const currentMap = useMindmapStore((s) => s.currentMap);
+  const viewOnly = useMindmapStore((s) => s.mapAccess?.mapId === s.currentMapId && s.mapAccess?.permission === 'view');
   const nodes = useMindmapStore((s) => s.nodes);
   const computed = useMindmapStore((s) => s.computed);
   const selectNode = useMindmapStore((s) => s.selectNode);
@@ -110,7 +111,7 @@ export function DigestView() {
       {releases.length === 0 ? (
         <section style={{ ...cardBase, marginBottom: 18 }}>
           <div style={{ fontSize: 14, color: '#475569' }}>
-            No open release. Create a version with a target date in the Releases tab.
+            {viewOnly ? 'No release planned yet.' : 'No open release. Create a version with a target date in the Releases tab.'}
           </div>
         </section>
       ) : (

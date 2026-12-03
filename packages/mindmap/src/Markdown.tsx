@@ -61,7 +61,7 @@ export function mermaidSource(pre: HastNode | undefined): string | null {
   return hastText(code).replace(/\n$/, '');
 }
 
-function MarkdownPre({ node, children, ...props }: ComponentProps<'pre'> & ExtraProps) {
+export function MarkdownPre({ node, children, ...props }: ComponentProps<'pre'> & ExtraProps) {
   const source = mermaidSource(node as HastNode | undefined);
   if (source !== null) return <MermaidBlock source={source} />;
   return <pre {...props}>{children}</pre>;
