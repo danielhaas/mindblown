@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { and, eq, lte, desc } from 'drizzle-orm';
-import { computeTree, schedule, criticalPath, capacityCriticalPath, clampFocusFactor, scopedCapacityDays, assessCalibration, assessForecastConfidence, calibrationSamplesFromNodes, effectiveVersionId, nodesInVersion, ownCompletionStats, assessForecastEvidence, chooseTicketRate, forecastHeadline, withoutParked, parkedNodeIds, normalizeDeployProbe } from '@mindblown/core';
+import { computeTree, schedule, criticalPath, capacityCriticalPath, clampFocusFactor, scopedCapacityDays, assessCalibration, assessForecastConfidence, calibrationSamplesFromNodes, effectiveVersionId, nodesInVersion, ownCompletionStats, assessForecastEvidence, chooseTicketRate, forecastHeadline, withoutParked, parkedNodeIds, normalizeDeployProbe, PROPOSAL_SPAM_TAG } from '@mindblown/core';
 import { buildRegisterData, renderMarkdown, renderDocx } from '../export/requirementsDoc.js';
 import { buildTimelineMarkdown, TimelineOptionError } from '../export/timeline.js';
 import { listActiveAcceptances } from '../db/acceptances.js';
@@ -234,6 +234,12 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
       return reply.status(404).send({
         error: { code: 'MAP_NOT_FOUND', message: `Map ${req.params.id} not found` },
       });
+    }
+
+    // Proposals marked spam are hidden from everyone below edit (abuse controls; services/proposals).
+    if (data.nodes.some((n) => n.tags.includes(PROPOSAL_SPAM_TAG))) {
+      const canEdit = !!userId && permDb.hasPermission(await permDb.getPermission(req.params.id, userId), 'edit');
+      if (!canEdit) data.nodes = data.nodes.filter((n) => !n.tags.includes(PROPOSAL_SPAM_TAG));
     }
 
     // Compute rollups using @mindblown/core

@@ -642,9 +642,9 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     // need view (CHAT_BACKEND_VIEW_WRITE_METHODS); deciding edit. Accepting
     // is refused here as over an API key (#606): the chat model has just
     // read the proposer's untrusted text and must not let it through.
-    listProposals: (mapId) => proposals.listProposals(mapId),
+    listProposals: (mapId) => proposals.listProposals(mapId, userId),
     async getProposal(mapId, nodeId) {
-      return orThrow(await proposals.getProposal(mapId, nodeId));
+      return orThrow(await proposals.getProposal(mapId, nodeId, userId));
     },
     async propose(mapId, input) {
       return orThrow(await proposals.propose(mapId, userId, input));

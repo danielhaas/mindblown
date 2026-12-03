@@ -31,6 +31,8 @@ export interface ProposalAnchor {
 
 /** Tag on proposal nodes and on the node they are filed under. */
 export const PROPOSAL_TAG = 'proposal';
+/** Tag on a proposal node an editor marked spam: the map leaves it out for everyone below edit. */
+export const PROPOSAL_SPAM_TAG = 'spam';
 /** The node under the root proposals are filed under (made on first use). */
 export const PROPOSALS_PARENT = 'Proposals';
 
@@ -69,6 +71,17 @@ export interface Proposal {
   commentCount: number;
   createdAt: string;
   /**
+   * Marked spam by an editor: declined without a reason, hidden from
+   * everyone but the map's editors (the proposer sees a plain "declined").
+   * Only ever true for an editor's read.
+   */
+  spam?: boolean;
+  /**
+   * The server's duplicate check at filing: the open ticket or proposal
+   * this one looks like — a flag for the deciders, nothing is merged.
+   */
+  possibleDuplicateOf?: { nodeId: string; title: string } | null;
+  /**
    * Done (Contributions 5/5): what changed — the pull requests of the node
    * that shipped it (a merged one: the target's) and the wiki change that
    * credits the proposer. Absent or null until the stage is `done`.
@@ -104,8 +117,9 @@ export interface ProposeInput {
   anchor?: ProposalAnchor | null;
 }
 
-export type ProposalDecision = 'accept' | 'merge' | 'decline';
-export const PROPOSAL_DECISIONS: readonly ProposalDecision[] = ['accept', 'merge', 'decline'];
+/** `spam`: declined without a reason, hidden from everyone but editors. */
+export type ProposalDecision = 'accept' | 'merge' | 'decline' | 'spam';
+export const PROPOSAL_DECISIONS: readonly ProposalDecision[] = ['accept', 'merge', 'decline', 'spam'];
 
 /** POST /api/maps/:id/proposals/:nodeId/decide */
 export interface DecideProposalInput {
@@ -147,13 +161,130 @@ export function validateProposeInput(input: unknown): string | null {
 export function validateDecideInput(input: unknown): string | null {
   if (!input || typeof input !== 'object') return 'body must be an object';
   const { decision, reason, mergedInto } = input as Record<string, unknown>;
-  if (!PROPOSAL_DECISIONS.includes(decision as ProposalDecision)) return 'decision must be "accept", "merge" or "decline"';
+  if (!PROPOSAL_DECISIONS.includes(decision as ProposalDecision)) return 'decision must be "accept", "merge", "decline" or "spam"';
   if (reason != null && typeof reason !== 'string') return 'reason must be a string';
   if (typeof reason === 'string' && reason.length > MAX_DECLINE_REASON) return `reason is at most ${MAX_DECLINE_REASON} characters`;
   if (decision === 'decline' && (typeof reason !== 'string' || !reason.trim())) return 'a decline needs a reason';
   if (decision === 'merge' && (typeof mergedInto !== 'string' || !mergedInto)) return 'a merge needs mergedInto: the ticket it is folded into';
   if (decision !== 'merge' && mergedInto != null) return 'mergedInto goes with decision "merge"';
+  if (decision === 'spam' && typeof reason === 'string' && reason.trim()) return 'spam takes no reason — nobody sees one';
   return null;
+}
+
+/** POST /api/maps/:id/proposals/decide-batch — several proposals of one map at once (no accept). */
+export interface DecideProposalsInput extends DecideProposalInput {
+  nodeIds: string[];
+}
+
+export interface DecideProposalsResult {
+  decided: Proposal[];
+  failed: Array<{ nodeId: string; code: string; message: string }>;
+}
+
+export const MAX_BATCH_DECISIONS = 100;
+
+/** Why a batch decide body is refused; null = fine. */
+export function validateDecideBatchInput(input: unknown): string | null {
+  if (!input || typeof input !== 'object') return 'body must be an object';
+  const { nodeIds, decision } = input as Record<string, unknown>;
+  if (!Array.isArray(nodeIds) || nodeIds.length === 0 || nodeIds.some((id) => typeof id !== 'string' || !id)) return 'nodeIds is a list of proposal node IDs';
+  if (nodeIds.length > MAX_BATCH_DECISIONS) return `at most ${MAX_BATCH_DECISIONS} proposals at once`;
+  if (decision === 'accept') return 'accepting goes one by one — a batch merges, declines or marks spam';
+  return validateDecideInput(input);
+}
+
+// ── Abuse controls ────────────────────────────────────────────────
+
+/**
+ * Per person and map, for everyone without edit on the map — the same on
+ * every path (UI, REST, MCP): proposals filed, +1s given, comments on
+ * proposals (a "+1 with comment" counts as both).
+ */
+export const PROPOSAL_RATE_LIMITS = {
+  proposal: { hour: 10, day: 30, noun: 'proposals' },
+  support: { hour: 30, day: 100, noun: '+1s' },
+  comment: { hour: 20, day: 60, noun: 'comments' },
+} as const;
+export type ProposalRateKind = keyof typeof PROPOSAL_RATE_LIMITS;
+
+/** The 429 message when `counts` (this person, this map) reached a limit; null = fine. */
+export function proposalRateRefusal(kind: ProposalRateKind, counts: { hour: number; day: number }): string | null {
+  const l = PROPOSAL_RATE_LIMITS[kind];
+  const limits = `${l.hour} ${l.noun} an hour and ${l.day} a day per person`;
+  if (counts.hour >= l.hour) return `Too many ${l.noun} on this map: the limit is ${limits}. Try again in an hour.`;
+  if (counts.day >= l.day) return `Too many ${l.noun} on this map: the limit is ${limits}. Try again tomorrow.`;
+  return null;
+}
+
+/** How long a near-identical title from the same person is refused. */
+export const DUPLICATE_WINDOW_MS = 24 * 3_600_000;
+
+/** A title's words for the near-identical check: lower case, no numbers or version marks ("v2", "#3"). */
+function titleTokens(title: string): string[] {
+  return title
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w && !/\d/.test(w));
+}
+
+/**
+ * "Dark mode v1" and "Dark mode v15", "Add CSV export!" and "add csv
+ * export": the same words once case, punctuation and numbers are gone —
+ * or all but one word shared on a title of four or more words.
+ */
+export function nearIdenticalTitles(a: string, b: string): boolean {
+  const ta = titleTokens(a);
+  const tb = titleTokens(b);
+  if (ta.length === 0 || tb.length === 0) return a.trim().toLowerCase() === b.trim().toLowerCase();
+  if (ta.join(' ') === tb.join(' ')) return true;
+  const sa = new Set(ta);
+  const sb = new Set(tb);
+  const shared = [...sa].filter((w) => sb.has(w)).length;
+  const union = new Set([...sa, ...sb]).size;
+  return union >= 4 && shared >= union - 1;
+}
+
+const JUNK_WORDS = new Set(
+  'asdf asdfg asdfgh qwer qwert qwerty qwertz yxcv test tests testing tester hello hallo hey lorem ipsum dolor blah bla blabla foo bar baz xxx abc abcd sdf jkl hjk ghj lol whatever nothing stuff'.split(
+    ' ',
+  ),
+);
+const FILLER = new Set(
+  'the and but for not all any can may was are has had did our you its this that with from have just only also very what here there some more der die das und ist mit von auf für als ein eine den dem des'.split(' '),
+);
+
+/**
+ * The text asks for nothing: keyboard mashing, "test test", numbers —
+ * no word that could name a change. The AI step says so and filing stays
+ * disabled; the server refuses it on every path.
+ */
+export function isJunkRequest(text: string): boolean {
+  const words = text.toLowerCase().split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
+  return !words.some((w) => {
+    if (JUNK_WORDS.has(w) || FILLER.has(w)) return false;
+    if (/^(.)\1+$/.test(w) || /(.)\1\1/.test(w)) return false;
+    // A Latin word without a vowel is mashing ("sdfg"); other scripts pass.
+    if (/^[a-z]+$/.test(w) && !/[aeiouy]/.test(w)) return false;
+    return true;
+  });
+}
+
+/** What the reader is told when the text asks for nothing. */
+export const UNCLEAR_REQUEST = "I can't tell what you want changed — say what should be different, or what is missing.";
+
+/** A decided proposal (accepted, merged, declined) takes no new +1. */
+export function proposalTakesSupport(p: Pick<Proposal, 'stage'>): boolean {
+  return p.stage === 'proposed';
+}
+
+/** Comments stay open while waiting and on an accepted one — not on a merged or declined one. */
+export function proposalTakesComments(p: Pick<Proposal, 'approval'>): boolean {
+  return p.approval?.state !== 'rejected';
+}
+
+/** Is this the proposer? They cannot +1 their own proposal. */
+export function isProposer(p: Pick<Proposal, 'proposer'>, userId: string | null | undefined): boolean {
+  return !!userId && p.proposer?.kind === 'user' && p.proposer.userId === userId;
 }
 
 /** Why a comment is refused; null = fine. Plain text, links stay as written. */

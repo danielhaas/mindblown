@@ -3,7 +3,7 @@
  * proposal node, and its +1s. The node itself — title, text, reporter,
  * approval stamp, status — lives in `nodes`; comments in `comments`.
  */
-import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { ProposalAnchor, ProposalKind } from '@mindblown/core';
 import { db } from './connection.js';
 import { comments, nodeProposals, nodes, proposalSupporters, users } from './schema.js';
@@ -20,6 +20,10 @@ export interface ProposalRow {
   shippedAt: Date | null;
   /** The wiki change that credits the proposer, if the docs update made one. */
   shipDocChangeId: string | null;
+  /** Marked spam by an editor; null otherwise. */
+  spamAt: Date | null;
+  /** The open ticket or proposal the duplicate check flagged at filing. */
+  duplicateOf: string | null;
 }
 
 function toRow(r: typeof nodeProposals.$inferSelect): ProposalRow {
@@ -33,10 +37,18 @@ function toRow(r: typeof nodeProposals.$inferSelect): ProposalRow {
     createdAt: r.createdAt,
     shippedAt: r.shippedAt ?? null,
     shipDocChangeId: r.shipDocChangeId ?? null,
+    spamAt: r.spamAt ?? null,
+    duplicateOf: r.duplicateOf ?? null,
   };
 }
 
-export async function insertProposal(input: { nodeId: string; mapId: string; kind: ProposalKind; anchor: ProposalAnchor | null }): Promise<ProposalRow> {
+export async function insertProposal(input: {
+  nodeId: string;
+  mapId: string;
+  kind: ProposalKind;
+  anchor: ProposalAnchor | null;
+  duplicateOf?: string | null;
+}): Promise<ProposalRow> {
   const [row] = await db.insert(nodeProposals).values(input).returning();
   return toRow(row);
 }
@@ -62,7 +74,7 @@ export async function listProposals(mapId: string): Promise<ProposalRow[]> {
   return rows.map((r) => toRow(r.p));
 }
 
-export async function setDecision(nodeId: string, fields: { declineReason: string | null; mergedInto: string | null }): Promise<void> {
+export async function setDecision(nodeId: string, fields: { declineReason: string | null; mergedInto: string | null; spamAt?: Date | null }): Promise<void> {
   await db.update(nodeProposals).set(fields).where(eq(nodeProposals.nodeId, nodeId));
 }
 
@@ -115,6 +127,70 @@ export async function proposalNodeIds(nodeIds: string[]): Promise<Set<string>> {
   if (nodeIds.length === 0) return new Set();
   const rows = await db.select({ nodeId: nodeProposals.nodeId }).from(nodeProposals).where(inArray(nodeProposals.nodeId, nodeIds));
   return new Set(rows.map((r) => r.nodeId));
+}
+
+// ── Abuse controls ───────────────────────────────────────────────
+
+/** How many since `since` — this person, this map. Deleted proposal nodes still count. */
+export interface RecentCounts {
+  hour: number;
+  day: number;
+}
+
+function counts(rows: Array<{ at: Date }>, now: Date): RecentCounts {
+  const hourAgo = now.getTime() - 3_600_000;
+  return { hour: rows.filter((r) => r.at.getTime() > hourAgo).length, day: rows.length };
+}
+
+const dayBefore = (now: Date) => new Date(now.getTime() - 86_400_000);
+
+/** Proposals this person filed on the map in the last hour / day. */
+export async function recentProposalCounts(mapId: string, userId: string, now: Date = new Date()): Promise<RecentCounts> {
+  const rows = await db
+    .select({ at: nodeProposals.createdAt })
+    .from(nodeProposals)
+    .innerJoin(nodes, eq(nodes.id, nodeProposals.nodeId))
+    .where(and(eq(nodeProposals.mapId, mapId), eq(nodes.createdBy, userId), gt(nodeProposals.createdAt, dayBefore(now))));
+  return counts(rows, now);
+}
+
+/** +1s this person gave on the map (proposals and tickets) in the last hour / day. */
+export async function recentSupportCounts(mapId: string, userId: string, now: Date = new Date()): Promise<RecentCounts> {
+  const rows = await db
+    .select({ at: proposalSupporters.createdAt })
+    .from(proposalSupporters)
+    .innerJoin(nodes, eq(nodes.id, proposalSupporters.nodeId))
+    .where(and(eq(nodes.mapId, mapId), eq(proposalSupporters.userId, userId), gt(proposalSupporters.createdAt, dayBefore(now))));
+  return counts(rows, now);
+}
+
+/** Comments this person wrote on the map's proposals in the last hour / day. */
+export async function recentCommentCounts(mapId: string, userId: string, now: Date = new Date()): Promise<RecentCounts> {
+  const rows = await db
+    .select({ at: comments.createdAt })
+    .from(comments)
+    .innerJoin(nodeProposals, eq(nodeProposals.nodeId, comments.nodeId))
+    .where(and(eq(nodeProposals.mapId, mapId), eq(comments.userId, userId), gt(comments.createdAt, dayBefore(now))));
+  return counts(rows, now);
+}
+
+/** This person's proposals on the map since `since` (live or deleted): their titles, for the near-identical check. */
+export async function recentProposalTitles(mapId: string, userId: string, since: Date): Promise<Array<{ nodeId: string; title: string }>> {
+  return db
+    .select({ nodeId: nodeProposals.nodeId, title: nodes.text })
+    .from(nodeProposals)
+    .innerJoin(nodes, eq(nodes.id, nodeProposals.nodeId))
+    .where(and(eq(nodeProposals.mapId, mapId), eq(nodes.createdBy, userId), gt(nodeProposals.createdAt, since)));
+}
+
+/** Has this person written exactly this comment on the node already? */
+export async function hasSameComment(nodeId: string, userId: string, text: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: comments.id })
+    .from(comments)
+    .where(and(eq(comments.nodeId, nodeId), eq(comments.userId, userId), eq(comments.kind, 'comment'), eq(comments.text, text)))
+    .limit(1);
+  return !!row;
 }
 
 // ── Closing the loop (Contributions 5/5) ─────────────────────────

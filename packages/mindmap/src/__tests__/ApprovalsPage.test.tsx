@@ -18,6 +18,7 @@ vi.mock('../api.js', async (importOriginal) => {
     fetchOpenProposals: vi.fn(),
     fetchProposalMergeTargets: vi.fn(),
     decideProposal: vi.fn(),
+    decideProposals: vi.fn(),
   };
 });
 
@@ -237,6 +238,47 @@ describe('Proposals (Contributions 4/5)', () => {
     fireEvent.click(within(group).getByTestId('confirm-merge'));
     await waitFor(() => expect(m.decideProposal).toHaveBeenCalledWith('ma', 'p1', { decision: 'merge', mergedInto: 'p9' }));
     expect(await within(group).findByText(/↪ Merged: Proposal p1 into PDF please — its supporters moved along/)).toBeTruthy();
+  });
+
+  it('spam: one click, no reason asked', async () => {
+    m.fetchOpenProposals.mockResolvedValue({ items: [proposal('p1')] });
+    m.decideProposal.mockResolvedValue({} as never);
+    render(<ApprovalsPage />);
+    const group = await screen.findByTestId('proposal-group');
+    fireEvent.click(within(group).getByTestId('proposal-spam'));
+    await waitFor(() => expect(m.decideProposal).toHaveBeenCalledWith('ma', 'p1', { decision: 'spam' }));
+    expect(await within(group).findByText(/⊘ Spam: Proposal p1 — hidden, no public reason/)).toBeTruthy();
+  });
+
+  it('a flagged copy says what it duplicates; "Merge all similar" folds the cluster into the original', async () => {
+    const dup = { nodeId: 'p1', title: 'Proposal p1' };
+    m.fetchOpenProposals.mockResolvedValue({ items: [proposal('p1'), proposal('p2', { possibleDuplicateOf: dup }), proposal('p3', { possibleDuplicateOf: dup })] });
+    m.decideProposals.mockResolvedValue({ decided: [{ nodeId: 'p2', title: 'Proposal p2' }, { nodeId: 'p3', title: 'Proposal p3' }] as never, failed: [] });
+    render(<ApprovalsPage />);
+    const group = await screen.findByTestId('proposal-group');
+    expect(within(group).getAllByTestId('proposal-duplicate').map((d) => d.textContent)).toEqual(['Possible duplicate of «Proposal p1»', 'Possible duplicate of «Proposal p1»']);
+    fireEvent.click(within(group).getByTestId('proposal-merge-similar'));
+    await waitFor(() => expect(m.decideProposals).toHaveBeenCalledWith('ma', { nodeIds: ['p2', 'p3'], decision: 'merge', mergedInto: 'p1' }));
+    expect(await within(group).findByText(/↪ Merged: Proposal p2 into Proposal p1/)).toBeTruthy();
+  });
+
+  it('batch: tick several, then Decline with one reason', async () => {
+    m.fetchOpenProposals.mockResolvedValue({ items: [proposal('p1'), proposal('p2'), proposal('p3')] });
+    m.decideProposals.mockResolvedValue({ decided: [{ nodeId: 'p1' }, { nodeId: 'p3' }] as never, failed: [] });
+    render(<ApprovalsPage />);
+    const group = await screen.findByTestId('proposal-group');
+    expect(within(group).queryByTestId('proposal-batch')).toBeNull();
+    const boxes = within(group).getAllByTestId('proposal-select');
+    fireEvent.click(boxes[0]);
+    fireEvent.click(boxes[2]);
+    const bar = within(group).getByTestId('proposal-batch');
+    expect(bar.textContent).toContain('2 selected');
+    fireEvent.click(within(bar).getByTestId('batch-decline'));
+    fireEvent.change(within(bar).getByLabelText('Batch decline reason'), { target: { value: 'Out of scope' } });
+    fireEvent.click(within(bar).getByTestId('batch-confirm-decline'));
+    await waitFor(() => expect(m.decideProposals).toHaveBeenCalledWith('ma', { nodeIds: ['p1', 'p3'], decision: 'decline', reason: 'Out of scope' }));
+    expect(await within(group).findByText(/✗ Declined: Proposal p3/)).toBeTruthy();
+    expect(within(group).queryByTestId('proposal-batch')).toBeNull();
   });
 
   it('the header badge counts the proposals the reader may decide', async () => {

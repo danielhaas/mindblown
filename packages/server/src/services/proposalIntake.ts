@@ -26,6 +26,8 @@ import {
   MAX_TICKET_MATCHES,
   PLAIN_MATCH_THRESHOLD,
   PROPOSAL_INTAKE_SYSTEM_PROMPT,
+  UNCLEAR_REQUEST,
+  isJunkRequest,
   isWikiPagePath,
   parseProposalIntakeReply,
   plainMatchReason,
@@ -93,6 +95,7 @@ function plainTickets(ranked: ReturnType<typeof rankTicketCandidates>): Proposal
       isProposal: c.isProposal,
       status: c.status,
       supporters: c.supporters,
+      decided: c.decided ?? false,
       reason: plainMatchReason(words),
     }));
 }
@@ -119,6 +122,9 @@ export async function draftProposal(
   const err = validateProposalDraftInput(input);
   if (err) return { status: 400, code: 'VALIDATION_ERROR', message: err };
   const text = searchText(input);
+  // Junk ("asdf test 123"): nothing to draft or match — the reader is told, and filing stays disabled.
+  const unclear = (): ProposalDraftResult => ({ ai: false, unclear: true, note: UNCLEAR_REQUEST, title: '', description: '', questions: [], tickets: [], pages: [], decisions: [] });
+  if (isJunkRequest(text)) return unclear();
   const [tickets, pages, policy, decisions] = await Promise.all([
     openTicketCandidates(mapId),
     (opts.pages ?? readablePages)(mapId, userId),
@@ -178,6 +184,7 @@ export async function draftProposal(
     });
     const reply = parseProposalIntakeReply(raw, pool.length, pagePool.length);
     if (!reply) return plain('The AI did not answer as asked — here are your words as written.');
+    if (reply.unclear) return { ...unclear(), ai: true };
     return {
       ai: true,
       note: null,
@@ -186,7 +193,7 @@ export async function draftProposal(
       questions: reply.questions,
       tickets: reply.tickets.map(({ index, reason }) => {
         const c = pool[index];
-        return { nodeId: c.nodeId, title: c.title, isProposal: c.isProposal, status: c.status, supporters: c.supporters, reason };
+        return { nodeId: c.nodeId, title: c.title, isProposal: c.isProposal, status: c.status, supporters: c.supporters, decided: c.decided ?? false, reason };
       }),
       pages: reply.pages.map(({ index, reason }) => {
         const p = pagePool[index];
