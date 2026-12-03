@@ -26,6 +26,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   isOpenProposal,
+  markdownToPlain,
   proposalMarkerLabel,
   proposalStatusLabel,
   yourInput,
@@ -324,6 +325,7 @@ function ProposalView({
   if (!p) return <div style={{ fontSize: 13, color: error ? DANGER : MUTED }}>{error ?? 'Loading…'}</div>;
   const supported = !!userId && p.supporters.some((s) => s.userId === userId);
   const declined = p.stage === 'declined';
+  const ownText = proposalOwnText(p.description, p.anchor);
 
   return (
     <article aria-label={p.title}>
@@ -356,10 +358,10 @@ function ProposalView({
               {p.anchor.docPath}
             </button>
           </figcaption>
-          <blockquote style={quoteStyle}>{p.anchor.quote}</blockquote>
+          <blockquote style={quoteStyle}>{markdownToPlain(p.anchor.quote).trim()}</blockquote>
         </figure>
       )}
-      {p.description && <div style={{ fontSize: 14, color: INK, whiteSpace: 'pre-wrap', lineHeight: 1.6, margin: '10px 0' }}>{p.description}</div>}
+      {ownText && <div style={{ fontSize: 14, color: INK, whiteSpace: 'pre-wrap', lineHeight: 1.6, margin: '10px 0' }}>{ownText}</div>}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', margin: '14px 0 6px' }}>
         <button
@@ -483,8 +485,20 @@ function MergeInto({ mapId, proposal, disabled, onMerge }: { mapId: string; prop
   );
 }
 
+/**
+ * The proposer's own words. A change proposal's description ends with the
+ * paragraph it is about ("About this paragraph of …:" and the quote, for
+ * readers of the ticket elsewhere); the figure above already shows it.
+ */
+export function proposalOwnText(description: string | null, anchor: Proposal['anchor']): string {
+  const text = description ?? '';
+  if (!anchor) return text;
+  const at = text.lastIndexOf(`About this paragraph of ${anchor.docPath.trim()}:`);
+  return (at >= 0 ? text.slice(0, at) : text).trim();
+}
+
 function snippet(text: string): string {
-  const flat = text.replace(/\s+/g, ' ').trim();
+  const flat = markdownToPlain(text).replace(/\s+/g, ' ').trim();
   return flat.length > 120 ? `${flat.slice(0, 117)}…` : flat;
 }
 

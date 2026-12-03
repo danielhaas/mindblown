@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import type { Node, ComputedNodeValues, Priority, ClaimTrailEntry } from '@mindblown/core';
 import { BLOCKED_TAG, CLAIM_EVENT_TYPES, claimTrail, describeSession, parseSession } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
@@ -17,6 +18,7 @@ import { NeedsYouSection } from './NeedsYouSection.js';
 import { BlockedParentSection } from './BlockedParentSection.js';
 import { BlockerKindChoices } from './BlockerKindChoices.js';
 import { parentStepWaitsOn } from './kanban.js';
+import { useIsViewOnly } from './useCanEditMap.js';
 
 // ── Styles ───────────────────────────────────────────────────────
 
@@ -274,6 +276,9 @@ export function PropertyPanel() {
   );
 }
 
+/** A plain wrapper: only there so `disabled` reaches every control inside. */
+const READ_ONLY_FIELDSET: CSSProperties = { border: 'none', margin: 0, padding: 0, minWidth: 0 };
+
 function PropertyPanelInner({
   node,
   nodeId,
@@ -289,6 +294,10 @@ function PropertyPanelInner({
 }) {
   const debouncedUpdate = useDebouncedUpdate(nodeId);
   const hasChildren = node.childrenIds.length > 0;
+  // A view-only reader gets the ticket read-only: the server refuses every
+  // write of theirs (403), so no field pretends otherwise. A disabled
+  // fieldset disables every input, select, textarea and button inside it.
+  const viewOnly = useIsViewOnly();
 
   // ── AI Estimate state ─────────────────────────────────────────
   const [estimating, setEstimating] = useState(false);
@@ -406,6 +415,7 @@ function PropertyPanelInner({
             ×
           </button>
         </div>
+        <fieldset disabled={viewOnly} style={READ_ONLY_FIELDSET}>
         <TitleField
           value={title}
           onChange={(v) => {
@@ -419,6 +429,12 @@ function PropertyPanelInner({
             }
           }}
         />
+        </fieldset>
+        {viewOnly && (
+          <div data-testid="property-view-only" style={{ marginTop: 6, fontSize: 11, color: '#64748b' }}>
+            View only — you can read this ticket; editors change it.
+          </div>
+        )}
       </div>
 
       {/* Scrollable body */}
@@ -432,6 +448,7 @@ function PropertyPanelInner({
           gap: 14,
         }}
       >
+        <fieldset disabled={viewOnly} style={{ ...READ_ONLY_FIELDSET, display: 'flex', flexDirection: 'column', gap: 14 }}>
         {/* What the ticket waits on, with the action that resolves it (#610). */}
         <NeedsYouSection
           mapId={node.mapId}
@@ -1050,6 +1067,7 @@ function PropertyPanelInner({
 
         {/* GitHub section */}
         <GitHubNodeSection mapId={node.mapId} node={node} />
+        </fieldset>
 
         {/* Divider */}
         <div style={{ height: 1, background: '#f1f5f9', margin: '4px 0' }} />

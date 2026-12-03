@@ -1040,3 +1040,4 @@ export {
   agentEntries,
 } from './people.js';
 export type { PersonProfile, PeopleMember, ContributionLink, Contributions, PersonEntry, AgentBuild, AgentEntry, PeoplePage, PersonProfileInput, FinishedClaim } from './people.js';
+export { markdownToPlain, htmlImagesToMarkdown } from './markdownText.js';

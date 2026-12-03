@@ -44,6 +44,7 @@ export function MapChatPanel({
           nodeId={rootNodeId}
           maxHeight="100%"
           hideHeader
+          viewOnlyNote="Only editors write in the map chat — suggest a change in the Wiki instead."
         />
       </div>
     </div>

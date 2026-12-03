@@ -11,12 +11,15 @@
  *             contribution list from the others.
  *   Agents  — the fleets, apart: they are not people. What they built lately.
  *
- * No email addresses: the server never sends them.
+ * No one else's email address: the server never sends them. Your own row
+ * names yours, where your weekly "what changed" goes (WeeklyMail.tsx).
  */
 import { useCallback, useEffect, useState } from 'react';
 import { MAX_KNOWS_ABOUT, type AgentEntry, type ContributionLink, type Contributions, type PeoplePage, type PersonEntry } from '@mindblown/core';
 import * as api from './api.js';
 import type { DecisionLinks } from './WikiDecisions.js';
+import { useMindmapStore } from './store.js';
+import { MyWeeklySwitch } from './WeeklyMail.js';
 
 const INK = '#1e293b';
 const MUTED = '#64748b';
@@ -116,6 +119,7 @@ function ContributionList({ c, links }: { c: Contributions; links: DecisionLinks
 
 /** Your own row: what you know about, and the hide option. */
 function YourEntry({ mapId, person, onSaved }: { mapId: string; person: PersonEntry; onSaved: () => void }) {
+  const email = useMindmapStore((s) => s.user?.email);
   const [text, setText] = useState(person.knowsAbout ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -155,6 +159,8 @@ function YourEntry({ mapId, person, onSaved }: { mapId: string; person: PersonEn
         Hide my contributions from others
       </label>
       {error && <div style={{ color: DANGER, fontSize: 12 }}>{error}</div>}
+      {/* Your weekly "what changed" for this map — the day, where it goes, the switch, a preview */}
+      <MyWeeklySwitch mapId={mapId} email={email} />
     </div>
   );
 }

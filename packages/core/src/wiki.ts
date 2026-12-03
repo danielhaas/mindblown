@@ -14,6 +14,7 @@
  */
 import { DOCS_FILL_DIR, DOCS_FILL_PAGES, docsGapCheck, isDocsPagePath, type DocsPageKind } from './docsFill.js';
 import { SHOWCASE_DRAFT_PATH } from './showcaseDraft.js';
+import { markdownToPlain } from './markdownText.js';
 
 export interface WikiDocInput {
   path: string;
@@ -146,13 +147,15 @@ export function searchWiki(pages: ReadonlyArray<WikiPageLink & { text: string | 
   const inText: WikiSearchHit[] = [];
   for (const p of pages) {
     const inTitle = p.title.toLowerCase().includes(q) || p.path.toLowerCase().includes(q);
-    const at = p.text ? p.text.toLowerCase().indexOf(q) : -1;
+    // Searched and quoted as the reader sees the page: words, not `**` or backticks.
+    const text = p.text ? markdownToPlain(p.text) : null;
+    const at = text ? text.toLowerCase().indexOf(q) : -1;
     if (!inTitle && at < 0) continue;
     let snippet: string | null = null;
-    if (at >= 0 && p.text) {
+    if (at >= 0 && text) {
       const start = Math.max(0, at - 40);
-      const end = Math.min(p.text.length, at + q.length + 60);
-      snippet = `${start > 0 ? '…' : ''}${p.text.slice(start, end).replace(/\s+/g, ' ').trim()}${end < p.text.length ? '…' : ''}`;
+      const end = Math.min(text.length, at + q.length + 60);
+      snippet = `${start > 0 ? '…' : ''}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${end < text.length ? '…' : ''}`;
     }
     (inTitle ? titled : inText).push({ path: p.path, title: p.title, snippet });
   }

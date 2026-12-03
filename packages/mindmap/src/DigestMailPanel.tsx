@@ -9,8 +9,9 @@
  */
 
 import { useEffect, useState } from 'react';
-import { WEEKDAY_NAMES } from '@mindblown/core';
 import { getDigestMail, getMyWeekly, setDigestMail, setMyWeekly, type MyWeeklyMap } from './api.js';
+import { useMindmapStore } from './store.js';
+import { weeklyWhere } from './WeeklyMail.js';
 
 export function DigestMailPanel() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -77,6 +78,7 @@ export function DigestMailPanel() {
 
 /** The weekly message, per map: the person's own opt-out. */
 export function WeeklySwitches() {
+  const email = useMindmapStore((s) => s.user?.email);
   const [maps, setMaps] = useState<MyWeeklyMap[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +127,7 @@ export function WeeklySwitches() {
           <span>
             {m.mapName}
             <span style={{ fontSize: 12, color: '#64748b' }}>
-              {m.mapEnabled ? ` — ${WEEKDAY_NAMES[m.weekday] ?? ''}s` : ' — switched off by the map owner'}
+              {` — ${weeklyWhere(m, email)}`}
             </span>
           </span>
         </label>
