@@ -13,6 +13,7 @@ import type { FastifyInstance } from 'fastify';
 import { summarizeBoard, BOARD_SUMMARY_DEFAULT_LIMIT } from '@mindblown/core';
 import { requireMapAccess } from '../lib/mapAccess.js';
 import * as mapDb from '../db/maps.js';
+import { withoutHiddenSpam } from '../services/proposalSpam.js';
 
 const MAX_LIMIT = 20;
 
@@ -38,7 +39,8 @@ export async function boardRoutes(app: FastifyInstance) {
           error: { code: 'MAP_NOT_FOUND', message: `Map ${req.params.id} not found` },
         });
       }
-      return summarizeBoard(data.map, data.nodes, { limit });
+      // Spam proposals left out below edit (services/proposalSpam).
+      return summarizeBoard(data.map, await withoutHiddenSpam(req.params.id, req.userId, data.nodes), { limit });
     },
   );
 }

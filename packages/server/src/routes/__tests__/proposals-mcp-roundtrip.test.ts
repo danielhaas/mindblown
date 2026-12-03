@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, beforeAll, afterAll } from 'vites
 import Fastify, { type FastifyInstance } from 'fastify';
 
 vi.mock('../../db/connection.js', async () => (await import('../../test/pgliteDb.js')).pgliteConnection());
-vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+vi.mock('../../ws.js', () => ({ broadcast: vi.fn(), broadcastPerViewer: vi.fn(), connectedUserIds: () => [] }));
 vi.mock('../../services/slackChannel.js', () => ({ slackChannelDecided: vi.fn(async () => {}) }));
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -120,5 +120,32 @@ describe('proposals over MCP', () => {
     const list = await call('reader', 'list_proposals', { mapId });
     expect(list.text).toContain('Proposals: 2');
     expect((await call('reader', 'list_proposals', { mapId, stage: 'proposed' })).text).toBe('No proposals at stage proposed.');
+  });
+
+  it('the abuse controls hold over MCP: no self +1, no +1 on a decided one, no repeat, no junk, the rate limit', async () => {
+    const a = idOf((await call('reader', 'propose', { mapId, kind: 'addition', title: 'Dark mode v1' })).text);
+    const self = await call('reader', 'support_proposal', { mapId, nodeId: a });
+    expect(self.isError).toBe(true);
+    expect(self.text).toContain('your own +1 does not count');
+
+    const again = await call('reader', 'propose', { mapId, kind: 'addition', title: 'Dark mode v2' });
+    expect(again.isError).toBe(true);
+    expect(again.text).toContain('less than 24 hours ago');
+    const junk = await call('reader', 'propose', { mapId, kind: 'addition', title: 'asdf asdf test test 123' });
+    expect(junk.isError).toBe(true);
+    expect(junk.text).toContain("I can't tell what you want changed");
+
+    expect((await call('owner', 'decide_proposal', { mapId, nodeId: a, decision: 'spam' })).isError).toBe(false);
+    // Spam is gone for everyone else, and the owner can no longer +1 it.
+    const decided = await call('owner', 'support_proposal', { mapId, nodeId: a });
+    expect(decided.isError).toBe(true);
+    expect(decided.text).toContain('decided already');
+
+    for (const w of ['alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india']) {
+      expect((await call('reader', 'propose', { mapId, kind: 'addition', title: `Feature ${w}` })).isError).toBe(false);
+    }
+    const limited = await call('reader', 'propose', { mapId, kind: 'addition', title: 'Feature juliet' });
+    expect(limited.isError).toBe(true);
+    expect(limited.text).toContain('10 proposals an hour and 30 a day');
   });
 });

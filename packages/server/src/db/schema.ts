@@ -1396,6 +1396,10 @@ export const nodeProposals = pgTable(
     shippedAt: timestamp('shipped_at', { withTimezone: true }),
     // The wiki change that credits the proposer, when the docs update made one.
     shipDocChangeId: uuid('ship_doc_change_id').references((): AnyPgColumn => docChanges.id, { onDelete: 'set null' }),
+    // Abuse controls: an editor marked it spam — declined without a reason, hidden from everyone but editors.
+    spamAt: timestamp('spam_at', { withTimezone: true }),
+    // The server's duplicate check at filing: the open ticket or proposal it looks like (a flag, nothing merged).
+    duplicateOf: uuid('duplicate_of').references((): AnyPgColumn => nodes.id, { onDelete: 'set null' }),
   },
   (t) => [index('node_proposals_map_idx').on(t.mapId)],
 );

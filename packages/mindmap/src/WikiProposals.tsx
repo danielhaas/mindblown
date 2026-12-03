@@ -26,6 +26,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   isOpenProposal,
+  isProposer,
+  proposalTakesComments,
+  proposalTakesSupport,
   proposalMarkerLabel,
   proposalStatusLabel,
   yourInput,
@@ -64,7 +67,8 @@ export function mergedLabel(m: NonNullable<Proposal['mergedInto']>): string {
 }
 
 /** The status as a reader reads it. */
-export function stageLabel(p: Pick<Proposal, 'stage' | 'mergedInto'>): string {
+export function stageLabel(p: Pick<Proposal, 'stage' | 'mergedInto'> & { spam?: boolean }): string {
+  if (p.spam) return 'Marked spam — only editors see it';
   const labels: Record<ProposalStage, string> = {
     proposed: 'Waiting for a decision',
     accepted: 'Accepted',
@@ -324,6 +328,10 @@ function ProposalView({
   if (!p) return <div style={{ fontSize: 13, color: error ? DANGER : MUTED }}>{error ?? 'Loading…'}</div>;
   const supported = !!userId && p.supporters.some((s) => s.userId === userId);
   const declined = p.stage === 'declined';
+  const own = isProposer(p, userId);
+  // +1: not on your own, and a decided one takes no new +1 (yours can still be taken back).
+  const canSupport = !own && (proposalTakesSupport(p) || supported);
+  const canComment = proposalTakesComments(p);
 
   return (
     <article aria-label={p.title}>
@@ -362,16 +370,23 @@ function ProposalView({
       {p.description && <div style={{ fontSize: 14, color: INK, whiteSpace: 'pre-wrap', lineHeight: 1.6, margin: '10px 0' }}>{p.description}</div>}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', margin: '14px 0 6px' }}>
-        <button
-          type="button"
-          disabled={busy}
-          aria-pressed={supported}
-          onClick={() => void act(() => api.supportProposal(mapId, nodeId, !supported))}
-          style={supported ? primaryButton : secondaryButton}
-          title={supported ? 'Take your +1 back' : 'Back this proposal'}
-        >
-          +1{supported ? ' ✓' : ''}
-        </button>
+        {canSupport && (
+          <button
+            type="button"
+            disabled={busy}
+            aria-pressed={supported}
+            onClick={() => void act(() => api.supportProposal(mapId, nodeId, !supported))}
+            style={supported ? primaryButton : secondaryButton}
+            title={supported ? 'Take your +1 back' : 'Back this proposal'}
+          >
+            +1{supported ? ' ✓' : ''}
+          </button>
+        )}
+        {!proposalTakesSupport(p) && (
+          <span style={{ fontSize: 12.5, color: MUTED }} data-testid="proposal-decided">
+            Decided — no new +1s{canComment ? '' : ' or comments'}.
+          </span>
+        )}
         <span style={{ fontSize: 12.5, color: MUTED }} data-testid="proposal-supporters">
           {p.supporters.length === 0 ? 'No supporters yet' : `${plural(p.supporters.length, 'supporter', 'supporters')}: ${p.supporters.map((s) => s.userName ?? 'someone').join(', ')}`}
         </span>
@@ -389,26 +404,30 @@ function ProposalView({
             <div style={{ fontSize: 13.5, color: INK, whiteSpace: 'pre-wrap', marginTop: 2 }}>{c.text}</div>
           </div>
         ))}
-        <textarea
-          value={comment}
-          onChange={(e) => setComment(e.target.value)}
-          rows={3}
-          placeholder="Add to the discussion"
-          aria-label="Comment"
-          style={field}
-        />
-        <button
-          type="button"
-          disabled={busy || !comment.trim()}
-          onClick={() =>
-            void act(() => api.commentOnProposal(mapId, nodeId, comment.trim())).then((ok) => {
-              if (ok) setComment('');
-            })
-          }
-          style={{ ...secondaryButton, marginTop: 6, opacity: busy || !comment.trim() ? 0.5 : 1 }}
-        >
-          Comment
-        </button>
+        {canComment && (
+          <>
+            <textarea
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              rows={3}
+              placeholder="Add to the discussion"
+              aria-label="Comment"
+              style={field}
+            />
+            <button
+              type="button"
+              disabled={busy || !comment.trim()}
+              onClick={() =>
+                void act(() => api.commentOnProposal(mapId, nodeId, comment.trim())).then((ok) => {
+                  if (ok) setComment('');
+                })
+              }
+              style={{ ...secondaryButton, marginTop: 6, opacity: busy || !comment.trim() ? 0.5 : 1 }}
+            >
+              Comment
+            </button>
+          </>
+        )}
       </section>
     </article>
   );

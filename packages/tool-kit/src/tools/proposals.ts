@@ -34,6 +34,8 @@ export function renderProposal(p: Proposal): string {
     `- ${p.nodeId} · ${p.kind} · ${p.title.slice(0, 120)}`,
     `  ${stage} · by ${who} · ${p.supporters.length} +1 · ${p.commentCount} comment(s) · since ${p.createdAt.slice(0, 10)}`,
   ];
+  if (p.spam) lines.push('  marked spam (only editors see it)');
+  if (p.stage === 'proposed' && p.possibleDuplicateOf) lines.push(`  possible duplicate of ${p.possibleDuplicateOf.nodeId} «${p.possibleDuplicateOf.title.slice(0, 80)}»`);
   if (p.stage === 'declined' && p.declineReason) lines.push(`  declined because: ${p.declineReason}`);
   if (p.stage === 'done' && p.shipped && p.shipped.changes.length > 0) lines.push(`  what changed: ${p.shipped.changes.map((c) => `${c.label} ${c.url}`).join(' · ')}`);
   if (p.anchor) lines.push(`  about ${p.anchor.docPath}: «${p.anchor.quote.replace(/\s+/g, ' ').slice(0, 200)}»`);
@@ -59,7 +61,10 @@ export const proposeTool = defineTool({
     'the paragraph verbatim). kind "addition" = we also need this, no anchor.',
     'Filed as a node under "Proposals", reported by you, waiting in the',
     'approval gate until someone with edit accepts, merges or declines it.',
-    'View access on the map is enough.',
+    'View access on the map is enough. Refused: over the per-person limit',
+    '(10 an hour, 30 a day per map), a near-identical title you filed in the',
+    'last 24 h, and text that asks for nothing. A likely duplicate of an open',
+    'ticket or proposal is filed but flagged for the deciders.',
   ].join('\n'),
   schema: {
     mapId: z.string().describe('The map ID'),
@@ -105,7 +110,8 @@ export const listProposalsTool = defineTool({
 
 export const commentOnProposalTool = defineTool({
   name: 'comment_on_proposal',
-  description: 'Comment on a proposal: plain text, links as written. Every reader of the map sees it. View access on the map is enough.',
+  description:
+    'Comment on a proposal: plain text, links as written. Every reader of the map sees it. View access on the map is enough. Not on a merged or declined proposal; rate limited per person.',
   schema: {
     mapId: z.string().describe('The map ID'),
     nodeId: z.string().describe('The proposal (its node ID)'),
@@ -119,7 +125,8 @@ export const commentOnProposalTool = defineTool({
 
 export const supportProposalTool = defineTool({
   name: 'support_proposal',
-  description: 'Give a proposal your +1 (one per person; a second changes nothing), or take it back with support: false. View access on the map is enough.',
+  description:
+    'Give a proposal your +1 (one per person; a second changes nothing), or take it back with support: false. View access on the map is enough. Not on your own proposal, not on a decided one; rate limited per person.',
   schema: {
     mapId: z.string().describe('The map ID'),
     nodeId: z.string().describe('The proposal (its node ID)'),
@@ -140,6 +147,8 @@ export const decideProposalTool = defineTool({
     '            target keeps this one\'s supporters (once each), a proposal',
     '            target its comments too.',
     '  decline — pass reason; the proposer sees it.',
+    '  spam    — junk or abuse: declined without a reason, hidden from',
+    '            everyone but editors (the proposer sees a plain "declined").',
     '  accept  — the proposal becomes an approved ticket the fleet can take.',
     '            Accepting lets the proposer\'s text through to the fleet, so',
     '            it needs a person on the Approvals page (/?approvals): the',
@@ -148,7 +157,7 @@ export const decideProposalTool = defineTool({
   schema: {
     mapId: z.string().describe('The map ID'),
     nodeId: z.string().describe('The proposal (its node ID)'),
-    decision: z.enum(['accept', 'merge', 'decline']).describe('accept | merge | decline'),
+    decision: z.enum(['accept', 'merge', 'decline', 'spam']).describe('accept | merge | decline | spam'),
     reason: z.string().max(2000).optional().describe('decline: why (required)'),
     mergedInto: z.string().optional().describe('merge: the ticket on the same map it duplicates (required)'),
   },

@@ -1,4 +1,6 @@
 import type {
+  DecideProposalsInput,
+  DecideProposalsResult,
   ShowcaseDraftReadiness,
   DocsFillReadiness,
   DocsFillStart,
@@ -1695,6 +1697,11 @@ export function fetchProposalMergeTargets(mapId: string, nodeId: string): Promis
 /** Accept, merge into a ticket, or decline with a reason (required). */
 export function decideProposal(mapId: string, nodeId: string, input: DecideProposalInput): Promise<Proposal> {
   return request<Proposal>(`/api/maps/${mapId}/proposals/${nodeId}/decide`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** Several proposals of one map at once: merge into one target, decline with one reason, or spam (edit). */
+export function decideProposals(mapId: string, input: DecideProposalsInput): Promise<DecideProposalsResult> {
+  return request<DecideProposalsResult>(`/api/maps/${mapId}/proposals/decide-batch`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 // ── Proposals in the wiki (Contributions 3/5) ────────────────────
