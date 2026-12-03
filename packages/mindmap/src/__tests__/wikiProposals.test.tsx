@@ -334,8 +334,9 @@ describe('proposals in the wiki', () => {
     });
     render(<DocsView />);
     const nav = await screen.findByRole('navigation', { name: 'Your input' });
+    // The visit is stamped in an effect once the proposals and the user are in, which can land after the nav renders.
+    await waitFor(() => expect(localStorage.getItem('mb-wiki-visit:m1:u2')).not.toBeNull());
     expect(within(nav).queryByTestId('your-input-since')).toBeNull();
-    expect(localStorage.getItem('mb-wiki-visit:m1:u2')).not.toBeNull();
   });
 });
 
