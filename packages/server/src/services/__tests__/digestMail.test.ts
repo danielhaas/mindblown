@@ -153,6 +153,8 @@ vi.mock('../../db/docChanges.js', () => ({
     docChangesState.rows.filter((c) => mapIds.includes(c.mapId) && c.status === 'merged' && Date.parse(c.mergedAt!) >= since.getTime()),
 }));
 vi.mock('../approvals.js', () => ({ listPendingApprovals: async (u: string) => ({ items: state.approvals[u] ?? [] }) }));
+const proposalState = vi.hoisted(() => ({ open: {} as Record<string, Array<import('@mindblown/core').OpenProposal>> }));
+vi.mock('../proposals.js', () => ({ listOpenProposals: async (u: string) => proposalState.open[u] ?? [] }));
 
 import {
   askItems,
@@ -169,6 +171,7 @@ import {
   lowRiskItems,
   newDigestRunCache,
   openItemsForUser,
+  proposalItems,
   runDigestMails,
   stalePrDays,
   stalePrItems,
@@ -237,6 +240,7 @@ beforeEach(() => {
   state.suggestions = {};
   showcaseState.pending = [];
   docChangesState.rows = [];
+  proposalState.open = {};
   sendEmail.mockReset();
   sendEmail.mockImplementation(async () => ({ ok: true }));
   state.smtp = true;
@@ -926,3 +930,56 @@ describe('low-risk merges (#740)', () => {
   });
 });
 
+describe('proposals (Contributions 4/5)', () => {
+  function proposal(nodeId: string, mapId: string, createdAt: string, supporters = 0, canDecide = true) {
+    return {
+      nodeId,
+      mapId,
+      mapName: 'ignored',
+      title: `Proposal ${nodeId}`,
+      stage: 'proposed',
+      canDecide,
+      createdAt,
+      supporters: Array.from({ length: supporters }, (_, i) => ({ userId: `s${i}`, userName: null, at: createdAt })),
+    } as unknown as import('@mindblown/core').OpenProposal;
+  }
+
+  it('three proposals filed on one map: one line in the mail, linked to the Approvals page', async () => {
+    proposalState.open.u1 = [
+      proposal('p1', 'm1', '2026-10-30T19:10:00Z'),
+      proposal('p2', 'm1', '2026-10-30T20:10:00Z', 4),
+      proposal('p3', 'm1', '2026-10-31T06:10:00Z', 1),
+    ];
+    await runDigestMails(MORNING, CFG);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const mail = (sendEmail.mock.calls[0] as unknown as [{ subject: string; text: string }])[0];
+    expect(mail.subject).toBe('1 open item in MindBlown');
+    expect(mail.text).toContain('3 new proposals on Alpha, 1 with 4 supporters — accept, merge or decline?');
+    expect(mail.text).toContain('/?approvals');
+    expect(mail.text).not.toContain('Proposal p1');
+  });
+
+  it('older ones still waiting are counted on; none new says how many wait', () => {
+    const maps = new Map([['m1', 'Alpha'], ['m2', 'Beta']]);
+    const items = proposalItems(
+      [proposal('p1', 'm1', '2026-10-20T07:00:00Z'), proposal('p2', 'm1', '2026-10-31T06:00:00Z'), proposal('p3', 'm2', '2026-10-20T07:00:00Z')],
+      maps,
+      MORNING,
+    );
+    expect(items.map((i) => i.question)).toEqual([
+      '1 new proposal on Alpha (1 older still waiting) — accept, merge or decline?',
+      '1 proposal waits on Beta — accept, merge or decline?',
+    ]);
+    expect(items[0].since).toBe('2026-10-20T07:00:00Z');
+  });
+
+  it('only to deciders, only on visible live maps', () => {
+    const items = proposalItems(
+      [proposal('p1', 'm1', '2026-10-31T06:00:00Z', 0, false), proposal('p2', 'gone', '2026-10-31T06:00:00Z')],
+      new Map([['m1', 'Alpha']]),
+      MORNING,
+    );
+    expect(items).toEqual([]);
+  });
+
+});

@@ -14,9 +14,15 @@
  * no longer shares the Fleet tab with Questions. The Fleet tab keeps a
  * one-line pointer, the header a count, and pushes / digest mails land
  * on the page. The ticket's detail view (#610) still renders its own row.
+ *
+ * Proposals (Contributions 4/5) have their own section: a reader's change
+ * or addition, decided by the map's owner or anyone with edit — Accept
+ * (into the map's inbox, ready for the fleet), Merge into… an open ticket
+ * or proposal (the supporters move along), Decline with a reason the
+ * proposer sees. They never ping anyone; the header count includes them.
  */
 import React, { useEffect, useState } from 'react';
-import type { ApprovalReview, PendingApproval, PendingApprovalList } from '@mindblown/core';
+import type { ApprovalReview, OpenProposal, PendingApproval, PendingApprovalList, ProposalMergeTarget } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import type { FleetTarget } from './api.js';
@@ -39,12 +45,8 @@ const LEVEL_LABEL: Record<PendingApproval['trustLevel'], string> = {
   external: 'outside',
 };
 
-/** `/api/approvals` (null = every map) or one target, refetched every minute and on `asks:updated`. */
-function useApprovalList(target: FleetTarget | null): { data: PendingApprovalList | null; error: string | null; refetch: () => void } {
-  const asksRev = useMindmapStore((s) => s.asksRev);
-  const key = target ? JSON.stringify(target) : 'all';
-  const [data, setData] = useState<PendingApprovalList | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/** A counter that ticks every minute while the tab is shown — and once when it is shown again. */
+function usePollTick(): [number, () => void] {
   const [poll, setPoll] = useState(0);
   // Every open browser tab polls; a hidden one waits and catches up when it is shown again.
   useEffect(() => {
@@ -58,6 +60,16 @@ function useApprovalList(target: FleetTarget | null): { data: PendingApprovalLis
       document.removeEventListener('visibilitychange', tick);
     };
   }, []);
+  return [poll, () => setPoll((t) => t + 1)];
+}
+
+/** `/api/approvals` (null = every map) or one target, refetched every minute and on `asks:updated`. */
+function useApprovalList(target: FleetTarget | null): { data: PendingApprovalList | null; error: string | null; refetch: () => void } {
+  const asksRev = useMindmapStore((s) => s.asksRev);
+  const key = target ? JSON.stringify(target) : 'all';
+  const [data, setData] = useState<PendingApprovalList | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [poll, refetch] = usePollTick();
   useEffect(() => {
     let cancelled = false;
     (target ? api.fetchApprovals(target) : api.fetchAllApprovals()).then(
@@ -73,7 +85,41 @@ function useApprovalList(target: FleetTarget | null): { data: PendingApprovalLis
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key is `target` by value
   }, [key, asksRev, poll]);
-  return { data, error, refetch: () => setPoll((t) => t + 1) };
+  return { data, error, refetch };
+}
+
+/** `/api/proposals`: waiting proposals on every map, refetched every minute and on `asks:updated` (a decision sends it). */
+function useOpenProposals(): { items: OpenProposal[] | null; error: string | null; refetch: () => void } {
+  const asksRev = useMindmapStore((s) => s.asksRev);
+  const [items, setItems] = useState<OpenProposal[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [poll, refetch] = usePollTick();
+  useEffect(() => {
+    let cancelled = false;
+    api.fetchOpenProposals().then(
+      (r) => {
+        if (cancelled) return;
+        setItems(r.items);
+        setError(null);
+      },
+      (e: unknown) => !cancelled && setError(e instanceof Error ? e.message : 'unavailable'),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [asksRev, poll]);
+  return { items, error, refetch };
+}
+
+/** Proposals grouped by project, projects by name, oldest first within. */
+export function groupProposals(items: OpenProposal[]): { mapId: string; mapName: string; rows: OpenProposal[] }[] {
+  const byMap = new Map<string, { mapId: string; mapName: string; rows: OpenProposal[] }>();
+  for (const p of items) {
+    const g = byMap.get(p.mapId) ?? { mapId: p.mapId, mapName: p.mapName, rows: [] };
+    g.rows.push(p);
+    byMap.set(p.mapId, g);
+  }
+  return [...byMap.values()].sort((a, b) => a.mapName.localeCompare(b.mapName));
 }
 
 /** Rows grouped by project, projects by name. */
@@ -104,15 +150,76 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
     if (!groups.some((g) => g.mapId === d.mapId)) groups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
   }
   groups.sort((a, b) => a.mapName.localeCompare(b.mapName));
-  const waiting = rows.filter((r) => r.canApprove).length;
+  const proposals = useOpenProposals();
+  // Decided proposals leave at once, like decided tickets; what happened stays under the project.
+  const [decidedProposals, setDecidedProposals] = useState<Record<string, { mapId: string; mapName: string; line: string }>>({});
+  const openProposals = (proposals.items ?? []).filter((p) => !decidedProposals[p.nodeId]);
+  const proposalGroups = groupProposals(openProposals);
+  for (const d of Object.values(decidedProposals)) {
+    if (!proposalGroups.some((g) => g.mapId === d.mapId)) proposalGroups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
+  }
+  proposalGroups.sort((a, b) => a.mapName.localeCompare(b.mapName));
+  const waiting = rows.filter((r) => r.canApprove).length + openProposals.filter((p) => p.canDecide).length;
 
   const status = error && !data ? (
     <Muted>Approvals unavailable: {error} — retrying every minute.</Muted>
   ) : !data ? (
     <Muted>Loading…</Muted>
-  ) : groups.length === 0 ? (
+  ) : groups.length === 0 && proposalGroups.length === 0 ? (
     <Muted>Nothing is waiting for approval.</Muted>
   ) : null;
+
+  const proposalCards = proposalGroups.map((g) => {
+    const decided = Object.entries(decidedProposals).filter(([, d]) => d.mapId === g.mapId);
+    const body = (
+      <div data-testid="proposal-group" data-map-id={g.mapId}>
+        {g.rows.map((p) => (
+          <ProposalRow
+            key={p.nodeId}
+            proposal={p}
+            mobile={mobile}
+            onDone={(line) => {
+              setDecidedProposals((d) => ({ ...d, [p.nodeId]: { mapId: p.mapId, mapName: p.mapName, line } }));
+              proposals.refetch();
+            }}
+            onStale={proposals.refetch}
+          />
+        ))}
+        {decided.map(([id, d]) => (
+          <div key={id} style={{ fontSize: 13, color: '#166534', padding: '6px 0' }}>
+            {d.line}
+          </div>
+        ))}
+      </div>
+    );
+    const title = `Proposals — ${g.mapName} (${g.rows.length})`;
+    if (mobile) {
+      return (
+        <div className="mb-card" key={`p-${g.mapId}`}>
+          <div className="mb-card-title">{title}</div>
+          {body}
+        </div>
+      );
+    }
+    return (
+      <div key={`p-${g.mapId}`} style={{ marginBottom: 16 }}>
+        <Card title={title} accent="#a5b4fc">
+          {body}
+        </Card>
+      </div>
+    );
+  });
+  const proposalSection =
+    proposalCards.length > 0 ? (
+      <div data-testid="proposals-section">
+        <h2 style={{ margin: '20px 0 4px', fontSize: 16, fontWeight: 700, color: '#1e293b' }}>Proposals</h2>
+        <p style={{ margin: '0 0 12px', fontSize: 13, color: '#64748b' }}>
+          Changes and additions readers proposed. Accept files one in the map's inbox, ready for the fleet; merge folds it into an open ticket or proposal with its supporters; a decline needs a reason the proposer sees.
+        </p>
+        {proposals.error && !proposals.items && <Muted>Proposals unavailable: {proposals.error}</Muted>}
+        {proposalCards}
+      </div>
+    ) : null;
 
   const cards = groups.map((g) => {
     const decided = Object.entries(done).filter(([, d]) => d.mapId === g.mapId);
@@ -166,7 +273,7 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
     );
   });
 
-  const intro = `Proposed tickets the fleet runs only after a yes${data ? ` — ${waiting} for you to decide` : ''}. Worker questions stay on each project's Fleet tab.`;
+  const intro = `Proposed tickets the fleet runs only after a yes, and readers' proposals${data ? ` — ${waiting} for you to decide` : ''}. Worker questions stay on each project's Fleet tab.`;
 
   if (mobile) {
     return (
@@ -182,6 +289,7 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
           <div style={{ fontSize: 13, color: '#64748b', padding: '0 4px 8px' }}>{intro}</div>
           {status}
           {cards}
+          {proposalSection}
         </div>
       </div>
     );
@@ -198,25 +306,27 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
         <p style={{ margin: '0 0 16px', fontSize: 13, color: '#64748b' }}>{intro}</p>
         {status}
         {cards}
+        {proposalSection}
       </div>
     </Shell>
   );
 }
 
 /**
- * Header count: tickets the reader may decide, on every map — a link to
- * the page. Nothing while none wait (or the server doesn't answer).
+ * Header count: tickets and proposals the reader may decide, on every map
+ * — a link to the page. Nothing while none wait (or the server doesn't answer).
  */
 export function ApprovalsBadge({ mobile = false }: { mobile?: boolean }) {
   const { data } = useApprovalList(null);
-  const n = data?.items.filter((r) => r.canApprove).length ?? 0;
+  const { items: proposals } = useOpenProposals();
+  const n = (data?.items.filter((r) => r.canApprove).length ?? 0) + (proposals?.filter((p) => p.canDecide).length ?? 0);
   if (n === 0) return null;
   const label = `${n} to approve`;
   return (
     <a
       href={APPROVALS_HREF}
       data-testid="approvals-badge"
-      title="Proposed tickets waiting for your yes — open Approvals"
+      title="Proposed tickets and proposals waiting for your decision — open Approvals"
       style={{
         fontSize: 12,
         fontWeight: 600,
@@ -500,6 +610,182 @@ export function ApprovalRow({
       {readOnly && !r.canApprove && (
         <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only people on the map's trusted list can decide.</div>
       )}
+      {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
+    </div>
+  );
+}
+
+const KIND_LABEL: Record<OpenProposal['kind'], string> = { change: 'Change', addition: 'Addition' };
+
+/** How many merge targets the picker lists at once; typing narrows it. */
+const MERGE_PICKER_MAX = 30;
+
+/**
+ * One waiting proposal (Contributions 4/5): kind, title, proposer, +1s —
+ * and for a decider Accept, Merge into…, Decline (reason required).
+ */
+export function ProposalRow({
+  proposal: p,
+  mobile,
+  onDone,
+  onStale,
+}: {
+  proposal: OpenProposal;
+  mobile: boolean;
+  onDone: (line: string) => void;
+  /** Decided elsewhere in the meantime: refetch. */
+  onStale: () => void;
+}) {
+  const [mode, setMode] = useState<'idle' | 'merge' | 'decline'>('idle');
+  const [reason, setReason] = useState('');
+  const [targets, setTargets] = useState<ProposalMergeTarget[] | null>(null);
+  const [filter, setFilter] = useState('');
+  const [target, setTarget] = useState<ProposalMergeTarget | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function decide(input: Parameters<typeof api.decideProposal>[2], line: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.decideProposal(p.mapId, p.nodeId, input);
+      onDone(line);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+      if (e instanceof api.ApiError && e.status === 409) {
+        setMode('idle');
+        onStale();
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  function openMerge() {
+    setMode('merge');
+    setTarget(null);
+    setFilter('');
+    if (targets) return;
+    api.fetchProposalMergeTargets(p.mapId, p.nodeId).then(
+      (r) => setTargets(r.items),
+      (e: unknown) => setError(e instanceof Error ? e.message : 'could not load the tickets'),
+    );
+  }
+  const q = filter.trim().toLowerCase();
+  const shown = (targets ?? []).filter((t) => !q || t.title.toLowerCase().includes(q));
+  const supporters = p.supporters.length;
+
+  return (
+    <div style={{ borderTop: '1px solid #f1f5f9', padding: '10px 0' }} data-testid="proposal-row">
+      <div style={{ fontSize: 14, color: '#0f172a' }}>
+        <span style={{ ...projectTag, background: p.kind === 'change' ? '#eff6ff' : '#f0fdf4', color: p.kind === 'change' ? '#1e40af' : '#166534' }}>{KIND_LABEL[p.kind]}</span>
+        <b>{p.title}</b>
+      </div>
+      <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }} data-testid="proposal-meta">
+        from {p.proposerName ?? 'unknown'} · +{supporters} {supporters === 1 ? 'supporter' : 'supporters'}
+        {p.commentCount > 0 && ` · ${p.commentCount} ${p.commentCount === 1 ? 'comment' : 'comments'}`} · {new Date(p.createdAt).toLocaleDateString()}
+      </div>
+      {p.description && (
+        <details style={{ marginTop: 6 }}>
+          <summary style={{ fontSize: 12, color: '#475569', cursor: 'pointer' }}>{p.anchor ? `About a paragraph of ${p.anchor.docPath}` : 'The proposal'}</summary>
+          <div style={{ fontSize: 13, color: '#334155', whiteSpace: 'pre-wrap', marginTop: 4 }}>{p.description}</div>
+        </details>
+      )}
+
+      {p.canDecide && mode === 'decline' && (
+        <textarea
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          rows={3}
+          style={field}
+          placeholder="Why not — the proposer sees this (required)"
+          aria-label="Decline reason"
+        />
+      )}
+      {p.canDecide && mode === 'merge' && (
+        <div style={{ marginTop: 6 }} data-testid="merge-picker">
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Find an open ticket or proposal"
+            aria-label="Find a ticket to merge into"
+            style={field}
+          />
+          {!targets && !error && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Loading…</div>}
+          {targets && shown.length === 0 && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>No open ticket matches.</div>}
+          <div style={{ maxHeight: mobile ? 200 : 240, overflowY: 'auto', marginTop: 4 }}>
+            {shown.slice(0, MERGE_PICKER_MAX).map((t) => (
+              <label key={t.nodeId} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13, padding: '3px 0', cursor: 'pointer' }} data-testid="merge-target">
+                <input type="radio" name={`merge-${p.nodeId}`} checked={target?.nodeId === t.nodeId} onChange={() => setTarget(t)} />
+                {t.isProposal && <span style={projectTag}>proposal</span>}
+                {t.title}
+              </label>
+            ))}
+            {shown.length > MERGE_PICKER_MAX && (
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>…{shown.length - MERGE_PICKER_MAX} more — type to narrow.</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {p.canDecide && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
+          {mode === 'idle' && (
+            <>
+              <button
+                disabled={busy}
+                onClick={() => decide({ decision: 'accept' }, `✓ Accepted: ${p.title} — in the map's inbox, ready for the fleet`)}
+                style={btn('primary', busy)}
+                data-testid="proposal-accept"
+              >
+                Accept
+              </button>
+              <button disabled={busy} onClick={openMerge} style={btn('plain', busy)} data-testid="proposal-merge">
+                Merge into…
+              </button>
+              <button disabled={busy} onClick={() => setMode('decline')} style={btn('danger', busy)} data-testid="proposal-decline">
+                Decline
+              </button>
+            </>
+          )}
+          {mode === 'merge' && (
+            <>
+              <button
+                disabled={busy || !target}
+                onClick={() =>
+                  target &&
+                  decide(
+                    { decision: 'merge', mergedInto: target.nodeId },
+                    `↪ Merged: ${p.title} into ${target.title}${target.isProposal ? ' — its supporters moved along' : ''}`,
+                  )
+                }
+                style={btn('primary', busy || !target)}
+                data-testid="confirm-merge"
+              >
+                {target ? `Merge into ${target.title}` : 'Pick a ticket'}
+              </button>
+              <button disabled={busy} onClick={() => setMode('idle')} style={btn('plain', busy)}>
+                Cancel
+              </button>
+            </>
+          )}
+          {mode === 'decline' && (
+            <>
+              <button
+                disabled={busy || !reason.trim()}
+                onClick={() => decide({ decision: 'decline', reason: reason.trim() }, `✗ Declined: ${p.title} — the proposer sees why`)}
+                style={btn('danger', busy || !reason.trim())}
+                data-testid="confirm-decline"
+              >
+                Decline
+              </button>
+              <button disabled={busy} onClick={() => setMode('idle')} style={btn('plain', busy)}>
+                Cancel
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {!p.canDecide && <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>Only the map's owner and editors can decide.</div>}
       {error && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 4 }}>{error}</div>}
     </div>
   );

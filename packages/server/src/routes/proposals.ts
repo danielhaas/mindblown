@@ -1,12 +1,14 @@
 /**
  * Proposal routes (Contributions 1/5; services/proposals.ts).
  *
+ *   GET    /api/proposals                            — waiting proposals on every map the reader can view, with canDecide
  *   GET    /api/maps/:id/proposals                   — every proposal on the map        (view)
  *   GET    /api/maps/:id/proposals/:nodeId           — one, with its comments           (view)
  *   POST   /api/maps/:id/proposals                   — { kind, title, description?, anchor? } (view)
  *   POST   /api/maps/:id/proposals/:nodeId/comments  — { text }                         (view)
  *   POST   /api/maps/:id/proposals/:nodeId/support   — +1                               (view)
  *   DELETE /api/maps/:id/proposals/:nodeId/support   — take the +1 back                 (view)
+ *   GET    /api/maps/:id/proposals/:nodeId/merge-targets — the "Merge into…" picker     (edit)
  *   POST   /api/maps/:id/proposals/:nodeId/decide    — { decision, reason?, mergedInto? } (edit)
  *
  * View on the map is enough to take part; deciding needs edit. Accepting
@@ -20,7 +22,17 @@ import type { DecideProposalInput, ProposeInput } from '@mindblown/core';
 import * as nodeDb from '../db/nodes.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { isAgentRequest } from '../auth.js';
-import { commentOnProposal, decideProposal, getProposal, listProposals, propose, supportProposal, type ProposalError } from '../services/proposals.js';
+import {
+  commentOnProposal,
+  decideProposal,
+  getProposal,
+  listOpenProposals,
+  listProposals,
+  mergeTargets,
+  propose,
+  supportProposal,
+  type ProposalError,
+} from '../services/proposals.js';
 
 const VIEW = { config: { mapAccess: 'view' as const } };
 const EDIT = { config: { mapAccess: 'edit' as const } };
@@ -36,6 +48,18 @@ function unauthorized(reply: FastifyReply) {
 
 export async function proposalRoutes(app: FastifyInstance): Promise<void> {
   guardMapRoutes(app, { nodeMapId: nodeDb.getNodeMapId });
+
+  // The decider's inbox (Contributions 4/5): across maps, each map's own view check inside.
+  app.get('/api/proposals', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    return reply.send({ items: await listOpenProposals(req.userId) });
+  });
+
+  app.get<ProposalParams>('/api/maps/:id/proposals/:nodeId/merge-targets', EDIT, async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const out = await mergeTargets(req.params.id, req.params.nodeId);
+    return 'code' in out ? fail(reply, out) : reply.send({ items: out });
+  });
 
   app.get<MapParams>('/api/maps/:id/proposals', VIEW, async (req, reply) => {
     if (!req.userId) return unauthorized(reply);

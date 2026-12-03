@@ -19,6 +19,8 @@ const svc = vi.hoisted(() => ({
   comment: vi.fn(),
   support: vi.fn(),
   decide: vi.fn(),
+  open: vi.fn(),
+  targets: vi.fn(),
 }));
 const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
 
@@ -29,6 +31,8 @@ vi.mock('../../services/proposals.js', () => ({
   commentOnProposal: (...a: unknown[]) => svc.comment(...a),
   supportProposal: (...a: unknown[]) => svc.support(...a),
   decideProposal: (...a: unknown[]) => svc.decide(...a),
+  listOpenProposals: (...a: unknown[]) => svc.open(...a),
+  mergeTargets: (...a: unknown[]) => svc.targets(...a),
 }));
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
@@ -65,6 +69,8 @@ beforeEach(() => {
   svc.comment.mockReset().mockResolvedValue({ id: 'c1', text: 'hi' });
   svc.support.mockReset().mockResolvedValue(proposal);
   svc.decide.mockReset().mockResolvedValue({ proposal: { ...proposal, stage: 'accepted' }, node: { id: 'p1' } });
+  svc.open.mockReset().mockResolvedValue([{ ...proposal, mapName: 'Navy', canDecide: false }]);
+  svc.targets.mockReset().mockResolvedValue([{ nodeId: 'n9', title: 'Goals', isProposal: false, status: 'todo' }]);
 });
 
 describe('proposal routes', () => {
@@ -157,5 +163,38 @@ describe('proposal routes', () => {
     expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/p1/decide`, payload: { decision: 'accept' } })).statusCode).toBe(409);
     svc.get.mockResolvedValueOnce({ status: 404, code: 'NOT_FOUND', message: 'gone' });
     expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/proposals/p1` })).statusCode).toBe(404);
+  });
+
+  it('the decider\'s inbox: GET /api/proposals lists across maps for the signed-in reader (Contributions 4/5)', async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/api/proposals' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ items: [{ ...proposal, mapName: 'Navy', canDecide: false }] });
+    expect(svc.open).toHaveBeenCalledWith('u1');
+    userId = undefined;
+    expect((await app.inject({ method: 'GET', url: '/api/proposals' })).statusCode).toBe(401);
+  });
+
+  it('the "Merge into…" picker needs edit; a node of another map is a 404', async () => {
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/proposals/p1/merge-targets` })).statusCode).toBe(403);
+    expect(svc.targets).not.toHaveBeenCalled();
+    state.perm = { [MAP]: 'edit' };
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/proposals/p1/merge-targets` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ items: [{ nodeId: 'n9', title: 'Goals', isProposal: false, status: 'todo' }] });
+    expect(svc.targets).toHaveBeenCalledWith(MAP, 'p1');
+    expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/proposals/foreign/merge-targets` })).statusCode).toBe(404);
+    svc.targets.mockResolvedValueOnce({ status: 404, code: 'NOT_FOUND', message: 'gone' });
+    expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/proposals/p1/merge-targets` })).statusCode).toBe(404);
+  });
+
+  it('decline without a reason is refused by the service as a 400', async () => {
+    state.perm = { [MAP]: 'edit' };
+    svc.decide.mockResolvedValueOnce({ status: 400, code: 'VALIDATION_ERROR', message: 'a decline needs a reason' });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/proposals/p1/decide`, payload: { decision: 'decline' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toBe('a decline needs a reason');
   });
 });

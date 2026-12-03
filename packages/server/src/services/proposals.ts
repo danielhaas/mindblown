@@ -12,9 +12,17 @@
  *          merge into another ticket on the map (rejected, pointing at
  *          it; a proposal target keeps the supporters), decline with a
  *          reason (rejected). A fleet key never decides.
+ *
+ * The decider's inbox (Contributions 4/5): the Approvals page lists the
+ * waiting proposals of every map the reader can view (listOpenProposals),
+ * an accepted one moves into the map's inbox — the node ticket ingest
+ * files new issues under — and none of them pings anyone: the deciders
+ * get one line per map in the daily mail (services/digestMail).
  */
 import { eq, inArray } from 'drizzle-orm';
 import {
+  buildIsDonePredicate,
+  EPIC_HOLD_TAG,
   PROPOSAL_TAG,
   PROPOSALS_PARENT,
   proposalStage,
@@ -27,13 +35,15 @@ import {
   type Node as CoreNode,
   type NodeApproval,
   type NodeComment,
+  type OpenProposal,
   type Proposal,
+  type ProposalMergeTarget,
   type ProposalDetail,
   type ProposeInput,
   type StatusDef,
 } from '@mindblown/core';
 import { db } from '../db/connection.js';
-import { users } from '../db/schema.js';
+import { maps, users } from '../db/schema.js';
 import * as commentDb from '../db/comments.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
@@ -41,7 +51,7 @@ import * as permDb from '../db/permissions.js';
 import * as proposalDb from '../db/proposals.js';
 import { recordEvent } from '../db/events.js';
 import { approvalForNewNode } from './trustPolicy.js';
-import { writeStamp } from './approvals.js';
+import { mapsInScope, writeStamp } from './approvals.js';
 import { toNodeComment } from './comments.js';
 import { broadcast } from '../ws.js';
 
@@ -109,6 +119,51 @@ export async function listProposals(mapId: string): Promise<Proposal[]> {
   return assemble(mapId, await proposalDb.listProposals(mapId));
 }
 
+/**
+ * The proposals waiting for a decision on every live map the reader can
+ * view (the Approvals page, the header count, the daily mail), oldest
+ * first — each saying whether the reader may decide.
+ */
+export async function listOpenProposals(userId: string): Promise<OpenProposal[]> {
+  const inScope = await mapsInScope(userId, {});
+  if ('status' in inScope || inScope.length === 0) return [];
+  const proposed = await nodeDb.listProposedNodes(inScope.map((m) => m.id));
+  const ids = await proposalDb.proposalNodeIds(proposed.map((n) => n.id));
+  const withProposals = new Set(proposed.filter((n) => ids.has(n.id)).map((n) => n.mapId));
+  const out: OpenProposal[] = [];
+  for (const m of inScope) {
+    if (!withProposals.has(m.id)) continue;
+    const open = (await listProposals(m.id)).filter((p) => p.stage === 'proposed');
+    if (open.length === 0) continue;
+    const canDecide = (await deciderRefusal(userId, m.id)) === null;
+    out.push(...open.map((p) => ({ ...p, mapName: m.name, canDecide })));
+  }
+  return out.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+}
+
+/**
+ * What "Merge into…" offers for this proposal: the map's open tickets and
+ * the other waiting proposals — not done, not declined or merged away,
+ * not the root or the Proposals container.
+ */
+export async function mergeTargets(mapId: string, nodeId: string): Promise<ProposalMergeTarget[] | ProposalError> {
+  const row = await proposalOnMap(mapId, nodeId);
+  if ('code' in row) return row;
+  const data = await mapDb.getMap(mapId);
+  if (!data) return { status: 404, code: 'MAP_NOT_FOUND', message: `Map ${mapId} not found` };
+  const isDone = buildIsDonePredicate((await mapDb.getStatusWorkflow(mapId)) ?? []);
+  const proposals = await proposalDb.proposalNodeIds(data.nodes.map((n) => n.id));
+  const out: ProposalMergeTarget[] = [];
+  for (const n of data.nodes) {
+    if (n.id === nodeId || n.parentId === null || n.approval?.state === 'rejected') continue;
+    if (n.status === 'done' || n.status === 'cancelled' || isDone(n.status)) continue;
+    const isProposal = proposals.has(n.id);
+    if (!isProposal && n.text === PROPOSALS_PARENT && n.tags.includes(PROPOSAL_TAG)) continue;
+    out.push({ nodeId: n.id, title: n.text, isProposal, status: n.status ?? null });
+  }
+  return out;
+}
+
 async function proposalOnMap(mapId: string, nodeId: string): Promise<proposalDb.ProposalRow | ProposalError> {
   const row = await proposalDb.getProposal(nodeId);
   return row && row.mapId === mapId ? row : notFound(nodeId);
@@ -155,7 +210,9 @@ async function proposalsParent(mapId: string, userId: string): Promise<CoreNode 
       parentId: root.id,
       text: PROPOSALS_PARENT,
       description: 'Changes and additions readers of the map proposed. Each one waits for a decision: accept, merge into a ticket, or decline with a reason.',
-      tags: [PROPOSAL_TAG],
+      // `epic`: a container, never work — accepted proposals move out (fileInInbox), and the
+      // empty container must not turn into a briefed leaf the fleet picks up. It holds only as a leaf.
+      tags: [PROPOSAL_TAG, EPIC_HOLD_TAG],
       createdBy: userId,
     },
     undefined,
@@ -237,6 +294,40 @@ export async function deciderRefusal(userId: string, mapId: string): Promise<Pro
   return null;
 }
 
+/**
+ * Move an accepted proposal into the map's inbox — the node issue ingest
+ * files new tickets under (sync/githubIngest ensureInboxNode), made for
+ * the map's owner on first use like there. Best effort: the decision
+ * stands if the move fails. Returns the moved node, or null.
+ */
+async function fileInInbox(mapId: string, userId: string, node: CoreNode): Promise<CoreNode | null> {
+  try {
+    const [map] = await db.select({ owner: maps.createdBy, inboxId: maps.githubInboxNodeId }).from(maps).where(eq(maps.id, mapId));
+    if (!map) return null;
+    const { ensureInboxNode } = await import('../sync/githubIngest.js');
+    const inboxId = await ensureInboxNode(mapId, map.owner);
+    if (inboxId !== map.inboxId) {
+      const inbox = await nodeDb.getNode(inboxId);
+      if (inbox) broadcast(mapId, { type: 'node:created', node: inbox });
+    }
+    if (node.parentId === inboxId) return null;
+    const moved = await nodeDb.moveNode(node.id, inboxId);
+    if (!moved) return null;
+    broadcast(mapId, { type: 'node:moved', nodeId: node.id, newParentId: inboxId });
+    await recordEvent({ mapId, nodeId: node.id, userId, eventType: 'node.moved', oldValue: { parentId: node.parentId }, newValue: { parentId: inboxId } }).catch(() => {});
+    // A container made before Contributions 4/5 lacks the `epic` hold: once emptied it would read as a ready leaf.
+    const old = node.parentId ? await nodeDb.getNode(node.parentId) : null;
+    if (old && old.text === PROPOSALS_PARENT && old.tags.includes(PROPOSAL_TAG) && !old.tags.includes(EPIC_HOLD_TAG)) {
+      const tagged = await nodeDb.updateNode(old.id, { tagsAppend: [EPIC_HOLD_TAG] });
+      if (tagged) broadcast(mapId, { type: 'node:updated', nodeId: old.id, fields: ['tags'], node: tagged });
+    }
+    return moved;
+  } catch (err) {
+    console.warn(`[proposals] ${node.id} accepted, but could not be moved into the inbox:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
 export interface DecideOutcome {
   proposal: Proposal;
   /** The proposal node with its new stamp — for the node:updated fan-out. */
@@ -273,8 +364,10 @@ export async function decideProposal(mapId: string, nodeId: string, userId: stri
     at: new Date().toISOString(),
   };
   const note = input.decision === 'merge' ? `merged into ${target!.id}` : (reason ?? undefined);
-  const saved = await writeStamp(userId, node, stamp, note);
-  if ('code' in saved) return saved;
+  const stamped = await writeStamp(userId, node, stamp, note);
+  if ('code' in stamped) return stamped;
+  // Accepted: normal work — filed where ticket intake files it, so it no longer sits among the waiting proposals.
+  const saved = input.decision === 'accept' ? ((await fileInInbox(mapId, userId, stamped)) ?? stamped) : stamped;
   await proposalDb.setDecision(nodeId, { declineReason: reason, mergedInto: target?.id ?? null });
 
   if (target) {

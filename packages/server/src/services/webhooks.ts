@@ -27,7 +27,9 @@
  *     Once per ticket until a `node:updated` writes it approved or
  *     rejected (routes/approvals announceApproval) — a later proposal is
  *     news again. A Slack channel posts it with Approve / Reject and edits
- *     it once decided (#714, services/slackChannel.ts).
+ *     it once decided (#714, services/slackChannel.ts). A proposal
+ *     (Contributions 4/5) never sends it: the deciders read proposals in
+ *     the daily mail, batched per map.
  *
  * The dedupe ledger (`webhook_sent`, db/webhooks claimSends): node.question
  * (key = ask id), node.blocked and ticket.proposed (node id) and
@@ -103,6 +105,7 @@ import type {
 } from '@mindblown/core';
 import * as hookDb from '../db/webhooks.js';
 import * as mapDb from '../db/maps.js';
+import { proposalNodeIds } from '../db/proposals.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import { decrypt, encrypt, isEncrypted } from '../crypto.js';
 import { slackConfigured } from '../lib/slack.js';
@@ -576,6 +579,8 @@ export async function handleBroadcast(mapId: string, message: unknown): Promise<
     if (node.approval?.state !== 'proposed') return;
     try {
       if (!(await listened(mapId))) return;
+      // A proposal (Contributions 4/5) is no ping: the deciders get it in the daily mail.
+      if ((await proposalNodeIds([node.id])).size > 0) return;
       await emitWebhookEvents(mapId, proposedItems(node, (await mapDb.getStatusWorkflow(mapId)) ?? []));
     } catch (err) {
       console.warn(`[webhooks] node:created on map ${mapId} failed:`, err instanceof Error ? err.message : err);
@@ -609,7 +614,7 @@ export async function handleBroadcast(mapId: string, message: unknown): Promise<
     if (approval && node.approval?.state !== 'proposed') await forgetSent('ticket.proposed', mapId, [node.id]);
     await emitWebhookEvents(mapId, [
       ...webhookEventsForNodeUpdate(fields, node, workflow).map((e) => (e.event === 'node.blocked' ? { ...e, dedupeKey: node.id } : e)),
-      ...(approval ? proposedItems(node, workflow) : []),
+      ...(approval && node.approval?.state === 'proposed' && (await proposalNodeIds([node.id])).size === 0 ? proposedItems(node, workflow) : []),
     ]);
   } catch (err) {
     console.warn(`[webhooks] node:updated on map ${mapId} failed:`, err instanceof Error ? err.message : err);

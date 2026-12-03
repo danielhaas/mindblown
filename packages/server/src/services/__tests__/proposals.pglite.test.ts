@@ -13,6 +13,8 @@ vi.mock('../../db/connection.js', async () => (await import('../../test/pgliteDb
 const broadcast = vi.hoisted(() => vi.fn());
 vi.mock('../../ws.js', () => ({ broadcast }));
 vi.mock('../slackChannel.js', () => ({ slackChannelDecided: vi.fn(async () => {}) }));
+const sendPush = vi.hoisted(() => vi.fn(async () => true));
+vi.mock('../../lib/pushover.js', () => ({ pushoverConfigured: () => true, sendPush }));
 
 import { PROPOSAL_TAG, PROPOSALS_PARENT } from '@mindblown/core';
 import { db } from '../../db/connection.js';
@@ -20,7 +22,19 @@ import { mapPermissions, maps, nodes, users, workspaces } from '../../db/schema.
 import { truncateAll } from '../../test/pgliteDb.js';
 import * as nodeDb from '../../db/nodes.js';
 import { readyNodes } from '../orchestration.js';
-import { type ProposalError, commentOnProposal, decideProposal, getProposal, listProposals, propose, supportProposal } from '../proposals.js';
+import {
+  type ProposalError,
+  commentOnProposal,
+  decideProposal,
+  getProposal,
+  listOpenProposals,
+  listProposals,
+  mergeTargets,
+  propose,
+  supportProposal,
+} from '../proposals.js';
+import { listPendingApprovals } from '../approvals.js';
+import { runApprovalNotifications } from '../approvalNotifications.js';
 
 let owner: string;
 let editor: string;
@@ -189,5 +203,94 @@ describe('proposals (PGlite)', () => {
     await nodeDb.updateNode(ticket.id, { status: 'done' });
     const done = ok(await getProposal(mapId, a.nodeId));
     expect(done).toMatchObject({ stage: 'done', mergedInto: { nodeId: ticket.id, title: 'PDF export' } });
+  });
+});
+
+describe("the decider's inbox (Contributions 4/5, PGlite)", () => {
+  it('lists waiting proposals across maps, apart from the approvals; deciders are the owner and editors', async () => {
+    const a = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));
+    const b = ok(await propose(mapId, reader, { kind: 'change', title: 'Call it a goal', anchor }));
+    ok(await supportProposal(mapId, b.nodeId, editor, true));
+    const plain = await nodeDb.createNode({ mapId, parentId: rootId, text: 'From outside', createdBy: owner, reportedBy: { kind: 'forge', provider: 'github', login: 'stranger' } });
+
+    const forEditor = await listOpenProposals(editor);
+    expect(forEditor.map((p) => [p.nodeId, p.mapName, p.canDecide])).toEqual([[a.nodeId, 'Navy', true], [b.nodeId, 'Navy', true]]);
+    expect(forEditor[1].supporters.map((s) => s.userId)).toEqual([editor]);
+    expect((await listOpenProposals(owner)).every((p) => p.canDecide)).toBe(true);
+    // A reader sees them and may not decide; a fleet key never decides.
+    expect((await listOpenProposals(reader)).map((p) => p.canDecide)).toEqual([false, false]);
+    expect((await listOpenProposals(fleetKey)).map((p) => p.canDecide)).toEqual([false, false]);
+
+    // Proposals are not approval rows (decided by edit, batched in the mail); a plain proposed ticket still is.
+    const approvals = await listPendingApprovals(owner, {});
+    if ('status' in approvals) throw new Error('approvals refused');
+    const ids = approvals.items.map((i) => i.nodeId);
+    expect(ids).not.toContain(a.nodeId);
+    expect(ids).not.toContain(b.nodeId);
+    if ((await row(plain.id)).approval) expect(ids).toContain(plain.id);
+
+    // Decided ones leave the list.
+    ok(await decideProposal(mapId, a.nodeId, editor, { decision: 'decline', reason: 'Print does it.' }));
+    expect((await listOpenProposals(editor)).map((p) => p.nodeId)).toEqual([b.nodeId]);
+  });
+
+  it('accept files the node in the map\'s inbox, the place issue ingest files new tickets', async () => {
+    await db.update(maps).set({ rootNodeId: rootId }).where(eq(maps.id, mapId));
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export the map as PDF', description: 'One page per branch.' }));
+    const proposalsParent = (await row(p.nodeId)).parentId;
+    // A container made before Contributions 4/5, without the epic hold, gets it once emptied.
+    await nodeDb.updateNode(proposalsParent!, { tagsRemove: ['epic'] });
+    const out = ok(await decideProposal(mapId, p.nodeId, editor, { decision: 'accept' }));
+    const [map] = await db.select().from(maps).where(eq(maps.id, mapId));
+    expect(map.githubInboxNodeId).toBeTruthy();
+    const moved = await row(p.nodeId);
+    expect(moved.parentId).toBe(map.githubInboxNodeId);
+    expect(moved.parentId).not.toBe(proposalsParent);
+    expect(out.node.parentId).toBe(map.githubInboxNodeId);
+    const inbox = await row(map.githubInboxNodeId!);
+    expect(inbox.parentId).toBe(rootId);
+    expect(broadcast).toHaveBeenCalledWith(mapId, expect.objectContaining({ type: 'node:moved', nodeId: p.nodeId, newParentId: map.githubInboxNodeId }));
+    // Normal work the fleet can pick up — the inbox does not hold it back.
+    const ready = await readyNodes(mapId, { sprint: 'all' });
+    // The emptied "Proposals" container is no work for the fleet.
+    expect(ready.ready.map((n) => n.id)).not.toContain(proposalsParent);
+    expect(ready.ready.map((n) => n.id)).toContain(p.nodeId);
+
+    // A second accept reuses the inbox.
+    const q = ok(await propose(mapId, reader, { kind: 'addition', title: 'Dark mode' }));
+    ok(await decideProposal(mapId, q.nodeId, owner, { decision: 'accept' }));
+    expect((await row(q.nodeId)).parentId).toBe(map.githubInboxNodeId);
+    expect((await row(proposalsParent!)).tags).toContain('epic');
+  });
+
+  it('"Merge into…" offers open tickets and other waiting proposals — not itself, the container, or declined ones', async () => {
+    const ticket = await nodeDb.createNode({ mapId, parentId: rootId, text: 'PDF export', createdBy: owner, reportedBy: { kind: 'user', userId: owner } });
+    const finished = await nodeDb.createNode({ mapId, parentId: rootId, text: 'Old thing', createdBy: owner, reportedBy: { kind: 'user', userId: owner } });
+    await nodeDb.updateNode(finished.id, { status: 'done' });
+    const a = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));
+    const b = ok(await propose(mapId, reader, { kind: 'addition', title: 'PDF please' }));
+    const c = ok(await propose(mapId, reader, { kind: 'addition', title: 'Nope' }));
+    ok(await decideProposal(mapId, c.nodeId, owner, { decision: 'decline', reason: 'no' }));
+
+    const targets = await mergeTargets(mapId, a.nodeId);
+    if ('code' in targets) throw new Error(targets.message);
+    expect(targets.map((t) => [t.title, t.isProposal])).toEqual(expect.arrayContaining([['PDF export', false], ['PDF please', true]]));
+    const ids = targets.map((t) => t.nodeId);
+    expect(ids).toContain(ticket.id);
+    expect(ids).toContain(b.nodeId);
+    expect(ids).not.toContain(a.nodeId);
+    expect(ids).not.toContain(c.nodeId);
+    expect(ids).not.toContain(finished.id);
+    expect(ids).not.toContain(rootId);
+    expect(targets.some((t) => t.title === PROPOSALS_PARENT)).toBe(false);
+    expect(await mergeTargets(otherMap, a.nodeId)).toMatchObject({ status: 404 });
+  });
+
+  it('filing three proposals sends no push — they wait for the daily mail', async () => {
+    for (const title of ['One', 'Two', 'Three']) ok(await propose(mapId, reader, { kind: 'addition', title }));
+    const later = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const out = await runApprovalNotifications(later);
+    expect(out).toEqual({ pushed: 0, errors: [] });
+    expect(sendPush).not.toHaveBeenCalled();
   });
 });
