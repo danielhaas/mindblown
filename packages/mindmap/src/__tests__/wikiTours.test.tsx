@@ -131,8 +131,8 @@ describe('Tours in the wiki', () => {
     expect(useMindmapStore.getState().wikiTour).toBe(TOUR_DEFAULT);
 
     const rail = within(await screen.findByRole('complementary', { name: 'Showcase chapters' }));
-    // Title, then the reading time.
-    expect(rail.getAllByRole('button').map((b) => b.textContent)).toEqual(['●1. Chapter 02 min', '●2. How it is built2 min']);
+    // Title, then the reading time (from the words).
+    expect(rail.getAllByRole('button').map((b) => b.textContent)).toEqual(['●1. Chapter 01 min', '●2. How it is built1 min']);
     expect(within(list).getByRole('button', { name: 'Navy tour' }).getAttribute('aria-current')).toBe('page');
 
     fireEvent.click(rail.getByRole('button', { name: /How it is built/ }));
@@ -211,6 +211,36 @@ describe('Tours in the wiki', () => {
     m.getShowcase.mockResolvedValue({ showcase: showcase(), chapters: [chapter(0)] });
     render(<DocsView />);
     fireEvent.click(await within(await tours()).findByRole('button', { name: 'Navy tour' }));
+    expect(await screen.findByRole('complementary', { name: 'Showcase chapters' })).toBeTruthy();
+  });
+});
+
+describe('First visit: the tour, not the README', () => {
+  const access = (welcome: boolean, mapId = 'm1') => ({ mapId, permission: 'view', roleLabel: 'Teammate', invitedByName: 'Dan', welcome }) as never;
+
+  it('an invited person who already dismissed the welcome lands on the home page', async () => {
+    setMap({ admin: false });
+    useMindmapStore.setState({ mapAccess: access(false) });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Navy' });
+    await tours();
+    expect(useMindmapStore.getState().wikiTour).toBeNull();
+  });
+
+  it('a link to a page wins over the tour', async () => {
+    setMap({ admin: false });
+    useMindmapStore.setState({ mapAccess: access(true), wikiPage: 'docs/architecture.md' });
+    render(<DocsView />);
+    await tours();
+    await waitFor(() => expect(m.getShowcase).toHaveBeenCalled());
+    expect(useMindmapStore.getState().wikiTour).toBeNull();
+  });
+
+  it('a first visit to a map with a published tour opens the tour', async () => {
+    setMap({ admin: false });
+    useMindmapStore.setState({ mapAccess: access(true) });
+    render(<DocsView />);
+    await waitFor(() => expect(useMindmapStore.getState().wikiTour).toBe(TOUR_DEFAULT));
     expect(await screen.findByRole('complementary', { name: 'Showcase chapters' })).toBeTruthy();
   });
 });

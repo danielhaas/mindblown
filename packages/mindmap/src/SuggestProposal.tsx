@@ -56,9 +56,12 @@ export function SuggestDialog({
   noAi = false,
   onOpenDoc,
   onClose,
+  initialText = '',
 }: {
   mapId: string;
   kind: ProposalKind;
+  /** What the idea starts with (the tour's "Tell the team": "From the tour: "). */
+  initialText?: string;
   /** The wiki paragraph a change is about. */
   anchor?: ProposalAnchor | null;
   /** No AI on the map: the words are filed as written. */
@@ -68,7 +71,7 @@ export function SuggestDialog({
   onClose: () => void;
 }) {
   const [step, setStep] = useState<Step>({ kind: 'write' });
-  const [text, setText] = useState('');
+  const [text, setText] = useState(initialText);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -163,6 +166,7 @@ export function SuggestDialog({
                 onChange={(e) => setText(e.target.value)}
                 rows={5}
                 autoFocus
+                onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
                 disabled={busy}
                 placeholder="In your own words — it doesn't have to be polished."
                 style={field}
