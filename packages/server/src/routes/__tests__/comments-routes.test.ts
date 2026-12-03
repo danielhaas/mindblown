@@ -58,6 +58,8 @@ async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
   app.addHook('onRequest', async (req) => {
     req.userId = 'user-1';
+    // A person in the app (session JWT) when the test says so; else an agent.
+    if (req.headers['x-actor'] === 'person') req.actor = 'person';
   });
   await app.register(commentRoutes);
   return app;
@@ -113,10 +115,11 @@ describe('GET comments — ?kind&since', () => {
   });
 
   it('forwards kind and since to the DB filter', async () => {
+    // A view-only person reads every comment (agents get only edit users' — readerComments.pglite.test.ts).
     mocks.permission = 'view';
     mocks.listComments.mockResolvedValue([row()]);
     const app = await buildApp();
-    const res = await app.inject({ method: 'GET', url: `${BASE}?kind=fleet-note&since=2026-11-19T09:30:00Z` });
+    const res = await app.inject({ method: 'GET', url: `${BASE}?kind=fleet-note&since=2026-11-19T09:30:00Z`, headers: { 'x-actor': 'person' } });
     expect(res.statusCode).toBe(200);
     expect(mocks.listComments).toHaveBeenCalledWith('n-1', { kind: 'fleet-note', since: new Date('2026-11-19T09:30:00Z') });
     expect(res.json()).toEqual([expect.objectContaining({ id: 'c-1', kind: 'fleet-note', createdAt: '2026-11-19T10:00:00.000Z' })]);

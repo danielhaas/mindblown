@@ -693,7 +693,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       await requireNodeOnMap(mapId, nodeId);
       const filter = commentService.parseCommentFilter(opts ?? {});
       if (commentService.isCommentError(filter)) throw new Error(filter.message);
-      return (await commentDb.listComments(nodeId, filter)).map(commentService.toNodeComment);
+      return (await commentService.listCommentsForAgent(mapId, nodeId, filter)).map(commentService.toNodeComment);
     },
     async ackFleetNote(mapId, nodeId, commentId, deliveredAt) {
       await requireNodeOnMap(mapId, nodeId);

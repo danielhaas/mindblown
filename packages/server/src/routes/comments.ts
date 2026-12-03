@@ -3,7 +3,7 @@ import * as commentDb from '../db/comments.js';
 import * as nodeDb from '../db/nodes.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { broadcast } from '../ws.js';
-import { ackFleetNote, isCommentError, parseCommentFilter, parseCommentKind, type CommentError } from '../services/comments.js';
+import { ackFleetNote, isCommentError, listCommentsForAgent, parseCommentFilter, parseCommentKind, type CommentError } from '../services/comments.js';
 
 const sendError = (reply: import('fastify').FastifyReply, e: CommentError) =>
   reply.status(e.status).send({ error: { code: e.code, message: e.message } });
@@ -53,13 +53,17 @@ export async function commentRoutes(app: FastifyInstance): Promise<void> {
 
   // ── GET /api/maps/:mapId/nodes/:nodeId/comments — List comments ─
   // ?kind=fleet-note&since=<iso>: the fleet worker's cheap poll for new notes.
+  // A person sees every comment; an agent (API key, /mcp, headless token)
+  // only those by edit users, plus a count line for the readers' ones.
   app.get<{ Params: { mapId: string; nodeId: string }; Querystring: { kind?: string; since?: string } }>(
     '/api/maps/:mapId/nodes/:nodeId/comments',
     async (req, reply) => {
       const filter = parseCommentFilter(req.query ?? {});
       if (isCommentError(filter)) return sendError(reply, filter);
-      const allComments = await commentDb.listComments(req.params.nodeId, filter);
-      return reply.send(allComments);
+      const list = req.actor === 'person'
+        ? await commentDb.listComments(req.params.nodeId, filter)
+        : await listCommentsForAgent(req.params.mapId, req.params.nodeId, filter);
+      return reply.send(list);
     },
   );
 

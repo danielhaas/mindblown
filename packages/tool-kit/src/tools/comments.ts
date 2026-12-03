@@ -52,7 +52,8 @@ export const listNotesToAgentTool = defineTool({
     'first, each with its id, author and whether the fleet worker has picked',
     'it up. `since` (ISO 8601) returns only notes written after it — the',
     "worker passes its claim time. Read-only. Pass `kind: 'all'` for every",
-    'comment on the node instead.',
+    'comment on the node instead. Comments by people without edit on the map',
+    'are left out and counted on one line; ask a person with edit to quote them.',
   ].join('\n'),
   schema: {
     mapId: z.string().describe('The map ID'),
