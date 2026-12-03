@@ -6,6 +6,7 @@
  */
 import { isCommentKind, type CommentKind, type NodeComment } from '@mindblown/core';
 import * as commentDb from '../db/comments.js';
+import * as permDb from '../db/permissions.js';
 
 export interface CommentError {
   status: 400 | 404 | 409;
@@ -97,4 +98,56 @@ export function toNodeComment(row: CommentRow): NodeComment {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/** The line that stands in for the comments an agent is not shown. */
+export function readersHiddenLine(n: number): string {
+  return `${n} comment${n === 1 ? '' : 's'} from readers ${n === 1 ? 'is' : 'are'} not shown to agents; a person with edit can quote what matters.`;
+}
+
+/** Id of the stand-in line — not a comment row, nothing to ack or edit. */
+export const READERS_HIDDEN_ID = 'readers-hidden';
+
+type ListedRow = Awaited<ReturnType<typeof commentDb.listComments>>[number];
+
+/**
+ * A node's comments as an agent may read them — the one rule for every
+ * agent-facing comment read (the worker's ticket fetch, the MCP comment
+ * tools, the in-app chat). Anyone with view on a map can comment on a
+ * proposal, and an accepted proposal is a ticket the fleet pulls: a
+ * reader's comment would steer the agent past the approval gate (#492).
+ * So comments whose author is below edit on the map NOW are left out and
+ * replaced by one line with their count. People see every comment (the
+ * plain list). Fleet notes need edit to write; a poll for them gets no
+ * stand-in line, since the worker acks every note it lists.
+ */
+export async function listCommentsForAgent(
+  mapId: string,
+  nodeId: string,
+  filter: commentDb.ListCommentsFilter = {},
+): Promise<ListedRow[]> {
+  const rows = await commentDb.listComments(nodeId, filter);
+  const trusted = new Map<string, boolean>();
+  for (const userId of new Set(rows.map((r) => r.userId))) {
+    trusted.set(userId, permDb.hasPermission(await permDb.getPermission(mapId, userId), 'edit'));
+  }
+  const shown = rows.filter((r) => trusted.get(r.userId));
+  const hidden = rows.length - shown.length;
+  if (hidden === 0 || filter.kind === 'fleet-note') return shown;
+  const at = rows[rows.length - 1].createdAt;
+  return [
+    ...shown,
+    {
+      id: READERS_HIDDEN_ID,
+      nodeId,
+      userId: '',
+      text: readersHiddenLine(hidden),
+      kind: 'comment',
+      deliveredAt: null,
+      createdAt: at,
+      updatedAt: at,
+      userName: 'MindBlown',
+      userEmail: '',
+    },
+  ];
 }
