@@ -240,6 +240,8 @@ describe('POST /api/maps/:id/wiki-setup/reader-fix ("File a fix")', () => {
     expect(node.tags).toEqual([WIKI_READER_FIX_TAG]);
     expect(node.description).toContain('Doc `docs/operations.md` names `deploy/ship.sh`');
     expect(node.description).toMatch(/Only from files readers may see/);
+    // The fleet stops at the PR: the docs check runs before a rewrite merges.
+    expect(node.approval?.merge ?? 'pr-only').toBe('pr-only');
 
     const again = await app.inject({ method: 'POST', url: `/api/maps/${mapId}/wiki-setup/reader-fix`, headers: { 'x-user': ids.owner } });
     expect(again.statusCode).toBe(200);

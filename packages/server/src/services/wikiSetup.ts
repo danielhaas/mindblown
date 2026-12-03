@@ -318,7 +318,7 @@ export async function fileReaderFix(mapId: string, userId: string | null): Promi
   if (summary.hits.length === 0) return { node: null, created: false, hits: [], message: 'No doc or tour section cites a file hidden from readers — nothing to fix.' };
   if (!map.rootNodeId) throw new WikiSetupError(409, 'NO_ROOT', 'The map has no root node to put the ticket under');
   const reporter = userId ?? map.createdBy;
-  const node = await nodeDb.createNode({
+  let node = await nodeDb.createNode({
     mapId,
     parentId: map.rootNodeId,
     text: readerFixTicketTitle(map.name, summary.hits.length),
@@ -327,6 +327,10 @@ export async function fileReaderFix(mapId: string, userId: string | null): Promi
     createdBy: reporter,
     reportedBy: userReporter(reporter),
   });
+  // Like the docs fill: the fleet stops at the open PR, so the docs check (hidden citations) runs before it merges.
+  if (node.approval && node.approval.merge !== 'pr-only') {
+    node = (await nodeDb.setApproval(node.id, { ...node.approval, merge: 'pr-only' }, node.approval.state)) ?? node;
+  }
   broadcast(mapId, { type: 'node:created', node });
   await recordEvent({
     mapId,
