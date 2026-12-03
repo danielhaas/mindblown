@@ -52,6 +52,7 @@ import * as asksInbox from '../services/asksInbox.js';
 import * as approvals from '../services/approvals.js';
 import * as proposals from '../services/proposals.js';
 import * as decisions from '../services/decisions.js';
+import * as people from '../services/people.js';
 import { waitingOnHumansForUser } from '../services/waitingOnHumans.js';
 import * as reporterChecks from '../services/reporterCheck.js';
 import * as prMerge from '../services/prMerge.js';
@@ -667,6 +668,16 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       return items;
     },
 
+    // ── People (Onboarding 6/6): the page as this user sees it; their own entry.
+    async listPeople(mapId) {
+      return people.peoplePage(mapId, userId);
+    },
+    async setMyPeopleEntry(mapId, input) {
+      const r = await people.setMyProfile(mapId, userId, input);
+      if ('status' in r) throw new Error(r.message);
+      return r;
+    },
+
     // ── Waiting on humans ─────────────────────────────────────────
     async waitingOnHumans(fleetId) {
       const fleets = await waitingOnHumansForUser(userId, fleetId);
@@ -879,6 +890,7 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'listProposals',
   'getProposal',
   'listDecisions',
+  'listPeople',
 ]);
 
 /**
@@ -891,6 +903,8 @@ export const CHAT_BACKEND_VIEW_WRITE_METHODS: ReadonlySet<keyof ToolBackend> = n
   'propose',
   'commentOnProposal',
   'supportProposal',
+  // A person's own People entry (Onboarding 6/6).
+  'setMyPeopleEntry',
 ]);
 
 /** Backend methods that need admin on the map — what REST asks for the same action. */

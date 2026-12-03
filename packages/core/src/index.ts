@@ -991,3 +991,21 @@ export {
   DECISION_MATCH_THRESHOLD,
 } from './decisions.js';
 export type { DecisionSource, DecisionOutcome, DecisionEntry, DecisionList, DecisionLine, DecisionNode, AnsweredAsk, RevertedDocChange } from './decisions.js';
+
+// People page (Onboarding 6/6)
+export {
+  MAX_KNOWS_ABOUT,
+  AGENT_RECENT_DAYS,
+  AGENT_BUILDS_SHOWN,
+  validateProfileInput,
+  normalizeKnowsAbout,
+  memberByName,
+  buildContributions,
+  contributionSummary,
+  peopleEntries,
+  knowsWords,
+  knowsAboutSignals,
+  fleetSessionHost,
+  agentEntries,
+} from './people.js';
+export type { PersonProfile, PeopleMember, ContributionLink, Contributions, PersonEntry, AgentBuild, AgentEntry, PeoplePage, PersonProfileInput, FinishedClaim } from './people.js';

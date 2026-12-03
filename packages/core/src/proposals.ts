@@ -86,6 +86,8 @@ export interface ProposalShipped {
   /** When the ship was seen (and the proposer told); null when the sweep has not run yet. */
   at: string | null;
   changes: ProposalChangeLink[];
+  /** The wiki page the docs change credits the proposer on (People page, Onboarding 6/6); null when none. */
+  wikiPath?: string | null;
 }
 
 /** One proposal with its comments, oldest first. */
