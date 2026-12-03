@@ -214,7 +214,7 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
       <div data-testid="proposals-section">
         <h2 style={{ margin: '20px 0 4px', fontSize: 16, fontWeight: 700, color: '#1e293b' }}>Proposals</h2>
         <p style={{ margin: '0 0 12px', fontSize: 13, color: '#64748b' }}>
-          Changes and additions readers proposed. Accept files one in the map's inbox, ready for the fleet; merge folds it into an open ticket or proposal with its supporters; a decline needs a reason the proposer sees.
+          Changes and additions readers proposed. Accept files one in the map's inbox, ready for the fleet; merge folds it into an open ticket or proposal with its supporters (a proposal also gets its comments); a decline needs a reason the proposer sees.
         </p>
         {proposals.error && !proposals.items && <Muted>Proposals unavailable: {proposals.error}</Muted>}
         {proposalCards}
@@ -755,7 +755,7 @@ export function ProposalRow({
                   target &&
                   decide(
                     { decision: 'merge', mergedInto: target.nodeId },
-                    `↪ Merged: ${p.title} into ${target.title}${target.isProposal ? ' — its supporters moved along' : ''}`,
+                    `↪ Merged: ${p.title} into ${target.title} — its supporters moved along`,
                   )
                 }
                 style={btn('primary', busy || !target)}

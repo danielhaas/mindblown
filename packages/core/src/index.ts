@@ -913,6 +913,10 @@ export {
   validateProposalComment,
   proposalStage,
   proposalDigestLine,
+  isOpenProposal,
+  sortProposals,
+  paragraphProposals,
+  proposalMarkerLabel,
 } from './proposals.js';
 export type {
   ProposalKind,
@@ -927,6 +931,7 @@ export type {
   OpenProposal,
   OpenProposalList,
   ProposalMergeTarget,
+  ProposalSort,
 } from './proposals.js';
 // "Suggest a change" / "Suggest an idea" (Contributions 2/5): the AI step and the duplicate offer
 export {

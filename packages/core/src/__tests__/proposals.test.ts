@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { proposalStage, validateDecideInput, validateProposalComment, validateProposeInput } from '../proposals.js';
+import {
+  paragraphProposals,
+  proposalMarkerLabel,
+  sortProposals,
+  proposalStage,
+  validateDecideInput, validateProposalComment,
+  validateProposeInput,
+  type ProposalStage,
+} from '../proposals.js';
 import type { NodeApproval, StatusDef } from '../types.js';
 
 const WF: StatusDef[] = [
@@ -72,5 +80,51 @@ describe('validateProposalComment', () => {
     expect(validateProposalComment('  ')).toMatch(/required/);
     expect(validateProposalComment(3)).toMatch(/required/);
     expect(validateProposalComment('x'.repeat(5001))).toMatch(/5000/);
+  });
+});
+
+describe('the wiki\'s Proposals list and paragraph markers (Contributions 3/5)', () => {
+  const p = (id: string, stage: ProposalStage, createdAt: string, supporters: number, anchor: { docPath: string; quote: string } | null = null) => ({
+    id,
+    stage,
+    createdAt,
+    kind: anchor ? ('change' as const) : ('addition' as const),
+    anchor,
+    supporters: Array.from({ length: supporters }, (_, i) => ({ userId: `u${i}`, userName: null, at: createdAt })),
+  });
+  const list = [
+    p('old-open', 'proposed', '2026-12-01T00:00:00Z', 3),
+    p('declined', 'declined', '2026-12-03T00:00:00Z', 9),
+    p('new-open', 'proposed', '2026-12-02T00:00:00Z', 1),
+    p('accepted', 'accepted', '2026-11-30T00:00:00Z', 1),
+    p('merged', 'merged', '2026-12-02T12:00:00Z', 0),
+  ];
+
+  it('open first, then newest', () => {
+    expect(sortProposals(list, 'newest').map((x) => x.id)).toEqual(['new-open', 'old-open', 'accepted', 'declined', 'merged']);
+  });
+
+  it('open first, then most supported (newest on a tie)', () => {
+    expect(sortProposals(list, 'supported').map((x) => x.id)).toEqual(['old-open', 'new-open', 'accepted', 'declined', 'merged']);
+  });
+
+  it('a paragraph counts its open change proposals — not closed ones, other paragraphs or pages', () => {
+    const quote = 'The API answers in JSON.';
+    const here = { docPath: 'docs/api.md', quote };
+    const items = [
+      p('a', 'proposed', '2026-12-01T00:00:00Z', 0, here),
+      p('b', 'in_progress', '2026-12-01T00:00:00Z', 0, { docPath: 'docs/api.md', quote: `${quote}\n` }),
+      p('declined', 'declined', '2026-12-01T00:00:00Z', 0, here),
+      p('merged', 'merged', '2026-12-01T00:00:00Z', 0, here),
+      p('done', 'done', '2026-12-01T00:00:00Z', 0, here),
+      p('other-para', 'proposed', '2026-12-01T00:00:00Z', 0, { docPath: 'docs/api.md', quote: 'Another paragraph.' }),
+      p('other-page', 'proposed', '2026-12-01T00:00:00Z', 0, { docPath: 'docs/guide.md', quote }),
+      p('addition', 'proposed', '2026-12-01T00:00:00Z', 0),
+    ];
+    const marked = paragraphProposals(items, 'docs/api.md', quote);
+    expect(marked.map((x) => x.id)).toEqual(['a', 'b']);
+    expect(proposalMarkerLabel(marked.length)).toBe('2 proposals');
+    expect(proposalMarkerLabel(1)).toBe('1 proposal');
+    expect(paragraphProposals(items, 'docs/api.md', '  ')).toEqual([]);
   });
 });

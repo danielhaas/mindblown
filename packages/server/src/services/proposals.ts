@@ -10,7 +10,8 @@
  *   view — propose, comment, +1, read every proposal on the map;
  *   edit — decide: accept (the node is approved, the fleet can take it),
  *          merge into another ticket on the map (rejected, pointing at
- *          it; a proposal target keeps the supporters), decline with a
+ *          it; the target keeps the supporters, a proposal target the
+ *          comments too — carryOver), decline with a
  *          reason (rejected). A fleet key never decides.
  *
  * The decider's inbox (Contributions 4/5): the Approvals page lists the
@@ -27,6 +28,7 @@ import {
   PROPOSALS_PARENT,
   proposalStage,
   proseMirrorToPlainText,
+  ticketRef,
   userReporter,
   validateDecideInput,
   validateProposalComment,
@@ -107,7 +109,7 @@ async function assemble(mapId: string, rows: proposalDb.ProposalRow[]): Promise<
       stage: proposalStage(node, r.mergedInto, target, workflow),
       approval: node.approval,
       declineReason: r.declineReason,
-      mergedInto: r.mergedInto ? { nodeId: r.mergedInto, title: target?.text ?? '' } : null,
+      mergedInto: r.mergedInto ? { nodeId: r.mergedInto, title: target?.text ?? '', ref: target ? (ticketRef(target.externalLinks)?.ref ?? null) : null } : null,
       supporters: supporters
         .filter((s) => s.nodeId === r.nodeId)
         .map((s) => ({ userId: s.userId, userName: s.userName, at: s.createdAt.toISOString() })),
@@ -332,6 +334,28 @@ async function fileInInbox(mapId: string, userId: string, node: CoreNode): Promi
   }
 }
 
+/**
+ * Duplicates keep their supporters (Contributions 3/5): the target — a
+ * proposal or a ticket — gets the merged one's +1s and its proposer, once
+ * each (never its own proposer). A proposal target also gets the
+ * discussion: each comment copied, under its author, saying where it came
+ * from — the merged one keeps its own thread and stays readable. A ticket
+ * of the plan takes no copied comments: a reader's words never land on a
+ * ticket the fleet may be working on (agents read its comments).
+ */
+async function carryOver(mapId: string, from: CoreNode, target: CoreNode): Promise<void> {
+  const carried = (await proposalDb.listSupporters([from.id])).map((s) => s.userId);
+  if (from.reportedBy?.kind === 'user') carried.push(from.reportedBy.userId);
+  const targetProposer = target.reportedBy?.kind === 'user' ? target.reportedBy.userId : null;
+  await proposalDb.addSupporters(target.id, [...new Set(carried)].filter((u) => u !== targetProposer));
+  if (!(await proposalDb.getProposal(target.id))) return;
+  for (const c of await commentDb.listComments(from.id, { kind: 'comment' })) {
+    const created = await commentDb.createComment({ nodeId: target.id, userId: c.userId, text: `(on “${from.text}”, merged here) ${c.text}` });
+    broadcast(mapId, { type: 'comment:created', nodeId: target.id, comment: toNodeComment({ ...created, userName: c.userName ?? null }) });
+  }
+  broadcast(mapId, { type: 'proposals:updated', nodeId: target.id });
+}
+
 export interface DecideOutcome {
   proposal: Proposal;
   /** The proposal node with its new stamp — for the node:updated fan-out. */
@@ -374,16 +398,7 @@ export async function decideProposal(mapId: string, nodeId: string, userId: stri
   const saved = input.decision === 'accept' ? ((await fileInInbox(mapId, userId, stamped)) ?? stamped) : stamped;
   await proposalDb.setDecision(nodeId, { declineReason: reason, mergedInto: target?.id ?? null });
 
-  if (target) {
-    // Duplicates keep their supporters: a proposal target gets this one's +1s and its proposer.
-    const targetRow = await proposalDb.getProposal(target.id);
-    if (targetRow) {
-      const carried = (await proposalDb.listSupporters([nodeId])).map((s) => s.userId);
-      if (node.reportedBy?.kind === 'user') carried.push(node.reportedBy.userId);
-      const targetProposer = target.reportedBy?.kind === 'user' ? target.reportedBy.userId : null;
-      await proposalDb.addSupporters(target.id, [...new Set(carried)].filter((u) => u !== targetProposer));
-    }
-  }
+  if (target) await carryOver(mapId, node, target);
   // The fan-out of an approval decision (routes/approvals announceApproval): open clients, the Approvals list, Slack channels.
   broadcast(mapId, { type: 'node:updated', nodeId, fields: ['approval'], node: saved });
   broadcast(mapId, { type: 'asks:updated', kind: 'approval', nodeId });

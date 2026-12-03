@@ -208,6 +208,53 @@ describe('proposals (PGlite)', () => {
   });
 });
 
+describe('merging duplicates in the wiki (Contributions 3/5, PGlite)', () => {
+  it('two readers +1 and comment; merged into another proposal, the target holds both supporters once each and the discussion', async () => {
+    const [second] = await db.insert(users).values({ email: 'k@test.invalid', name: 'Kai' }).returning();
+    await db.insert(mapPermissions).values({ mapId, userId: second.id, permission: 'view' });
+    const target = ok(await propose(mapId, editor, { kind: 'change', title: 'Paginate the list', anchor }));
+    const dup = ok(await propose(mapId, owner, { kind: 'change', title: 'Pages for the list', anchor }));
+
+    ok(await supportProposal(mapId, dup.nodeId, reader, true));
+    ok(await supportProposal(mapId, dup.nodeId, second.id, true));
+    ok(await commentOnProposal(mapId, dup.nodeId, reader, 'Yes, 500 rows is too many'));
+    ok(await commentOnProposal(mapId, dup.nodeId, second.id, 'Same here'));
+    // Already behind the target: counted once. The target's proposer backs the duplicate: not their own supporter.
+    ok(await supportProposal(mapId, target.nodeId, reader, true));
+    ok(await supportProposal(mapId, dup.nodeId, editor, true));
+
+    const merged = ok(await decideProposal(mapId, dup.nodeId, editor, { decision: 'merge', mergedInto: target.nodeId }));
+    expect(merged.proposal).toMatchObject({ stage: 'merged', mergedInto: { nodeId: target.nodeId, title: 'Paginate the list', ref: null } });
+
+    const after = ok(await getProposal(mapId, target.nodeId));
+    const ids = after.supporters.map((s) => s.userId);
+    expect(ids.sort()).toEqual([reader, second.id, owner].sort());
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(after.comments.map((c) => [c.userId, c.text])).toEqual([
+      [reader, '(on “Pages for the list”, merged here) Yes, 500 rows is too many'],
+      [second.id, '(on “Pages for the list”, merged here) Same here'],
+    ]);
+    // The merged one stays readable: its own thread and supporters are still there.
+    const old = ok(await getProposal(mapId, dup.nodeId));
+    expect(old.comments).toHaveLength(2);
+    expect(old.supporters).toHaveLength(3);
+  });
+
+  it('merged into a ticket: supporters move, comments stay off the ticket, the ticket\'s issue is #N', async () => {
+    const ticket = await nodeDb.createNode({ mapId, parentId: rootId, text: 'Pagination', createdBy: owner });
+    await db.update(nodes).set({ externalLinks: [{ provider: 'github', externalId: 'acme/navy#42', url: 'https://github.com/acme/navy/issues/42', isPullRequest: false }] as never }).where(eq(nodes.id, ticket.id));
+    const p = ok(await propose(mapId, reader, { kind: 'addition', title: 'Pages please' }));
+    ok(await supportProposal(mapId, p.nodeId, editor, true));
+    ok(await commentOnProposal(mapId, p.nodeId, editor, 'Agreed'));
+    const merged = ok(await decideProposal(mapId, p.nodeId, owner, { decision: 'merge', mergedInto: ticket.id }));
+    expect(merged.proposal.mergedInto).toMatchObject({ nodeId: ticket.id, ref: '#42' });
+    const { listSupporters } = await import('../../db/proposals.js');
+    expect((await listSupporters([ticket.id])).map((s) => s.userId).sort()).toEqual([editor, reader].sort());
+    const { listComments } = await import('../../db/comments.js');
+    expect(await listComments(ticket.id)).toHaveLength(0);
+  });
+});
+
 describe("the decider's inbox (Contributions 4/5, PGlite)", () => {
   it('lists waiting proposals across maps, apart from the approvals; deciders are the owner and editors', async () => {
     const a = ok(await propose(mapId, reader, { kind: 'addition', title: 'Export as PDF' }));

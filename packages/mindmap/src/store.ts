@@ -1690,6 +1690,12 @@ function handleWsMessage(
     return;
   }
 
+  // A proposal was filed, discussed, +1'd or decided — the wiki's Proposals list reloads (Contributions 3/5).
+  if (msg.type === 'proposals:updated') {
+    window.dispatchEvent(new CustomEvent('ws:proposals', { detail: msg }));
+    return;
+  }
+
   // A push landed on the repo's default branch (#550) — the Docs tab re-lists.
   if (msg.type === 'docs:updated') {
     window.dispatchEvent(new CustomEvent('ws:docs', { detail: msg }));

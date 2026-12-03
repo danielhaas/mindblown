@@ -63,8 +63,8 @@ export interface Proposal {
   approval: NodeApproval | null;
   /** Set when declined with a reason. */
   declineReason: string | null;
-  /** The ticket it was merged into; null otherwise. */
-  mergedInto: { nodeId: string; title: string } | null;
+  /** The ticket it was merged into — `ref` its forge issue ("#42") if it has one; null otherwise. */
+  mergedInto: { nodeId: string; title: string; ref?: string | null } | null;
   supporters: ProposalSupporter[];
   commentCount: number;
   createdAt: string;
@@ -224,4 +224,47 @@ export function proposalDigestLine(
     line += `, ${n} with ${plural(top, 'supporter', 'supporters')}`;
   }
   return line;
+}
+
+/**
+ * Still open — waiting for a decision, or accepted and not done yet.
+ * Declined, merged away and done ones are closed (they stay readable).
+ */
+export function isOpenProposal(p: Pick<Proposal, 'stage'>): boolean {
+  return p.stage === 'proposed' || p.stage === 'accepted' || p.stage === 'in_progress';
+}
+
+export type ProposalSort = 'newest' | 'supported';
+
+/**
+ * The wiki's "Proposals" list (Contributions 3/5): open ones first, then
+ * by the chosen order — newest, or most +1s (newest first on a tie).
+ */
+export function sortProposals<T extends Pick<Proposal, 'stage' | 'createdAt' | 'supporters'>>(items: readonly T[], by: ProposalSort): T[] {
+  const time = (p: T) => Date.parse(p.createdAt) || 0;
+  return [...items].sort((a, b) => {
+    const open = Number(isOpenProposal(b)) - Number(isOpenProposal(a));
+    if (open !== 0) return open;
+    if (by === 'supported') {
+      const s = b.supporters.length - a.supporters.length;
+      if (s !== 0) return s;
+    }
+    return time(b) - time(a);
+  });
+}
+
+/**
+ * The open change proposals anchored to one paragraph of a wiki page —
+ * the paragraph's marker ("2 proposals"). The quote is matched as the
+ * page renders it; surrounding whitespace does not count.
+ */
+export function paragraphProposals<T extends Pick<Proposal, 'kind' | 'anchor' | 'stage'>>(items: readonly T[], docPath: string, quote: string): T[] {
+  const q = quote.trim();
+  if (!q) return [];
+  return items.filter((p) => p.kind === 'change' && p.anchor?.docPath === docPath && p.anchor.quote.trim() === q && isOpenProposal(p));
+}
+
+/** The marker's text: "1 proposal", "2 proposals". */
+export function proposalMarkerLabel(n: number): string {
+  return `${n} ${n === 1 ? 'proposal' : 'proposals'}`;
 }
