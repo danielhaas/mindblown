@@ -86,6 +86,7 @@ import type {
 import type { DocDriftRun } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
+import { showToast } from './toast.js';
 
 // Empty = same origin. In dev, Vite proxies `/api` and `/ws` to the server
 // (see vite.config.ts); in production UI and API sit behind the same host
@@ -293,6 +294,25 @@ function notifyApiWrite(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(API_WRITE_EVENT));
 }
 
+/** Same refusal within this window = one toast (a burst of optimistic writes). */
+const REFUSED_DEDUPE_MS = 3000;
+let lastRefused: { text: string; at: number } | null = null;
+
+/**
+ * A write the server refused for lack of permission (403) says so on screen —
+ * every one, whichever panel sent it. Optimistic edits roll back silently in
+ * the store; without this the person believes the change (or the comment) was
+ * saved.
+ */
+export function announceWriteRefused(serverMessage: string | undefined): void {
+  const why = (serverMessage ?? '').trim().replace(/\.$/, '');
+  const text = why ? `Not saved — ${why.charAt(0).toLowerCase()}${why.slice(1)}.` : 'Not saved — you may not change this.';
+  const now = Date.now();
+  if (lastRefused && lastRefused.text === text && now - lastRefused.at < REFUSED_DEDUPE_MS) return;
+  lastRefused = { text, at: now };
+  showToast(text, undefined, { warn: true });
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
@@ -320,6 +340,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   markOnline();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    if (!isGet && res.status === 403) announceWriteRefused(body?.error?.message);
     throw new ApiError(
       res.status,
       body?.error?.message ?? res.statusText,
@@ -399,6 +420,8 @@ export interface MyWeeklyMap {
   mapEnabled: boolean;
   weekday: number;
   enabled: boolean;
+  /** Where it goes now: a Slack DM or mail; null = neither reaches the person. */
+  channel?: 'slack' | 'mail' | null;
 }
 
 export function getMyWeekly(): Promise<{ maps: MyWeeklyMap[] }> {
@@ -1235,6 +1258,7 @@ export function uploadMedia(
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(body as unknown as UploadedMedia);
       } else {
+        if (xhr.status === 403) announceWriteRefused(body?.error?.message);
         reject(
           new ApiError(
             xhr.status,

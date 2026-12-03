@@ -1,6 +1,7 @@
 /**
  * The shared markdown renderer (Docs tab, Showcase tab): GitHub-flavoured
- * markdown, and a ```mermaid block drawn as a diagram.
+ * markdown, and a ```mermaid block drawn as a diagram. Raw HTML stays
+ * unrendered, except `<img>`: drawn as the picture (htmlImagesToMarkdown).
  *
  * Mermaid rules:
  *   - the library loads only when a diagram block is on screen (or about
@@ -13,6 +14,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { htmlImagesToMarkdown } from '@mindblown/core';
 import { renderMermaid } from './mermaid.js';
 
 const DEFAULT_PLUGINS: Options['remarkPlugins'] = [remarkGfm];
@@ -31,7 +33,8 @@ export function Markdown({
   const merged = useMemo<Components>(() => ({ pre: MarkdownPre, ...components }), [components]);
   return (
     <ReactMarkdown remarkPlugins={remarkPlugins} components={merged}>
-      {children}
+      {/* Raw HTML is not rendered: a page's <img> tags become pictures, not text (feature tours). */}
+      {htmlImagesToMarkdown(children)}
     </ReactMarkdown>
   );
 }

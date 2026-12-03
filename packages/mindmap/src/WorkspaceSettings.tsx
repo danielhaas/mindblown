@@ -36,6 +36,7 @@ import { MapTrustPolicyPanel } from './MapTrustPolicyPanel.js';
 import { RepoCombobox } from './RepoCombobox.js';
 import { SETTINGS_HIGHLIGHT_MS, SETTINGS_SETTLE_MS } from './settingsLink.js';
 import { YourSetup } from './SetupView.js';
+import { useIsViewOnly } from './useCanEditMap.js';
 
 /** Panel names for the "this is a map setting" notice. */
 const ANCHOR_LABELS: Record<SettingsAnchor, string> = {
@@ -94,7 +95,12 @@ export function WorkspaceSettings({
   const [highlighted, setHighlighted] = useState<SettingsAnchor | null>(null);
   // "Your setup →" in a map's Settings switches these to the workspace's.
   const [personal, setPersonal] = useState(false);
-  const mapId = personal ? null : mapIdProp ?? null;
+  // A view-only reader has no map settings to change (the server refuses
+  // every one): their Settings are their own — notifications, password, Slack.
+  const viewOnlyHere = useIsViewOnly();
+  const openMapId = useMindmapStore((s) => s.currentMapId);
+  const viewOnly = viewOnlyHere && !!mapIdProp && openMapId === mapIdProp;
+  const mapId = personal || viewOnly ? null : mapIdProp ?? null;
   // An Open link in "Your setup" jumps within these Settings; a fresh object
   // each click so the same link scrolls again.
   const [jump, setJump] = useState<{ anchor: SettingsAnchor } | null>(null);

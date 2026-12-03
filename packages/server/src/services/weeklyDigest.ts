@@ -345,17 +345,20 @@ export interface MyWeeklyMap {
   weekday: number;
   /** The person's own switch for this map. */
   enabled: boolean;
+  /** Where it would go now (Slack DM or mail); null = neither is set up, or Slack is muted for this map. */
+  channel: WeeklyChannel | null;
 }
 
 /** The weekly message on each live map the person is on, with their switch. */
 export async function myWeekly(userId: string): Promise<MyWeeklyMap[]> {
   const live = (await mapDb.listMapsForUser(userId)).filter((m) => !m.archivedAt);
-  const rows = await weeklyDb.personRows(userId, live.map((m) => m.id));
+  const [rows, brief] = await Promise.all([weeklyDb.personRows(userId, live.map((m) => m.id)), routesDb.getUserBrief(userId)]);
   const out: MyWeeklyMap[] = [];
   for (const m of live) {
     const s = await weeklyDb.getMapWeekly(m.id);
     if (!s) continue;
-    out.push({ mapId: m.id, mapName: m.name, mapEnabled: s.enabled, weekday: s.weekday, enabled: rows.get(m.id)?.enabled ?? true });
+    const ch = await weeklyChannel(userId, m.id, brief?.email ?? null);
+    out.push({ mapId: m.id, mapName: m.name, mapEnabled: s.enabled, weekday: s.weekday, enabled: rows.get(m.id)?.enabled ?? true, channel: ch?.channel ?? null });
   }
   return out.sort((a, b) => a.mapName.localeCompare(b.mapName));
 }

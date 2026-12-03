@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMindmapStore } from './store.js';
+import { showToast } from './toast.js';
 import * as api from './api.js';
 import type { Comment } from './api.js';
 import { noteStatus } from './NoteToAgent.js';
+import { useIsViewOnly } from './useCanEditMap.js';
+
+/** What a view-only reader sees where the comment box would be: the server refuses their comments (edit to write). */
+export const VIEW_ONLY_COMMENT_NOTE = 'Only editors comment on tickets — suggest a change instead (Wiki, under a paragraph).';
 
 function formatTime(iso: string): string {
   const d = new Date(iso);
@@ -23,6 +28,7 @@ export function CommentsPanel({
   nodeId,
   maxHeight = 240,
   hideHeader = false,
+  viewOnlyNote = VIEW_ONLY_COMMENT_NOTE,
 }: {
   mapId: string;
   nodeId: string;
@@ -33,8 +39,11 @@ export function CommentsPanel({
   /** Hide the "Comments (N)" header — useful when the parent already
    *  provides its own header. */
   hideHeader?: boolean;
+  /** Shown instead of the comment box to a view-only reader. */
+  viewOnlyNote?: string;
 }) {
   const user = useMindmapStore((s) => s.user);
+  const viewOnly = useIsViewOnly();
   const [comments, setComments] = useState<Comment[]>([]);
   const [loading, setLoading] = useState(true);
   const [newText, setNewText] = useState('');
@@ -95,8 +104,9 @@ export function CommentsPanel({
       setTimeout(() => {
         listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
       }, 50);
-    } catch {
-      // error
+    } catch (err) {
+      // A 403 is announced by api.ts; anything else says so here, the text stays in the box.
+      if (!(err instanceof api.ApiError && err.status === 403)) showToast(`Comment not sent — ${err instanceof Error ? err.message : 'try again'}`, undefined, { warn: true });
     } finally {
       setSubmitting(false);
     }
@@ -314,7 +324,12 @@ export function CommentsPanel({
         })}
       </div>
 
-      {/* Add comment */}
+      {/* Add comment — a view-only reader is told why there is no box */}
+      {viewOnly ? (
+        <div data-testid="comment-view-only" style={{ paddingTop: 8, borderTop: '1px solid #f1f5f9', fontSize: 12, color: '#64748b' }}>
+          {viewOnlyNote}
+        </div>
+      ) : (
       <div style={{ display: 'flex', gap: 6, paddingTop: 8, borderTop: '1px solid #f1f5f9' }}>
         <input
           value={newText}
@@ -359,6 +374,7 @@ export function CommentsPanel({
           Send
         </button>
       </div>
+      )}
     </div>
   );
 }

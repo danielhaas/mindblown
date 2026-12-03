@@ -19,6 +19,9 @@ const api = vi.hoisted(() => ({
   fetchProposal: vi.fn(),
   listPeople: vi.fn(),
   setMyPeopleEntry: vi.fn(),
+  getMyWeekly: vi.fn(),
+  setMyWeekly: vi.fn(),
+  previewMapWeekly: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...api }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg></svg>') }));
@@ -71,6 +74,12 @@ beforeEach(() => {
   api.fetchProposal.mockReset().mockResolvedValue({ ...proposal, comments: [] });
   api.listPeople.mockReset().mockResolvedValue(PEOPLE);
   api.setMyPeopleEntry.mockReset().mockResolvedValue({ userId: 'u2', knowsAbout: 'Stripe, invoices', hideContributions: false });
+  api.getMyWeekly.mockReset().mockResolvedValue({ maps: [{ mapId: 'm1', mapName: 'M', mapEnabled: true, weekday: 5, enabled: true, channel: 'mail' }] });
+  api.setMyWeekly.mockReset().mockResolvedValue({ mapId: 'm1', enabled: false });
+  api.previewMapWeekly.mockReset().mockResolvedValue({
+    userId: 'u2', mapEnabled: true, weekday: 5, optedOut: false, channel: 'mail', wouldSend: true,
+    subject: 'What changed on M this week', text: '**Shipped**', html: '<h2>Shipped</h2>',
+  });
   useMindmapStore.setState({
     currentMapId: 'm1',
     currentMap: { id: 'm1', createdBy: 'u1', aiPolicy: 'any' } as never,
@@ -141,6 +150,23 @@ describe('people in the wiki', () => {
     fireEvent.click(within(rita).getByRole('checkbox', { name: /Hide my contributions from the People page/ }));
     await waitFor(() => expect(api.setMyPeopleEntry).toHaveBeenCalledWith('m1', { hideContributions: true }));
     await waitFor(() => expect(api.listPeople).toHaveBeenCalledTimes(3));
+  });
+
+  it('your own row: your weekly "what changed" — the day, your address, the switch and the mail as it looks', async () => {
+    useMindmapStore.setState({ user: { id: 'u2', email: 'rita@example.test' } as never });
+    const pane = await openPeople();
+    const rita = within(pane).getAllByTestId('person-row')[1];
+    const sw = await within(rita).findByTestId('my-weekly-switch');
+    expect(sw.textContent).toContain('Fridays, by mail to rita@example.test');
+    // Nobody else's row carries it.
+    expect(within(pane).getAllByTestId('person-row')[0].querySelector('[data-testid="my-weekly-switch"]')).toBeNull();
+    fireEvent.click(within(sw).getByTestId('my-weekly-m1'));
+    await waitFor(() => expect(api.setMyWeekly).toHaveBeenCalledWith('m1', false));
+    fireEvent.click(within(sw).getByRole('button', { name: 'Preview this week’s' }));
+    const mail = await within(sw).findByTestId('weekly-preview-mail');
+    expect(mail.textContent).toContain('What changed on M this week');
+    expect(mail.querySelector('iframe')?.getAttribute('srcdoc')).toBe('<h2>Shipped</h2>');
+    expect(mail.textContent).not.toContain('**');
   });
 
   it('accepted, merged and declined proposals count apart; hiding says "Hidden from the People page"', async () => {
