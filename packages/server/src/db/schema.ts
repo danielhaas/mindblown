@@ -793,6 +793,27 @@ export const asks = pgTable(
   (t) => [unique('asks_fleet_ask_map_uq').on(t.fleetId, t.askId, t.mapId).nullsNotDistinct()],
 );
 
+// Who an ask is routed to (Onboarding 3/6): one map member (view access
+// included) or anyone on the map. Apart from `asks` because a push rewrites
+// those rows and an open derived ask (services/derivedAsks.ts) has none.
+// Keyed by (map, ask id) — a fleet-level ask has no members to route to.
+export const askRoutes = pgTable(
+  'ask_routes',
+  {
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    askId: text('ask_id').notNull(),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }), // null = anyone on the map
+    whoKnows: text('who_knows'),
+    urgent: boolean('urgent').notNull().default(false),
+    source: text('source').notNull(), // 'asker' | 'member'
+    routedBy: uuid('routed_by').references(() => users.id, { onDelete: 'set null' }),
+    routedAt: timestamp('routed_at', { withTimezone: true }).notNull().defaultNow(),
+    // The routed person's one message about it (mail now, or their next digest).
+    notifiedAt: timestamp('notified_at', { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.askId] }), index('ask_routes_user_idx').on(t.userId)],
+);
+
 // The last push's meta (tick id, generated_at, the collector's own counts)
 // — one row per (fleet, map) the push came for, map null for a fleet-wide
 // push; overwritten on every push.

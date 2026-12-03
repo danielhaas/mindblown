@@ -47,6 +47,7 @@ import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
 import { authorizeFleetCiChange } from '../services/mapRepoBinding.js';
 import type { AskKey } from '../db/asks.js';
 import { answerAsk as answerAskService } from '../services/asks.js';
+import * as askRouting from '../services/askRouting.js';
 import * as asksInbox from '../services/asksInbox.js';
 import * as approvals from '../services/approvals.js';
 import * as proposals from '../services/proposals.js';
@@ -581,16 +582,40 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if ('status' in out) throw new Error(out.message);
       return out;
     },
+    // View is enough to get here (CHAT_BACKEND_VIEW_WRITE_METHODS): a reader answers an ask routed to them (Onboarding 3/6).
     async answerAsk(mapId, askId, input) {
+      const access = await askRouting.answerAccess(userId, mapId, askId, input.action);
+      if ('status' in access) throw new Error(access.message);
       const fleetId = await fleetEntityDb.getMapFleetId(mapId);
       if (!fleetId) throw new Error(`Ask ${askId} not found`);
-      return answerAndBroadcast({ fleetId, mapId, askId }, input);
+      return answerAndBroadcast({ fleetId, mapId, askId }, { ...input, by: await askRouting.answerName(userId, access.owner, input.by) });
     },
     async answerAskForFleet(fleetId, askId, input, mapId) {
       const key = await asksInbox.resolveFleetAnswer(userId, fleetId, askId, mapId);
       if ('status' in key) throw new Error(key.message);
-      return answerAndBroadcast(key, input);
+      if (!key.mapId) return answerAndBroadcast(key, input);
+      const access = await askRouting.answerAccess(userId, key.mapId, key.askId, input.action);
+      if ('status' in access) throw new Error(access.message);
+      return answerAndBroadcast(key, { ...input, by: await askRouting.answerName(userId, access.owner, input.by) });
     },
+    async routeAsk(mapId, askId, input) {
+      const out = await askRouting.routeAsk(userId, mapId, askId, input);
+      if ('status' in out) throw new Error(out.message);
+      broadcast(mapId, { type: 'asks:updated', kind: 'route', askId });
+      const { mapId: _m, askId: _a, ...view } = out;
+      return view;
+    },
+    async unrouteAsk(mapId, askId) {
+      const removed = await askRouting.unrouteAsk(mapId, askId);
+      if (removed) broadcast(mapId, { type: 'asks:updated', kind: 'route', askId });
+      return { removed };
+    },
+    async suggestAskAnswerers(mapId, askId) {
+      const out = await askRouting.suggestForAsk(mapId, askId, userId);
+      if ('status' in out) throw new Error(out.message);
+      return out;
+    },
+    listAsksForMe: async (mapId) => ({ items: await askRouting.asksForMe(userId, mapId) }),
     async fleetCheckBlockers(fleetId, by) {
       const out = await asksInbox.fleetCheckBlockers(userId, fleetId, by?.trim() || 'Dan');
       if ('status' in out) throw new Error(out.message);
@@ -829,6 +854,8 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'getFleetStatus',
   'getFleetJournal',
   'listAsks',
+  // "Can you help?" (Onboarding 3/6): the reader's own routed asks.
+  'listAsksForMe',
   'readAttachment',
   'listRepoDocs',
   'readRepoDoc',
@@ -849,6 +876,8 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
  * same action: a reader of the map proposes, comments and +1s (Contributions 1/5).
  */
 export const CHAT_BACKEND_VIEW_WRITE_METHODS: ReadonlySet<keyof ToolBackend> = new Set<keyof ToolBackend>([
+  // A reader answers an ask routed to them; services/askRouting answerAccess checks the rest (Onboarding 3/6).
+  'answerAsk',
   'propose',
   'commentOnProposal',
   'supportProposal',

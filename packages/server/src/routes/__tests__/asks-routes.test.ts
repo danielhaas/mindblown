@@ -59,7 +59,58 @@ vi.mock('../../services/asks.js', async () => {
   return { ...real, answerAsk: (...a: unknown[]) => answerAskMock(...a) };
 });
 vi.mock('../../services/derivedAsks.js', () => ({ openDerivedAsks: (...a: unknown[]) => openDerivedAsksMock(...a) }));
-vi.mock('../../db/nodes.js', () => ({ getNodeMapId: async (id: string) => (id === 'stuck-node' ? OTHER : null) }));
+vi.mock('../../db/nodes.js', () => ({ getNodeMapId: async (id: string) => (id === 'stuck-node' ? OTHER : null), getNode: async () => null }));
+// Onboarding 3/6: the routes store, in memory — services/askRouting runs for real on top of it.
+type Route = { mapId: string; askId: string; userId: string | null; userName: string | null; anyone: boolean; whoKnows: string | null; urgent: boolean; source: string; routedBy: string | null; routedAt: string; notifiedAt: string | null };
+const routing = vi.hoisted(() => ({
+  routes: new Map<string, unknown>(),
+  members: [] as Array<{ userId: string; name: string; email: string; answererName?: string | null; permission: string }>,
+  signals: [] as Array<{ userId: string; kind: string }>,
+  users: {} as Record<string, { name: string; email: string; kind: string }>,
+  owner: 'u1',
+}));
+vi.mock('../../db/askRoutes.js', () => {
+  const k = (m: string, a: string) => `${m}|${a}`;
+  const make = (i: { mapId: string; askId: string; userId: string | null; whoKnows: string | null; urgent: boolean; source: string; routedBy: string | null }, notifiedAt: string | null = null) => ({
+    ...i,
+    userName: i.userId ? (routing.users[i.userId]?.name ?? null) : null,
+    anyone: i.userId === null,
+    routedAt: '2026-12-03T08:00:00.000Z',
+    notifiedAt,
+  });
+  return {
+    setRoute: async (i: Route) => {
+      routing.routes.set(k(i.mapId, i.askId), make(i));
+      return routing.routes.get(k(i.mapId, i.askId));
+    },
+    setRouteIfAbsent: async (i: Route) => {
+      if (routing.routes.has(k(i.mapId, i.askId))) return null;
+      routing.routes.set(k(i.mapId, i.askId), make(i));
+      return routing.routes.get(k(i.mapId, i.askId));
+    },
+    getRoute: async (m: string, a: string) => routing.routes.get(k(m, a)) ?? null,
+    clearRoute: async (m: string, a: string) => routing.routes.delete(k(m, a)),
+    listRoutes: async (mapIds: string[]) => [...routing.routes.values()].filter((r) => mapIds.includes((r as Route).mapId)),
+    listMapMembers: async () => routing.members,
+    attributionSignals: async (ids: string[]) => (ids.length > 0 ? routing.signals : []),
+    areaNodeIds: async (_m: string, id: string) => [id],
+    proposalNodesOnDoc: async () => [],
+    markNotified: async (m: string, a: string) => {
+      const r = routing.routes.get(k(m, a)) as Route | undefined;
+      if (!r || r.notifiedAt) return false;
+      r.notifiedAt = 'now';
+      return true;
+    },
+    unmarkNotified: async (m: string, a: string) => {
+      const r = routing.routes.get(k(m, a)) as Route | undefined;
+      if (r) r.notifiedAt = null;
+    },
+    getMapOwner: async () => ({ ownerId: routing.owner, name: 'Navy' }),
+    getUserBrief: async (id: string) => routing.users[id] ?? null,
+  };
+});
+const sendEmailMock = vi.hoisted(() => vi.fn(async (..._a: unknown[]) => ({ ok: true })));
+vi.mock('../../lib/email.js', () => ({ emailConfigured: () => true, sendEmail: sendEmailMock, escapeHtml: (s: string) => s }));
 vi.mock('../nodes.js', () => ({ syncNodeToGitHub: (...a: unknown[]) => syncMock(...(a as [])) }));
 vi.mock('../../services/webhooks.js', () => ({
   emitOpenedAsks: (...a: unknown[]) => emitOpenedMock(...a),
@@ -91,10 +142,19 @@ const fullView = { id: FLEET, isOwner: false, hiddenMapCount: 0, maps: [{ id: MA
 
 beforeEach(() => {
   vi.clearAllMocks();
+  routing.routes.clear();
+  routing.signals = [];
+  routing.owner = 'u1';
+  routing.users = { u1: { name: 'Dan Haas', email: 'dan@example.com', kind: 'person' }, v1: { name: 'Vera Viewer', email: 'vera@example.com', kind: 'person' }, v2: { name: 'Otto Other', email: 'otto@example.com', kind: 'person' } };
+  routing.members = [
+    { userId: 'u1', name: 'Dan Haas', email: 'dan@example.com', answererName: 'Dan', permission: 'admin' },
+    { userId: 'v1', name: 'Vera Viewer', email: 'vera@example.com', permission: 'view' },
+    { userId: 'v2', name: 'Otto Other', email: 'otto@example.com', permission: 'view' },
+  ];
   state.perm = { [MAP_ID]: 'edit', [OTHER]: 'edit', [LONE]: 'edit' };
   state.view = fullView;
   userId = 'u1';
-  replaceAsksMock.mockResolvedValue({ pushedAt: '2026-09-03T08:01:00.000Z', received: 1, removed: 0, kept: 0 });
+  replaceAsksMock.mockResolvedValue({ pushedAt: '2026-09-03T08:01:00.000Z', received: 1, removed: 0, kept: 0, opened: [] });
 });
 
 describe('PUT /api/maps/:id/asks', () => {
@@ -347,5 +407,169 @@ describe('fleet routes (#479)', () => {
     await app.close();
     expect(res.statusCode).toBe(200);
     expect(clearWorkerPendingMock).toHaveBeenCalledWith(FLEET, null, ['#1']);
+  });
+});
+
+describe('Where we need you (Onboarding 3/6)', () => {
+  const openRow = (id: string, over: Record<string, unknown> = {}) => ({
+    ask: { id, ticket: 12, requirement: null, title: `Ticket ${id}`, url: 'https://forge/issues/12', sources: [], question: `Who knows ${id}?`, question_author: 'fleet', options: ['A', 'B'], answerer: 'Dan', hint: 'decision', priority: null, milestone: null, needs_version: false, idle_hours: null, unblocks: { node_id: 'n1', node_title: 'Billing', node_status: 'blocked', claimed_by: null, worker: null, pr: null, pr_state: null }, moot: false, ...over },
+    mapId: MAP_ID,
+    status: 'open',
+    pushedAt: 'p',
+    firstSeenAt: '2026-12-01T00:00:00.000Z',
+    answer: null,
+    answeredBy: null,
+    answeredAt: null,
+    writes: [],
+    workerPending: false,
+  });
+  const answered = { row: { ask: { id: 'q1' }, status: 'answered', answeredBy: 'Vera Viewer', writes: [] }, plan: { github: null, node: null, worker: null, skip: null }, ok: true, node: null, changedFields: [] };
+
+  beforeEach(() => {
+    listAsksMock.mockResolvedValue([openRow('q1'), openRow('q2'), openRow('q3')] as never);
+    answerAskMock.mockResolvedValue(answered);
+  });
+
+  it('an editor routes an ask to a view-only member by name; a reader may not route; a non-member is refused', async () => {
+    const app = await buildApp();
+    const ok = await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q1/route`, payload: { to: 'Vera Viewer' } });
+    const stranger = await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q2/route`, payload: { to: 'nobody@example.com' } });
+    const both = await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q2/route`, payload: { to: 'Vera Viewer', anyone: true } });
+    const gone = await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/nope/route`, payload: { userId: 'v1' } });
+    state.perm[MAP_ID] = 'view';
+    const reader = await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q2/route`, payload: { userId: 'v1' } });
+    await app.close();
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().route).toMatchObject({ userId: 'v1', userName: 'Vera Viewer', anyone: false, source: 'member', routedBy: 'u1' });
+    expect(broadcastMock).toHaveBeenCalledWith(MAP_ID, expect.objectContaining({ type: 'asks:updated', kind: 'route', askId: 'q1' }));
+    expect([stranger.statusCode, both.statusCode, gone.statusCode, reader.statusCode]).toEqual([400, 400, 404, 403]);
+    expect(stranger.json().error.code).toBe('NOT_A_MEMBER');
+  });
+
+  it('suggestions come from attribution, are only members, leave the asker out — and route nothing', async () => {
+    routing.signals = [
+      { userId: 'v2', kind: 'reporter' },
+      { userId: 'v2', kind: 'commenter' },
+      { userId: 'v1', kind: 'commenter' },
+      { userId: 'u1', kind: 'reporter' },
+      { userId: 'outsider', kind: 'reporter' },
+    ];
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/asks/q1/suggest` });
+    state.perm[MAP_ID] = 'view';
+    const reader = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/asks/q1/suggest` });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    expect(res.json().suggestions.map((g: { userId: string }) => g.userId)).toEqual(['v2', 'v1']);
+    expect(res.json().suggestions[0].why).toBe('reported a related ticket, commented here');
+    expect(res.json().members).toHaveLength(3);
+    expect(routing.routes.size).toBe(0);
+    expect(reader.statusCode).toBe(403);
+  });
+
+  it('"Can you help?" lists asks routed to the reader and asks open to anyone — not those routed to someone else', async () => {
+    const app = await buildApp();
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q1/route`, payload: { userId: 'v1' } });
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q2/route`, payload: { anyone: true, whoKnows: 'someone who ran the billing import' } });
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q3/route`, payload: { userId: 'v2' } });
+    state.perm[MAP_ID] = 'view';
+    userId = 'v1';
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/asks/for-me` });
+    state.perm[MAP_ID] = null;
+    const stranger = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/asks/for-me` });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    const items = res.json().items as Array<{ askId: string; forMe: boolean; whoKnows: string | null; context: Record<string, unknown> }>;
+    expect(items.map((i) => [i.askId, i.forMe])).toEqual([['q1', true], ['q2', false]]);
+    expect(items[1].whoKnows).toBe('someone who ran the billing import');
+    expect(items[0].context).toMatchObject({ ticketUrl: 'https://forge/issues/12', ticketLabel: '#12', nodeId: 'n1' });
+    expect(stranger.statusCode).toBe(403);
+  });
+
+  it('a reader answers an ask routed to them or open to anyone — recorded with their own name; others\' asks, later and delegate are refused', async () => {
+    const app = await buildApp();
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q1/route`, payload: { userId: 'v1' } });
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q2/route`, payload: { anyone: true } });
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q3/route`, payload: { userId: 'v2' } });
+    state.perm[MAP_ID] = 'view';
+    userId = 'v1';
+    const mine = await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/q1/answer`, payload: { action: 'answered', decision: 'Use the EU account', by: 'Dan' } });
+    const anyone = await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/q2/answer`, payload: { action: 'answered', decision: 'B' } });
+    const theirs = await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/q3/answer`, payload: { action: 'answered', decision: 'B' } });
+    const later = await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/q1/answer`, payload: { action: 'later' } });
+    const unrouted = await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/x/answer`, payload: { action: 'answered', decision: 'B' } });
+    await app.close();
+    expect([mine.statusCode, anyone.statusCode]).toEqual([200, 200]);
+    // The same service as every answer (answer_ask semantics) — the name is theirs, not the `by` they sent.
+    expect(answerAskMock).toHaveBeenCalledWith({ fleetId: FLEET, mapId: MAP_ID, askId: 'q1' }, { action: 'answered', decision: 'Use the EU account', by: 'Vera Viewer' }, 'v1');
+    expect(answerAskMock).toHaveBeenCalledWith({ fleetId: FLEET, mapId: MAP_ID, askId: 'q2' }, { action: 'answered', decision: 'B', by: 'Vera Viewer' }, 'v1');
+    expect(answerAskMock).toHaveBeenCalledTimes(2);
+    expect([theirs.statusCode, later.statusCode, unrouted.statusCode]).toEqual([403, 403, 403]);
+  });
+
+  it('the owner\'s answer keeps its `by`; a non-owner editor\'s carries their name; the fleet route applies the same rule', async () => {
+    findAsksMock.mockResolvedValue([{ ask: { id: 'q1' }, mapId: MAP_ID, status: 'open' }]);
+    const app = await buildApp();
+    await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/q1/answer`, payload: { action: 'answered', decision: 'A', by: 'Dan' } });
+    routing.owner = 'someone-else';
+    await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/q1/answer`, payload: { action: 'answered', decision: 'A', by: 'Dan' } });
+    // Through the fleet: a reader the ask is routed to.
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q1/route`, payload: { userId: 'v1' } });
+    state.perm[MAP_ID] = 'view';
+    userId = 'v1';
+    const viaFleet = await app.inject({ method: 'POST', url: `/api/fleets/${FLEET}/asks/q1/answer`, payload: { action: 'answered', decision: 'A' } });
+    await app.close();
+    const bys = answerAskMock.mock.calls.map((c) => (c[1] as { by?: string }).by);
+    expect(bys).toEqual(['Dan', 'Dan Haas', 'Vera Viewer']);
+    expect(viaFleet.statusCode).toBe(200);
+  });
+
+  it('a push whose item names the person routes it once — a member\'s later routing stands — and an urgent one mails them right away', async () => {
+    const item = { id: 'q1', question: 'Which bank account?', ask_to: 'vera@example.com', priority: 'P1', title: 'Billing' };
+    replaceAsksMock.mockResolvedValue({ pushedAt: 'p', received: 1, removed: 0, kept: 0, opened: [{ mapId: MAP_ID, ask: { ...openRow('q1').ask, ...item } }] });
+    const app = await buildApp();
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks`, payload: { meta: {}, items: [item] } });
+    expect(routing.routes.get(`${MAP_ID}|q1`)).toMatchObject({ userId: 'v1', source: 'asker', urgent: true, notifiedAt: 'now' });
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+    expect(sendEmailMock.mock.calls[0][0]).toMatchObject({ to: 'vera@example.com' });
+    expect((sendEmailMock.mock.calls[0][0] as { text: string }).text).toContain('view=wiki');
+
+    // The owner moves it; the next push (the ask reopened) does not undo that, and nobody is mailed twice.
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q1/route`, payload: { userId: 'v2', urgent: false } });
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks`, payload: { meta: {}, items: [item] } });
+    await app.close();
+    expect(routing.routes.get(`${MAP_ID}|q1`)).toMatchObject({ userId: 'v2', source: 'member' });
+    expect(sendEmailMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a "who knows" hint opens the ask to anyone; a name that matches nobody routes nothing (the owner picks)', async () => {
+    replaceAsksMock.mockResolvedValue({
+      pushedAt: 'p',
+      received: 2,
+      removed: 0,
+      kept: 0,
+      opened: [
+        { mapId: MAP_ID, ask: { ...openRow('q1').ask, who_knows: 'who set up the CDN' } },
+        { mapId: MAP_ID, ask: { ...openRow('q2').ask, ask_to: 'Nobody Here' } },
+      ],
+    });
+    const app = await buildApp();
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks`, payload: { meta: {}, items: [{ id: 'q1', question: 'x' }] } });
+    await app.close();
+    expect(routing.routes.get(`${MAP_ID}|q1`)).toMatchObject({ userId: null, anyone: true, whoKnows: 'who set up the CDN' });
+    expect(routing.routes.has(`${MAP_ID}|q2`)).toBe(false);
+    expect(sendEmailMock).not.toHaveBeenCalled();
+  });
+
+  it('the inbox shows each row\'s route; DELETE takes it back', async () => {
+    const app = await buildApp();
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q1/route`, payload: { userId: 'v1' } });
+    const listed = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/asks` });
+    const del = await app.inject({ method: 'DELETE', url: `/api/maps/${MAP_ID}/asks/q1/route` });
+    await app.close();
+    const q1 = listed.json().items.find((r: { ask: { id: string } }) => r.ask.id === 'q1');
+    expect(q1.route).toMatchObject({ userId: 'v1', userName: 'Vera Viewer' });
+    expect(del.json()).toEqual({ removed: true });
+    expect(routing.routes.size).toBe(0);
   });
 });

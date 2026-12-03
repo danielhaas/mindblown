@@ -6,6 +6,10 @@
  *   GET  /api/maps/:id/asks                 — the map's inbox (?status=&hint=&answerer=&since=&limit=)
  *   POST /api/maps/:id/asks/:askId/answer   — answered | later | delegate (writes like apply)
  *   POST /api/maps/:id/asks/worker-ack      — the fleet delivered the worker notes
+ *   GET  /api/maps/:id/asks/for-me          — "Can you help?": open asks routed to me or open to anyone (view)
+ *   GET  /api/maps/:id/asks/:askId/suggest  — members who might know, from attribution (edit)
+ *   PUT  /api/maps/:id/asks/:askId/route    — { userId } | { to: id/email/name } | { anyone: true } (+ whoKnows, urgent) (edit)
+ *   DELETE /api/maps/:id/asks/:askId/route  — back to the owner (edit)
  *
  *   PUT  /api/fleets/:id/asks               — a fleet-wide collector's push (items carry map_id)
  *   GET  /api/fleets/:id/asks               — the fleet's inbox, every map the reader can view
@@ -20,6 +24,8 @@
  * the reader can't view are left out; fleet-level asks need a reader of
  * every map). Push and ack need the fleet owner or edit on every map of the
  * fleet; an answer needs edit on the ask's map, or that for a fleet-level ask.
+ * Onboarding 3/6: a reader may answer (action `answered` only) an ask routed
+ * to them or open to anyone; a non-owner person's answer carries their name.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { parseAskDocument } from '@mindblown/core';
@@ -34,6 +40,7 @@ import { syncNodeToGitHub } from './nodes.js';
 import { broadcast } from '../ws.js';
 import { emitOpenedAsks, forgetAnswered } from '../services/webhooks.js';
 import { slackChannelAnswered } from '../services/slackChannel.js';
+import { answerAccess, answerName, asksForMe, routeAsk, routeAskedPeople, suggestForAsk, unrouteAsk, type RouteInput } from '../services/askRouting.js';
 
 /** 135 items × ~2 kB today; room for the whole backlog, not for abuse. */
 const PUSH_BODY_LIMIT = 4 * 1024 * 1024;
@@ -133,6 +140,7 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
     // Through a map route every item belongs to that map.
     const { opened, ...result } = await asksDb.replaceAsks(fleetId, req.params.id, doc.items.map((ask) => ({ ask, mapId: req.params.id })), doc.meta);
     void emitOpenedAsks(opened);
+    await routeAskedPeople(opened);
     broadcast(req.params.id, { type: 'asks:updated', kind: 'push', pushedAt: result.pushedAt });
     return reply.send({ ...result, fleetId });
   });
@@ -145,10 +153,54 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post<{ Params: { id: string; askId: string }; Body: AskAnswerInput }>('/api/maps/:id/asks/:askId/answer', async (req, reply) => {
-    if (!(await requirePermission(req, reply, req.params.id, 'edit'))) return;
+    if (!req.userId) return unauthorized(reply);
+    const body = (req.body ?? {}) as AskAnswerInput;
+    // Edit, or a reader the ask is routed to (Onboarding 3/6).
+    const access = await answerAccess(req.userId, req.params.id, req.params.askId, body.action);
+    if ('status' in access) return fail(reply, access.status, access.code, access.message);
     const fleetId = await fleetEntityDb.getMapFleetId(req.params.id);
     if (!fleetId) return fail(reply, 404, 'ASK_NOT_FOUND', `Ask ${req.params.askId} not found`);
-    return sendAnswer(reply, { fleetId, mapId: req.params.id, askId: req.params.askId }, (req.body ?? {}) as AskAnswerInput, req.userId ?? null);
+    const by = await answerName(req.userId, access.owner, body.by);
+    return sendAnswer(reply, { fleetId, mapId: req.params.id, askId: req.params.askId }, { ...body, by }, req.userId);
+  });
+
+  // ── Routing (Onboarding 3/6) ────────────────────────────────────
+
+  app.get<{ Params: { id: string } }>('/api/maps/:id/asks/for-me', async (req, reply) => {
+    if (!(await requirePermission(req, reply, req.params.id, 'view'))) return;
+    return reply.send({ items: await asksForMe(req.userId!, req.params.id) });
+  });
+
+  app.get<{ Params: { id: string; askId: string } }>('/api/maps/:id/asks/:askId/suggest', async (req, reply) => {
+    if (!(await requirePermission(req, reply, req.params.id, 'edit'))) return;
+    const out = await suggestForAsk(req.params.id, req.params.askId, req.userId!);
+    return 'status' in out ? fail(reply, out.status, out.code, out.message) : reply.send(out);
+  });
+
+  app.put<{ Params: { id: string; askId: string }; Body: RouteInput }>('/api/maps/:id/asks/:askId/route', async (req, reply) => {
+    if (!(await requirePermission(req, reply, req.params.id, 'edit'))) return;
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (b.userId !== undefined && b.userId !== null && typeof b.userId !== 'string') return fail(reply, 400, 'VALIDATION_ERROR', 'userId must be a string');
+    if (b.to !== undefined && b.to !== null && typeof b.to !== 'string') return fail(reply, 400, 'VALIDATION_ERROR', 'to must be a string');
+    if (b.whoKnows !== undefined && b.whoKnows !== null && typeof b.whoKnows !== 'string') return fail(reply, 400, 'VALIDATION_ERROR', 'whoKnows must be a string');
+    if (b.urgent !== undefined && typeof b.urgent !== 'boolean') return fail(reply, 400, 'VALIDATION_ERROR', 'urgent must be a boolean');
+    const out = await routeAsk(req.userId!, req.params.id, req.params.askId, {
+      userId: b.userId as string | null | undefined,
+      to: b.to as string | null | undefined,
+      anyone: b.anyone === true,
+      whoKnows: b.whoKnows as string | null | undefined,
+      urgent: b.urgent as boolean | undefined,
+    });
+    if ('status' in out) return fail(reply, out.status, out.code, out.message);
+    broadcast(req.params.id, { type: 'asks:updated', kind: 'route', askId: req.params.askId });
+    return reply.send({ route: out });
+  });
+
+  app.delete<{ Params: { id: string; askId: string } }>('/api/maps/:id/asks/:askId/route', async (req, reply) => {
+    if (!(await requirePermission(req, reply, req.params.id, 'edit'))) return;
+    const removed = await unrouteAsk(req.params.id, req.params.askId);
+    if (removed) broadcast(req.params.id, { type: 'asks:updated', kind: 'route', askId: req.params.askId });
+    return reply.send({ removed });
   });
 
   app.post<{ Params: { id: string }; Body: { askIds?: unknown } }>('/api/maps/:id/asks/worker-ack', async (req, reply) => {
@@ -177,6 +229,7 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
     if (stray.length > 0) return fail(reply, 400, 'VALIDATION_ERROR', `Items name maps not connected to this fleet: ${stray.join(', ')}`);
     const { opened, ...result } = await asksDb.replaceAsks(req.params.id, null, doc.items.map((ask) => ({ ask, mapId: ask.map_id ?? null })), doc.meta);
     void emitOpenedAsks(opened);
+    await routeAskedPeople(opened);
     await broadcastFleetMaps(req.params.id, { type: 'asks:updated', kind: 'push', pushedAt: result.pushedAt });
     return reply.send({ ...result, fleetId: req.params.id });
   });
@@ -195,7 +248,11 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
       if (!req.userId) return unauthorized(reply);
       const key = await resolveFleetAnswer(req.userId, req.params.id, req.params.askId, req.query.mapId);
       if ('status' in key) return fail(reply, key.status, key.code, key.message);
-      return sendAnswer(reply, key, (req.body ?? {}) as AskAnswerInput, req.userId);
+      const body = (req.body ?? {}) as AskAnswerInput;
+      if (!key.mapId) return sendAnswer(reply, key, body, req.userId);
+      const access = await answerAccess(req.userId, key.mapId, key.askId, body.action);
+      if ('status' in access) return fail(reply, access.status, access.code, access.message);
+      return sendAnswer(reply, key, { ...body, by: await answerName(req.userId, access.owner, body.by) }, req.userId);
     },
   );
 

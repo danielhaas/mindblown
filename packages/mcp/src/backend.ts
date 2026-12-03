@@ -84,6 +84,10 @@ export const httpBackend: ToolBackend = {
   listAsksForFleet: (fleetId, opts) => api.listAsksForFleet(fleetId, opts),
   answerAskForFleet: (fleetId, askId, input, mapId) => api.answerAskForFleet(fleetId, askId, input, mapId),
   fleetCheckBlockers: (fleetId, by) => api.fleetCheckBlockers(fleetId, by),
+  routeAsk: (mapId, askId, input) => api.routeAsk(mapId, askId, input),
+  unrouteAsk: (mapId, askId) => api.unrouteAsk(mapId, askId),
+  suggestAskAnswerers: (mapId, askId) => api.suggestAskAnswerers(mapId, askId),
+  listAsksForMe: (mapId) => api.listAsksForMe(mapId),
   // ── Approvals (#494) ────────────────────────────────────────────
   listPendingApprovals: (scope) => api.listPendingApprovals(scope),
   waitingOnHumans: (fleetId) => api.waitingOnHumans(fleetId),

@@ -9,9 +9,10 @@
  * project, like a tick's prose. A fleet-wide push's meta (counts across
  * projects) is cut the same way.
  */
-import { countAsks, deployProbeAskMapId, derivedAskNodeId, gateAskMapId, sortAsks } from '@mindblown/core';
+import { countAsks, deployProbeAskMapId, mayAnswerRouted, derivedAskNodeId, gateAskMapId, sortAsks } from '@mindblown/core';
 import type { AskDocumentMeta, AskRow } from '@mindblown/core';
 import * as asksDb from '../db/asks.js';
+import * as routesDb from '../db/askRoutes.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as permDb from '../db/permissions.js';
 import { getFleetForUser } from './fleets.js';
@@ -61,6 +62,18 @@ export async function inbox(scope: asksDb.AskScope, filters: asksDb.AskListFilte
   // A derived row answered once and open again shows its open row, not the old answer's.
   const open = new Set(derived.map((r) => `${r.mapId ?? ''}|${r.ask.id}`));
   const merged = [...rows.filter((r) => r.status !== 'open' || !open.has(`${r.mapId ?? ''}|${r.ask.id}`)), ...derived];
+  // Who each ask is routed to (Onboarding 3/6) — a side signal: a failed read leaves the rows unrouted.
+  const routes = await routesDb.listRoutes(mapIds).catch(() => []);
+  if (routes.length > 0) {
+    const byKey = new Map(routes.map((r) => [`${r.mapId}|${r.askId}`, r]));
+    for (const r of merged) {
+      const route = r.mapId ? byKey.get(`${r.mapId}|${r.ask.id}`) : undefined;
+      if (route) {
+        const { mapId: _m, askId: _a, ...view } = route;
+        r.route = view;
+      }
+    }
+  }
   const sorted = sortAsks(merged);
   const items = filters.limit && filters.limit > 0 ? sorted.slice(0, filters.limit) : sorted;
   const meta: AskDocumentMeta | null = push
@@ -94,7 +107,8 @@ export async function fleetInbox(userId: string, fleetId: string, filters: asksD
 /**
  * Which row a fleet-route answer means, and may this user answer it?
  * `mapId` picks between rows sharing an ask id ('' = the fleet-level one).
- * The answer writes to the ask's map, so edit there; a fleet-level answer
+ * The answer writes to the ask's map, so edit there — or the ask is routed
+ * to this user / open to anyone (Onboarding 3/6); a fleet-level answer
  * speaks for the whole fleet, so the owner or edit on every map.
  */
 export async function resolveFleetAnswer(userId: string, fleetId: string, askId: string, mapId?: string): Promise<asksDb.AskKey | TelemetryError> {
@@ -122,7 +136,11 @@ export async function resolveFleetAnswer(userId: string, fleetId: string, askId:
   }
   const rowMap = rows[0].mapId ?? null;
   if (rowMap) {
-    if (!permDb.hasPermission(await permDb.getPermission(rowMap, userId), 'edit')) {
+    // A reader may answer an ask routed to them or open to anyone (Onboarding 3/6; the route checks the action).
+    if (
+      !permDb.hasPermission(await permDb.getPermission(rowMap, userId), 'edit') &&
+      !mayAnswerRouted(await routesDb.getRoute(rowMap, askId), userId)
+    ) {
       return { status: 403, code: 'FORBIDDEN', message: "Edit access to the ask's map required" };
     }
   } else {

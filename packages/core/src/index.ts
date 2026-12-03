@@ -290,6 +290,8 @@ export type {
   AskDigest,
   QuestionParts,
 } from './asks.js';
+export { mayAnswerRouted, isUrgentAsk, matchMember, suggestAnswerers } from './askRouting.js';
+export type { AskRouteView, RoutingMember, AttributionSignal, AnswererSuggestion, AskHelpItem, AskSuggestResult } from './askRouting.js';
 
 // Rich-text rendering
 export { proseMirrorToPlainText } from './richtext.js';
