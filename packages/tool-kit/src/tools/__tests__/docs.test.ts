@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RepoDocsList, RepoDocText, ToolBackend } from '../../backend.js';
 import { allTools } from '../../index.js';
-import { listDocsTool, proposeDocEditTool, readDocTool } from '../docs.js';
+import { getReaderVisibilityTool, listDocsTool, proposeDocEditTool, readDocTool, setReaderVisibilityTool } from '../docs.js';
 
 const LIST: RepoDocsList = {
   repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://github.com/o/r', fileWebUrlBase: 'https://github.com/o/r/blob/main/' },
@@ -108,5 +108,40 @@ describe('list_docs / read_doc', () => {
     const out = await readDocTool.handler(backend, { mapId: 'm', path: 'README.md' });
     expect(out).toContain('chars 0–7 of 8');
     expect(out.endsWith('# Hello\n')).toBe(true);
+  });
+});
+
+describe('what readers may see (Team onboarding 2/6)', () => {
+  const DEFAULTS = { hidden: ['**/{deploy,infra}/**'], shown: ['**/.env.example'], hideFlagged: true };
+
+  it('list_docs and read_doc mark a doc hidden from readers (edit and admin callers)', async () => {
+    const backend = {
+      listRepoDocs: async () => ({ ...LIST, docs: [...LIST.docs, { path: 'deploy/README.md', sha: 'c', size: 10, readerHidden: 'it sits in deploy/' }] }),
+      readRepoDoc: async () => ({ path: 'deploy/README.md', sha: 'c', size: 10, text: '# Deploy', utf8: true, webUrl: 'u', readerHidden: 'it sits in deploy/' }),
+    } as unknown as ToolBackend;
+    expect(await listDocsTool.handler(backend, { mapId: 'm' })).toMatch(/deploy\/README\.md \(.*\) — hidden from readers: it sits in deploy\//);
+    expect(await readDocTool.handler(backend, { mapId: 'm', path: 'deploy/README.md' })).toContain('Hidden from readers (it sits in deploy/)');
+  });
+
+  it('get_reader_visibility / set_reader_visibility round-trip the setting; unset fields keep their value; reset sends null', async () => {
+    expect(allTools.map((t) => t.name)).toEqual(expect.arrayContaining(['get_reader_visibility', 'set_reader_visibility']));
+    const saved: unknown[] = [];
+    let setting = DEFAULTS;
+    const backend = {
+      getReaderVisibility: async () => ({ setting, isDefault: setting === DEFAULTS, defaults: DEFAULTS, hiddenDocs: [{ path: 'deploy/README.md', reason: 'it sits in deploy/' }] }),
+      setReaderVisibility: async (_m: string, s: typeof DEFAULTS | null) => {
+        saved.push(s);
+        setting = s ?? DEFAULTS;
+        return { setting, isDefault: s === null, defaults: DEFAULTS, hiddenDocs: [] };
+      },
+    } as unknown as ToolBackend;
+    const got = await getReaderVisibilityTool.handler(backend, { mapId: 'm' });
+    expect(got).toContain('deploy/README.md — it sits in deploy/');
+    expect(got).toContain('the defaults');
+    const out = await setReaderVisibilityTool.handler(backend, { mapId: 'm', shown: ['**/.env.example', 'deploy/README.md'] });
+    expect(saved[0]).toEqual({ ...DEFAULTS, shown: ['**/.env.example', 'deploy/README.md'] });
+    expect(out).toContain('deploy/README.md');
+    await setReaderVisibilityTool.handler(backend, { mapId: 'm', reset: true });
+    expect(saved[1]).toBeNull();
   });
 });

@@ -82,6 +82,7 @@ import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong } from './ShowcaseW
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
 import { DocChangesSection } from './ShowcaseReview.js';
 import { useIsMapAdmin } from './SetupView.js';
+import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
 
@@ -201,6 +202,8 @@ export function DocsView() {
   const [askOn, setAskOn] = useState(false);
   /** The main pane shows "Docs written from questions" instead of the page (admins). */
   const [showChanges, setShowChanges] = useState(false);
+  /** The main pane shows "What readers may see" (admins, Team onboarding 2/6). */
+  const [showVisibility, setShowVisibility] = useState(false);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState<{ code?: string; message: string } | null>(null);
@@ -290,6 +293,7 @@ export function DocsView() {
     if (edit && !leaveEdit()) return;
     setWikiTour(null);
     setShowChanges(false);
+    setShowVisibility(false);
     setDocError(null);
     if (path === selected) setRetry((n) => n + 1);
     else setSelected(path);
@@ -455,6 +459,7 @@ export function DocsView() {
   useEffect(() => {
     setAskOn(false);
     setShowChanges(false);
+    setShowVisibility(false);
     if (!mapId) return;
     api.aiConfig(mapId).then(
       (cfg) => {
@@ -598,12 +603,14 @@ export function DocsView() {
     setWikiTour(null);
     if (path === selected) {
       setShowChanges(false);
+      setShowVisibility(false);
       // After the render: coming from a tour, the page is not mounted yet.
       if (hash) requestAnimationFrame(() => scrollToAnchor(bodyRef.current, hash));
       return;
     }
     if (edit && !leaveEdit()) return;
     setShowChanges(false);
+    setShowVisibility(false);
     setDocError(null);
     pendingHash.current = hash;
     setSelected(path);
@@ -695,6 +702,7 @@ export function DocsView() {
   const openTour = (id: string) => {
     if (edit && !leaveEdit()) return;
     setShowChanges(false);
+    setShowVisibility(false);
     setWikiTour(id);
   };
   /** A doc a chapter names: the tour closes, the page opens. */
@@ -818,6 +826,9 @@ export function DocsView() {
     : null;
   const otherOpen = structure.other.some((p) => p.path === selected);
   const fresh = doc && doc.path === selected ? freshness.get(doc.path) : undefined;
+  // Editors only — a reader's list never holds these docs (Team onboarding 2/6).
+  const readerHidden = new Map(list.docs.filter((d) => d.readerHidden).map((d) => [d.path, d.readerHidden!]));
+  const hiddenHere = doc && doc.path === selected ? readerHidden.get(doc.path) : undefined;
   const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
     <button
       key={p.path}
@@ -837,6 +848,11 @@ export function DocsView() {
         <span className="mb-docs-drift-dot" role="img" aria-label="May be out of date" title="May be out of date — the doc-drift sweep found it contradicts the code" />
       )}
       {p.title}
+      {readerHidden.has(p.path) && (
+        <span role="img" aria-label="Readers don't see this" title={`Readers don't see this: ${readerHidden.get(p.path)}`} style={{ marginLeft: 6, color: FAINT, fontSize: 11 }}>
+          editors only
+        </span>
+      )}
       {extra}
     </button>
   );
@@ -864,11 +880,27 @@ export function DocsView() {
             {isAdmin && (
               <button
                 type="button"
-                onClick={() => setShowChanges((v) => !v)}
+                onClick={() => {
+                  setShowVisibility(false);
+                  setShowChanges((v) => !v);
+                }}
                 aria-pressed={showChanges}
                 style={{ ...linkButtonStyle, display: 'block', marginTop: 8, fontWeight: showChanges ? 700 : 600 }}
               >
                 Docs written from questions
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowChanges(false);
+                  setShowVisibility((v) => !v);
+                }}
+                aria-pressed={showVisibility}
+                style={{ ...linkButtonStyle, display: 'block', marginTop: 4, fontWeight: showVisibility ? 700 : 600 }}
+              >
+                What readers may see
               </button>
             )}
           </div>
@@ -930,7 +962,14 @@ export function DocsView() {
               onDocsChanged={() => void loadList()}
             />
           )}
-          {showChanges && mapId ? (
+          {showVisibility && mapId ? (
+            <div style={{ maxWidth: 860 }}>
+              <button type="button" onClick={() => setShowVisibility(false)} style={{ ...linkButtonStyle, marginBottom: 12 }}>
+                ← Back to the page
+              </button>
+              <ReaderVisibilityPanel mapId={mapId} onSaved={() => void loadList()} />
+            </div>
+          ) : showChanges && mapId ? (
             <div style={{ maxWidth: 860 }}>
               <button type="button" onClick={() => setShowChanges(false)} style={{ ...linkButtonStyle, marginBottom: 12 }}>
                 ← Back to the page
@@ -969,6 +1008,13 @@ export function DocsView() {
                   <button type="button" aria-label="Dismiss" onClick={() => setProposed(null)} style={linkButtonStyle}>
                     ×
                   </button>
+                </div>
+              )}
+              {hiddenHere && (
+                <div role="note" aria-label="Readers don't see this" style={{ ...bannerStyle, background: '#f8fafc', borderColor: HAIRLINE }}>
+                  <span>
+                    <strong>Readers don't see this page:</strong> {hiddenHere}. People with view access only get the rest of the wiki.
+                  </span>
                 </div>
               )}
               {fresh?.status === 'flagged' && (

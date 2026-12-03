@@ -64,7 +64,8 @@ import { readAttachmentText } from '../lib/attachmentText.js';
 import { checkMapAccess } from '../lib/mapAccess.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap as moveNodeToMapService } from '../services/moveToMap.js';
-import { listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc } from '../services/repoDocs.js';
+import { listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc, readerVisibilityView } from '../services/repoDocs.js';
+import { saveReaderVisibility } from '../services/readerVisibility.js';
 import { readRepoFile, searchRepo } from '../services/repoCode.js';
 import * as docDriftRunsDb from '../db/docDriftRuns.js';
 import { docDriftRunning, startDocDriftRun } from '../services/docDrift.js';
@@ -754,13 +755,19 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
         ? { ...res, attachmentId }
         : { ...res, attachmentId, url: attachment.url };
     },
-    listRepoDocs: (mapId) => listRepoDocs(mapId),
-    readRepoDoc: (mapId, path) => readRepoDoc(mapId, path),
+    // What readers may see (Onboarding 2/6): the chat's user is the viewer — below edit, hidden files do not exist.
+    listRepoDocs: (mapId) => listRepoDocs(mapId, userId),
+    readRepoDoc: (mapId, path) => readRepoDoc(mapId, path, userId),
     // Not a read: the chat guard asks edit on the map.
     proposeRepoDocEdit: async (mapId, input) => proposeRepoDocEdit(mapId, input, await proposerName(userId)),
     // Repo code: the map's AI policy is checked in the service, against the provider this chat runs on.
-    readRepoFile: (mapId, path, readOpts) => readRepoFile(mapId, path, readOpts ?? {}, aiConsumer),
-    searchRepo: (mapId, query, pathGlob) => searchRepo(mapId, query, pathGlob, aiConsumer),
+    readRepoFile: (mapId, path, readOpts) => readRepoFile(mapId, path, readOpts ?? {}, aiConsumer, userId),
+    searchRepo: (mapId, query, pathGlob) => searchRepo(mapId, query, pathGlob, aiConsumer, userId),
+    getReaderVisibility: async (mapId) => readerVisibilityView(mapId, userId),
+    setReaderVisibility: async (mapId, setting) => {
+      await saveReaderVisibility(mapId, setting);
+      return readerVisibilityView(mapId, userId);
+    },
     // Doc-drift sweep: the runs (read); a run now is a write (edit), as over REST.
     listDocDriftRuns: async (mapId, limit) => ({ runs: await docDriftRunsDb.listRuns(mapId, limit ?? 5), running: docDriftRunning(mapId) }),
     runDocDriftNow: async (mapId) => {
@@ -864,6 +871,9 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   // Fill the docs: GET/POST /api/maps/:id/showcase/docs-fill ask admin.
   'getDocsFill',
   'startDocsFill',
+  // What readers may see: GET/PUT /api/maps/:id/docs/visibility ask admin.
+  'getReaderVisibility',
+  'setReaderVisibility',
 ]);
 
 /** Backend methods that take no mapId — they scope themselves to the user. */

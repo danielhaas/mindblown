@@ -10,7 +10,7 @@
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
 import type { DecideProposalInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -849,6 +849,10 @@ export interface ToolBackend {
   readRepoFile(mapId: string, path: string, opts?: ReadRepoFileOptions): Promise<RepoFilePage>;
   /** Literal, case-insensitive search over the repo's text files — `GET /api/maps/:id/repo/search`. Refused by the map's AI policy. */
   searchRepo(mapId: string, query: string, pathGlob?: string): Promise<RepoSearchResult>;
+  /** What readers may see (Onboarding 2/6) — `GET /api/maps/:id/docs/visibility` (admin). */
+  getReaderVisibility(mapId: string): Promise<ReaderVisibilityView>;
+  /** Save it — `PUT /api/maps/:id/docs/visibility` (admin); null = back to the defaults. */
+  setReaderVisibility(mapId: string, setting: ReaderVisibility | null): Promise<ReaderVisibilityView>;
 
   // ── Doc-drift sweep (map setting docDriftSweep) ─────────────────
   /** The map's sweep runs, newest first — `GET /api/maps/:id/doc-drift/runs`. */
@@ -913,8 +917,12 @@ export interface RepoDocsList {
   repo: { owner: string; name: string; branch: string; webUrl: string; fileWebUrlBase: string };
   /** The branch tree's sha: unchanged = no file changed. */
   treeSha: string;
-  /** Sorted by path. `sha` is the blob's — it changes exactly when the file does. */
-  docs: { path: string; sha: string; size: number }[];
+  /**
+   * Sorted by path. `sha` is the blob's — it changes exactly when the file does.
+   * `readerHidden`: why users below edit do not see it (only edit and admin
+   * users get such a doc at all — for readers it is left out).
+   */
+  docs: { path: string; sha: string; size: number; readerHidden?: string }[];
   /** The forge cut a very large tree short; `docs` is incomplete. */
   truncated: boolean;
 }
@@ -928,6 +936,18 @@ export interface RepoDocText {
   utf8: boolean;
   /** The file on the forge's web UI. */
   webUrl: string;
+  /** Why users below edit do not see this doc (set for edit and admin users only — a reader gets a 404). */
+  readerHidden?: string;
+}
+
+/** The map's reader visibility (Onboarding 2/6): the setting, the defaults, the docs it hides now. */
+export interface ReaderVisibilityView {
+  setting: ReaderVisibility;
+  /** True: the map never set it — `setting` is the defaults. */
+  isDefault: boolean;
+  defaults: ReaderVisibility;
+  /** The repo's docs hidden from users below edit, with the reason. */
+  hiddenDocs: { path: string; reason: string }[];
 }
 
 export interface ProposeDocEditInput {

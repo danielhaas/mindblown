@@ -2118,6 +2118,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE showcase_change_requests ADD COLUMN IF NOT EXISTS quote TEXT`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_change_requests_map_idx ON showcase_change_requests (map_id)`);
   await db.execute(sql`ALTER TABLE doc_changes ADD COLUMN IF NOT EXISTS replaced TEXT`);
+  // Onboarding 2/6: repo files hidden from readers (core readerVisibility). NULL = the defaults.
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS reader_visibility JSONB`);
 
   console.log('[db] Migrations complete.');
 }

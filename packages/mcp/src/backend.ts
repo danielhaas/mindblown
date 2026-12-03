@@ -117,6 +117,8 @@ export const httpBackend: ToolBackend = {
   proposeRepoDocEdit: (mapId, input) => api.proposeRepoDocEdit(mapId, input),
   readRepoFile: (mapId, path, opts) => api.readRepoFile(mapId, path, opts),
   searchRepo: (mapId, query, pathGlob) => api.searchRepo(mapId, query, pathGlob),
+  getReaderVisibility: (mapId) => api.getReaderVisibility(mapId),
+  setReaderVisibility: (mapId, setting) => api.setReaderVisibility(mapId, setting),
   // ── Doc-drift sweep ─────────────────────────────────────────────
   listDocDriftRuns: (mapId, limit) => api.listDocDriftRuns(mapId, limit),
   runDocDriftNow: (mapId) => api.runDocDriftNow(mapId),

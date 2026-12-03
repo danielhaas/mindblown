@@ -16,6 +16,8 @@ const repo = vi.hoisted(() => ({
 }));
 vi.mock('../repoDocs.js', () => ({
   forgetRepoTree: () => {},
+  // What readers may see (Team onboarding 2/6) is tested in reader-visibility-routes.pglite.test.ts.
+  readerGateForMap: async () => ({ reader: false, hiddenReason: async () => null }),
   listRepoDocs: async () => {
     if (repo.broken) throw new Error('forge down');
     return {

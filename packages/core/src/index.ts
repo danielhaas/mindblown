@@ -877,6 +877,23 @@ export type { WikiDocInput, WikiPageLink, WikiReferencePage, WikiGroup, WikiStru
 export { wikiFreshness, wikiDriftReason } from './wikiFreshness.js';
 export type { WikiFreshness } from './wikiFreshness.js';
 export type { DocsPageKind, DocsGapStatus, DocsPageSpec, DocsGapEntry, DocsGap, RepoDocInput, DocsFillPrFile, DocsFillReadiness, DocsFillStart } from './docsFill.js';
+// What readers may see (Onboarding 2/6): repo files hidden from users below edit (server services/readerVisibility.ts)
+export {
+  READER_VISIBILITY_DEFAULT,
+  READER_VISIBILITY_DEFAULT_HIDDEN,
+  READER_VISIBILITY_DEFAULT_SHOWN,
+  READER_HIDDEN_DIRS,
+  readerHiddenPathReason,
+  READER_VISIBILITY_MAX_ENTRIES,
+  READER_VISIBILITY_MAX_LEN,
+  INTERNAL_FILE_LABEL,
+  checkReaderVisibility,
+  readReaderVisibility,
+  readerHiddenByPath,
+  readerHiddenReason,
+  readerScanReason,
+} from './readerVisibility.js';
+export type { ReaderVisibility } from './readerVisibility.js';
 // Proposals (Contributions 1/5): a reader's change or addition, waiting in the approval gate
 export {
   PROPOSAL_KINDS,

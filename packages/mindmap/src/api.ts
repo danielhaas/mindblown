@@ -3171,7 +3171,8 @@ export interface RepoDocsList {
   /** `fileWebUrlBase` + an encoded repo path = that file on the branch, on the forge. */
   repo: { owner: string; name: string; branch: string; webUrl: string; fileWebUrlBase: string };
   treeSha: string;
-  docs: { path: string; sha: string; size: number }[];
+  /** `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc. */
+  docs: { path: string; sha: string; size: number; readerHidden?: string }[];
   truncated: boolean;
 }
 
@@ -3187,6 +3188,32 @@ export interface RepoDocText {
 
 export function listRepoDocs(mapId: string): Promise<RepoDocsList> {
   return request<RepoDocsList>(`/api/maps/${mapId}/docs`);
+}
+
+/** What readers may see (Team onboarding 2/6) — mirrors core ReaderVisibility / tool-kit ReaderVisibilityView. */
+export interface ReaderVisibility {
+  hidden: string[];
+  shown: string[];
+  hideFlagged: boolean;
+}
+
+export interface ReaderVisibilityView {
+  setting: ReaderVisibility;
+  /** The map never set it: `setting` is the defaults. */
+  isDefault: boolean;
+  defaults: ReaderVisibility;
+  /** The docs readers don't see now, with why. */
+  hiddenDocs: { path: string; reason: string }[];
+}
+
+/** Admin only. */
+export function getReaderVisibility(mapId: string): Promise<ReaderVisibilityView> {
+  return request<ReaderVisibilityView>(`/api/maps/${mapId}/docs/visibility`);
+}
+
+/** Admin only; null = back to the defaults. */
+export function setReaderVisibility(mapId: string, setting: ReaderVisibility | null): Promise<ReaderVisibilityView> {
+  return request<ReaderVisibilityView>(`/api/maps/${mapId}/docs/visibility`, { method: 'PUT', body: JSON.stringify(setting) });
 }
 
 /** The doc-drift sweep's runs, newest first (Wiki 5/5 reads them for the pages' freshness). */
