@@ -1,0 +1,296 @@
+/**
+ * Proposals (Contributions 1/5; core proposals.ts): a reader's change or
+ * addition, filed as a node in the approval gate's `proposed` state with
+ * the reader as reporter — whoever they are, a trusted person too: a
+ * proposal is a question to the deciders, never work for the fleet. It
+ * shows on the Approvals page and sends the approval notifications like
+ * any proposed ticket (#492), filed under "Proposals" below the root.
+ *
+ * Who may do what:
+ *   view — propose, comment, +1, read every proposal on the map;
+ *   edit — decide: accept (the node is approved, the fleet can take it),
+ *          merge into another ticket on the map (rejected, pointing at
+ *          it; a proposal target keeps the supporters), decline with a
+ *          reason (rejected). A fleet key never decides.
+ */
+import { eq, inArray } from 'drizzle-orm';
+import {
+  PROPOSAL_TAG,
+  PROPOSALS_PARENT,
+  proposalStage,
+  proseMirrorToPlainText,
+  userReporter,
+  validateDecideInput,
+  validateProposalComment,
+  validateProposeInput,
+  type DecideProposalInput,
+  type Node as CoreNode,
+  type NodeApproval,
+  type NodeComment,
+  type Proposal,
+  type ProposalDetail,
+  type ProposeInput,
+  type StatusDef,
+} from '@mindblown/core';
+import { db } from '../db/connection.js';
+import { users } from '../db/schema.js';
+import * as commentDb from '../db/comments.js';
+import * as mapDb from '../db/maps.js';
+import * as nodeDb from '../db/nodes.js';
+import * as permDb from '../db/permissions.js';
+import * as proposalDb from '../db/proposals.js';
+import { recordEvent } from '../db/events.js';
+import { approvalForNewNode } from './trustPolicy.js';
+import { writeStamp } from './approvals.js';
+import { toNodeComment } from './comments.js';
+import { broadcast } from '../ws.js';
+
+export interface ProposalError {
+  status: 400 | 403 | 404 | 409;
+  code: string;
+  message: string;
+}
+
+const bad = (message: string): ProposalError => ({ status: 400, code: 'VALIDATION_ERROR', message });
+const notFound = (nodeId: string): ProposalError => ({ status: 404, code: 'NOT_FOUND', message: `Proposal ${nodeId} not found on this map` });
+
+async function names(ids: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await db.select({ id: users.id, name: users.name }).from(users).where(inArray(users.id, unique));
+  return new Map(rows.map((r) => [r.id, r.name]));
+}
+
+/** The proposals as the reader sees them: node, data, stage, supporters. */
+async function assemble(mapId: string, rows: proposalDb.ProposalRow[]): Promise<Proposal[]> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.nodeId);
+  const targetIds = rows.flatMap((r) => (r.mergedInto ? [r.mergedInto] : []));
+  const [nodeList, targetList, supporters, counts, workflow] = await Promise.all([
+    Promise.all(ids.map((id) => nodeDb.getNode(id))),
+    Promise.all(targetIds.map((id) => nodeDb.getNode(id))),
+    proposalDb.listSupporters(ids),
+    proposalDb.commentCounts(ids),
+    mapDb.getStatusWorkflow(mapId).then((w): StatusDef[] => w ?? []),
+  ]);
+  const byId = new Map(nodeList.filter((n): n is CoreNode => n !== null).map((n) => [n.id, n]));
+  const targets = new Map(targetList.filter((n): n is CoreNode => n !== null).map((n) => [n.id, n]));
+  const proposerNames = await names([...byId.values()].flatMap((n) => (n.reportedBy?.kind === 'user' ? [n.reportedBy.userId] : [])));
+  const out: Proposal[] = [];
+  for (const r of rows) {
+    const node = byId.get(r.nodeId);
+    if (!node) continue;
+    const target = r.mergedInto ? (targets.get(r.mergedInto) ?? null) : null;
+    out.push({
+      nodeId: node.id,
+      mapId: node.mapId,
+      title: node.text,
+      description: proseMirrorToPlainText(node.description),
+      kind: r.kind,
+      anchor: r.anchor,
+      proposer: node.reportedBy,
+      proposerName: node.reportedBy?.kind === 'user' ? (proposerNames.get(node.reportedBy.userId) ?? null) : null,
+      stage: proposalStage(node, r.mergedInto, target, workflow),
+      approval: node.approval,
+      declineReason: r.declineReason,
+      mergedInto: r.mergedInto ? { nodeId: r.mergedInto, title: target?.text ?? '' } : null,
+      supporters: supporters
+        .filter((s) => s.nodeId === r.nodeId)
+        .map((s) => ({ userId: s.userId, userName: s.userName, at: s.createdAt.toISOString() })),
+      commentCount: counts.get(r.nodeId) ?? 0,
+      createdAt: node.createdAt,
+    });
+  }
+  return out;
+}
+
+/** Every live proposal on the map, oldest first. */
+export async function listProposals(mapId: string): Promise<Proposal[]> {
+  return assemble(mapId, await proposalDb.listProposals(mapId));
+}
+
+async function proposalOnMap(mapId: string, nodeId: string): Promise<proposalDb.ProposalRow | ProposalError> {
+  const row = await proposalDb.getProposal(nodeId);
+  return row && row.mapId === mapId ? row : notFound(nodeId);
+}
+
+async function one(mapId: string, row: proposalDb.ProposalRow): Promise<Proposal> {
+  const [p] = await assemble(mapId, [row]);
+  return p;
+}
+
+/** One proposal with its discussion. */
+export async function getProposal(mapId: string, nodeId: string): Promise<ProposalDetail | ProposalError> {
+  const row = await proposalOnMap(mapId, nodeId);
+  if ('code' in row) return row;
+  const p = await one(mapId, row);
+  if (!p) return notFound(nodeId);
+  const comments = (await commentDb.listComments(nodeId, { kind: 'comment' })).map(toNodeComment);
+  return { ...p, comments };
+}
+
+async function announceCreated(mapId: string, userId: string, node: CoreNode): Promise<void> {
+  // node:created carries the proposed stamp — the approval notifications (webhooks, Slack) hang off it.
+  broadcast(mapId, { type: 'node:created', node });
+  await recordEvent({
+    mapId,
+    nodeId: node.id,
+    userId,
+    eventType: 'node.created',
+    newValue: { parentId: node.parentId, text: node.text, effortEstimate: null, priority: null, versionId: node.versionId ?? null },
+  }).catch(() => {});
+}
+
+/** The node proposals are filed under: below the root, approved so it never holds them back once accepted. */
+async function proposalsParent(mapId: string, userId: string): Promise<CoreNode | ProposalError> {
+  const data = await mapDb.getMap(mapId);
+  if (!data) return { status: 404, code: 'MAP_NOT_FOUND', message: `Map ${mapId} not found` };
+  const root = data.nodes.find((n) => n.parentId === null);
+  if (!root) return { status: 409, code: 'NO_ROOT', message: 'The map has no root node to file the proposal under' };
+  const existing = data.nodes.find((n) => n.parentId === root.id && n.text === PROPOSALS_PARENT && n.tags.includes(PROPOSAL_TAG));
+  if (existing) return existing;
+  const parent = await nodeDb.createNode(
+    {
+      mapId,
+      parentId: root.id,
+      text: PROPOSALS_PARENT,
+      description: 'Changes and additions readers of the map proposed. Each one waits for a decision: accept, merge into a ticket, or decline with a reason.',
+      tags: [PROPOSAL_TAG],
+      createdBy: userId,
+    },
+    undefined,
+    { approval: { state: 'approved', merge: 'pr-only', by: null, at: new Date().toISOString() } },
+  );
+  await announceCreated(mapId, userId, parent);
+  return parent;
+}
+
+function body(input: ProposeInput): string {
+  const text = input.description?.trim() ?? '';
+  if (input.kind !== 'change' || !input.anchor) return text;
+  const quote = input.anchor.quote.trim().split('\n').map((l) => `> ${l}`).join('\n');
+  return [text, `About this paragraph of ${input.anchor.docPath.trim()}:`, quote].filter(Boolean).join('\n\n');
+}
+
+/** File a proposal: a proposed node reported by the user, with its kind and anchor. */
+export async function propose(mapId: string, userId: string, input: ProposeInput): Promise<Proposal | ProposalError> {
+  const err = validateProposeInput(input);
+  if (err) return bad(err);
+  const parent = await proposalsParent(mapId, userId);
+  if ('code' in parent) return parent;
+  const reportedBy = userReporter(userId);
+  const now = new Date();
+  // Proposed whoever files it; the merge mode is the one the policy would give this reporter.
+  const policy = await approvalForNewNode(mapId, reportedBy, now);
+  const approval: NodeApproval = { state: 'proposed', merge: policy?.merge ?? 'pr-only', by: null, at: now.toISOString() };
+  const anchor = input.kind === 'change' && input.anchor ? { docPath: input.anchor.docPath.trim(), quote: input.anchor.quote } : null;
+  const node = await nodeDb.createNode(
+    {
+      mapId,
+      parentId: parent.id,
+      text: input.title.trim(),
+      description: body(input) || null,
+      tags: [PROPOSAL_TAG],
+      createdBy: userId,
+      reportedBy,
+    },
+    undefined,
+    { approval },
+  );
+  const row = await proposalDb.insertProposal({ nodeId: node.id, mapId, kind: input.kind, anchor });
+  await announceCreated(mapId, userId, node);
+  broadcast(mapId, { type: 'proposals:updated', nodeId: node.id });
+  return one(mapId, row);
+}
+
+/** A comment on the proposal: plain text, links as written. */
+export async function commentOnProposal(mapId: string, nodeId: string, userId: string, text: unknown): Promise<NodeComment | ProposalError> {
+  const err = validateProposalComment(text);
+  if (err) return bad(err);
+  const row = await proposalOnMap(mapId, nodeId);
+  if ('code' in row) return row;
+  const created = await commentDb.createComment({ nodeId, userId, text: (text as string).trim() });
+  const [me] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId));
+  const comment = toNodeComment({ ...created, userName: me?.name ?? null });
+  broadcast(mapId, { type: 'comment:created', nodeId, comment });
+  broadcast(mapId, { type: 'proposals:updated', nodeId });
+  return comment;
+}
+
+/** +1 (or take it back). One per user; a repeat changes nothing. */
+export async function supportProposal(mapId: string, nodeId: string, userId: string, support: boolean): Promise<Proposal | ProposalError> {
+  const row = await proposalOnMap(mapId, nodeId);
+  if ('code' in row) return row;
+  if (support) await proposalDb.addSupporters(nodeId, [userId]);
+  else await proposalDb.removeSupporter(nodeId, userId);
+  broadcast(mapId, { type: 'proposals:updated', nodeId });
+  return one(mapId, row);
+}
+
+/** May this user decide on the map's proposals? A person with edit — never a fleet key. */
+export async function deciderRefusal(userId: string, mapId: string): Promise<ProposalError | null> {
+  const [user] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, userId));
+  if (user?.kind !== 'person') return { status: 403, code: 'NOT_A_PERSON', message: 'A fleet key cannot decide on proposals' };
+  if (!permDb.hasPermission(await permDb.getPermission(mapId, userId), 'edit')) {
+    return { status: 403, code: 'FORBIDDEN', message: 'Edit access to the map required to decide' };
+  }
+  return null;
+}
+
+export interface DecideOutcome {
+  proposal: Proposal;
+  /** The proposal node with its new stamp — for the node:updated fan-out. */
+  node: CoreNode;
+}
+
+/** Accept, merge into a ticket on the map, or decline with a reason. Only while proposed. */
+export async function decideProposal(mapId: string, nodeId: string, userId: string, input: DecideProposalInput): Promise<DecideOutcome | ProposalError> {
+  const err = validateDecideInput(input);
+  if (err) return bad(err);
+  const refused = await deciderRefusal(userId, mapId);
+  if (refused) return refused;
+  const row = await proposalOnMap(mapId, nodeId);
+  if ('code' in row) return row;
+  const node = await nodeDb.getNode(nodeId);
+  if (!node) return notFound(nodeId);
+  if (node.approval?.state !== 'proposed') {
+    return { status: 409, code: 'ALREADY_DECIDED', message: `This proposal was already decided (${node.approval?.state ?? 'unstamped'})` };
+  }
+
+  let target: CoreNode | null = null;
+  if (input.decision === 'merge') {
+    target = await nodeDb.getNode(input.mergedInto!);
+    if (!target || target.mapId !== mapId) return { status: 404, code: 'TARGET_NOT_FOUND', message: `Ticket ${input.mergedInto} not found on this map` };
+    if (target.id === nodeId) return bad('A proposal cannot be merged into itself');
+    if (target.approval?.state === 'rejected') return bad('The target was declined or merged itself — merge into a live ticket');
+  }
+
+  const reason = input.decision === 'decline' ? input.reason!.trim() : null;
+  const stamp: NodeApproval = {
+    state: input.decision === 'accept' ? 'approved' : 'rejected',
+    merge: node.approval.merge,
+    by: userId,
+    at: new Date().toISOString(),
+  };
+  const note = input.decision === 'merge' ? `merged into ${target!.id}` : (reason ?? undefined);
+  const saved = await writeStamp(userId, node, stamp, note);
+  if ('code' in saved) return saved;
+  await proposalDb.setDecision(nodeId, { declineReason: reason, mergedInto: target?.id ?? null });
+
+  if (target) {
+    // Duplicates keep their supporters: a proposal target gets this one's +1s and its proposer.
+    const targetRow = await proposalDb.getProposal(target.id);
+    if (targetRow) {
+      const carried = (await proposalDb.listSupporters([nodeId])).map((s) => s.userId);
+      if (node.reportedBy?.kind === 'user') carried.push(node.reportedBy.userId);
+      const targetProposer = target.reportedBy?.kind === 'user' ? target.reportedBy.userId : null;
+      await proposalDb.addSupporters(target.id, [...new Set(carried)].filter((u) => u !== targetProposer));
+    }
+  }
+  // The fan-out of an approval decision (routes/approvals announceApproval): open clients, the Approvals list, Slack channels.
+  broadcast(mapId, { type: 'node:updated', nodeId, fields: ['approval'], node: saved });
+  broadcast(mapId, { type: 'asks:updated', kind: 'approval', nodeId });
+  void import('./slackChannel.js').then((m) => m.slackChannelDecided(saved)).catch(() => {});
+  broadcast(mapId, { type: 'proposals:updated', nodeId });
+  return { proposal: await one(mapId, (await proposalDb.getProposal(nodeId)) ?? row), node: saved };
+}

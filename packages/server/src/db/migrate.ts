@@ -2080,6 +2080,28 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS showcase_change_requests_showcase_idx ON showcase_change_requests (showcase_id)`);
+  // Proposals (Contributions 1/5): a proposal's extra data beside its node, and its +1s.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS node_proposals (
+      node_id UUID PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      anchor JSONB,
+      decline_reason TEXT,
+      merged_into UUID REFERENCES nodes(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS node_proposals_map_idx ON node_proposals (map_id)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS proposal_supporters (
+      node_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (node_id, user_id)
+    )
+  `);
+
   // Wiki 4/5: "This is wrong" on a paragraph of a wiki page — no showcase, no chapter;
   // the map, the page and the paragraph's text instead. A text fix there is a doc
   // change (doc_changes.source 'wrong') whose revert puts `replaced` back.

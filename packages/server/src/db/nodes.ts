@@ -424,6 +424,13 @@ export async function createNode(
    * global `db` handle and autocommit individually.
    */
   txHandle?: DbHandle,
+  /**
+   * Server-side only, never from a request body: the stamp to write
+   * instead of the trust policy's. A proposal (Contributions 1/5) is
+   * `proposed` whoever filed it; the node proposals are filed under is
+   * `approved`, so it never holds its subtree.
+   */
+  opts: { approval?: NodeApproval } = {},
 ): Promise<CoreNode> {
   const handle: DbHandle = txHandle ?? db;
   const now = new Date();
@@ -469,7 +476,7 @@ export async function createNode(
 
   // The approval stamp (#492), from the reporter against the map's trust
   // policy — every create path passes through here, so none can skip it.
-  const approval = await approvalForNewNode(input.mapId, input.reportedBy ?? null, now);
+  const approval = opts.approval ?? (await approvalForNewNode(input.mapId, input.reportedBy ?? null, now));
   const versionDefault = await versionDefaultFor(handle, input, statusDef?.category === 'done');
 
   // Create the node

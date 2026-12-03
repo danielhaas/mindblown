@@ -87,6 +87,13 @@ export const httpBackend: ToolBackend = {
   // ── Approvals (#494) ────────────────────────────────────────────
   listPendingApprovals: (scope) => api.listPendingApprovals(scope),
   waitingOnHumans: (fleetId) => api.waitingOnHumans(fleetId),
+  // ── Proposals (Contributions 1/5) ───────────────────────────────
+  listProposals: (mapId) => api.listProposals(mapId),
+  getProposal: (mapId, nodeId) => api.getProposal(mapId, nodeId),
+  propose: (mapId, input) => api.propose(mapId, input),
+  commentOnProposal: (mapId, nodeId, text) => api.commentOnProposal(mapId, nodeId, text),
+  supportProposal: (mapId, nodeId, support) => api.supportProposal(mapId, nodeId, support),
+  decideProposal: (mapId, nodeId, input) => api.decideProposal(mapId, nodeId, input),
   listReporterChecks: (scope) => api.listReporterChecks(scope),
   markDeployed: (mapId) => api.markDeployed(mapId),
   // ── A person merges a fleet PR ──────────────────────────────────
