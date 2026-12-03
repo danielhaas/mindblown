@@ -379,17 +379,22 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       // Wrong-map guard: same as the REST create — created, held, reported.
       const misfiled = await detectMisfiled({ text, description: fields?.description }, mapId, userId).catch(() => null);
       const tags = misfiled ? withMisfiledHold(fields?.tags as string[] | undefined) : undefined;
+      const { sessionId, ...nodeFields } = fields ?? {};
       const node = await nodeDb.createNode({
         mapId,
         parentId,
         text,
         createdBy: userId,
-        ...(fields ?? {}),
+        ...nodeFields,
         ...(tags ? { tags } : {}),
         // After the spread: a tool-supplied reportedBy never wins (#490).
         reportedBy: { kind: 'user', userId },
-      });
+      }, undefined, { creatorSession: typeof sessionId === 'string' ? sessionId : null });
       broadcast(mapId, { type: 'node:created', node });
+      const releasedParent = nodeDb.releasedParentOf(node);
+      if (releasedParent) {
+        broadcast(mapId, { type: 'node:updated', nodeId: releasedParent.id, fields: ['claimedBySession', 'claimedAt', 'blockedReason', 'tags'], node: releasedParent });
+      }
       scheduleEmbedNode(node.id);
       const out = toNodeWithComputed(node, undefined);
       const versionDefault = nodeDb.versionDefaultOf(node);

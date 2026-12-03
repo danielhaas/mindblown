@@ -18,6 +18,8 @@ import { getNextTicket } from '../orchestration.js';
 import { createNode, versionDefaultOf } from '../../db/nodes.js';
 
 const APPROVED = { state: 'approved' };
+/** Past the just-filed grace (core JUST_FILED_GRACE_MS), so the pull sees the leaf. */
+const FILED_LONG_AGO = new Date('2026-01-01T00:00:00Z');
 const brief = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'do it' }] }] };
 
 async function seed(gate: string[], opts: { active?: boolean } = {}) {
@@ -32,7 +34,7 @@ async function seed(gate: string[], opts: { active?: boolean } = {}) {
   const leaf = async (text: string, versionId: string | null, extra: Record<string, unknown> = {}) => {
     const [n] = await db
       .insert(nodes)
-      .values({ mapId: map.id, parentId: root.id, text, createdBy: user.id, status: 'todo', approval: APPROVED, description: brief, versionId, ...extra })
+      .values({ mapId: map.id, parentId: root.id, text, createdBy: user.id, status: 'todo', approval: APPROVED, description: brief, versionId, createdAt: FILED_LONG_AGO, ...extra })
       .returning();
     return n;
   };

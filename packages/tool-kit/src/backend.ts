@@ -246,6 +246,12 @@ export interface ReadyNodesResult {
    * them. `missedGate` = the gate entries they fail. Map-wide, not in `total`.
    */
   outsideGate?: Array<{ id: string; text: string; reason: string; missedGate: string[] }>;
+  /**
+   * Leaves filed less than 2 minutes ago (core JUST_FILED_GRACE_MS) — not
+   * pulled yet, so the filer can add children and dependencies first.
+   * Map-wide, not in `total`.
+   */
+  justFiled?: Array<{ id: string; text: string; pullableInSeconds: number }>;
 }
 
 export interface ClaimNodeResult {

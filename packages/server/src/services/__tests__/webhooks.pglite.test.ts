@@ -65,7 +65,8 @@ async function seed() {
   const leaf = async (over: Partial<typeof nodes.$inferInsert> = {}) => {
     const [n] = await db
       .insert(nodes)
-      .values({ mapId: map.id, parentId: root.id, text: 'leaf', createdBy: owner.id, status: 'todo', ...over })
+      // createdAt: past the just-filed grace (core JUST_FILED_GRACE_MS).
+      .values({ mapId: map.id, parentId: root.id, text: 'leaf', createdBy: owner.id, status: 'todo', createdAt: new Date('2026-01-01T00:00:00Z'), ...over })
       .returning();
     return dbNodeToCore(n as unknown as Record<string, unknown>);
   };

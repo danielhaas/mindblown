@@ -1446,10 +1446,11 @@ export function aiBreakdownAccept(
   mapId: string,
   parentId: string,
   tasks: BreakdownSuggestion[],
+  sessionId?: string,
 ): Promise<{ created: NodeWithComputed[] }> {
   return request<{ created: NodeWithComputed[] }>('/api/ai/breakdown/accept', {
     method: 'POST',
-    body: JSON.stringify({ mapId, parentId, tasks }),
+    body: JSON.stringify({ mapId, parentId, tasks, ...(sessionId ? { sessionId } : {}) }),
   });
 }
 
@@ -1845,6 +1846,7 @@ export interface ReadyNodesResultApi {
   awaitingApproval: Array<{ id: string; text: string; approval: 'proposed' | 'rejected'; heldBy: { id: string; text: string } | null }>;
   needsBrief?: Array<{ id: string; text: string; reason: string }>;
   outsideGate?: Array<{ id: string; text: string; reason: string; missedGate: string[] }>;
+  justFiled?: Array<{ id: string; text: string; pullableInSeconds: number }>;
 }
 
 export interface ClaimNodeResultApi {

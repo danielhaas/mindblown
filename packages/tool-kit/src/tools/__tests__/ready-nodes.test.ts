@@ -78,9 +78,23 @@ describe('ready_nodes output (#323)', () => {
     expect(out).toContain('b "Avatar crop" — no description, no linked issue, title under 10 words');
   });
 
+  it('lists a just-filed leaf apart with the seconds until the fleet may pull it', async () => {
+    const out = await readyNodesTool.handler(
+      backendWith({
+        mapId: 'm', total: 0, returned: 0, ready: [], sprintScope: { mode: 'all', cycles: [] }, awaitingApproval: [],
+        justFiled: [{ id: 'j', text: 'Onboarding 1', pullableInSeconds: 73 }],
+      }),
+      { mapId: 'm' } as never,
+    );
+    expect(out).toContain('No ready leaves');
+    expect(out).toContain('Just filed (1)');
+    expect(out).toContain('j "Onboarding 1" — Just filed: pullable in 73s');
+  });
+
   it('the description names the brief and gate rules', () => {
     expect(readyNodesTool.description).toMatch(/dispatch gate/);
     expect(readyNodesTool.description).toMatch(/brief/);
     expect(readyNodesTool.description).toMatch(/10 words/);
+    expect(readyNodesTool.description).toMatch(/2 minutes/);
   });
 });

@@ -3547,8 +3547,9 @@ server.tool(
     count: z.number().int().min(1).max(15).optional().describe('How many subtasks to suggest (1-15, default 5)'),
     hint: z.string().optional().describe('Optional extra context to steer the breakdown'),
     apply: z.boolean().optional().describe('If true (default), create the suggested nodes; if false, only return the preview'),
+    sessionId: z.string().optional().describe("Your session ID, as in claim_node. Pass it when you break down a ticket you hold: a fleet worker's claim is released when someone else gives the leaf its first child, but not when the claimer does."),
   },
-  async ({ mapId, nodeId, count, hint, apply }) => {
+  async ({ mapId, nodeId, count, hint, apply, sessionId }) => {
     try {
       const { suggestions } = await api.aiBreakdown(mapId, nodeId, count, hint);
       if (suggestions.length === 0) {
@@ -3586,7 +3587,7 @@ server.tool(
         return toolResult(`Suggested ${leafCount} subtask(s) (preview only — pass apply=true to create):\n${previewLines.join('\n')}`);
       }
 
-      const { created } = await api.aiBreakdownAccept(mapId, nodeId, suggestions);
+      const { created } = await api.aiBreakdownAccept(mapId, nodeId, suggestions, sessionId);
       const createdLines = created.map((n, i) => `  ${i + 1}. [${n.id}] ${n.text}`);
       return toolResult(`Created ${created.length} node(s) under ${nodeId}:\n${createdLines.join('\n')}`);
     } catch (err) {
