@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import * as api from './api.js';
 import type { Permission, PendingInvite } from './api.js';
 import { useMindmapStore } from './store.js';
@@ -10,6 +10,9 @@ import { useMindmapStore } from './store.js';
  * here yet — no test imports this module — but the first test that does
  * would fall over at once without a DOM.
  */
+/** Onboarding 1/6: suggested role labels; any free text works too. Display only, never access. */
+export const ROLE_LABEL_SUGGESTIONS = ['Contributor', 'Reviewer', 'Teammate'] as const;
+
 function baseUrl(): string {
   return (import.meta as any).env?.VITE_APP_URL ?? window.location.origin;
 }
@@ -32,6 +35,9 @@ export function ShareDialog({
   // Invite form
   const [inviteEmail, setInviteEmail] = useState('');
   const [invitePermission, setInvitePermission] = useState<string>('edit');
+  // Onboarding 1/6: the role the invite names, and the inviter's own line for the mail.
+  const [inviteRole, setInviteRole] = useState<string>('Contributor');
+  const [inviteNote, setInviteNote] = useState('');
   const [inviting, setInviting] = useState(false);
 
   // Public link
@@ -64,7 +70,10 @@ export function ShareDialog({
     setInviting(true);
     setError(null);
     try {
-      const result = await api.shareMap(mapId, email, invitePermission);
+      const result = await api.shareMap(mapId, email, invitePermission, {
+        roleLabel: inviteRole.trim() || null,
+        note: inviteNote.trim() || null,
+      });
       if ('pending' in result && result.pending) {
         setPendingInvites((prev) => {
           const filtered = prev.filter((i) => i.email !== result.email);
@@ -78,6 +87,7 @@ export function ShareDialog({
         });
       }
       setInviteEmail('');
+      setInviteNote('');
     } catch (e: any) {
       setError(e.message ?? 'Failed to invite user');
     } finally {
@@ -291,6 +301,36 @@ export function ShareDialog({
                 {inviting ? '...' : 'Invite'}
               </button>
             </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <input
+                list="mb-invite-roles"
+                value={inviteRole}
+                onChange={(e) => setInviteRole(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                placeholder="Invite as… (Contributor)"
+                aria-label="Invite as"
+                title="The role the invite names — shown to them, does not change their access"
+                maxLength={60}
+                style={{ ...inviteFieldStyle, width: 150, flex: 'none' }}
+              />
+              <datalist id="mb-invite-roles">
+                {ROLE_LABEL_SUGGESTIONS.map((r) => (
+                  <option key={r} value={r} />
+                ))}
+              </datalist>
+              <input
+                value={inviteNote}
+                onChange={(e) => setInviteNote(e.target.value)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') handleInvite();
+                }}
+                placeholder="A personal line for the mail (optional)"
+                aria-label="Personal line"
+                maxLength={500}
+                style={{ ...inviteFieldStyle, flex: 1 }}
+              />
+            </div>
           </div>
 
           {/* Users with access */}
@@ -384,6 +424,7 @@ export function ShareDialog({
                             }}
                           >
                             {perm.permission}
+                            {perm.roleLabel && <span style={{ textTransform: 'none' }}> · {perm.roleLabel}</span>}
                           </span>
                           <button
                             onClick={() => handleRevoke(perm.userId)}
@@ -496,6 +537,7 @@ export function ShareDialog({
                       }}
                     >
                       {invite.permission}
+                      {invite.roleLabel && <span style={{ textTransform: 'none' }}> · {invite.roleLabel}</span>}
                     </span>
                     <button
                       onClick={() => handleCopyInviteLink(invite.email)}
@@ -619,3 +661,13 @@ export function ShareDialog({
     </div>
   );
 }
+
+const inviteFieldStyle: CSSProperties = {
+  padding: '8px 12px',
+  border: '1px solid #e2e8f0',
+  borderRadius: 6,
+  fontSize: 12,
+  fontFamily: 'inherit',
+  outline: 'none',
+  boxSizing: 'border-box',
+};

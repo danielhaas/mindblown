@@ -419,6 +419,12 @@ export const mapPermissions = pgTable('map_permissions', {
   mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
   userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
   permission: text('permission').notNull(), // 'view' | 'edit' | 'admin'
+  // Onboarding 1/6: the role the inviter named ("Contributor", free text) —
+  // display only, never an access level; who invited them; when they
+  // dismissed the one-line welcome (null = not yet; only shown with invitedBy).
+  roleLabel: text('role_label'),
+  invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
+  welcomeSeenAt: timestamp('welcome_seen_at', { withTimezone: true }),
 }, (table) => [
   primaryKey({ columns: [table.mapId, table.userId] }),
 ]);
@@ -431,6 +437,8 @@ export const pendingInvites = pgTable('pending_invites', {
   email: text('email').notNull(),
   permission: text('permission').notNull(), // 'view' | 'edit' | 'admin'
   invitedBy: uuid('invited_by').notNull().references(() => users.id),
+  // Onboarding 1/6: carried onto the membership when the invite resolves.
+  roleLabel: text('role_label'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

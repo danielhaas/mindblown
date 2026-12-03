@@ -201,6 +201,8 @@ export interface Permission {
   userName?: string;
   userEmail?: string;
   permission: 'view' | 'edit' | 'admin';
+  /** Onboarding 1/6: the role named in the invite ("Contributor") — display only. */
+  roleLabel?: string | null;
   isOwner?: boolean;
 }
 
@@ -209,6 +211,7 @@ export interface PendingInvite {
   mapId: string;
   email: string;
   permission: string;
+  roleLabel?: string | null;
   invitedBy: string;
   createdAt: string;
   pending: true;
@@ -447,11 +450,34 @@ export function fetchMapMembers(mapId: string): Promise<{ members: MapMember[] }
   return request<{ members: MapMember[] }>(`/api/maps/${mapId}/members`);
 }
 
-export function shareMap(mapId: string, email: string, permission: string): Promise<Permission | PendingInvite> {
+/** Onboarding 1/6: the role named to the invitee (display only) and a personal line for the mail. */
+export interface InviteExtras {
+  roleLabel?: string | null;
+  note?: string | null;
+}
+
+export function shareMap(mapId: string, email: string, permission: string, extras: InviteExtras = {}): Promise<Permission | PendingInvite> {
   return request<Permission | PendingInvite>(`/api/maps/${mapId}/share`, {
     method: 'POST',
-    body: JSON.stringify({ email, permission }),
+    body: JSON.stringify({ email, permission, ...extras }),
   });
+}
+
+/** The signed-in person's own membership on a map (Onboarding 1/6). */
+export interface MyMapAccess {
+  permission: 'view' | 'edit' | 'admin' | null;
+  roleLabel: string | null;
+  invitedByName: string | null;
+  /** True until they dismiss the one-line welcome — only for people someone invited. */
+  welcome: boolean;
+}
+
+export function fetchMyMapAccess(mapId: string): Promise<MyMapAccess> {
+  return request<MyMapAccess>(`/api/maps/${mapId}/access`);
+}
+
+export function markWelcomeSeen(mapId: string): Promise<void> {
+  return request<void>(`/api/maps/${mapId}/access/welcome-seen`, { method: 'POST' });
 }
 
 export function revokePermission(mapId: string, userId: string): Promise<void> {

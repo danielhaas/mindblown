@@ -225,6 +225,8 @@ export function ShowcaseAskPanel({
         onChange={(e) => setInput(e.target.value)}
         placeholder={page ? 'Ask about this page or the project…' : 'Ask a question…'}
         aria-label="Your question"
+        // The tour's end (Onboarding 1/6) focuses this box from its "Ask" button.
+        data-mb-ask-input=""
         disabled={running}
         style={inputStyle}
       />

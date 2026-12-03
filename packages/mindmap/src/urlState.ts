@@ -274,6 +274,22 @@ export function resolveView(view: ActiveView | null, role: ViewRole = 'all'): Ac
   return view ?? defaultViewForRole(role);
 }
 
+/**
+ * The view a map opens on (Onboarding 1/6). A view the URL names always
+ * wins; otherwise someone with view-only access lands on the Wiki — the
+ * map's tour and docs, not a mindmap they can't change — and edit/admin
+ * users get the role's default as before.
+ */
+export function landingView(
+  view: ActiveView | null,
+  permission: 'view' | 'edit' | 'admin' | null,
+  role: ViewRole = 'all',
+): ActiveView {
+  if (view) return view;
+  if (permission === 'view') return 'wiki';
+  return resolveView(null, role);
+}
+
 export function resolveDepth(depth: number | null): number {
   return depth ?? DEFAULT_DEPTH;
 }

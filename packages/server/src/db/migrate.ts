@@ -414,6 +414,12 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // Onboarding 1/6: the invite's role label (display only), who invited, the welcome's dismissal.
+  await db.execute(sql`ALTER TABLE map_permissions ADD COLUMN IF NOT EXISTS role_label TEXT`);
+  await db.execute(sql`ALTER TABLE map_permissions ADD COLUMN IF NOT EXISTS invited_by UUID REFERENCES users(id) ON DELETE SET NULL`);
+  await db.execute(sql`ALTER TABLE map_permissions ADD COLUMN IF NOT EXISTS welcome_seen_at TIMESTAMPTZ`);
+  await db.execute(sql`ALTER TABLE pending_invites ADD COLUMN IF NOT EXISTS role_label TEXT`);
+
   // Create indexes (idempotent)
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_nodes_map_id ON nodes(map_id)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_nodes_parent_id ON nodes(parent_id)`);
