@@ -1,8 +1,10 @@
 /**
  * The Showcase tab's live blocks (liveBlocks.ts computes them): the status
- * strip above every chapter, and the blocks a chapter body's
- * `:::live <kind>` markers stand for (ChapterBody).
+ * strip, once at the top of the tour (ShowcaseView: chapter 1 only — a
+ * `:::live status` marker in a chapter draws nothing), and the blocks a
+ * chapter body's other `:::live <kind>` markers stand for (ChapterBody).
  */
+import { useState } from 'react';
 import { splitLiveMarkers, type LiveBlockKind } from '@mindblown/core';
 import { Markdown } from './Markdown.js';
 import {
@@ -12,6 +14,8 @@ import {
   liveStatus,
   openByArea,
   recentlyShipped,
+  topOpenAreas,
+  type LiveArea,
   type LiveInput,
 } from './liveBlocks.js';
 
@@ -78,31 +82,9 @@ export function ChapterBody({ body, input }: { body: string; input: LiveInput | 
 }
 
 export function LiveBlock({ kind, count, input }: { kind: LiveBlockKind; count: number | null; input: LiveInput }) {
-  if (kind === 'status') return <StatusStrip input={input} />;
-  if (kind === 'open-by-area') {
-    const areas = openByArea(input);
-    return (
-      <Box title="Open work by area">
-        {areas.length === 0 ? (
-          <Empty>The map has no branches yet.</Empty>
-        ) : (
-          <table style={tableStyle}>
-            <tbody>
-              {areas.map((a) => (
-                <tr key={a.nodeId}>
-                  <td style={{ ...cell, color: a.inbox ? MUTED : INK }}>{a.inbox ? `${a.text} (incoming issues)` : a.text}</td>
-                  <td style={{ ...cell, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    <strong>{a.open}</strong> open
-                  </td>
-                  <td style={{ ...cell, textAlign: 'right', color: MUTED, whiteSpace: 'nowrap' }}>{pct(a.progress)} done</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Box>
-    );
-  }
+  // The strip shows once, at the top of the tour — not again inside a chapter.
+  if (kind === 'status') return null;
+  if (kind === 'open-by-area') return <OpenByArea input={input} />;
   if (kind === 'recently-shipped') {
     const list = recentlyShipped(input, count);
     return (
@@ -155,6 +137,55 @@ export function LiveBlock({ kind, count, input }: { kind: LiveBlockKind; count: 
   return null;
 }
 
+/**
+ * "Open work by area": what matters now — the top open product areas by
+ * priority — with "See all" for every area, housekeeping included.
+ */
+export function OpenByArea({ input }: { input: LiveInput }) {
+  const [all, setAll] = useState(false);
+  const areas = openByArea(input);
+  const top = topOpenAreas(areas);
+  const rows = all ? areas : top;
+  return (
+    <Box title={all ? 'Open work by area' : 'Open work: the top areas by priority'}>
+      {areas.length === 0 ? (
+        <Empty>The map has no branches yet.</Empty>
+      ) : (
+        <>
+          {rows.length === 0 ? (
+            <Empty>No open work in the product areas.</Empty>
+          ) : (
+            <table style={tableStyle}>
+              <tbody>
+                {rows.map((a) => (
+                  <AreaRow key={a.nodeId} area={a} />
+                ))}
+              </tbody>
+            </table>
+          )}
+          {(all || areas.length > top.length) && (
+            <button type="button" onClick={() => setAll(!all)} style={linkButtonStyle}>
+              {all ? 'Show the top areas only' : `See all ${areas.length} areas`}
+            </button>
+          )}
+        </>
+      )}
+    </Box>
+  );
+}
+
+function AreaRow({ area: a }: { area: LiveArea }) {
+  return (
+    <tr>
+      <td style={{ ...cell, color: a.housekeeping ? MUTED : INK }}>{a.inbox ? `${a.text} (incoming issues)` : a.text}</td>
+      <td style={{ ...cell, textAlign: 'right', whiteSpace: 'nowrap' }}>
+        <strong>{a.open}</strong> open
+      </td>
+      <td style={{ ...cell, textAlign: 'right', color: MUTED, whiteSpace: 'nowrap' }}>{pct(a.progress)} done</td>
+    </tr>
+  );
+}
+
 function Box({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section aria-label={title} style={boxStyle}>
@@ -196,5 +227,15 @@ const boxStyle: React.CSSProperties = {
 };
 const tableStyle: React.CSSProperties = { display: 'table', width: '100%', margin: 0, fontSize: 13 };
 const cell: React.CSSProperties = { border: 'none', padding: '3px 0 3px 8px' };
+const linkButtonStyle: React.CSSProperties = {
+  marginTop: 6,
+  padding: 0,
+  border: 'none',
+  background: 'none',
+  color: ACCENT,
+  fontSize: 12,
+  cursor: 'pointer',
+  fontFamily: 'inherit',
+};
 const listStyle: React.CSSProperties = { listStyle: 'none', margin: 0, padding: 0 };
 const itemStyle: React.CSSProperties = { display: 'flex', gap: 10, fontSize: 13, padding: '3px 0', alignItems: 'baseline' };

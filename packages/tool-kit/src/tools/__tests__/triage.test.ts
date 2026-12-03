@@ -209,6 +209,8 @@ function makeRecorder(): Recorder {
     listDocChanges: async () => { throw new Error('not used'); },
     getDocsFill: async () => { throw new Error('not used'); },
     startDocsFill: async () => { throw new Error('not used'); },
+    getWikiSetup: async () => { throw new Error('not used'); },
+    fileWikiReaderFix: async () => { throw new Error('not used'); },
     listProposals: async () => { throw new Error('not used'); },
     getProposal: async () => { throw new Error('not used'); },
     propose: async () => { throw new Error('not used'); },

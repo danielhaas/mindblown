@@ -101,7 +101,8 @@ import { slackTools } from './tools/slack.js';
 import { setupTools } from './tools/setup.js';
 import { suggestionTools } from './tools/suggestions.js';
 import { showcaseTools } from './tools/showcase.js';
-export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, docsTools, repoCodeTools, docDriftTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools };
+import { wikiSetupTools } from './tools/wikiSetup.js';
+export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, docsTools, repoCodeTools, docDriftTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools, wikiSetupTools };
 export { renderAskList } from './tools/asks.js';
 export { renderPendingApprovals } from './tools/approvals.js';
 
@@ -134,4 +135,5 @@ export const allTools = [
   ...setupTools,
   ...suggestionTools,
   ...showcaseTools,
+  ...wikiSetupTools,
 ];
