@@ -16,7 +16,7 @@ function toChange(r: Row, askedByName: string | null): DocChange {
   return {
     id: r.id,
     mapId: r.mapId,
-    source: r.source === 'fill' ? 'fill' : 'ask',
+    source: r.source === 'fill' || r.source === 'wrong' ? r.source : 'ask',
     askedBy: r.askedBy ?? null,
     askedByName,
     topic: r.topic,
@@ -25,6 +25,7 @@ function toChange(r: Row, askedByName: string | null): DocChange {
     anchor: docSectionAnchor(r.heading),
     created: r.created,
     section: r.section,
+    replaced: r.replaced ?? null,
     sources: (r.sources ?? []) as string[],
     status: STATUSES.includes(r.status as DocChangeStatus) ? (r.status as DocChangeStatus) : 'waiting',
     check: (r.check ?? null) as DocChangeCheck | null,
@@ -44,7 +45,7 @@ const withName = () =>
 export interface NewDocChange {
   mapId: string;
   /** Default 'ask'. */
-  source?: 'ask' | 'fill';
+  source?: 'ask' | 'fill' | 'wrong';
   /** Null for a fill. */
   askedBy: string | null;
   topic: string;
@@ -52,6 +53,8 @@ export interface NewDocChange {
   heading: string;
   created: boolean;
   section: string;
+  /** source 'wrong': the paragraph `section` replaced. */
+  replaced?: string | null;
   sources: string[];
   status: DocChangeStatus;
   check: DocChangeCheck | null;

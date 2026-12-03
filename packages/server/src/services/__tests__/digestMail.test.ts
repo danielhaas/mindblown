@@ -405,6 +405,7 @@ describe('once a day', () => {
         anchor: 'rest-api',
         created: true,
         section: '# REST API',
+        replaced: null,
         sources: ['src/index.ts'],
         status: 'merged',
         check: { verdict: 'pass', reasons: [] },

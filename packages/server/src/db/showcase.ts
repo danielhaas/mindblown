@@ -342,10 +342,14 @@ export interface ChangeRequestRow {
 }
 
 export async function insertChangeRequest(input: {
-  showcaseId: string;
-  chapterId: string;
+  showcaseId: string | null;
+  chapterId: string | null;
   paragraph: number | null;
   diveId: string | null;
+  /** A wiki paragraph (Wiki 4/5): the map, the page and the paragraph's text; no showcase. */
+  mapId?: string | null;
+  docPath?: string | null;
+  quote?: string | null;
   nodeId: string;
   requestedBy: string | null;
 }): Promise<string> {
@@ -355,6 +359,15 @@ export async function insertChangeRequest(input: {
 
 /** The showcase's change requests whose ticket still exists (not deleted), oldest first. */
 export async function listChangeRequests(showcaseId: string, opts: { open?: boolean } = {}): Promise<ChangeRequestRow[]> {
+  return changeRequestRows(eq(showcaseChangeRequests.showcaseId, showcaseId), opts);
+}
+
+/** The map's change requests on wiki paragraphs (Wiki 4/5) whose ticket still exists, oldest first. */
+export async function listDocChangeRequests(mapId: string, opts: { open?: boolean } = {}): Promise<ChangeRequestRow[]> {
+  return changeRequestRows(and(eq(showcaseChangeRequests.mapId, mapId), sql`${showcaseChangeRequests.docPath} IS NOT NULL`)!, opts);
+}
+
+async function changeRequestRows(scope: SQL, opts: { open?: boolean }): Promise<ChangeRequestRow[]> {
   const rows = await db
     .select({
       r: showcaseChangeRequests,
@@ -366,7 +379,7 @@ export async function listChangeRequests(showcaseId: string, opts: { open?: bool
     .innerJoin(nodes, eq(nodes.id, showcaseChangeRequests.nodeId))
     .where(
       and(
-        eq(showcaseChangeRequests.showcaseId, showcaseId),
+        scope,
         sql`${nodes.deletedAt} IS NULL`,
         ...(opts.open ? [sql`${showcaseChangeRequests.doneAt} IS NULL`] : []),
       ),
@@ -383,6 +396,8 @@ export async function listChangeRequests(showcaseId: string, opts: { open?: bool
         chapterId: r.chapterId,
         paragraph: r.paragraph ?? null,
         diveId: r.diveId ?? null,
+        docPath: r.docPath ?? null,
+        quote: r.quote ?? null,
         nodeId: r.nodeId,
         requestedBy: r.requestedBy ?? null,
         createdAt: iso(r.createdAt)!,

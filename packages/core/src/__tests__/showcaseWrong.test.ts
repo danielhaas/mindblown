@@ -56,3 +56,24 @@ describe('the ticket and the badge', () => {
     expect(showcaseWrongTitle('x'.repeat(120))).toHaveLength(90);
   });
 });
+
+describe('a wiki paragraph (Wiki 4/5)', () => {
+  it('is named by its page and its text, never with a chapter, a dive or a paragraph number', () => {
+    expect(validateShowcaseWrongInput({ docPath: 'docs/glossary.md', quote: 'A node is a task.', wanted: 'x' }, false)).toBeNull();
+    expect(validateShowcaseWrongInput({ docPath: 'docs/glossary.md', wanted: 'x' }, false)).toMatch(/quote/);
+    expect(validateShowcaseWrongInput({ docPath: 'docs/glossary.md', quote: '  ', wanted: 'x' }, false)).toMatch(/quote/);
+    expect(validateShowcaseWrongInput({ docPath: 'docs/glossary.md', quote: 'q', paragraph: 0, wanted: 'x' }, false)).toMatch(/not a number/);
+    expect(validateShowcaseWrongInput({ docPath: 'docs/glossary.md', quote: 'q', chapterId: 'c', wanted: 'x' }, false)).toMatch(/either/);
+    expect(validateShowcaseWrongInput({ docPath: 3, quote: 'q', wanted: 'x' }, false)).toMatch(/docPath/);
+    expect(validateShowcaseWrongInput({ chapterId: 'c', quote: 'q', wanted: 'x' }, false)).toMatch(/quote goes with/);
+    expect(validateShowcaseWrongInput({ docPath: 'docs/glossary.md', quote: 'q', wanted: 'x', case: 'text', proposedText: 'New.' }, true)).toBeNull();
+  });
+
+  it('the ticket says it was read on the wiki and links the page', () => {
+    const body = showcaseChangeTicketBody({ where: 'wiki page docs/glossary.md', quote: 'A node is a task.', wanted: 'Also a goal.', reason: null, files: [], link: 'https://m/?map=m1&view=wiki&page=docs%2Fglossary.md', from: 'wiki' });
+    expect(body).toContain('A reader of the wiki says');
+    expect(body).toContain('**What the wiki says** (wiki page docs/glossary.md):');
+    expect(body).toContain('Wiki: https://m/?map=m1&view=wiki&page=docs%2Fglossary.md');
+    expect(body).not.toContain('showcase');
+  });
+});

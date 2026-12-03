@@ -1,0 +1,130 @@
+// @vitest-environment jsdom
+/**
+ * "This is wrong" on a wiki page (Wiki 4/5): under every paragraph of the
+ * page read; the target is the paragraph's text as it stands in the file;
+ * the text case answers with a docs change; an open ticket badges its
+ * paragraph; with No AI on the map the report is a ticket straight away.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+const api = vi.hoisted(() => ({
+  listRepoDocs: vi.fn(),
+  readRepoDoc: vi.fn(),
+  getDocsFill: vi.fn(),
+  listWikiChangeRequests: vi.fn(),
+  checkShowcaseWrong: vi.fn(),
+  reportShowcaseWrong: vi.fn(),
+}));
+vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...api }));
+vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
+
+import { DocsView } from '../DocsView.js';
+import { useMindmapStore } from '../store.js';
+
+const PAGE = 'docs/glossary.md';
+const PARA = 'A node is a task.\nIt has *no* estimate.';
+const TEXT = `# Glossary\n\n${PARA}\n\n- a list item\n\nA map holds nodes.\n`;
+
+const request = (quote: string) => ({
+  id: 'r1',
+  showcaseId: null,
+  chapterId: null,
+  paragraph: null,
+  diveId: null,
+  docPath: PAGE,
+  quote,
+  nodeId: 'n1',
+  requestedBy: 'u2',
+  createdAt: '2026-12-03T10:00:00Z',
+  doneAt: null,
+  ticket: { text: 'Drop estimates', ref: '#9', url: 'https://f/o/r/issues/9' },
+});
+
+beforeEach(() => {
+  Element.prototype.scrollTo ??= () => {};
+  api.listRepoDocs.mockReset().mockResolvedValue({
+    repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/o/r', fileWebUrlBase: 'https://f/o/r/blob/main/' },
+    treeSha: 't',
+    docs: [{ path: PAGE, sha: 'sha-g', size: 10 }],
+    truncated: false,
+  });
+  api.readRepoDoc.mockReset().mockResolvedValue({ path: PAGE, sha: 'sha-g', size: 10, text: TEXT, utf8: true, webUrl: `https://f/o/r/blob/main/${PAGE}` });
+  api.getDocsFill.mockReset().mockResolvedValue({ enabled: false, canFill: true, reason: null, message: null, openTicket: null, started: false, offer: false });
+  api.listWikiChangeRequests.mockReset().mockResolvedValue([]);
+  api.checkShowcaseWrong.mockReset();
+  api.reportShowcaseWrong.mockReset();
+  useMindmapStore.setState({
+    currentMapId: 'm1',
+    currentMap: { id: 'm1', createdBy: 'u1', aiPolicy: 'any' } as never,
+    user: { id: 'u2' } as never,
+    members: [{ userId: 'u2', name: 'Rita', email: 'r@x', permission: 'view' }],
+    membersMapId: 'm1',
+    membersError: null,
+    loadMembers: vi.fn(async () => {}) as never,
+    wikiPage: PAGE,
+  });
+});
+afterEach(() => cleanup());
+
+describe('"This is wrong" on the Wiki tab', () => {
+  it('sits under every paragraph; the check and the report name the page and the paragraph as written; a docs fix says what became of it', async () => {
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Glossary' });
+    // Two paragraphs (the heading and the tight list item are none).
+    const links = screen.getAllByRole('button', { name: 'This is wrong' });
+    expect(links).toHaveLength(2);
+
+    api.checkShowcaseWrong.mockResolvedValue({ verdict: 'text', reason: 'Node has an estimate.', title: 'Fix', proposedText: 'A node is a task with an estimate.', files: ['src/node.ts'] });
+    api.reportShowcaseWrong.mockResolvedValue({
+      case: 'text',
+      docChange: { id: 'd1', status: 'merged', reasons: [], pr: { number: 3, url: 'https://f/o/r/pull/3' } },
+    });
+    fireEvent.click(links[0]);
+    fireEvent.change(screen.getByPlaceholderText('Say what you expected instead.'), { target: { value: 'Nodes have estimates.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check against the code' }));
+    await screen.findByText('The text does not match the code — the text needs fixing.');
+    expect(api.checkShowcaseWrong).toHaveBeenCalledWith('m1', { docPath: PAGE, quote: PARA, wanted: 'Nodes have estimates.' });
+    fireEvent.click(screen.getByRole('button', { name: 'Fix the docs' }));
+    await screen.findByText(/Fixed in the docs — merged on its own\./);
+    expect(api.reportShowcaseWrong).toHaveBeenCalledWith('m1', {
+      docPath: PAGE,
+      quote: PARA,
+      wanted: 'Nodes have estimates.',
+      case: 'text',
+      proposedText: 'A node is a task with an estimate.',
+    });
+    expect(screen.getByRole('link', { name: 'PR #3' })).toHaveProperty('href', 'https://f/o/r/pull/3');
+    // Filed: the badges are read again.
+    await waitFor(() => expect(api.listWikiChangeRequests).toHaveBeenCalledTimes(2));
+  });
+
+  it('an open ticket badges the paragraph it was filed on — not the others', async () => {
+    api.listWikiChangeRequests.mockResolvedValue([request(PARA), request('A paragraph no longer there.')]);
+    render(<DocsView />);
+    const badge = await screen.findByRole('link', { name: 'Change requested · #9' });
+    expect(screen.getAllByText('Change requested · #9')).toHaveLength(1);
+    // Right under the first paragraph.
+    expect(badge.closest('.mb-wrong-row')?.previousElementSibling?.textContent).toBe('A node is a task.\nIt has no estimate.');
+  });
+
+  it('No AI on the map: no check — "Create ticket" files it straight away', async () => {
+    useMindmapStore.setState({ currentMap: { id: 'm1', createdBy: 'u1', aiPolicy: 'none' } as never });
+    api.reportShowcaseWrong.mockResolvedValue({ case: 'product', node: { id: 'n1', text: 'Nodes have estimates.' }, request: request(PARA), waitsForApproval: true });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Glossary' });
+    fireEvent.click(screen.getAllByRole('button', { name: 'This is wrong' })[1]);
+    expect(screen.queryByRole('button', { name: 'Check against the code' })).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('Say what you expected instead.'), { target: { value: 'Nodes have estimates.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create ticket' }));
+    await screen.findByText('Ticket created: Nodes have estimates.');
+    expect(api.checkShowcaseWrong).not.toHaveBeenCalled();
+    expect(api.reportShowcaseWrong).toHaveBeenCalledWith('m1', {
+      docPath: PAGE,
+      quote: 'A map holds nodes.',
+      wanted: 'Nodes have estimates.',
+      case: 'product',
+      files: [],
+    });
+  });
+});

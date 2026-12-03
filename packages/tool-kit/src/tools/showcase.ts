@@ -199,7 +199,7 @@ export const buildQuickShowcaseTool = defineTool({
 
 /** One doc change as a line: where, the outcome, the PR, why it waits. */
 export function docChangeLine(c: DocChange): string {
-  const where = c.created ? `${c.path} (new file)` : `"${c.heading}" in ${c.path}`;
+  const where = c.source === 'wrong' ? `a paragraph fixed in ${c.path}` : c.created ? `${c.path} (new file)` : `"${c.heading}" in ${c.path}`;
   const outcome =
     c.status === 'merged'
       ? `merged on its own${c.mergedAt ? ` ${c.mergedAt.slice(0, 10)}` : ''}${c.revertPr ? ` · revert PR #${c.revertPr.number} open` : ''}`
@@ -209,7 +209,7 @@ export function docChangeLine(c: DocChange): string {
           ? 'refused — no PR opened'
           : 'waits for a person';
   const pr = c.pr ? ` · PR #${c.pr.number} ${c.pr.url}` : '';
-  const who = c.source === 'fill' ? ` · docs fill (${c.topic})` : c.askedByName ? ` · asked by ${c.askedByName}` : '';
+  const who = c.source === 'fill' ? ` · docs fill (${c.topic})` : c.askedByName ? ` · ${c.source === 'wrong' ? 'marked wrong' : 'asked'} by ${c.askedByName}` : '';
   const why = c.reasons.length > 0 ? `\n  why: ${c.reasons.join('; ')}` : '';
   return `- ${where}: ${outcome}${pr}${who}${why}`;
 }

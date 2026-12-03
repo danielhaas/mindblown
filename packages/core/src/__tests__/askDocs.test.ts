@@ -3,6 +3,11 @@ import {
   ASK_DOCS_PER_DAY,
   docChangeMergeDecision,
   docChangePrBody,
+  docChangeLabel,
+  docChangeRevertBody,
+  docFixPrTitle,
+  docHeadingAbove,
+  replaceDocParagraph,
   docSectionAnchor,
   echoesQuestion,
   insertDocSection,
@@ -213,5 +218,32 @@ describe('docs first in the Ask answer', () => {
   it('no line, or a code file named, is not covered', () => {
     expect(parseShowcaseAnswer('A.\nSources: src/a.ts', []).coveredBy).toBeNull();
     expect(parseShowcaseAnswer('A.\nCovered by the docs: src/a.ts', []).coveredBy).toBeNull();
+  });
+});
+
+describe('a wiki paragraph fixed after "This is wrong" (Wiki 4/5)', () => {
+  const DOC = '# Glossary\n\n## Node\n\nA node is a task.\n\n## Map\n\nA map holds nodes.\n';
+  it('replaces the paragraph verbatim, and only when it is still there', () => {
+    expect(replaceDocParagraph(DOC, 'A node is a task.', '  A node is a task or a goal.\n')).toBe(DOC.replace('A node is a task.', 'A node is a task or a goal.'));
+    expect(replaceDocParagraph(DOC, 'A node is gone.', 'x')).toBeNull();
+    expect(replaceDocParagraph(DOC, '', 'x')).toBeNull();
+    // The revert: the new wording back to the old.
+    const fixed = replaceDocParagraph(DOC, 'A node is a task.', 'A node is a goal.')!;
+    expect(replaceDocParagraph(fixed, 'A node is a goal.', 'A node is a task.')).toBe(DOC);
+  });
+  it('names the section it is in for the title and the review', () => {
+    expect(docHeadingAbove(DOC, 'A map holds nodes.')).toBe('Map');
+    expect(docHeadingAbove('Intro.\n\n# T\n', 'Intro.')).toBe('');
+    expect(docFixPrTitle('docs/glossary.md', 'Map')).toBe('docs: fix "Map" in docs/glossary.md');
+    expect(docFixPrTitle('docs/glossary.md', '')).toBe('docs: fix a paragraph of docs/glossary.md');
+  });
+  it('the PR body, the revert and the label say it was marked wrong', () => {
+    const body = docChangePrBody({ askedBy: 'Rita', path: 'docs/glossary.md', created: false, sources: ['src/node.ts'], check: { verdict: 'pass', reasons: [] }, waitReasons: [], origin: 'wrong' });
+    expect(body).toContain('after Rita marked this paragraph as wrong on the Wiki tab');
+    expect(body).toContain('One paragraph of `docs/glossary.md` replaced.');
+    expect(docChangeRevertBody({ path: 'docs/glossary.md', pr: { number: 4, url: 'u' }, created: false, source: 'wrong' }, 'Dan')).toContain('puts the paragraph of `docs/glossary.md` back');
+    expect(docChangeLabel({ path: 'docs/glossary.md', heading: 'Node', created: false, askedByName: 'Rita', pr: { number: 4, url: 'u' }, source: 'wrong' })).toBe(
+      'a paragraph of "Node" in docs/glossary.md fixed, marked wrong by Rita — PR #4',
+    );
   });
 });
