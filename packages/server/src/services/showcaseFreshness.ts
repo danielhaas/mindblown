@@ -425,7 +425,7 @@ export async function publishedShowcaseSections(mapId: string): Promise<{ showca
 }
 
 /** The default branch's head commit — what a section still true is now confirmed against. Best effort: null when the forge does not say. */
-async function headCommit(mapId: string): Promise<string | null> {
+export async function headCommit(mapId: string): Promise<string | null> {
   try {
     const snap = await snapshot(mapId);
     const branch = await snap.forge.requestJson<{ commit?: { sha?: string; id?: string } }>(

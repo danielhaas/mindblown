@@ -36,7 +36,7 @@
  * an admin gets "Draft a tour", which opens the tour and builds the quick
  * version there (Showcase 13). A chapter's `docs/` sources open here.
  *
- * "This is wrong" (Wiki 4/5) sits under every paragraph of the page read
+ * "This is wrong" (Wiki 4/5) sits under every paragraph, table and code block of the page read
  * (not the editor's preview), as on a showcase chapter: the target is the
  * paragraph's source text, cut from the page by its position. Open change
  * tickets on a paragraph show as "Change requested · #N" until done.
@@ -62,7 +62,8 @@
  * Freshness (Wiki 5/5): the doc-drift sweep's stored runs say which pages
  * contradict the code (core wikiFreshness.ts) — a flagged page shows "May
  * be out of date" with the reason and its ticket, and a dot in the sidebar;
- * a clean one "Checked against the code <date>" at its foot.
+ * a clean one "Checked against the code <date> at <commit>" at its foot, a
+ * page no run checked yet "Never checked against the code".
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -74,6 +75,7 @@ import {
   buildWiki,
   searchWiki,
   wikiFreshness,
+  wikiCheckedLine,
   wikiReadsText,
   paragraphProposals,
   isOpenProposal,
@@ -94,7 +96,7 @@ import {
   restoreLineEndings,
   siblingWebUrl,
 } from './docs.js';
-import { MARKDOWN_CSS, Markdown } from './Markdown.js';
+import { MARKDOWN_CSS, Markdown, MarkdownPre } from './Markdown.js';
 import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 import { ShowcaseView } from './ShowcaseView.js';
@@ -983,51 +985,67 @@ export function DocsView() {
       />
     </div>
   );
-  // The page read (not the editor's preview): "This is wrong" under every paragraph.
-  const readComponents = useMemo<Components>(
-    () => ({
+  // The page read (not the editor's preview): "This is wrong" under every
+  // paragraph, table and code block — a table cell or a code line is reported
+  // on its own block, never on the paragraph after it.
+  const readComponents = useMemo<Components>(() => {
+    const wrongRow = (node: { position?: { start: { offset?: number }; end: { offset?: number } } } | undefined) => {
+      const { doc, mapId, changeRequests, proposals, noAi, onFiled } = live.current;
+      const openDoc = (path: string) => live.current.openDoc(path);
+      const start = node?.position?.start.offset;
+      const end = node?.position?.end.offset;
+      const quote = doc && start != null && end != null ? doc.text.slice(start, end) : '';
+      if (!doc || !mapId || !quote.trim()) return null;
+      const proposed = paragraphProposals(proposals, doc.path, quote);
+      return (
+        <ThisIsWrong
+          mapId={mapId}
+          target={{ docPath: doc.path, quote }}
+          quote={quote}
+          noAi={noAi}
+          onFiled={onFiled}
+          extra={<SuggestChangeLink mapId={mapId} anchor={{ docPath: doc.path, quote }} noAi={noAi} onOpenDoc={openDoc} />}
+          badges={
+            <>
+              {changeRequests
+                .filter((r) => r.docPath === doc.path && r.quote === quote)
+                .map((r) => (
+                  <ChangeRequestBadge key={r.id} request={r} />
+                ))}
+              {proposed.length > 0 && (
+                <ProposalMarker
+                  count={proposed.length}
+                  onOpen={() => live.current.openProposals({ docPath: doc.path, quote }, proposed.map((x) => x.nodeId))}
+                />
+              )}
+            </>
+          }
+        />
+      );
+    };
+    return {
       ...components,
-      p: ({ node, children, ...props }) => {
-        const { doc, mapId, changeRequests, proposals, noAi, onFiled } = live.current;
-        const openDoc = (path: string) => live.current.openDoc(path);
-        const start = node?.position?.start.offset;
-        const end = node?.position?.end.offset;
-        const quote = doc && start != null && end != null ? doc.text.slice(start, end) : '';
-        const proposed = doc && quote.trim() ? paragraphProposals(proposals, doc.path, quote) : [];
-        return (
-          <>
-            <p {...props}>{children}</p>
-            {doc && mapId && quote.trim() && (
-              <ThisIsWrong
-                mapId={mapId}
-                target={{ docPath: doc.path, quote }}
-                quote={quote}
-                noAi={noAi}
-                onFiled={onFiled}
-                extra={<SuggestChangeLink mapId={mapId} anchor={{ docPath: doc.path, quote }} noAi={noAi} onOpenDoc={openDoc} />}
-                badges={
-                  <>
-                    {changeRequests
-                      .filter((r) => r.docPath === doc.path && r.quote === quote)
-                      .map((r) => (
-                        <ChangeRequestBadge key={r.id} request={r} />
-                      ))}
-                    {proposed.length > 0 && (
-                      <ProposalMarker
-                        count={proposed.length}
-                        onOpen={() => live.current.openProposals({ docPath: doc.path, quote }, proposed.map((x) => x.nodeId))}
-                      />
-                    )}
-                  </>
-                }
-              />
-            )}
-          </>
-        );
-      },
-    }),
-    [components],
-  );
+      p: ({ node, children, ...props }) => (
+        <>
+          <p {...props}>{children}</p>
+          {wrongRow(node)}
+        </>
+      ),
+      table: ({ node, children, ...props }) => (
+        <>
+          <table {...props}>{children}</table>
+          {wrongRow(node)}
+        </>
+      ),
+      // A code block (a Mermaid one draws as a diagram) — then its own link.
+      pre: (props) => (
+        <>
+          <MarkdownPre {...props} />
+          {wrongRow(props.node)}
+        </>
+      ),
+    };
+  }, [components]);
 
   if (listError) {
     const noRepo = listError.code === 'NO_REPO';
@@ -1300,7 +1318,7 @@ export function DocsView() {
                       Open the ticket
                     </button>
                   )}
-                  <span style={{ fontSize: 12, color: MUTED }}>Checked against the code {formatDay(fresh.checkedAt)}</span>
+                  <span style={{ fontSize: 12, color: MUTED }}>{wikiCheckedLine(fresh, formatDay)}</span>
                 </div>
               )}
               <div style={docHeaderStyle}>
@@ -1421,13 +1439,7 @@ export function DocsView() {
                     </Markdown>
                   </article>
                   <PageDecisions items={pageDecisions(decisions ?? [], doc.path)} links={decisionLinks} />
-                  {fresh && fresh.status !== 'flagged' && (
-                    <footer style={docFooterStyle}>
-                      {fresh.status === 'checked'
-                        ? `Checked against the code ${formatDay(fresh.checkedAt)}`
-                        : `Edited since the doc-drift check of ${formatDay(fresh.checkedAt)} — the next check looks at the new text`}
-                    </footer>
-                  )}
+                  {fresh?.status !== 'flagged' && <footer style={docFooterStyle}>{wikiCheckedLine(fresh, formatDay)}</footer>}
                 </>
               )}
             </>

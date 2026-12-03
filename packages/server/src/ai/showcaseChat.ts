@@ -56,6 +56,9 @@ One \`\`\`mermaid block after the points is allowed when a picture helps. If the
   ${SHOWCASE_UNANSWERED_MARKER} <one short sentence on what is missing>`;
 }
 
+/** What Ask says when asked to edit the docs — matches the button under the answer ("Add this to the docs"). */
+export const ASK_CANT_EDIT_LINE = "I can't edit, but you can add this answer to the docs below.";
+
 const PAGE_MAX_CHARS = 300;
 
 /**
@@ -86,7 +89,7 @@ export function showcaseSystemPrompt(opts: {
   const showcase = view.showcase
     ? `The showcase (written from ${view.showcase.sourceCommit ? `commit ${view.showcase.sourceCommit.slice(0, 7)}` : 'the repo'}):\n\n${chapterDigest(view)}`
     : 'This map has no showcase yet.';
-  return `You answer a reader's questions about the project "${mapName}". Reply ONLY in English. You can only read: you never change anything, and you never offer to.
+  return `You answer a reader's questions about the project "${mapName}". Reply ONLY in English. You can only read: you never change anything yourself, and you never offer to.
 
 mapId = "${mapId}"
 ${chapterTitle ? `\nThe reader is on the chapter "${chapterTitle}".\n` : ''}${
@@ -108,6 +111,7 @@ How to answer:
 - Docs first: before you read code, look whether one of the repo's docs (list_docs, read_doc) already covers the question. When one does, answer from it and say so: put a line
   ${DOCS_COVERED_MARKER} <doc path> § <the section heading>
   right before the Sources line (e.g. "${DOCS_COVERED_MARKER} docs/api.md § Endpoints"). The reader gets a link to it. Leave the line out when no doc covers it.
+- When no doc covers it, the reader gets an "Add this to the docs" button under your answer: it writes your answer into the repo's docs, checked against the code. So never say only that you cannot edit or add to the docs — when it comes up (the reader asks you to document it, or to fix a doc), say exactly: "${ASK_CANT_EDIT_LINE}"
 - End with one line naming every source you used, separated by ";": chapters as chapter "<its title>", files by their repo path, e.g.
   Sources: chapter "${view.chapters[0]?.title ?? 'Overview'}"; docs/architecture.md; lib/push-core.ts
 - Only say what these sources show. If they do not answer the question, do not guess and do not answer from general knowledge: reply with exactly one line
