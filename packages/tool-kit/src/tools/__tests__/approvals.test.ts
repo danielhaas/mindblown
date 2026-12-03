@@ -14,7 +14,7 @@ function pending(over: Partial<PendingApproval> = {}): PendingApproval {
     mapId: 'm1', mapName: 'Navy App', nodeId: 'n1', revision: 3, title: 'Add a dark mode', description: 'Please add it.',
     reportedBy: { kind: 'forge', provider: 'github', login: 'joe' }, reporterLabel: 'github:joe', trustLevel: 'external',
     approval: { state: 'proposed', merge: 'pr-only', by: null, at: '2026-10-28T10:00:00Z' },
-    issue: { ref: 'org/navy#12', url: 'https://github.com/org/navy/issues/12' }, hints: [], review: null, canApprove: true,
+    issue: { ref: 'org/navy#12', url: 'https://github.com/org/navy/issues/12' }, hints: [], review: null, canApprove: true, canAutoMerge: true,
     createdAt: '2026-10-28T10:00:00Z', ...over,
   };
 }

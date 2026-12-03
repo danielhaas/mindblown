@@ -1,0 +1,109 @@
+/**
+ * wiki_setup_status and file_wiki_reader_fix on the MCP surface: the card's
+ * steps as the REST route returns them (built by core wikiSetupSteps),
+ * each with its state, why it is not possible, what is under way and the
+ * tool that finishes it; the hidden-path hits; "File a fix".
+ */
+import { describe, it, expect, vi } from 'vitest';
+import { z } from 'zod';
+import { wikiSetupSteps, type WikiReaderSummary, type WikiSetupStatus } from '@mindblown/core';
+import { fileWikiReaderFixTool, wikiSetupStatusTool } from '../wikiSetup.js';
+import { allTools } from '../../index.js';
+import type { ToolBackend } from '../../backend.js';
+
+const readers: WikiReaderSummary = {
+  hiddenFiles: 3,
+  byReason: [
+    { reason: 'deploy/', count: 2 },
+    { reason: 'matches **/.env{,.*}', count: 1 },
+  ],
+  scanned: { docs: 3, chapters: 2, dives: 0 },
+  skippedDocs: 0,
+  hits: [
+    { kind: 'doc', id: 'docs/operations.md', title: 'docs/operations.md', paths: ['deploy/ship.sh'] },
+    { kind: 'chapter', id: 'ch1', title: 'How it ships', paths: ['deploy/ship.sh'] },
+  ],
+};
+
+function status(over: Partial<Parameters<typeof wikiSetupSteps>[0]> = {}): WikiSetupStatus {
+  const input = {
+    repo: { owner: 'dan', name: 'sonarpipe', forgeKind: 'gitea' as const, problem: null },
+    fleet: { name: 'big-blower' },
+    aiPolicy: 'local' as const,
+    aiModel: 'qwen3-coder',
+    gap: null,
+    gapError: 'forge down',
+    docsFillTicket: { id: 'n-fill', text: 'Fill the docs', status: 'in_progress' },
+    tour: { status: 'draft' as const },
+    tourTicket: null,
+    docDriftSweep: false,
+    weekly: { enabled: false, weekday: 5 },
+    readers,
+    readersError: null,
+    readerFixTicket: null,
+    dismissed: ['weeklyMail'],
+    ...over,
+  };
+  return { mapId: 'm1', mapName: 'Sonarpipe', ...wikiSetupSteps(input), aiModel: input.aiModel, weekly: input.weekly, gap: null, readers: input.readers };
+}
+
+describe('wiki_setup_status', () => {
+  it('is registered and takes a mapId', () => {
+    expect(allTools.some((t) => t.name === 'wiki_setup_status')).toBe(true);
+    expect(allTools.some((t) => t.name === 'file_wiki_reader_fix')).toBe(true);
+    expect(z.object(wikiSetupStatusTool.schema).parse({ mapId: 'm1' })).toEqual({ mapId: 'm1' });
+  });
+
+  it('round trip: every step with its state, the tool that finishes it, the hits', async () => {
+    const getWikiSetup = vi.fn(async () => status());
+    const out = await wikiSetupStatusTool.handler({ getWikiSetup } as unknown as ToolBackend, { mapId: 'm1' });
+    expect(getWikiSetup).toHaveBeenCalledWith('m1');
+    expect(out).toContain('Wiki setup of "Sonarpipe": 3/7 wanted steps done.');
+    expect(out).toContain('1. [x] Repository connected — dan/sonarpipe on Gitea.');
+    expect(out).toContain('2. [x] AI on for this map — Answers come from the local model qwen3-coder — slower answers');
+    expect(out).toContain('3. [ ] Docs filled — The docs could not be read: forge down');
+    expect(out).toContain('5. [ ] Tour published — The draft waits for your review');
+    expect(out).toContain("How: The owner reviews the draft in the Wiki tab (Tours) and clicks Publish — never publish it for them.");
+    expect(out).toContain('How: update_map(docDriftSweep: true).');
+    // Dismissed: shown as such, no How.
+    expect(out).toMatch(/7\. \[ \] Weekly "what changed" mail on \(dismissed by the owner\) — [^\n]*\n8\./);
+    expect(out).toContain('How: file_wiki_reader_fix');
+    expect(out).toContain('Hidden from readers: deploy/ (2), matches **/.env{,.*} (1).');
+    expect(out).toContain('- Doc docs/operations.md cites deploy/ship.sh');
+    expect(out).toContain('- Tour chapter "How it ships" [id: ch1] cites deploy/ship.sh');
+    expect(out).toContain('Next: Docs filled.');
+  });
+
+  it('not possible: says why; under way: names the ticket; all done: Wiki ready', async () => {
+    const blocked = status({ fleet: null, docsFillTicket: null, gap: { pages: [], toWrite: [{ kind: 'api', title: 'API', status: 'missing', doc: null, missing: [], target: 'docs/api.md' }] }, gapError: null });
+    const out1 = await wikiSetupStatusTool.handler({ getWikiSetup: async () => blocked } as unknown as ToolBackend, { mapId: 'm1' });
+    expect(out1).toContain('3. [-] Docs filled — To write: API (missing).\n   Not possible: no fleet works this map');
+
+    const underWay = status({ gap: { pages: [], toWrite: [{ kind: 'api', title: 'API', status: 'missing', doc: null, missing: [], target: 'docs/api.md' }] }, gapError: null });
+    const out2 = await wikiSetupStatusTool.handler({ getWikiSetup: async () => underWay } as unknown as ToolBackend, { mapId: 'm1' });
+    expect(out2).toContain('Under way: "Fill the docs" [id: n-fill, status in_progress].');
+
+    const ready = status({
+      gap: { pages: [], toWrite: [] },
+      gapError: null,
+      docsFillTicket: null,
+      tour: { status: 'published' },
+      docDriftSweep: true,
+      readers: { ...readers, hits: [] },
+    });
+    const out3 = await wikiSetupStatusTool.handler({ getWikiSetup: async () => ready } as unknown as ToolBackend, { mapId: 'm1' });
+    expect(out3).toContain('7/7 wanted steps done — Wiki ready ✓');
+    expect(out3).not.toContain('Next:');
+  });
+});
+
+describe('file_wiki_reader_fix', () => {
+  it('files the ticket and lists what it rewrites', async () => {
+    const fileWikiReaderFix = vi.fn(async () => ({ node: { id: 'n1', text: 'Wiki: rewrite 2 sections' }, created: true, hits: readers.hits, message: 'Ticket created: “Wiki: rewrite 2 sections”.' }));
+    const out = await fileWikiReaderFixTool.handler({ fileWikiReaderFix } as unknown as ToolBackend, { mapId: 'm1' });
+    expect(fileWikiReaderFix).toHaveBeenCalledWith('m1');
+    expect(out).toContain('Ticket: "Wiki: rewrite 2 sections" [id: n1].');
+    expect(out).toContain('- docs/operations.md cites deploy/ship.sh');
+    expect(out).toContain('- chapter "How it ships" cites deploy/ship.sh');
+  });
+});

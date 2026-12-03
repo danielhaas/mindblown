@@ -267,9 +267,10 @@ interface Candidate {
  * section goes into it when it is under docs/, else (README.md…) a new page
  * under docs/ is written and the doc left alone; missing otherwise.
  */
-export function docsGapCheck(docs: readonly RepoDocInput[]): DocsGap {
+export function docsGapCheck(docs: readonly RepoDocInput[], taken: readonly string[] = []): DocsGap {
   const readable = docs.filter((d) => isReferenceDocCandidate(d.path));
-  const allPaths = docs.map((d) => d.path);
+  // `taken`: paths that exist but count for nothing (hidden from readers) — never a target.
+  const allPaths = [...docs.map((d) => d.path), ...taken];
   const planned: string[] = [...allPaths];
   const pages: DocsGapEntry[] = DOCS_FILL_PAGES.map((spec) => {
     const rule = RULES[spec.kind];

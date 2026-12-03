@@ -188,6 +188,8 @@ function makeRecordingBackend(): {
     listDocChanges: async () => { throw new Error('not implemented'); },
     getDocsFill: async () => { throw new Error('not implemented'); },
     startDocsFill: async () => { throw new Error('not implemented'); },
+    getWikiSetup: async () => { throw new Error('not implemented'); },
+    fileWikiReaderFix: async () => { throw new Error('not implemented'); },
     listProposals: async () => { throw new Error('not implemented'); },
     getProposal: async () => { throw new Error('not implemented'); },
     propose: async () => { throw new Error('not implemented'); },

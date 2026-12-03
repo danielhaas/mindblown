@@ -23,6 +23,8 @@ import {
   LIVE_RECENTLY_SHIPPED_MAX,
   parkedNodeIds,
   parseSession,
+  PROPOSAL_TAG,
+  PROPOSALS_PARENT,
 } from '@mindblown/core';
 import { isLeafDone, statusCategory, type StatusWorkflowStep } from './viewScope.js';
 
@@ -48,6 +50,16 @@ export interface LiveInput {
 function leaves(nodes: Record<string, Node>): Node[] {
   return Object.values(nodes).filter((n) => n.parentId !== null && n.childrenIds.length === 0);
 }
+
+/**
+ * Parked branches: flagged parked, or titled "… (parked)" — a branch that
+ * says it is parked counts as parked, so the strip's "parked" and the
+ * open-work list never contradict its title.
+ */
+function parkedIds(nodes: Record<string, Node>): Set<string> {
+  return parkedNodeIds(Object.values(nodes).map((n) => ({ id: n.id, parentId: n.parentId, parked: n.parked === true || PARKED_TITLE.test(n.text) })));
+}
+const PARKED_TITLE = /\(parked\)/i;
 
 function isDone(n: Node, input: LiveInput): boolean {
   return isLeafDone(n, statusCategory(n, input.statusWorkflow));
@@ -88,7 +100,7 @@ export interface LiveStatus {
 }
 
 export function liveStatus(input: LiveInput): LiveStatus {
-  const parked = parkedNodeIds(Object.values(input.nodes));
+  const parked = parkedIds(input.nodes);
   const all = leaves(input.nodes);
   const openLeaves = all.filter((n) => !isDone(n, input));
   const version = activeVersion(input.versions);
@@ -121,6 +133,10 @@ export interface LiveArea {
   progress: number;
   /** The issue inbox: listed last. */
   inbox: boolean;
+  /** Not a product area: the issue inbox, the Proposals bucket. Only under "see all". */
+  housekeeping: boolean;
+  /** The branch's priority (P0 first), null when none was set. */
+  priority: Node['priority'];
 }
 
 /**
@@ -131,7 +147,7 @@ export interface LiveArea {
 export function openByArea(input: LiveInput): LiveArea[] {
   const root = input.nodes[input.rootNodeId];
   if (!root) return [];
-  const parked = parkedNodeIds(Object.values(input.nodes));
+  const parked = parkedIds(input.nodes);
   const openUnder = new Map<string, number>();
   for (const leaf of leaves(input.nodes)) {
     if (parked.has(leaf.id) || isDone(leaf, input)) continue;
@@ -148,9 +164,31 @@ export function openByArea(input: LiveInput): LiveArea[] {
       open: openUnder.get(id) ?? 0,
       progress: input.computed.get(id)?.computedProgress ?? 0,
       inbox: id === input.inboxNodeId,
+      housekeeping: id === input.inboxNodeId || (n.text === PROPOSALS_PARENT && n.tags.includes(PROPOSAL_TAG)),
+      priority: n.priority ?? null,
     });
   }
   return [...areas.filter((a) => !a.inbox), ...areas.filter((a) => a.inbox)];
+}
+
+/** How many areas the tour's open-work list shows before "see all". */
+export const TOP_OPEN_AREAS = 5;
+
+const PRIORITY_ORDER: Record<string, number> = { P0: 0, P1: 1, P2: 2, P3: 3 };
+
+/**
+ * What matters now: the product areas with open work, highest priority
+ * first (P0 … P3, then none), in the map's order within a priority — at
+ * most `limit`. Housekeeping (the inbox, Proposals) is left out.
+ */
+export function topOpenAreas(areas: LiveArea[], limit = TOP_OPEN_AREAS): LiveArea[] {
+  const rank = (a: LiveArea) => (a.priority ? PRIORITY_ORDER[a.priority] ?? 4 : 4);
+  return areas
+    .map((a, i) => ({ a, i }))
+    .filter(({ a }) => !a.housekeeping && a.open > 0)
+    .sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i)
+    .slice(0, limit)
+    .map(({ a }) => a);
 }
 
 /** The child of the root a node sits under (itself when it is one). Cycle-guarded. */

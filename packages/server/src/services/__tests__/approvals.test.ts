@@ -1,6 +1,6 @@
 /**
- * Deciding on proposed tickets (#494): who may decide (trusted list, edit,
- * never a fleet key), what the stamp records, edit & approve, and the
+ * Deciding on proposed tickets (#494): who may decide (edit on the map —
+ * trusted list or editor — never a fleet key), what the stamp records, edit & approve, and the
  * reject note / close on the forge issue. DB, trust context and forge
  * stubbed; drizzle's eq / inArray are made readable so the stubbed
  * `db.select` can filter by the value they name.
@@ -136,9 +136,37 @@ beforeEach(() => {
 });
 
 describe('who may decide', () => {
-  it('refuses a map member who is not on the trusted list', async () => {
+  it('lets an editor off the trusted list decide, and the stamp says so (Dan 03.12.2026)', async () => {
     const out = await approveTicket(JOE, MAP, 'n1', {});
-    expect(out).toMatchObject({ status: 403, code: 'NOT_TRUSTED' });
+    expect('code' in out).toBe(false);
+    expect(setApprovalMock.mock.calls[0][1]).toMatchObject({ state: 'approved', by: JOE, role: 'editor' });
+
+    setApprovalMock.mockClear();
+    expect('code' in (await rejectTicket(JOE, MAP, 'n1', {}))).toBe(false);
+    expect(setApprovalMock.mock.calls[0][1]).toMatchObject({ state: 'rejected', by: JOE, role: 'editor' });
+  });
+
+  it('names the right: trusted list first, then admin', async () => {
+    await approveTicket(DAN, MAP, 'n1', {});
+    expect(setApprovalMock.mock.calls[0][1]).toMatchObject({ by: DAN, role: 'trusted' });
+    state.trusted = [];
+    setApprovalMock.mockClear();
+    await approveTicket(DAN, MAP, 'n1', {});
+    expect(setApprovalMock.mock.calls[0][1]).toMatchObject({ by: DAN, role: 'admin' });
+  });
+
+  it('refuses a view user, and someone without a permission row', async () => {
+    state.perm[`${MAP}|${JOE}`] = 'view';
+    expect(await approveTicket(JOE, MAP, 'n1', {})).toMatchObject({ status: 403, code: 'FORBIDDEN', message: expect.stringMatching(/ask a map admin/) });
+    delete state.perm[`${MAP}|${JOE}`];
+    expect(await rejectTicket(JOE, MAP, 'n1', {})).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    expect(setApprovalMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a fleet user with edit, on the list or not', async () => {
+    expect(await approveTicket(FLEET, MAP, 'n1', {})).toMatchObject({ status: 403, code: 'NOT_TRUSTED' });
+    state.users.find((u) => u.id === FLEET)!.kind = 'agent';
+    expect(await rejectTicket(FLEET, MAP, 'n1', {})).toMatchObject({ status: 403, code: 'NOT_TRUSTED' });
     expect(setApprovalMock).not.toHaveBeenCalled();
   });
 
@@ -202,6 +230,13 @@ describe('approveTicket', () => {
     expect(await approveTicket(DAN, MAP, 'n1', {})).toMatchObject({ changedFields: ['approval'], node: { approval: { state: 'approved' } } });
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('an editor off the trusted list approves to the PR, never full auto (unless the policy gave it)', async () => {
+    expect(await approveTicket(JOE, MAP, 'n1', { merge: 'auto' })).toMatchObject({ status: 403, code: 'AUTO_MERGE_NEEDS_TRUST' });
+    expect(setApprovalMock).not.toHaveBeenCalled();
+    expect('code' in (await approveTicket(JOE, MAP, 'n1', { merge: 'pr-only' }))).toBe(false);
+    expect(setApprovalMock.mock.calls[0][1]).toMatchObject({ merge: 'pr-only', role: 'editor' });
   });
 
   it('takes full auto when asked', async () => {
@@ -339,8 +374,12 @@ describe('listPendingApprovals', () => {
     });
     expect(dan.items[0].hints).toEqual(expect.arrayContaining(['tells the agent to ignore its instructions', 'mentions keys, tokens or credentials']));
 
+    // An editor off the trusted list decides too; a view user reads only.
     const joe = await listPendingApprovals(JOE, {});
-    expect('code' in joe ? null : joe.items[0].canApprove).toBe(false);
+    expect('code' in joe ? null : joe.items[0].canApprove).toBe(true);
+    state.perm[`${MAP}|${JOE}`] = 'view';
+    const viewer = await listPendingApprovals(JOE, {});
+    expect('code' in viewer ? null : viewer.items[0].canApprove).toBe(false);
   });
 
   it('leaves out tickets done by the map\'s own workflow', async () => {
@@ -392,7 +431,9 @@ describe('askReporter', () => {
   const why = { questions: ['Why?'], expectedRevision: 4 };
 
   it('needs the same rights as a decision', async () => {
-    expect(await askReporter(JOE, MAP, 'n1', why)).toMatchObject({ status: 403, code: 'NOT_TRUSTED' });
+    state.perm[`${MAP}|${JOE}`] = 'view';
+    expect(await askReporter(JOE, MAP, 'n1', why)).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    expect(await askReporter(FLEET, MAP, 'n1', why)).toMatchObject({ status: 403, code: 'NOT_TRUSTED' });
     expect(commentMock).not.toHaveBeenCalled();
   });
 

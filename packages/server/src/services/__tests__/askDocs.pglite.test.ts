@@ -27,7 +27,8 @@ import { truncateAll } from '../../test/pgliteDb.js';
 import * as docChangesDb from '../../db/docChanges.js';
 import { _resetRepoDocsCacheForTests, listRepoDocs } from '../repoDocs.js';
 import { docsToCheck } from '../docDrift.js';
-import { addAnswerToDocs, AskDocsError, listDocChanges, retryDocChangeMerges, revertDocChange } from '../askDocs.js';
+import { addAnswerToDocs, AskDocsError, fixDocParagraph, listDocChanges, retryDocChangeMerges, revertDocChange } from '../askDocs.js';
+import { READER_VISIBILITY_DEFAULT } from '@mindblown/core';
 import type { ChatProvider, ProviderEvent, RunTurnOptions } from '../../ai/providers/types.js';
 import { eq } from 'drizzle-orm';
 
@@ -314,5 +315,98 @@ describe('Ask writes the docs (PGlite, stubbed models, in-memory forge)', () => 
       addAnswerToDocs(mapId, reader, { question: 'x' }, { provider: stubModel({ ...API_DRAFT, sources: ['src/nope.ts'] }).provider, io }),
     ).rejects.toMatchObject({ code: 'NO_SOURCES' });
     expect(repo.forge.createBranch).not.toHaveBeenCalled();
+  });
+});
+
+// ── AI doc writers read and cite only what readers may see ───────
+
+describe('Ask writes the docs only from files readers may see', () => {
+  const HIDDEN_REPO = {
+    'README.md': '# Navy\n\nA ship tracker.\n',
+    'docs/guide.md': '# Guide\n\nIntro.\n',
+    'src/server.ts': "app.get('/api/maps/:id')",
+    'deploy/README.md': '# Deploy\n\nSSH to the box and run ship.sh — the secret recipe.\n',
+    'deploy/ship.sh': '#!/bin/sh\nrsync -a . box:/srv/navy\n',
+    '.claude/settings.json': '{"permissions":{"allow":["Bash(gh pr merge --auto --squash)"]}}\n',
+  };
+
+  /** A writer that calls the real repo tools (no io seam): read deploy/README.md, search for "recipe", then answer. */
+  function curiousWriter(reply: Record<string, unknown>) {
+    const turns: RunTurnOptions[] = [];
+    const provider: ChatProvider = {
+      name: 'anthropic',
+      model: 'stub',
+      complete: vi.fn(),
+      async *runTurn(opts: RunTurnOptions): AsyncIterable<ProviderEvent> {
+        turns.push(opts);
+        if (turns.length === 1) {
+          yield { type: 'tool_call', toolCall: { id: 't1', name: 'read_repo_file', args: { path: 'deploy/README.md' } } };
+          yield { type: 'tool_call', toolCall: { id: 't2', name: 'search_repo', args: { query: 'recipe' } } };
+        } else yield { type: 'text_delta', text: JSON.stringify(reply) };
+        yield { type: 'turn_end', reason: 'stop' };
+      },
+    };
+    return { provider, turns };
+  }
+
+  beforeEach(() => {
+    repo = memoryForge(HIDDEN_REPO);
+    forgeState.ctx = { forge: repo.forge, owner: 'o', repo: 'r', token: 't' };
+  });
+
+  it('the writer gets no access to a hidden deploy/README.md — whoever asks, the owner too', async () => {
+    const writer = curiousWriter(API_DRAFT);
+    await addAnswerToDocs(mapId, owner, { question: 'How do we ship?' }, { provider: writer.provider, checker: stubModel(PASS).provider });
+    const results = writer.turns[1].messages.filter((m) => m.role === 'tool').map((m) => m.content);
+    expect(results).toHaveLength(2);
+    expect(results[0]).toMatch(/^Error: No file 'deploy\/README\.md'/);
+    expect(results.join('\n')).not.toContain('secret recipe');
+  });
+
+  it('a text naming deploy/ship.sh waits as a PR with the reason, never merged on its own', async () => {
+    const writer = stubModel({ ...API_DRAFT, body: 'The release runs `deploy/ship.sh`, which copies the build to the server.', sources: ['src/server.ts'] });
+    const change = await addAnswerToDocs(mapId, reader, { question: 'How do releases work?' }, { provider: writer.provider, checker: stubModel(PASS).provider, io });
+    expect(change.status).toBe('waiting');
+    expect(change.reasons).toEqual(['cites a file hidden from readers: deploy/ship.sh']);
+    expect(repo.forge.mergePullRequest).not.toHaveBeenCalled();
+    expect(repo.prs[0].body).toContain('cites a file hidden from readers: deploy/ship.sh');
+  });
+
+  it('a hidden file in the Sources line, and a .claude/ link the owner hid, wait too', async () => {
+    await db.update(maps).set({ readerVisibility: { ...READER_VISIBILITY_DEFAULT, hidden: [...READER_VISIBILITY_DEFAULT.hidden, '.claude/**'] } }).where(eq(maps.id, mapId));
+    const writer = stubModel({
+      ...API_DRAFT,
+      body: 'Agents may merge on their own — see [the settings](../.claude/settings.json) and the [.claude folder](../.claude/).',
+      sources: ['src/server.ts', 'deploy/README.md'],
+    });
+    const change = await addAnswerToDocs(mapId, reader, { question: 'Who merges?' }, { provider: writer.provider, checker: stubModel(PASS).provider, io });
+    expect(change.status).toBe('waiting');
+    expect(change.reasons).toEqual(
+      expect.arrayContaining([
+        'cites a file hidden from readers: .claude/settings.json',
+        'cites a file hidden from readers: .claude/',
+        'cites a file hidden from readers: deploy/README.md',
+      ]),
+    );
+    expect(repo.forge.mergePullRequest).not.toHaveBeenCalled();
+  });
+
+  it('a map whose owner shows deploy/ merges the same text as before', async () => {
+    await db.update(maps).set({ readerVisibility: { ...READER_VISIBILITY_DEFAULT, shown: [...READER_VISIBILITY_DEFAULT.shown, 'deploy/**'] } }).where(eq(maps.id, mapId));
+    const writer = stubModel({ ...API_DRAFT, body: 'The release runs `deploy/ship.sh`.', sources: ['src/server.ts', 'deploy/ship.sh'] });
+    const change = await addAnswerToDocs(mapId, reader, { question: 'How do releases work?' }, { provider: writer.provider, checker: stubModel(PASS).provider, io });
+    expect(change).toMatchObject({ status: 'merged', reasons: [], sources: ['src/server.ts', 'deploy/ship.sh'] });
+  });
+
+  it('"This is wrong" → a text fix naming .github/workflows/ci.yml waits with the reason', async () => {
+    const change = await fixDocParagraph(
+      mapId,
+      reader,
+      { path: 'docs/guide.md', quote: 'Intro.', text: 'CI runs in `.github/workflows/ci.yml` on every push.', wanted: 'say where CI runs', sources: ['src/server.ts'] },
+      { checker: stubModel(PASS).provider, io },
+    );
+    expect(change.status).toBe('waiting');
+    expect(change.reasons).toEqual(['cites a file hidden from readers: .github/workflows/ci.yml']);
+    expect(repo.forge.mergePullRequest).not.toHaveBeenCalled();
   });
 });

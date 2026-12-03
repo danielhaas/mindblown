@@ -2180,5 +2180,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // The Wiki setup card: the steps the owner dismissed on this map.
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS wiki_setup_dismissed JSONB`);
+
   console.log('[db] Migrations complete.');
 }

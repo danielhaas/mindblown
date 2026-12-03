@@ -96,19 +96,18 @@ describe('TourEnd — the last chapter\'s question', () => {
     render(
       <>
         <input aria-label="Your question" data-mb-ask-input="" />
-        <TourEnd askOn />
+        <TourEnd mapId="map-1" askOn />
       </>,
     );
     expect(screen.getByText("Anything unclear? Anything you'd do differently?")).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
     expect(document.activeElement).toBe(screen.getByLabelText('Your question'));
-    // "Suggest an idea" (Contributions 2/5) isn't live yet: only Ask.
-    expect(screen.queryByRole('button', { name: /Suggest/ })).toBeNull();
   });
 
   it('without the map\'s AI there is no Ask box, so no Ask button', () => {
-    render(<TourEnd askOn={false} />);
+    render(<TourEnd mapId="map-1" askOn={false} />);
     expect(screen.getByText("Anything unclear? Anything you'd do differently?")).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Ask' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Tell the team' })).toBeTruthy();
   });
 });

@@ -248,12 +248,17 @@ export interface DocDriftOptions {
   provider?: ChatProvider;
 }
 
-/** Tool calls of the model, run against the map's repo for that model's consumer. */
-export function repoToolIo(mapId: string, provider: ChatProvider): DocCheckIo {
+/**
+ * Tool calls of the model, run against the map's repo for that model's
+ * consumer. `viewer` as in services/repoCode: undefined = every file (the
+ * doc-drift check of the docs, which only files tickets); null = a reader —
+ * see readerRepoToolIo.
+ */
+export function repoToolIo(mapId: string, provider: ChatProvider, viewer?: string | null): DocCheckIo {
   const consumer = consumerOf(provider);
   const backend = {
-    readRepoFile: (id: string, path: string, opts: { offset?: number; limit?: number }) => readRepoFile(id, path, opts, consumer),
-    searchRepo: (id: string, query: string, glob?: string) => searchRepo(id, query, glob, consumer),
+    readRepoFile: (id: string, path: string, opts: { offset?: number; limit?: number }) => readRepoFile(id, path, opts, consumer, viewer),
+    searchRepo: (id: string, query: string, glob?: string) => searchRepo(id, query, glob, consumer, viewer),
   } as unknown as ToolBackend;
   return {
     async executeTool(name, args) {
@@ -266,6 +271,17 @@ export function repoToolIo(mapId: string, provider: ChatProvider): DocCheckIo {
       }
     },
   };
+}
+
+/**
+ * The repo tools as a reader has them: a file hidden from readers is "no
+ * such file", a search leaves its lines out. Every AI writer whose text
+ * readers see (Ask's "Add this to the docs", "This is wrong", the docs
+ * fill check, a shipped proposal, the showcase re-checks that suggest
+ * rewrites) reads through this, whoever triggered it.
+ */
+export function readerRepoToolIo(mapId: string, provider: ChatProvider): DocCheckIo {
+  return repoToolIo(mapId, provider, null);
 }
 
 /**
@@ -366,7 +382,8 @@ async function sweepMap(mapId: string, opts: DocDriftOptions): Promise<DocDriftR
     }
 
     if (showcase && showcase.refs.length > 0) {
-      const checkedShowcase = await checkShowcaseForSweep(mapId, { provider, io, now, budget: RUN_TOKEN_BUDGET - run.tokensUsed, lastChecked: sectionChecked });
+      // The showcase part suggests rewrites readers will see: it reads as a reader.
+      const checkedShowcase = await checkShowcaseForSweep(mapId, { provider, io: readerRepoToolIo(mapId, provider), now, budget: RUN_TOKEN_BUDGET - run.tokensUsed, lastChecked: sectionChecked });
       run.showcase = checkedShowcase.results;
       run.tokensUsed += checkedShowcase.tokens;
     }

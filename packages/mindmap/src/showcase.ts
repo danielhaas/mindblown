@@ -13,7 +13,25 @@ export function readerChapters(chapters: ShowcaseChapterView[], isAdmin: boolean
   return chapters.filter((c) => isAdmin || c.status !== 'draft').sort((a, b) => a.position - b.position);
 }
 
-/** The audience to show: the stored pick while the showcase still offers it, else the first, else none. */
+/** Reading speed for a chapter's "N min read" (the server's drafts use the same). */
+export const WORDS_PER_MINUTE = 200;
+
+/**
+ * A chapter's reading time, from its words (body and example) — not the
+ * stored `readingMinutes`, which a writer may have left at 1 for a chapter
+ * ten times that long. At least 1.
+ */
+export function chapterReadMinutes(chapter: Pick<ShowcaseChapterView, 'body' | 'example'>): number {
+  const words = `${chapter.body} ${chapter.example ?? ''}`.split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.round(words / WORDS_PER_MINUTE));
+}
+
+/** The whole tour's reading time: its chapters' together. */
+export function tourReadMinutes(chapters: Pick<ShowcaseChapterView, 'body' | 'example'>[]): number {
+  return chapters.reduce((sum, c) => sum + chapterReadMinutes(c), 0);
+}
+
+/** The audience to show:the stored pick while the showcase still offers it, else the first, else none. */
 export function pickAudience(audiences: ShowcaseAudience[], storedId: string | null): ShowcaseAudience | null {
   return audiences.find((a) => a.id === storedId) ?? audiences[0] ?? null;
 }

@@ -238,6 +238,9 @@ export const maps = pgTable('maps', {
   // `weekly_digest_day` (0 = Sunday … 6 = Saturday; NULL = Friday).
   weeklyDigest: boolean('weekly_digest').notNull().default(true),
   weeklyDigestDay: integer('weekly_digest_day'),
+  // The Wiki setup card (core wikiSetup.ts, services/wikiSetup.ts): the step
+  // ids the owner does not want — they do not count against "Wiki ready". NULL = none.
+  wikiSetupDismissed: jsonb('wiki_setup_dismissed'),
 });
 
 // ── Fleets (#477) ──────────────────────────────────────────────────

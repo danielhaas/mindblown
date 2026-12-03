@@ -91,7 +91,7 @@ describe('NeedsYouSection', () => {
   it('a person who may not decide sees the row read-only', async () => {
     m.fetchApprovals.mockResolvedValue({ items: [{ ...PENDING, canApprove: false }], now: '' });
     section(APPROVE);
-    await screen.findByText(/Only people on the map's trusted list can decide/);
+    await screen.findByText(/Only people with edit access to the map \(or on its trusted list\) can decide — ask a map admin/);
     expect(screen.queryByTestId('approve')).toBeNull();
   });
 

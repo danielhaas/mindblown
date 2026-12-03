@@ -371,6 +371,13 @@ export interface DocChangeMergeInput {
   /** The reader's doc changes on this map in the last day, before this one. */
   usedToday: number;
   limit?: number;
+  /** Paths hidden from readers the text names or links (server hiddenPathsCited): each one makes it wait. */
+  hiddenCited?: string[];
+}
+
+/** Why a doc change waits: it names or links a path hidden from readers. */
+export function hiddenCitationReason(path: string): string {
+  return `cites a file hidden from readers: ${path}`;
 }
 
 /** Merge on its own only when every guard holds; otherwise every reason it waits. */
@@ -386,6 +393,7 @@ export function docChangeMergeDecision(input: DocChangeMergeInput): { merge: boo
   if (!input.check) reasons.push('the second check did not answer');
   else if (input.check.verdict === 'fail') reasons.push(...input.check.reasons.map((r) => `check: ${r}`));
   for (const f of input.scan) reasons.push(`the text ${f.reason}`);
+  for (const p of input.hiddenCited ?? []) reasons.push(hiddenCitationReason(p));
   const limit = input.limit ?? ASK_DOCS_PER_DAY;
   if (!withinDocChangeLimit(input.usedToday, limit)) reasons.push(`this reader already had ${input.usedToday} doc changes on this map today (limit ${limit})`);
   return { merge: reasons.length === 0, reasons };

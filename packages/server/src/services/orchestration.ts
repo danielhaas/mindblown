@@ -60,7 +60,7 @@ import {
   orderFleetPull,
   advanceFleetPull,
 } from '@mindblown/core';
-import { isForgeLink } from '@mindblown/core';
+import { isForgeLink, withApproverRole } from '@mindblown/core';
 import type { Node as CoreNode, StatusDef, NodeMap, ProfilePolicy, EffortUnit, DispatchHold, FleetPullDeficits, GatedOutReady, MilestoneRef, PhaseDef } from '@mindblown/core';
 import type {
   ReadyNodesResult,
@@ -1238,7 +1238,7 @@ async function prOnlyApproval(tx: PullTx, node: CoreNode): Promise<NonNullable<T
   return {
     merge: 'pr-only',
     reportedBy: !r ? null : r.kind === 'forge' ? r.login : (names.get(r.userId) ?? null),
-    approvedBy: node.approval?.by ? (names.get(node.approval.by) ?? null) : null,
+    approvedBy: node.approval?.by && names.has(node.approval.by) ? withApproverRole(names.get(node.approval.by)!, node.approval.role) : null,
   };
 }
 
