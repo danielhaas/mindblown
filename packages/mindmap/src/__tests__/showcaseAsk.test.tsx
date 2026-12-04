@@ -24,6 +24,7 @@ const m = vi.hoisted(() => ({
   suggestKeepShowcaseDive: vi.fn(),
   addAnswerToDocs: vi.fn(),
   getReaderAsk: vi.fn(),
+  rateReaderAsk: vi.fn(),
   // The view also loads these (live blocks, the reader's own suggestions):
   // stubbed so no test reaches the real network, which behaves differently on CI.
   fetchFleetJournal: vi.fn(),
@@ -437,5 +438,60 @@ describe('Ask writes the docs (Showcase 15)', () => {
     fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
     await panel.findByText('Not added to the wiki: The AI could not write the doc change.');
     expect(panel.getByRole('button', { name: 'Add this to the docs' })).toBeTruthy();
+  });
+});
+
+describe('thumbs on an answer (#819)', () => {
+  const answered = (askId: string) =>
+    streamOf([
+      { type: 'delta', content: 'It syncs every minute.\n\nSources: docs/sync.md' },
+      { type: 'ask_saved', askId, docs: null, docsNote: null },
+      { type: 'done' },
+    ]);
+  async function askOnce(askId: string) {
+    m.aiChat.mockImplementation(answered(askId));
+    const panel = await askPanel();
+    fireEvent.change(panel.getByRole('textbox', { name: 'Your question' }), { target: { value: 'How does sync work?' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
+    await panel.findByText('Was this helpful?');
+    return panel;
+  }
+
+  it('thumbs up is sent at once and thanked', async () => {
+    m.rateReaderAsk.mockResolvedValue({});
+    const panel = await askOnce('a1');
+    fireEvent.click(panel.getByRole('button', { name: 'Helpful' }));
+    await panel.findByText(/glad it helped/);
+    expect(m.rateReaderAsk).toHaveBeenCalledWith('m1', 'a1', 'up', undefined);
+  });
+
+  it('the "what was wrong?" box can be cancelled — nothing is sent', async () => {
+    const panel = await askOnce('a3');
+    fireEvent.click(panel.getByRole('button', { name: 'Not helpful' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Cancel' }));
+    expect(panel.getByRole('button', { name: 'Helpful' })).toBeTruthy();
+    expect(m.rateReaderAsk).not.toHaveBeenCalled();
+  });
+
+  it('thumbs down asks what was wrong (optional), then sends it — the team looks into it', async () => {
+    m.rateReaderAsk.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({});
+    const panel = await askOnce('a2');
+    fireEvent.click(panel.getByRole('button', { name: 'Not helpful' }));
+    expect(m.rateReaderAsk).not.toHaveBeenCalled();
+    fireEvent.change(panel.getByRole('textbox', { name: 'What was wrong? (optional)' }), { target: { value: 'It missed the retry part' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Send' }));
+    await panel.findByText('offline');
+    fireEvent.click(panel.getByRole('button', { name: 'Send' }));
+    await panel.findByText(/sent to the team to look into/);
+    expect(m.rateReaderAsk).toHaveBeenLastCalledWith('m1', 'a2', 'down', 'It missed the retry part');
+  });
+
+  it('no thumbs on an answer the server did not keep (no askId)', async () => {
+    m.aiChat.mockImplementation(streamOf([{ type: 'delta', content: 'It syncs.\n\nSources: docs/sync.md' }, { type: 'done' }]));
+    const panel = await askPanel();
+    fireEvent.change(panel.getByRole('textbox', { name: 'Your question' }), { target: { value: 'How does sync work?' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
+    await panel.findByText('It syncs.');
+    expect(panel.queryByText('Was this helpful?')).toBeNull();
   });
 });

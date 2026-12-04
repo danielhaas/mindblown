@@ -267,14 +267,16 @@ function readerAskLine(a: ReaderAsk): string {
   const who = a.userName ?? 'someone';
   const docs = a.docs ? ` · docs: ${a.docs}${a.docsNote ? ` (${a.docsNote})` : ''}${a.docChangeId ? ` [doc change ${a.docChangeId}]` : ''}` : '';
   const tools = a.toolCalls.length ? ` · tools: ${a.toolCalls.map((t) => t.name).join(', ')}` : '';
+  // #819: the asker's thumbs, and the note with a thumbs down.
+  const rated = a.rating ? ` · rated ${a.rating}${a.ratingNote ? ` ("${a.ratingNote.replace(/\s+/g, ' ').slice(0, 300)}")` : ''}${a.ratingNodeId ? ` [ticket ${a.ratingNodeId}]` : ''}` : '';
   const answer = a.answer.trim() ? `\n  Answer: ${a.answer.trim().replace(/\s+/g, ' ').slice(0, 600)}${a.answer.length > 600 ? '…' : ''}` : '';
-  return `- ${a.createdAt} ${who}${a.page ? ` on ${a.page}` : ''}: "${a.question.replace(/\s+/g, ' ').slice(0, 300)}" → ${a.outcome}${a.error ? ` (${a.error})` : ''} · ${a.steps} step(s), ${Math.round(a.durationMs / 1000)} s${a.provider ? ` · ${a.provider}${a.model ? `/${a.model}` : ''}` : ''}${tools}${docs} [id: ${a.id}]${answer}`;
+  return `- ${a.createdAt} ${who}${a.page ? ` on ${a.page}` : ''}: "${a.question.replace(/\s+/g, ' ').slice(0, 300)}" → ${a.outcome}${a.error ? ` (${a.error})` : ''} · ${a.steps} step(s), ${Math.round(a.durationMs / 1000)} s${a.provider ? ` · ${a.provider}${a.model ? `/${a.model}` : ''}` : ''}${tools}${docs}${rated} [id: ${a.id}]${answer}`;
 }
 
 export const listReaderAsksTool = defineTool({
   name: 'list_reader_asks',
   description:
-    "Readers' questions on a map's wiki (\"Ask about this project\"), newest first: the question, how it ended (answered, covered by the docs, unanswered, step_limit = ran out of lookups, error, stopped), the tools it called, steps, duration, model, and whether its answer was added to the wiki on its own (docs: adding / added / skipped with why / failed). Private: a map admin sees everyone's, anyone else only their own. Use it to check a reader's complaint about an answer.",
+    "Readers' questions on a map's wiki (\"Ask about this project\"), newest first: the question, how it ended (answered, covered by the docs, unanswered, step_limit = ran out of lookups, error, stopped), the tools it called, steps, duration, model, whether its answer was added to the wiki on its own (docs: adding / added / skipped with why / failed), and the asker's rating (thumbs up / down, with what was wrong). Private: a map admin sees everyone's, anyone else only their own. Use it to check a reader's complaint about an answer.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },

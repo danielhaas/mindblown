@@ -3544,6 +3544,11 @@ export function getReaderAsk(mapId: string, askId: string): Promise<ReaderAsk & 
   return request(`/api/maps/${mapId}/reader-asks/${askId}`);
 }
 
+/** Thumbs up / down on the asker's own answer (#819); a thumbs down files a ticket for the operator. */
+export function rateReaderAsk(mapId: string, askId: string, rating: 'up' | 'down' | null, note?: string): Promise<ReaderAsk> {
+  return request(`/api/maps/${mapId}/reader-asks/${askId}/rating`, { method: 'POST', body: JSON.stringify({ rating, note: note ?? null }) });
+}
+
 /** Readers' questions on the map: a map admin gets everyone's, anyone else their own. */
 export async function listReaderAsks(mapId: string): Promise<ReaderAsk[]> {
   return (await request<{ asks: ReaderAsk[] }>(`/api/maps/${mapId}/reader-asks`)).asks;
