@@ -3,7 +3,7 @@
  * project" — question, final answer, the tools it called (no results),
  * how it ended, and what became of it in the docs (#814).
  */
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, gte } from 'drizzle-orm';
 import type { ReaderAsk, ReaderAskDocs, ReaderAskOutcome } from '@mindblown/core';
 import { db } from './connection.js';
 import { readerAsks, users } from './schema.js';
@@ -13,7 +13,11 @@ type Row = typeof readerAsks.$inferSelect;
 const OUTCOMES: readonly ReaderAskOutcome[] = ['answered', 'covered', 'unanswered', 'step_limit', 'error', 'stopped'];
 const DOCS: readonly ReaderAskDocs[] = ['adding', 'added', 'skipped', 'failed'];
 
-function toAsk(r: Row, userName: string | null): ReaderAsk {
+/** An add still 'adding' after this was cut off (a restart): shown as failed. */
+export const ADDING_STALE_MS = 30 * 60_000;
+
+function toAsk(r: Row, userName: string | null, now = Date.now()): ReaderAsk {
+  const stale = r.docs === 'adding' && now - r.createdAt.getTime() > ADDING_STALE_MS;
   return {
     id: r.id,
     mapId: r.mapId,
@@ -30,8 +34,8 @@ function toAsk(r: Row, userName: string | null): ReaderAsk {
     page: r.page ?? null,
     chapterId: r.chapterId ?? null,
     durationMs: r.durationMs,
-    docs: DOCS.includes(r.docs as ReaderAskDocs) ? (r.docs as ReaderAskDocs) : null,
-    docsNote: r.docsNote ?? null,
+    docs: stale ? 'failed' : DOCS.includes(r.docs as ReaderAskDocs) ? (r.docs as ReaderAskDocs) : null,
+    docsNote: stale ? 'it was interrupted (the server restarted) — use "Add this to the docs"' : (r.docsNote ?? null),
     docChangeId: r.docChangeId ?? null,
     createdAt: r.createdAt.toISOString(),
   };
@@ -83,4 +87,12 @@ export async function listReaderAsks(mapId: string, opts: { userId?: string; lim
   const where = opts.userId ? and(eq(readerAsks.mapId, mapId), eq(readerAsks.userId, opts.userId)) : eq(readerAsks.mapId, mapId);
   const rows = await withName().where(where).orderBy(desc(readerAsks.createdAt)).limit(opts.limit ?? 100);
   return rows.map((r) => toAsk(r.row, r.name ?? null));
+}
+
+/** Questions on the map whose answer is being added to the docs right now (#814): a second run on the same topic waits. */
+export async function listAddingSince(mapId: string, since: Date): Promise<Array<{ question: string }>> {
+  return db
+    .select({ question: readerAsks.question })
+    .from(readerAsks)
+    .where(and(eq(readerAsks.mapId, mapId), eq(readerAsks.docs, 'adding'), gte(readerAsks.createdAt, since)));
 }

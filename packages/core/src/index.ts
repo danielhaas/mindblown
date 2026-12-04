@@ -774,6 +774,7 @@ export {
   showcaseReadPaths,
   showcaseAnswerText,
   SHOWCASE_LAST_STEP_RULE,
+  isToolCallText,
   readerAskOutcome,
   shouldAddAnswerToDocs,
 } from './showcaseAsk.js';

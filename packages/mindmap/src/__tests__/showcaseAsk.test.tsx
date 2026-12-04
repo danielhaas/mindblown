@@ -226,6 +226,7 @@ describe('Ask about this project', () => {
         { type: 'delta', content: "I'll look at the capture code first." },
         { type: 'tool_call', id: 't1', name: 'search_repo', args: { query: 'capture' } },
         { type: 'tool_result', id: 't1', name: 'search_repo', result: 'src/capture.rs' },
+        { type: 'delta', content: '<tool_call>\n<function=read_repo_file>\n</function>\n</tool_call>' },
         { type: 'step_limit', maxSteps: 12 },
         { type: 'done' },
       ]),
@@ -236,6 +237,7 @@ describe('Ask about this project', () => {
     fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
     await panel.findByText("I couldn't finish looking this up.");
     expect(panel.queryByText(/look at the capture code first/)).toBeNull();
+    expect(panel.queryByText(/tool_call/)).toBeNull();
     expect(panel.queryByRole('button', { name: 'Add this to the docs' })).toBeNull();
     fireEvent.click(panel.getByRole('button', { name: 'Ask the map owner' }));
     await panel.findByText(/Sent to Dan/);

@@ -227,6 +227,15 @@ describe('POST /api/ai/chat — surface showcase', () => {
     expect(addAskToDocs).not.toHaveBeenCalled();
   });
 
+  it('#810: a tool call written as text on the last step (vLLM under tool_choice none) is no answer — step_limit', async () => {
+    for (let i = 0; i < 11; i++) fake.turn.mockImplementationOnce(() => turn(read(`src/f${i}.ts`)));
+    fake.turn.mockImplementationOnce(() => turn(say('<tool_call>\n<function=read_repo_file>\n<parameter=path>src/x.ts</parameter>\n</function>\n</tool_call>')));
+    const res = await ask();
+    expect(res.body).toContain('event: step_limit');
+    expect(recordReaderAsk).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'step_limit', answer: '', docs: null }));
+    expect(addAskToDocs).not.toHaveBeenCalled();
+  });
+
   it('#811/#814: an answer the docs do not cover is kept and goes into the wiki on its own', async () => {
     fake.turn
       .mockImplementationOnce(() => turn(read('lib/push-core.ts')))

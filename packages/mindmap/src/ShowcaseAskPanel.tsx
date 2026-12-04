@@ -39,6 +39,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
+  isToolCallText,
   parseShowcaseAnswer,
   showcaseAnswerText,
   showcaseReadPaths,
@@ -199,7 +200,8 @@ export function ShowcaseAskPanel({
         patch(index, { answer, toolCalls: [...toolCalls] });
       }
       // Out of steps with nothing after the last lookup: the notes before it are progress, not an answer.
-      if (stepLimit && !segments[segments.length - 1].trim()) answer = '';
+      const lastSegment = segments[segments.length - 1];
+      if (stepLimit && (!lastSegment.trim() || isToolCallText(lastSegment))) answer = '';
       patch(index, {
         answer,
         toolCalls: [...toolCalls],
@@ -228,7 +230,7 @@ export function ShowcaseAskPanel({
           return;
         }
         if (ask.docs === 'failed' || ask.docs === 'skipped') {
-          patch(index, { documented: { state: 'error', message: `Not added to the wiki: ${ask.docsNote ?? 'it failed'}.` } });
+          patch(index, { documented: { state: 'error', message: `Not added to the wiki: ${(ask.docsNote ?? 'it failed').replace(/[.\s]+$/, '')}.` } });
           return;
         }
       } catch {

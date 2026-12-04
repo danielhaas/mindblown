@@ -60,6 +60,8 @@ export async function autoDocsSkipReason(mapId: string, userId: string | null, q
   if ((await docChangesDb.countByReaderSince(mapId, userId, new Date(now.getTime() - DAY_MS))) >= ASK_DOCS_PER_DAY) {
     return `you reached today's ${ASK_DOCS_PER_DAY} doc changes on this map`;
   }
+  const running = await readerAsksDb.listAddingSince(mapId, new Date(now.getTime() - readerAsksDb.ADDING_STALE_MS));
+  if (running.some((a) => sameTopic(a.question, question))) return 'this question is being added to the docs already';
   const earlier = (await docChangesDb.listDocChanges(mapId, { limit: 200 })).find((c) => c.status !== 'refused' && c.status !== 'closed' && sameTopic(c.topic, question));
   if (earlier) return `a doc on this question was already written (${earlier.path})`;
   return null;

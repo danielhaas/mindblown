@@ -17,7 +17,8 @@ vi.mock('../../lib/githubContext.js', () => ({
 
 import { ASK_DOCS_PER_DAY, type DocChange } from '@mindblown/core';
 import { db } from '../../db/connection.js';
-import { mapPermissions, maps, users, workspaces } from '../../db/schema.js';
+import { mapPermissions, maps, readerAsks, users, workspaces } from '../../db/schema.js';
+import { eq } from 'drizzle-orm';
 import { truncateAll } from '../../test/pgliteDb.js';
 import * as docChangesDb from '../../db/docChanges.js';
 import * as readerAsksDb from '../../db/readerAsks.js';
@@ -104,6 +105,16 @@ describe('an answer the docs do not cover goes into the wiki (#814)', () => {
 
     forgeState.ctx = null;
     expect(await autoDocsSkipReason(mapId, other, 'Something new', { followUp: false })).toMatch(/no repo/);
+  });
+
+  it('the same question while its add still runs is not written twice; an add cut off long ago shows as failed', async () => {
+    const running = await recordReaderAsk({ ...askInput(reader), docs: 'adding' });
+    expect(await autoDocsSkipReason(mapId, other, 'how does a push get sent?', { followUp: false })).toMatch(/being added/);
+    expect(await autoDocsSkipReason(mapId, other, 'Something else', { followUp: false })).toBeNull();
+
+    await db.update(readerAsks).set({ createdAt: new Date(Date.now() - 2 * 60 * 60_000) }).where(eq(readerAsks.id, running.id));
+    expect(await autoDocsSkipReason(mapId, other, 'how does a push get sent?', { followUp: false })).toBeNull();
+    expect(await readerAsksDb.getReaderAsk(mapId, running.id)).toMatchObject({ docs: 'failed', docsNote: expect.stringMatching(/interrupted/) });
   });
 
   it('the add\'s outcome lands on the Ask: its doc change, or why it failed — never thrown', async () => {

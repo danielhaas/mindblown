@@ -229,6 +229,14 @@ export function showcaseAnswerText(segments: readonly string[]): string {
  */
 export const SHOWCASE_LAST_STEP_RULE = `You have used all your lookups: no more tools. Answer the reader's question NOW from what you have read so far, in the shape asked above (with its Sources line). If what you read does not answer it, reply with the single ${SHOWCASE_UNANSWERED_MARKER} line.`;
 
+/**
+ * A tool call a model wrote as text (Qwen's `<tool_call>` tags, which vLLM
+ * leaves unparsed under tool_choice none): never an answer.
+ */
+export function isToolCallText(text: string): boolean {
+  return /<\/?tool_call>|<function=/i.test(text);
+}
+
 // ── Reader Asks, kept (#811) ─────────────────────────────────────────
 
 /** How a reader's Ask ended. */

@@ -65,6 +65,7 @@ import {
   shouldAddAnswerToDocs,
   showcaseReadPaths,
   SHOWCASE_LAST_STEP_RULE,
+  isToolCallText,
   type Node as CoreNode,
   type ReaderAskDocs,
 } from '@mindblown/core';
@@ -880,6 +881,7 @@ Rules:
             systemPrompt = promptFor(provider);
             fellBack = true;
             step--;
+            askSteps--;
             continue;
           }
           if (fellBack && err instanceof Error && err.constructor === Error) throw bothFailedError(err);
@@ -900,6 +902,12 @@ Rules:
         }
 
         if (!firstToolCall) {
+          // With tools off, a local model may still write its call as text
+          // (vLLM does not parse calls under tool_choice none): not an answer.
+          if (lastShowcaseStep && isToolCallText(assistantText)) {
+            hitStepLimit = true;
+            break;
+          }
           askAnswer = assistantText;
           break;
         }
