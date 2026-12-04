@@ -465,6 +465,14 @@ describe('thumbs on an answer (#819)', () => {
     expect(m.rateReaderAsk).toHaveBeenCalledWith('m1', 'a1', 'up', undefined);
   });
 
+  it('the "what was wrong?" box can be cancelled — nothing is sent', async () => {
+    const panel = await askOnce('a3');
+    fireEvent.click(panel.getByRole('button', { name: 'Not helpful' }));
+    fireEvent.click(panel.getByRole('button', { name: 'Cancel' }));
+    expect(panel.getByRole('button', { name: 'Helpful' })).toBeTruthy();
+    expect(m.rateReaderAsk).not.toHaveBeenCalled();
+  });
+
   it('thumbs down asks what was wrong (optional), then sends it — the team looks into it', async () => {
     m.rateReaderAsk.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({});
     const panel = await askOnce('a2');

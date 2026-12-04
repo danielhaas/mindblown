@@ -25,7 +25,6 @@ import {
   ASK_RATING_TAG,
   SESSION_HOLD_TAG,
   parseShowcaseAnswer,
-  userReporter,
   type ReaderAsk,
   type ReaderAskRating,
 } from '@mindblown/core';
@@ -130,25 +129,42 @@ export async function rateReaderAsk(
   const ask = await readerAsksDb.getReaderAsk(mapId, askId).catch(() => null);
   if (!ask || ask.userId !== viewer) throw new AskRatingError(404, 'NOT_FOUND', 'No such question');
   const note = input.rating === 'down' ? input.note?.trim().slice(0, ASK_RATING_NOTE_MAX) || null : null;
-  let nodeId: string | null | undefined;
-  if (input.rating === 'down' && !ask.ratingNodeId) {
-    const feedbackMapId = deps.feedbackMapId !== undefined ? deps.feedbackMapId : process.env.ASK_FEEDBACK_MAP_ID?.trim() || null;
-    if (feedbackMapId) {
-      nodeId = await fileRatingTicket(feedbackMapId, { ...ask, ratingNote: note }).catch((err) => {
+  const feedbackMapId = deps.feedbackMapId !== undefined ? deps.feedbackMapId : process.env.ASK_FEEDBACK_MAP_ID?.trim() || null;
+  if (input.rating !== 'down' || !feedbackMapId) {
+    await readerAsksDb.setReaderAskRating(ask.id, { rating: input.rating, note });
+    return (await readerAsksDb.getReaderAsk(mapId, ask.id))!;
+  }
+  // One filing at a time (one API process): a double click or two tabs never file two
+  // tickets, and two first thumbs down never make two parents. Re-read inside the turn.
+  return serialized(async () => {
+    const fresh = (await readerAsksDb.getReaderAsk(mapId, ask.id))!;
+    let nodeId: string | undefined;
+    if (!fresh.ratingNodeId) {
+      nodeId = await fileRatingTicket(feedbackMapId, { ...fresh, ratingNote: note }).catch((err) => {
         console.warn(`[reader-asks] no ticket for the thumbs down on ask ${ask.id}:`, err instanceof Error ? err.message : err);
         return undefined;
       });
     }
-  }
-  await readerAsksDb.setReaderAskRating(ask.id, { rating: input.rating, note, ...(nodeId !== undefined ? { nodeId } : {}) });
-  return (await readerAsksDb.getReaderAsk(mapId, ask.id))!;
+    await readerAsksDb.setReaderAskRating(ask.id, { rating: 'down', note, ...(nodeId !== undefined ? { nodeId } : {}) });
+    return (await readerAsksDb.getReaderAsk(mapId, ask.id))!;
+  });
 }
+
+let filing: Promise<unknown> = Promise.resolve();
+function serialized<T>(run: () => Promise<T>): Promise<T> {
+  const next = filing.then(run, run);
+  filing = next.catch(() => {});
+  return next;
+}
+
+/** A tool name as the model emitted it may carry anything: only a plain identifier goes into the ticket. */
+const TOOL_NAME = /^[a-z][a-z0-9_]{0,39}$/;
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
 /** The ticket text: ids and how the run went, nothing the reader or the AI wrote. */
 export function ratingTicketBody(ask: ReaderAsk): string {
-  const tools = [...new Set(ask.toolCalls.map((t) => t.name))];
+  const tools = [...new Set(ask.toolCalls.map((t) => t.name).filter((n) => TOOL_NAME.test(n)))];
   return [
     'A reader rated a wiki answer down. The question, the answer and the reader\'s note stay on the Ask, private to the asked map\'s admins: read them there, never copy them here.',
     '',
@@ -169,18 +185,22 @@ async function fileRatingTicket(feedbackMapId: string, ask: ReaderAsk): Promise<
   if (!data) throw new Error(`feedback map ${feedbackMapId} not found`);
   const root = data.nodes.find((n) => n.parentId === null);
   if (!root) throw new Error('the feedback map has no root');
-  const by = ask.userId!;
+  // Filed by the system, not the reader: the operator map's people never see who asked
+  // (no Approvals row, no ticket.proposed Slack post, no reader in its history). The
+  // session tag holds it from the fleet; the approval stamp only keeps it off the gate.
+  const by = data.map.createdBy;
+  const approval = { approval: { state: 'approved' as const, merge: 'pr-only' as const, by: null, at: new Date().toISOString() } };
   const created = async (node: Awaited<ReturnType<typeof nodeDb.createNode>>) => {
     broadcast(feedbackMapId, { type: 'node:created', node });
     await recordEvent({
       mapId: feedbackMapId,
       nodeId: node.id,
-      userId: by,
+      userId: null,
       eventType: 'node.created',
       newValue: { parentId: node.parentId, text: node.text, effortEstimate: null, priority: null, versionId: null },
     }).catch(() => {});
   };
-  let parent = data.nodes.find((n) => n.parentId === root.id && n.text === ASK_RATING_PARENT && n.tags.includes(ASK_RATING_TAG));
+  let parent = data.nodes.find((n) => n.parentId === root.id && n.text === ASK_RATING_PARENT && n.tags.includes(ASK_RATING_TAG) && n.status !== 'done');
   if (!parent) {
     parent = await nodeDb.createNode({
       mapId: feedbackMapId,
@@ -189,8 +209,7 @@ async function fileRatingTicket(feedbackMapId: string, ask: ReaderAsk): Promise<
       description: 'Wiki answers a reader rated down (thumbs down under "Ask about this project"). Each ticket points at the private Ask; read it there.',
       tags: [ASK_RATING_TAG, SESSION_HOLD_TAG],
       createdBy: by,
-      reportedBy: userReporter(by),
-    });
+    }, undefined, approval);
     await created(parent);
   }
   const node = await nodeDb.createNode({
@@ -200,8 +219,7 @@ async function fileRatingTicket(feedbackMapId: string, ask: ReaderAsk): Promise<
     description: ratingTicketBody(ask),
     tags: [ASK_RATING_TAG, SESSION_HOLD_TAG],
     createdBy: by,
-    reportedBy: userReporter(by),
-  });
+  }, undefined, approval);
   await created(node);
   return node.id;
 }

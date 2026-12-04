@@ -372,7 +372,9 @@ export function ShowcaseAskPanel({
               onAskOwner={(reason) => void askOwner(i, reason)}
               onSuggest={(body, sources) => void suggest(i, body, sources)}
               onAddToDocs={() => void addToDocs(i)}
-              onRate={(value, note) => (value === 'down-open' ? patch(i, { rating: { value } }) : void rate(i, value, note))}
+              onRate={(value, note) =>
+                value === 'cancel' ? patch(i, { rating: undefined }) : value === 'down-open' ? patch(i, { rating: { value } }) : void rate(i, value, note)
+              }
             />
           ))}
           <div ref={endRef} />
@@ -407,7 +409,7 @@ function TurnView({
   onAskOwner: (reason: string) => void;
   onSuggest: (body: string, sources: ShowcaseAnswerSource[]) => void;
   onAddToDocs: () => void;
-  onRate: (value: 'up' | 'down' | 'down-open', note?: string) => void;
+  onRate: (value: 'up' | 'down' | 'down-open' | 'cancel', note?: string) => void;
 }) {
   const parsed = parseShowcaseAnswer(turn.answer, chapters, showcaseReadPaths(turn.toolCalls));
   const done = !turn.running && !turn.error;
@@ -533,7 +535,7 @@ function TurnView({
 }
 
 /** Thumbs on an answer (#819): a thumbs down asks what was wrong (optional) and files a ticket to look into it. */
-function Rating({ state, onRate }: { state: Turn['rating']; onRate: (value: 'up' | 'down' | 'down-open', note?: string) => void }) {
+function Rating({ state, onRate }: { state: Turn['rating']; onRate: (value: 'up' | 'down' | 'down-open' | 'cancel', note?: string) => void }) {
   const [note, setNote] = useState('');
   if (state?.sent) {
     return (
@@ -564,6 +566,11 @@ function Rating({ state, onRate }: { state: Turn['rating']; onRate: (value: 'up'
         <button type="submit" disabled={!!state?.sending} style={linkButtonStyle}>
           {state?.sending ? 'Sending…' : 'Send'}
         </button>
+        {!state?.sending && (
+          <button type="button" onClick={() => onRate('cancel')} style={{ ...linkButtonStyle, marginLeft: 8, color: MUTED }}>
+            Cancel
+          </button>
+        )}
         {state?.error && <span style={{ color: BAD, marginLeft: 8 }}>{state.error}</span>}
       </form>
     );

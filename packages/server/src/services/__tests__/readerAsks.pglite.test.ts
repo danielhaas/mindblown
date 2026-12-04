@@ -177,6 +177,10 @@ describe('thumbs on an answer (#819)', () => {
     expect(text).toContain(ask.id);
     expect(text).toContain('read_repo_file');
     expect(text).not.toMatch(/secret plan|Through push|wrong file|lib\/push/);
+    // Filed by the system: the operator as creator, no reader as reporter, not waiting on the approval gate.
+    expect(ticket.createdBy).toBe(owner);
+    expect(ticket.reportedBy ?? null).toBeNull();
+    expect(ticket.approval?.state).toBe('approved');
 
     // Down again: no second ticket; a second Ask's ticket goes under the same parent.
     const again = await rateReaderAsk(mapId, ask.id, reader, { rating: 'down' }, { feedbackMapId: opsMap });
@@ -186,6 +190,19 @@ describe('thumbs on an answer (#819)', () => {
     const after = (await mapDb.getMap(opsMap))!.nodes;
     expect(after.filter((n) => n.text === 'Wiki answers rated down')).toHaveLength(1);
     expect(after.filter((n) => n.parentId === parent.id)).toHaveLength(2);
+  });
+
+  it('a double click files one ticket; a tool name carrying text never reaches it', async () => {
+    const ask = await recordReaderAsk({ ...askInput(reader), toolCalls: [{ name: 'read_doc', args: {} }, { name: 'the secret plan is', args: {} }] });
+    const [a, b] = await Promise.all([
+      rateReaderAsk(mapId, ask.id, reader, { rating: 'down' }, { feedbackMapId: opsMap }),
+      rateReaderAsk(mapId, ask.id, reader, { rating: 'down' }, { feedbackMapId: opsMap }),
+    ]);
+    expect(a.ratingNodeId).toBe(b.ratingNodeId);
+    const tickets = (await mapDb.getMap(opsMap))!.nodes.filter((n) => n.text.startsWith('Wiki answer rated down:'));
+    expect(tickets).toHaveLength(1);
+    expect(tickets[0].description).toContain('Tools called: read_doc');
+    expect(tickets[0].description).not.toContain('secret');
   });
 
   it('no operator map configured: the rating and note are kept, no ticket', async () => {
