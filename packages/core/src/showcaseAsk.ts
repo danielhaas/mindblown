@@ -39,6 +39,8 @@ export const SHOWCASE_CHAT_TOOLS: readonly string[] = [
 
 export type ShowcaseAnswerSource =
   | { kind: 'chapter'; chapterId: string; title: string }
+  /** A status answer (#817): the map of the work — its tickets are linked in the answer itself. */
+  | { kind: 'map' }
   | { kind: 'file'; path: string; section: string | null };
 
 export interface ParsedShowcaseAnswer {
@@ -49,12 +51,19 @@ export interface ParsedShowcaseAnswer {
   sources: ShowcaseAnswerSource[];
   /** The doc that already covers the question (Showcase 15); null = no doc does. */
   coveredBy: { path: string; section: string | null } | null;
+  /**
+   * A follow-up's question restated on its own (#817: "explain more" → "How
+   * does X work?") — the topic a doc change is written on. Null = the
+   * reader's own question is the topic.
+   */
+  topic: string | null;
 }
 
 type ChapterRef = { id: string; title: string; position: number };
 
 const SOURCES_LINE = /^[ \t>*_-]*Sources?[*_]*[ \t]*:[*_]*[ \t]*(.*)$/gim;
 const UNANSWERED_LINE = /^[ \t*_]*UNANSWERED:[*_]*[ \t]*(.*)$/im;
+const TOPIC_LINE = /^[ \t>*_-]*Topic[*_]*[ \t]*:[*_]*[ \t]*(.*)$/im;
 const COVERED_LINE = /^[ \t>*_-]*Covered by the docs[*_]*[ \t]*:[*_]*[ \t]*(.*)$/im;
 const PATH_LIKE = /^[\w@.\-]+(\/[\w@.\-]+)*\.[\w-]+$|^[\w@.\-]+(\/[\w@.\-]+)+\/?$/;
 
@@ -110,6 +119,9 @@ function fileOf(text: string): { path: string; section: string | null } | null {
  */
 export function parseShowcaseAnswer(text: string, chapters: ChapterRef[], readPaths: string[] = []): ParsedShowcaseAnswer {
   let body = text;
+  const topicMatch = TOPIC_LINE.exec(body);
+  const topic = topicMatch ? topicMatch[1].replace(/[*_`]/g, '').trim().slice(0, 300) || null : null;
+  if (topicMatch) body = body.replace(TOPIC_LINE, '');
   const unansweredMatch = UNANSWERED_LINE.exec(body);
   const unanswered = unansweredMatch ? unansweredMatch[1].trim() || 'The showcase, docs and code do not say.' : null;
   if (unansweredMatch) body = body.replace(UNANSWERED_LINE, '');
@@ -146,7 +158,7 @@ export function parseShowcaseAnswer(text: string, chapters: ChapterRef[], readPa
   const sources: ShowcaseAnswerSource[] = [];
   const seen = new Set<string>();
   const add = (s: ShowcaseAnswerSource) => {
-    const key = s.kind === 'chapter' ? `c:${s.chapterId}` : `f:${s.path}`;
+    const key = s.kind === 'chapter' ? `c:${s.chapterId}` : s.kind === 'map' ? 'm' : `f:${s.path}`;
     if (seen.has(key)) return;
     seen.add(key);
     sources.push(s);
@@ -154,6 +166,10 @@ export function parseShowcaseAnswer(text: string, chapters: ChapterRef[], readPa
   for (const raw of items) {
     const item = clean(raw);
     if (!item) continue;
+    if (/^(the )?(project )?map( of the work)?$/i.test(item)) {
+      add({ kind: 'map' });
+      continue;
+    }
     const prefixed = /^chapter\b/i.test(item);
     const ch = chapterOf(item, chapters, prefixed);
     if (ch) {
@@ -171,7 +187,7 @@ export function parseShowcaseAnswer(text: string, chapters: ChapterRef[], readPa
     }
   }
   if (coveredBy && !unanswered && !seen.has(`f:${coveredBy.path}`)) sources.unshift({ kind: 'file', ...coveredBy });
-  return { body: body.replace(/\n{3,}/g, '\n\n').trim(), unanswered, sources, coveredBy: unanswered ? null : coveredBy };
+  return { body: body.replace(/\n{3,}/g, '\n\n').trim(), unanswered, sources, coveredBy: unanswered ? null : coveredBy, topic };
 }
 
 /** The line the panel shows while a tool runs: what the AI is reading right now. */
@@ -227,6 +243,10 @@ export function showcaseAnswerText(segments: readonly string[]): string {
  * a reader always gets an answer or the UNANSWERED line — never a run that
  * stops after a tool call with only the model's progress notes to show.
  */
+/** For a follow-up: the line that restates it as a standalone question (#817) — what a doc change is written on. */
+export const SHOWCASE_TOPIC_RULE = `- This question follows earlier ones ("explain more", "and how does that work?"): after the Sources line, add one line
+  Topic: <the reader's question as ONE standalone question that names what it is about, e.g. "How does the retry queue work?">`;
+
 export const SHOWCASE_LAST_STEP_RULE = `You have used all your lookups: no more tools. Answer the reader's question NOW from what you have read so far, in the shape asked above (with its Sources line). If what you read does not answer it, reply with the single ${SHOWCASE_UNANSWERED_MARKER} line.`;
 
 /**
@@ -292,8 +312,11 @@ export function readerAskOutcome(answer: string, opts: { stepLimit?: boolean; er
  * (not UNANSWERED, not cut off) that names at least one source and that no
  * doc already covers. A dive is a showcase section, not a question.
  */
-export function shouldAddAnswerToDocs(answer: string, outcome: ReaderAskOutcome, readPaths: string[] = []): boolean {
+export function shouldAddAnswerToDocs(answer: string, outcome: ReaderAskOutcome, readPaths: string[] = [], opts: { statusQuestion?: boolean } = {}): boolean {
   if (outcome !== 'answered') return false;
   const parsed = parseShowcaseAnswer(answer, [], readPaths);
-  return !!parsed.body && !parsed.coveredBy && parsed.sources.length > 0;
+  // A status answer (#817): where the work stands goes stale within days and never goes into the docs —
+  // but what the work IS does, when no doc covers it: written on the answer's Topic line, from the code.
+  if (opts.statusQuestion || parsed.sources.some((s) => s.kind === 'map')) return !!parsed.body && !parsed.coveredBy && !!parsed.topic;
+  return !!parsed.body && !parsed.coveredBy && parsed.sources.some((s) => s.kind === 'file');
 }

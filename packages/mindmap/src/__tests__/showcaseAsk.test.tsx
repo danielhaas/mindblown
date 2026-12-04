@@ -352,6 +352,22 @@ describe('Ask writes the docs (Showcase 15)', () => {
     expect(queuedDoc('m1')).toEqual({ path: 'docs/api.md', hash: 'rest-api' });
   });
 
+  it('#817: a status answer cites the map; the Topic line is no text, and the button writes that topic, not the status question', async () => {
+    m.addAnswerToDocs.mockResolvedValue(change);
+    const panel = await ask('**Partly done** — the scheduler is open.\n\nSources: the map\nTopic: What is the export scheduler?');
+    await panel.findByText(/Partly done/);
+    expect(panel.queryByText(/Topic:/)).toBeNull();
+    expect(panel.getAllByRole('link', { name: 'the map' })[0].getAttribute('href')).toBe('/?map=m1');
+    fireEvent.click(await panel.findByRole('button', { name: 'Add this to the docs' }));
+    expect(m.addAnswerToDocs).toHaveBeenCalledWith('m1', 'What is the export scheduler?');
+  });
+
+  it('#817: a status answer without a Topic offers no "Add this to the docs" — the status is read live from the map', async () => {
+    const panel = await ask('**Done.**\n\nSources: the map');
+    await panel.findByText('Done.');
+    expect(panel.queryByRole('button', { name: 'Add this to the docs' })).toBeNull();
+  });
+
   it('a change the check refused waits as a PR, with the reasons', async () => {
     m.addAnswerToDocs.mockResolvedValue({
       ...change,

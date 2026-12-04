@@ -125,6 +125,12 @@ describe('an answer the docs do not cover goes into the wiki (#814)', () => {
     expect(add).toHaveBeenCalledWith(mapId, reader, { question: 'How does a push get sent?' });
     expect(await readerAsksDb.getReaderAsk(mapId, ask.id)).toMatchObject({ docs: 'added', docChangeId: change.id });
 
+    // A follow-up or a status answer is written on its restated topic (#817).
+    const followUp = await recordReaderAsk({ ...askInput(reader, 'explain more'), docs: 'adding' });
+    const addTopic = vi.fn(async () => change as DocChange);
+    await addAskToDocs(followUp, { add: addTopic, topic: 'How does push() queue a push?' });
+    expect(addTopic).toHaveBeenCalledWith(mapId, reader, { question: 'How does push() queue a push?' });
+
     const second = await recordReaderAsk({ ...askInput(reader, 'Another'), docs: 'adding' });
     await addAskToDocs(second, {
       add: async () => {

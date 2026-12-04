@@ -71,10 +71,11 @@ export async function autoDocsSkipReason(mapId: string, userId: string | null, q
  * Add the answer's topic to the docs, as the asker (#814). Never throws:
  * the outcome lands on the Ask row.
  */
-export async function addAskToDocs(ask: ReaderAsk, deps: { add?: typeof addAnswerToDocs } = {}): Promise<void> {
+export async function addAskToDocs(ask: ReaderAsk, deps: { add?: typeof addAnswerToDocs; topic?: string } = {}): Promise<void> {
   const add = deps.add ?? addAnswerToDocs;
   try {
-    const change = await add(ask.mapId, ask.userId!, { question: ask.question });
+    // A follow-up's restated topic (#817), else the reader's question.
+    const change = await add(ask.mapId, ask.userId!, { question: deps.topic?.trim() || ask.question });
     await readerAsksDb.updateReaderAskDocs(ask.id, { docs: 'added', docChangeId: change.id, docsNote: null });
   } catch (err) {
     const note = err instanceof AskDocsError || err instanceof Error ? err.message : String(err);
