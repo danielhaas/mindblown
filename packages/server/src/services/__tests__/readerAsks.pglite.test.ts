@@ -111,6 +111,9 @@ describe('an answer the docs do not cover goes into the wiki (#814)', () => {
     const running = await recordReaderAsk({ ...askInput(reader), docs: 'adding' });
     expect(await autoDocsSkipReason(mapId, other, 'how does a push get sent?', { followUp: false })).toMatch(/being added/);
     expect(await autoDocsSkipReason(mapId, other, 'Something else', { followUp: false })).toBeNull();
+    // A follow-up being written on its restated topic (#817) blocks a second one on the same topic.
+    await recordReaderAsk({ ...askInput(reader, 'explain more'), answer: 'More.\n\nSources: lib/q.ts\nTopic: How does the queue retry?', docs: 'adding' });
+    expect(await autoDocsSkipReason(mapId, other, 'How does the queue retry?', { followUp: false })).toMatch(/being added/);
 
     await db.update(readerAsks).set({ createdAt: new Date(Date.now() - 2 * 60 * 60_000) }).where(eq(readerAsks.id, running.id));
     expect(await autoDocsSkipReason(mapId, other, 'how does a push get sent?', { followUp: false })).toBeNull();

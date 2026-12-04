@@ -63,7 +63,8 @@ type ChapterRef = { id: string; title: string; position: number };
 
 const SOURCES_LINE = /^[ \t>*_-]*Sources?[*_]*[ \t]*:[*_]*[ \t]*(.*)$/gim;
 const UNANSWERED_LINE = /^[ \t*_]*UNANSWERED:[*_]*[ \t]*(.*)$/im;
-const TOPIC_LINE = /^[ \t>*_-]*Topic[*_]*[ \t]*:[*_]*[ \t]*(.*)$/im;
+// At a line's start only (bold allowed, no bullet): "- Topic: retries" in the body stays body text.
+const TOPIC_LINE = /^[ \t*_]*Topic[*_]*[ \t]*:[*_]*[ \t]*(.*)$/im;
 const COVERED_LINE = /^[ \t>*_-]*Covered by the docs[*_]*[ \t]*:[*_]*[ \t]*(.*)$/im;
 const PATH_LIKE = /^[\w@.\-]+(\/[\w@.\-]+)*\.[\w-]+$|^[\w@.\-]+(\/[\w@.\-]+)+\/?$/;
 
@@ -318,5 +319,5 @@ export function shouldAddAnswerToDocs(answer: string, outcome: ReaderAskOutcome,
   // A status answer (#817): where the work stands goes stale within days and never goes into the docs —
   // but what the work IS does, when no doc covers it: written on the answer's Topic line, from the code.
   if (opts.statusQuestion || parsed.sources.some((s) => s.kind === 'map')) return !!parsed.body && !parsed.coveredBy && !!parsed.topic;
-  return !!parsed.body && !parsed.coveredBy && parsed.sources.some((s) => s.kind === 'file');
+  return !!parsed.body && !parsed.coveredBy && parsed.sources.length > 0;
 }

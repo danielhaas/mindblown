@@ -90,9 +90,9 @@ export async function listReaderAsks(mapId: string, opts: { userId?: string; lim
 }
 
 /** Questions on the map whose answer is being added to the docs right now (#814): a second run on the same topic waits. */
-export async function listAddingSince(mapId: string, since: Date): Promise<Array<{ question: string }>> {
+export async function listAddingSince(mapId: string, since: Date): Promise<Array<{ question: string; answer: string }>> {
   return db
-    .select({ question: readerAsks.question })
+    .select({ question: readerAsks.question, answer: readerAsks.answer })
     .from(readerAsks)
     .where(and(eq(readerAsks.mapId, mapId), eq(readerAsks.docs, 'adding'), gte(readerAsks.createdAt, since)));
 }

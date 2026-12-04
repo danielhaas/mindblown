@@ -19,21 +19,19 @@
 
 /** Words that make a question about where the work stands. English, plus German input. */
 const STATUS_PATTERNS: RegExp[] = [
-  /\bstatus\b/i,
-  /\bprogress\b/i,
+  // The status OF the work — not "how is the status of a node derived" (a product question).
+  /^(?!\s*(how|why)\b).*\b(status|progress) (of|on)\b/i,
+  /\b(what('s| is)|any|give me (an?|the)) (the )?(status|progress|update|news)\b/i,
   /\bwhere (do|are) (we|things) stand\b/i,
   /\bwhere are we (with|on)\b/i,
   /\bhow far (along )?(is|are)\b/i,
-  /\b(is|are|was|were|has|have)\b[^?]{0,80}\b(done|finished|ready|complete|completed|implemented|shipped|merged|released|built|working)\b/i,
-  /\bwhen (will|is|are|does|do|can|should)\b/i,
-  /\b(eta|deadline|timeline)\b/i,
-  /\bwhat('s| is) (left|open|missing|blocking|blocked)\b/i,
-  /\b(still )?(open|blocked|stuck|in progress)\b\s*\?/i,
-  /\bany (news|update)s?\b/i,
-  /\bstand der\b/i,
-  /\bwie weit\b/i,
-  /\bist\b[^?]{0,80}\b(fertig|erledigt|umgesetzt|implementiert)\b/i,
-  /\bwann (ist|wird|kommt)\b/i,
+  // "is X done (yet)" — done/finished/shipped, not "implemented/working" (how-it-works questions).
+  /^\s*(is|are|was|were|has|have)\b[^?]{0,80}\b(done|finished|ready|complete|completed|shipped|merged|released)\b/i,
+  /\bwhen will\b[^?]{0,80}\b(be )?(done|finished|ready|shipped|released|land|ship)\b/i,
+  /\bwhat('s| is) (still )?(left|open|missing) (on|for|in)\b/i,
+  /\bstand (der|beim|bei)\b/i,
+  /\bwie weit (ist|sind)\b/i,
+  /^\s*(ist|sind)\b[^?]{0,80}\b(fertig|erledigt)\b/i,
 ];
 
 export function isStatusQuestion(question: string): boolean {
@@ -62,8 +60,11 @@ export function statusQueryTerms(question: string): string[] {
     .split(/\s+/)
     .map((w) => w.replace(/^-+|-+$/g, ''))
     .filter((w) => w.length >= 2 && !STOP.has(w));
-  return [...new Set(words)];
+  return [...new Set(words)].slice(0, MAX_TERMS);
 }
+
+/** A long question names its work in its first words; more terms only cost regex runs over the map. */
+const MAX_TERMS = 12;
 
 /** A light stem so "detection" meets "detect", "exports" meets "export", "routers" meets "routing". */
 function stem(w: string): string {
@@ -89,6 +90,7 @@ export interface StatusMatch {
 }
 
 const MAX_MATCHES = 20;
+const SEMANTIC_MIN = 0.6;
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -130,8 +132,10 @@ export function matchStatusNodes(question: string, nodes: StatusNode[], semantic
       else if (p.test(parent)) score += weights[i] / 2;
     });
     score /= weightSum;
+    // Semantic search always returns its nearest 10, related or not: a close one adds a little
+    // (≤ 0.5 at cosine 1), a loose one nothing — it never outranks the words that name the work.
     const semScore = sem.get(n.id);
-    if (semScore !== undefined) score += semScore;
+    if (semScore !== undefined && semScore >= SEMANTIC_MIN) score += (semScore - SEMANTIC_MIN) / (1 - SEMANTIC_MIN) / 2;
     if (score <= 0) continue;
     out.push({ node: n, path: pathOf(n), score });
   }

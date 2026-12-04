@@ -18,7 +18,7 @@
  *            already written, or the question is a follow-up (its topic
  *            depends on the conversation — the button is still there).
  */
-import { ASK_DOCS_PER_DAY, type ReaderAsk } from '@mindblown/core';
+import { ASK_DOCS_PER_DAY, parseShowcaseAnswer, type ReaderAsk } from '@mindblown/core';
 import * as readerAsksDb from '../db/readerAsks.js';
 import * as docChangesDb from '../db/docChanges.js';
 import * as permDb from '../db/permissions.js';
@@ -61,7 +61,8 @@ export async function autoDocsSkipReason(mapId: string, userId: string | null, q
     return `you reached today's ${ASK_DOCS_PER_DAY} doc changes on this map`;
   }
   const running = await readerAsksDb.listAddingSince(mapId, new Date(now.getTime() - readerAsksDb.ADDING_STALE_MS));
-  if (running.some((a) => sameTopic(a.question, question))) return 'this question is being added to the docs already';
+  // A follow-up or status answer is written on its restated topic (#817): compare that, not the reader's words.
+  if (running.some((a) => sameTopic(parseShowcaseAnswer(a.answer ?? '', []).topic ?? a.question, question))) return 'this question is being added to the docs already';
   const earlier = (await docChangesDb.listDocChanges(mapId, { limit: 200 })).find((c) => c.status !== 'refused' && c.status !== 'closed' && sameTopic(c.topic, question));
   if (earlier) return `a doc on this question was already written (${earlier.path})`;
   return null;

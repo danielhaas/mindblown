@@ -37,13 +37,26 @@ describe('isStatusQuestion (#817)', () => {
   });
 
   it('not a question about how the product works, nor a bare follow-up', () => {
-    for (const q of ['How does the invoice export work?', 'explain more', 'What is a passkey here?', 'Which file handles checkout?']) expect(isStatusQuestion(q), q).toBe(false);
+    for (const q of [
+      'How does the invoice export work?',
+      'explain more',
+      'What is a passkey here?',
+      'Which file handles checkout?',
+      'How is authentication implemented?',
+      'When does the scheduler recompute rollups?',
+      'When is a node marked at risk?',
+      'How is progress rolled up to parents?',
+      'How is the status of a node derived?',
+      'How does the timeline view work?',
+      'Why is the export not working?',
+    ]) expect(isStatusQuestion(q), q).toBe(false);
   });
 });
 
 describe('matchStatusNodes (#817)', () => {
   it('the words that name the work: stop words and status words out', () => {
     expect(statusQueryTerms('Can you tell me the status of the login rework?')).toEqual(['login', 'rework']);
+    expect(statusQueryTerms('status of ' + Array.from({ length: 300 }, (_, i) => `word${i}`).join(' '))).toHaveLength(12);
   });
 
   it('the rare word that names the work outweighs a common one; parents count at half weight; the root never matches', () => {
@@ -57,6 +70,10 @@ describe('matchStatusNodes (#817)', () => {
   it('a semantic match adds to the score — a ticket the words miss can still come up', () => {
     const ids = matchStatusNodes('status of the sign-in changes', MAP, [{ nodeId: 'l1', score: 0.8 }]).map((m) => m.node.id);
     expect(ids[0]).toBe('l1');
+    // A loose semantic neighbour never outranks the words that name the work.
+    const words = matchStatusNodes('status of the export scheduler', MAP, [{ nodeId: 'l1', score: 0.55 }, { nodeId: 'x3', score: 0.75 }]).map((m) => m.node.id);
+    expect(words[0]).toBe('e2');
+    expect(words).not.toContain('l1');
   });
 
   it('renders each ticket as a link with its path, status, progress and date', () => {
@@ -90,6 +107,12 @@ describe('status answers and the wiki (#817)', () => {
     expect(shouldAddAnswerToDocs(noTopic, 'answered', [], { statusQuestion: true })).toBe(false);
     const covered = noTopic.replace('Sources: the map', 'Covered by the docs: docs/exports.md § Scheduler\nSources: the map; docs/exports.md');
     expect(shouldAddAnswerToDocs(covered, 'answered', [], { statusQuestion: true })).toBe(false);
+  });
+
+  it('a "- Topic:" bullet in the body is body text, not the topic', () => {
+    const p = parseShowcaseAnswer('Covers:\n- Topic: retries\n\nSources: lib/q.ts', []);
+    expect(p.topic).toBeNull();
+    expect(p.body).toContain('- Topic: retries');
   });
 
   it('a follow-up\'s Topic line restates it for the docs', () => {
