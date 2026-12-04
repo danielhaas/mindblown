@@ -34,7 +34,7 @@ describe('parseShowcaseAnswer', () => {
 
   it('adds the files the tools read that the line left out, once', () => {
     const p = parseShowcaseAnswer('Yes.\nSources: lib/a.ts', chapters, ['lib/a.ts', './lib/b.ts']);
-    expect(p.sources.map((s) => (s.kind === 'file' ? s.path : s.title))).toEqual(['lib/a.ts', 'lib/b.ts']);
+    expect(p.sources.map((s) => (s.kind === 'file' ? s.path : s.kind === 'chapter' ? s.title : 'map'))).toEqual(['lib/a.ts', 'lib/b.ts']);
   });
 
   it('keeps a mermaid block in the body', () => {
@@ -52,8 +52,10 @@ describe('parseShowcaseAnswer', () => {
   });
 
   it('ignores an unknown chapter and words that are not paths', () => {
-    const p = parseShowcaseAnswer('A.\nSources: chapter "Nope"; the map; general knowledge', chapters);
+    const p = parseShowcaseAnswer('A.\nSources: chapter "Nope"; general knowledge', chapters);
     expect(p.sources).toEqual([]);
+    // "the map" names the map of the work since #817 (a status answer).
+    expect(parseShowcaseAnswer('A.\nSources: the map', chapters).sources).toEqual([{ kind: 'map' }]);
   });
 });
 

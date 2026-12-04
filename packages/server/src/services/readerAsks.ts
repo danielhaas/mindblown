@@ -18,7 +18,7 @@
  *            already written, or the question is a follow-up (its topic
  *            depends on the conversation — the button is still there).
  */
-import { ASK_DOCS_PER_DAY, type ReaderAsk } from '@mindblown/core';
+import { ASK_DOCS_PER_DAY, parseShowcaseAnswer, type ReaderAsk } from '@mindblown/core';
 import * as readerAsksDb from '../db/readerAsks.js';
 import * as docChangesDb from '../db/docChanges.js';
 import * as permDb from '../db/permissions.js';
@@ -61,7 +61,8 @@ export async function autoDocsSkipReason(mapId: string, userId: string | null, q
     return `you reached today's ${ASK_DOCS_PER_DAY} doc changes on this map`;
   }
   const running = await readerAsksDb.listAddingSince(mapId, new Date(now.getTime() - readerAsksDb.ADDING_STALE_MS));
-  if (running.some((a) => sameTopic(a.question, question))) return 'this question is being added to the docs already';
+  // A follow-up or status answer is written on its restated topic (#817): compare that, not the reader's words.
+  if (running.some((a) => sameTopic(parseShowcaseAnswer(a.answer ?? '', []).topic ?? a.question, question))) return 'this question is being added to the docs already';
   const earlier = (await docChangesDb.listDocChanges(mapId, { limit: 200 })).find((c) => c.status !== 'refused' && c.status !== 'closed' && sameTopic(c.topic, question));
   if (earlier) return `a doc on this question was already written (${earlier.path})`;
   return null;
@@ -71,10 +72,11 @@ export async function autoDocsSkipReason(mapId: string, userId: string | null, q
  * Add the answer's topic to the docs, as the asker (#814). Never throws:
  * the outcome lands on the Ask row.
  */
-export async function addAskToDocs(ask: ReaderAsk, deps: { add?: typeof addAnswerToDocs } = {}): Promise<void> {
+export async function addAskToDocs(ask: ReaderAsk, deps: { add?: typeof addAnswerToDocs; topic?: string } = {}): Promise<void> {
   const add = deps.add ?? addAnswerToDocs;
   try {
-    const change = await add(ask.mapId, ask.userId!, { question: ask.question });
+    // A follow-up's restated topic (#817), else the reader's question.
+    const change = await add(ask.mapId, ask.userId!, { question: deps.topic?.trim() || ask.question });
     await readerAsksDb.updateReaderAskDocs(ask.id, { docs: 'added', docChangeId: change.id, docsNote: null });
   } catch (err) {
     const note = err instanceof AskDocsError || err instanceof Error ? err.message : String(err);

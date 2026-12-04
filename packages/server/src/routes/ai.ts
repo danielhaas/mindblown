@@ -66,6 +66,11 @@ import {
   showcaseReadPaths,
   SHOWCASE_LAST_STEP_RULE,
   isToolCallText,
+  isStatusQuestion,
+  matchStatusNodes,
+  renderStatusContext,
+  parseShowcaseAnswer,
+  type StatusNode,
   type Node as CoreNode,
   type ReaderAskDocs,
 } from '@mindblown/core';
@@ -608,16 +613,22 @@ Node to break down: "${targetNode.text}"`;
     let askAnswer = '';
     let askSteps = 0;
     let askProvider: Pick<ChatProvider, 'name' | 'model'> | null = null;
+    const askedTurns = body.messages.filter((m) => m.role === 'user');
+    const askQuestion = (askedTurns[askedTurns.length - 1]?.content ?? '').trim().slice(0, 4000);
+    const askFollowUp = askedTurns.length > 1;
+    // Where the work stands (#817): the map answers it, matched up front.
+    const askStatus = body.surface === 'showcase' && !isDive && isStatusQuestion(askQuestion);
     const saveAsk = async (end: { stepLimit?: boolean; stopped?: boolean; error?: string | null }): Promise<{ askId: string; docs: ReaderAskDocs | null; docsNote: string | null } | null> => {
       try {
-        const users = body.messages.filter((m) => m.role === 'user');
-        const question = (users[users.length - 1]?.content ?? '').trim().slice(0, 4000);
+        const question = askQuestion;
         if (!question) return null;
         const outcome = readerAskOutcome(askAnswer, end);
+        // A follow-up ("explain more") is written on the answer's own restated topic (#817).
+        const topic = parseShowcaseAnswer(askAnswer, []).topic;
         let docs: ReaderAskDocs | null = null;
         let docsNote: string | null = null;
-        if (shouldAddAnswerToDocs(askAnswer, outcome, showcaseReadPaths(askCalls))) {
-          docsNote = await autoDocsSkipReason(body.mapId, userId, question, { followUp: users.length > 1 });
+        if (shouldAddAnswerToDocs(askAnswer, outcome, showcaseReadPaths(askCalls), { statusQuestion: askStatus })) {
+          docsNote = await autoDocsSkipReason(body.mapId, userId, topic ?? question, { followUp: askFollowUp && !topic });
           docs = docsNote ? 'skipped' : 'adding';
         }
         const ask = await recordReaderAsk({
@@ -638,7 +649,7 @@ Node to break down: "${targetNode.text}"`;
           docsNote,
         });
         // In the background: the reader has the answer; the panel follows the doc change.
-        if (docs === 'adding') void addAskToDocs(ask);
+        if (docs === 'adding') void (topic ? addAskToDocs(ask, { topic }) : addAskToDocs(ask));
         return { askId: ask.id, docs, docsNote };
       } catch (err) {
         console.warn(`[reader-asks] could not keep an Ask on map ${body.mapId}:`, err instanceof Error ? err.message : err);
@@ -679,6 +690,26 @@ Node to break down: "${targetNode.text}"`;
             askPage ? readRepoDoc(body.mapId, askPage, viewer).catch(() => null) : Promise.resolve(null),
           ])
         : [null, null];
+      // A status question (#817): the tickets it is about, with their rolled-up progress — no 12-step hunt through the code.
+      let statusContext: string | null = null;
+      if (showcaseView && askStatus) {
+        const [semantic, hidden] = await Promise.all([
+          semanticSearch(body.mapId, askQuestion, 10).catch(() => []),
+          hiddenSpamIds(body.mapId, viewer ?? undefined).catch(() => new Set<string>()),
+        ]);
+        const computed = computeTree(mapDetail.nodes);
+        const statusNodes: StatusNode[] = mapDetail.nodes
+          .filter((n) => !hidden.has(n.id))
+          .map((n) => ({
+            id: n.id,
+            parentId: n.parentId,
+            text: n.text,
+            status: n.status ?? null,
+            progress: computed.get(n.id)?.computedProgress ?? n.percentComplete ?? null,
+            updatedAt: n.updatedAt,
+          }));
+        statusContext = renderStatusContext(body.mapId, matchStatusNodes(askQuestion, statusNodes, semantic));
+      }
       // Focus context: when the user has a node selected, give the model a
       // tighter view (path + subtree) so deictic phrases like "this" / "here"
       // resolve. Falls through to the full-tree render if nothing is selected
@@ -704,6 +735,8 @@ Node to break down: "${targetNode.text}"`;
           page: askPage,
           pageText: pageDoc?.text ?? null,
           docPaths,
+          status: statusContext,
+          followUp: askFollowUp,
           dive:
             typeof body.dive === 'string' && body.dive.trim()
               ? { topic: body.dive.trim().slice(0, 200), chapter: showcaseView.chapters.find((c) => c.id === body.chapterId) ?? null }

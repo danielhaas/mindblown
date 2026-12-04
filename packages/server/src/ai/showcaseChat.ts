@@ -7,7 +7,7 @@
  * comes along (`page`): the model reads that page first; the reader's text
  * stays the question.
  */
-import { DOCS_COVERED_MARKER, SHOWCASE_UNANSWERED_MARKER, type ShowcaseChapterView, type ShowcaseView } from '@mindblown/core';
+import { DOCS_COVERED_MARKER, SHOWCASE_TOPIC_RULE, STATUS_ANSWER_RULES, SHOWCASE_UNANSWERED_MARKER, type ShowcaseChapterView, type ShowcaseView } from '@mindblown/core';
 
 /** How much showcase text goes into the prompt; the rest is one get_showcase away. */
 const SHOWCASE_PROMPT_CHARS = 12_000;
@@ -92,6 +92,13 @@ export function showcaseSystemPrompt(opts: {
   docPaths?: string[] | null;
   /** Dive in more: build a section on this topic of the open chapter instead of a chat answer. */
   dive?: { topic: string; chapter: ShowcaseChapterView | null } | null;
+  /**
+   * A status question (#817): the map's matching tickets, rendered
+   * (core renderStatusContext). The map answers it, not the docs or code.
+   */
+  status?: string | null;
+  /** The question follows earlier ones: the answer restates it (Topic line) for the docs. */
+  followUp?: boolean;
 }): string {
   const { mapId, mapName, view, chapterTitle, page, dive } = opts;
   const pageText = page && opts.pageText?.trim() ? opts.pageText : null;
@@ -108,6 +115,17 @@ export function showcaseSystemPrompt(opts: {
   const pageBlock = pageText
     ? `\nThe page's text (already read for you — do not read_doc it again${pageText.length > PAGE_TEXT_PROMPT_CHARS ? '; cut here, read_doc has the rest' : ''}):\n<page>\n${pageText.slice(0, PAGE_TEXT_PROMPT_CHARS).replace(/<\/?page>/gi, '')}\n</page>\n`
     : '';
+  if (opts.status != null && !dive) {
+    return `You answer a reader's questions about the project "${mapName}". Reply ONLY in English. You can only read: you never change anything yourself, and you never offer to.
+
+mapId = "${mapId}"
+
+${STATUS_ANSWER_RULES}
+
+The tickets on the map that match the question (links to use in the answer):
+${opts.status}
+${docsBlock}`;
+  }
   const showcase = view.showcase
     ? `The showcase (written from ${view.showcase.sourceCommit ? `commit ${view.showcase.sourceCommit.slice(0, 7)}` : 'the repo'}):\n\n${chapterDigest(view)}`
     : 'This map has no showcase yet.';
@@ -138,6 +156,6 @@ How to answer:
   Sources: chapter "${view.chapters[0]?.title ?? 'Overview'}"; docs/architecture.md; lib/push-core.ts
 - Only say what these sources show. If they do not answer the question, do not guess and do not answer from general knowledge: reply with exactly one line
   ${SHOWCASE_UNANSWERED_MARKER} <one short sentence on what is missing>
-  and nothing else. The reader can then send the question to the map's owner.${dive ? `
+  and nothing else. The reader can then send the question to the map's owner.${opts.followUp && !dive ? `\n${SHOWCASE_TOPIC_RULE}` : ''}${dive ? `
 ${diveInstructions(dive.topic, dive.chapter)}` : ''}`;
 }

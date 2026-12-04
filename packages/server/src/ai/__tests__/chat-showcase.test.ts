@@ -22,8 +22,9 @@ vi.mock('../../ai/tools.js', () => ({
 }));
 vi.mock('../../ai/embeddings.js', () => ({ semanticSearch: vi.fn(async () => []), backfillMapEmbeddings: vi.fn(), scheduleEmbedNode: vi.fn() }));
 vi.mock('../../db/nodes.js', () => ({}));
+const mapNodes = vi.hoisted(() => ({ list: [] as Array<Record<string, unknown>> }));
 vi.mock('../../db/maps.js', () => ({
-  getMap: async () => ({ map: { id: 'm1', name: 'Push service' }, nodes: [{ id: 'root', parentId: null, text: 'Root' }] }),
+  getMap: async () => ({ map: { id: 'm1', name: 'Push service' }, nodes: mapNodes.list.length ? mapNodes.list : [{ id: 'root', parentId: null, text: 'Root' }] }),
 }));
 vi.mock('../../services/showcase.js', () => ({
   getShowcaseView: vi.fn(async () => ({
@@ -95,7 +96,30 @@ async function ask(payload: Record<string, unknown> = {}) {
   return res;
 }
 
+const ticket = (id: string, text: string, parentId: string | null, status: string | null, percentComplete: number | null, updatedAt: string) => ({
+  id,
+  mapId: 'm1',
+  parentId,
+  text,
+  status,
+  percentComplete,
+  estimate: 1,
+  updatedAt,
+  sortOrder: 0,
+  childrenIds: [] as string[],
+  dependencies: [],
+  tags: [],
+  assigneeIds: [],
+  links: [],
+});
+/** The map's nodes, with childrenIds filled from parentId. */
+const withChildren = (list: Array<ReturnType<typeof ticket>>) => {
+  for (const n of list) n.childrenIds = list.filter((c) => c.parentId === n.id).map((c) => c.id);
+  return list;
+};
+
 beforeEach(() => {
+  mapNodes.list = [];
   state.policy = 'any';
   fake.turn.mockReset();
   vi.mocked(executeTool).mockClear();
@@ -276,6 +300,55 @@ describe('POST /api/ai/chat — surface showcase', () => {
     expect(recordReaderAsk).toHaveBeenLastCalledWith(expect.objectContaining({ docs: 'skipped', docsNote: 'the map has no repo to write the docs into' }));
     expect(res.body).toContain('"docs":"skipped"');
     expect(addAskToDocs).not.toHaveBeenCalled();
+  });
+
+  it('#817: a status question is answered from the map — its tickets are in the prompt up front, not the tour/docs/code order', async () => {
+    mapNodes.list = withChildren([
+      ticket('root', 'Push service', null, null, null, '2026-10-01T00:00:00Z'),
+      ticket('n1', 'Retry queue: exponential backoff', 'root', 'done', 100, '2026-10-03T00:00:00Z'),
+      ticket('n2', 'Retry queue: dead-letter view', 'root', 'in_progress', 40, '2026-12-01T00:00:00Z'),
+      ticket('n3', 'Login page', 'root', 'done', 100, '2026-09-01T00:00:00Z'),
+    ]);
+    fake.turn.mockImplementationOnce(() => turn(say('**Partly done** — the dead-letter view is open.\n\nSources: the map')));
+    await ask({ messages: [{ role: 'user', content: 'What is the status of the retry queue?' }] });
+    const opts = fake.turn.mock.calls[0][0];
+    expect(opts.systemPrompt).toContain('WHERE THE WORK STANDS');
+    expect(opts.systemPrompt).toContain('- [Retry queue: dead-letter view](/?map=m1&node=n2) — in progress, 40%, last changed 2026-12-01');
+    expect(opts.systemPrompt).toContain('- [Retry queue: exponential backoff](/?map=m1&node=n1) — done, 100%, last changed 2026-10-03');
+    expect(opts.systemPrompt).not.toContain('Login page');
+    expect(opts.systemPrompt).not.toContain('Look for the answer in this order');
+    expect(opts.systemPrompt).toContain('- docs/architecture.md');
+    // Where the work stands never goes into the docs.
+    expect(recordReaderAsk).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'answered', docs: null }));
+    expect(addAskToDocs).not.toHaveBeenCalled();
+  });
+
+  it('#817: a status answer with no doc on the work — the wiki gets a page on what it IS, on the answer\'s Topic', async () => {
+    mapNodes.list = withChildren([ticket('root', 'Push service', null, null, null, '2026-10-01T00:00:00Z'), ticket('n1', 'Retry queue', 'root', 'done', 100, '2026-10-03T00:00:00Z')]);
+    fake.turn.mockImplementationOnce(() => turn(say('**Done.**\n\nSources: the map\nTopic: What is the retry queue and how does it work?')));
+    await ask({ messages: [{ role: 'user', content: 'Is the retry queue done?' }] });
+    expect(autoDocsSkipReason).toHaveBeenCalledWith('m1', 'reader-1', 'What is the retry queue and how does it work?', { followUp: false });
+    expect(addAskToDocs).toHaveBeenCalledWith(expect.objectContaining({ id: 'ask-1' }), { topic: 'What is the retry queue and how does it work?' });
+  });
+
+  it('#817: "explain more" — the answer restates the topic, and that topic goes into the wiki', async () => {
+    const messages = [
+      { role: 'user', content: 'How does a push get sent?' },
+      { role: 'assistant', content: 'Through push().' },
+      { role: 'user', content: 'explain more' },
+    ];
+    fake.turn
+      .mockImplementationOnce(() => turn(read('lib/push-core.ts')))
+      .mockImplementationOnce(() => turn(say('push() queues it, a worker sends it.\n\nSources: lib/push-core.ts\nTopic: How does push() queue and send a push?')));
+    await ask({ messages });
+    expect(fake.turn.mock.calls[0][0].systemPrompt).toContain('Topic: <the reader');
+    expect(autoDocsSkipReason).toHaveBeenCalledWith('m1', 'reader-1', 'How does push() queue and send a push?', { followUp: false });
+    expect(addAskToDocs).toHaveBeenCalledWith(expect.objectContaining({ id: 'ask-1' }), { topic: 'How does push() queue and send a push?' });
+
+    // No Topic line on a follow-up: still skipped as a follow-up.
+    fake.turn.mockImplementationOnce(() => turn(say('More detail.\n\nSources: lib/push-core.ts')));
+    await ask({ messages });
+    expect(autoDocsSkipReason).toHaveBeenLastCalledWith('m1', 'reader-1', 'explain more', { followUp: true });
   });
 
   it('a dive is not kept as a reader question', async () => {

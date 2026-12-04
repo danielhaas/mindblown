@@ -774,11 +774,15 @@ export {
   showcaseReadPaths,
   showcaseAnswerText,
   SHOWCASE_LAST_STEP_RULE,
+  SHOWCASE_TOPIC_RULE,
   isToolCallText,
   readerAskOutcome,
   shouldAddAnswerToDocs,
 } from './showcaseAsk.js';
 export type { ShowcaseAnswerSource, ParsedShowcaseAnswer, ReaderAsk, ReaderAskOutcome, ReaderAskDocs } from './showcaseAsk.js';
+// Status questions in the reader's chat (#817): the map answers them, matched up front
+export { isStatusQuestion, statusQueryTerms, matchStatusNodes, statusLabel, renderStatusContext, STATUS_ANSWER_RULES, MAP_SOURCE_ITEM } from './statusAsk.js';
+export type { StatusNode, StatusMatch } from './statusAsk.js';
 
 // Showcase draft: the file a map's fleet writes, imported on merge (server services/showcaseDraft.ts)
 export {

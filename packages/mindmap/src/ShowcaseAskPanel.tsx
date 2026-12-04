@@ -261,7 +261,9 @@ export function ShowcaseAskPanel({
   const addToDocs = async (index: number) => {
     patch(index, { documented: { state: 'sending' } });
     try {
-      const change = await api.addAnswerToDocs(mapId, turns[index].question);
+      // A follow-up ("explain more") is written on the topic the answer restated (#817).
+      const topic = parseShowcaseAnswer(turns[index].answer, chapters).topic ?? turns[index].question;
+      const change = await api.addAnswerToDocs(mapId, topic);
       patch(index, { documented: { state: 'done', value: change } });
       if (change.status === 'merged') onDocsChanged?.(change);
     } catch (err) {
@@ -467,7 +469,7 @@ function TurnView({
         <div style={{ fontSize: 12, color: MUTED, marginTop: 6, lineHeight: 1.7 }}>
           <span style={{ fontWeight: 600 }}>Sources: </span>
           {parsed.sources.map((s, i) => (
-            <span key={s.kind === 'chapter' ? s.chapterId : s.path}>
+            <span key={s.kind === 'chapter' ? s.chapterId : s.kind === 'map' ? 'map' : s.path}>
               {i > 0 && ', '}
               <SourceLink source={s} mapId={mapId} repo={repo} onOpenChapter={onOpenChapter} onOpenDoc={onOpenDoc} />
             </span>
@@ -497,7 +499,8 @@ function TurnView({
         </div>
       )}
 
-      {done && !parsed.unanswered && parsed.body && !parsed.coveredBy && repo && (
+      {/* A status answer (#817) offers the button only for the lasting topic it named — never the status itself. */}
+      {done && !parsed.unanswered && parsed.body && !parsed.coveredBy && repo && (parsed.topic || !parsed.sources.some((s) => s.kind === 'map')) && (
         <AddToDocs state={turn.documented} auto={!!turn.autoDocs} mapId={mapId} onAdd={onAddToDocs} onOpenDoc={onOpenDoc} />
       )}
 
@@ -599,6 +602,14 @@ function SourceLink({
   onOpenChapter: (chapterId: string) => void;
   onOpenDoc: (path: string, hash: string | null) => void;
 }) {
+  if (source.kind === 'map') {
+    // A status answer (#817): its tickets are linked in the answer; this opens the map.
+    return (
+      <a href={`/?map=${mapId}`} style={linkStyle}>
+        the map
+      </a>
+    );
+  }
   if (source.kind === 'chapter') {
     return (
       <a

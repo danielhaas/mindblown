@@ -111,6 +111,9 @@ describe('an answer the docs do not cover goes into the wiki (#814)', () => {
     const running = await recordReaderAsk({ ...askInput(reader), docs: 'adding' });
     expect(await autoDocsSkipReason(mapId, other, 'how does a push get sent?', { followUp: false })).toMatch(/being added/);
     expect(await autoDocsSkipReason(mapId, other, 'Something else', { followUp: false })).toBeNull();
+    // A follow-up being written on its restated topic (#817) blocks a second one on the same topic.
+    await recordReaderAsk({ ...askInput(reader, 'explain more'), answer: 'More.\n\nSources: lib/q.ts\nTopic: How does the queue retry?', docs: 'adding' });
+    expect(await autoDocsSkipReason(mapId, other, 'How does the queue retry?', { followUp: false })).toMatch(/being added/);
 
     await db.update(readerAsks).set({ createdAt: new Date(Date.now() - 2 * 60 * 60_000) }).where(eq(readerAsks.id, running.id));
     expect(await autoDocsSkipReason(mapId, other, 'how does a push get sent?', { followUp: false })).toBeNull();
@@ -124,6 +127,12 @@ describe('an answer the docs do not cover goes into the wiki (#814)', () => {
     await addAskToDocs(ask, { add });
     expect(add).toHaveBeenCalledWith(mapId, reader, { question: 'How does a push get sent?' });
     expect(await readerAsksDb.getReaderAsk(mapId, ask.id)).toMatchObject({ docs: 'added', docChangeId: change.id });
+
+    // A follow-up or a status answer is written on its restated topic (#817).
+    const followUp = await recordReaderAsk({ ...askInput(reader, 'explain more'), docs: 'adding' });
+    const addTopic = vi.fn(async () => change as DocChange);
+    await addAskToDocs(followUp, { add: addTopic, topic: 'How does push() queue a push?' });
+    expect(addTopic).toHaveBeenCalledWith(mapId, reader, { question: 'How does push() queue a push?' });
 
     const second = await recordReaderAsk({ ...askInput(reader, 'Another'), docs: 'adding' });
     await addAskToDocs(second, {
