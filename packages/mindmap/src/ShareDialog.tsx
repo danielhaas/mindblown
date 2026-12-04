@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { wikiInviteGaps, type WikiSetupStep } from '@mindblown/core';
 import * as api from './api.js';
 import type { Permission, PendingInvite } from './api.js';
 import { useMindmapStore } from './store.js';
@@ -26,6 +27,21 @@ export function ShareDialog({
 }) {
   const user = useMindmapStore((s) => s.user);
   const currentMap = useMindmapStore((s) => s.currentMap);
+  const setActiveView = useMindmapStore((s) => s.setActiveView);
+
+  // #812: is the wiki ready for someone invited now? The Wiki setup card's
+  // status (admins only — anyone else gets no warning). Warns, never blocks.
+  const [wikiGaps, setWikiGaps] = useState<WikiSetupStep[]>([]);
+  useEffect(() => {
+    let live = true;
+    api
+      .getWikiSetup(mapId)
+      .then((status) => live && setWikiGaps(wikiInviteGaps(status)))
+      .catch(() => live && setWikiGaps([]));
+    return () => {
+      live = false;
+    };
+  }, [mapId]);
 
   const [permissions, setPermissions] = useState<Permission[]>([]);
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
@@ -225,6 +241,26 @@ export function ShareDialog({
 
           {/* Invite form */}
           <div style={{ marginBottom: 20 }}>
+            {wikiGaps.length > 0 && (
+              <div
+                role="note"
+                aria-label="The wiki is not ready for readers"
+                style={{ fontSize: 12, lineHeight: 1.5, color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '8px 10px', marginBottom: 10 }}
+              >
+                <strong>The wiki isn&rsquo;t ready for readers yet.</strong> Missing: {wikiGaps.map((s) => s.label.toLowerCase()).join(', ')}. Someone invited now
+                lands on a thin wiki, and Ask has less to answer from.{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveView('wiki');
+                    onClose();
+                  }}
+                  style={{ border: 'none', background: 'none', padding: 0, color: '#4f46e5', cursor: 'pointer', fontSize: 12, fontFamily: 'inherit', fontWeight: 600 }}
+                >
+                  Open the Wiki setup
+                </button>
+              </div>
+            )}
             <label
               style={{
                 display: 'block',
@@ -298,7 +334,7 @@ export function ShareDialog({
                   whiteSpace: 'nowrap',
                 }}
               >
-                {inviting ? '...' : 'Invite'}
+                {inviting ? '...' : wikiGaps.length > 0 ? 'Invite anyway' : 'Invite'}
               </button>
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
