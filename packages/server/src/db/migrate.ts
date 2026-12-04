@@ -2223,6 +2223,11 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS reader_asks_map_idx ON reader_asks (map_id, created_at)`);
+  // #819: thumbs up / down on a reader's answer; a thumbs down files a ticket.
+  await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS rating TEXT`);
+  await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS rating_note TEXT`);
+  await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS rated_at TIMESTAMPTZ`);
+  await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS rating_node_id UUID`);
 
   console.log('[db] Migrations complete.');
 }

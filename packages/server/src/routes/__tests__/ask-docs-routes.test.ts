@@ -9,12 +9,25 @@ import Fastify, { type FastifyInstance } from 'fastify';
 
 const MAP = 'mmmm-mmmm';
 const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
-const svc = vi.hoisted(() => ({ add: vi.fn(), list: vi.fn(), revert: vi.fn(), listAsks: vi.fn(), getAsk: vi.fn(), getChange: vi.fn() }));
+const svc = vi.hoisted(() => ({ add: vi.fn(), list: vi.fn(), revert: vi.fn(), listAsks: vi.fn(), getAsk: vi.fn(), getChange: vi.fn(), rate: vi.fn() }));
 
-vi.mock('../../services/readerAsks.js', () => ({
-  listReaderAsks: (...a: unknown[]) => svc.listAsks(...a),
-  getReaderAsk: (...a: unknown[]) => svc.getAsk(...a),
-}));
+vi.mock('../../services/readerAsks.js', () => {
+  class AskRatingError extends Error {
+    constructor(
+      readonly status: number,
+      readonly code: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+  return {
+    AskRatingError,
+    listReaderAsks: (...a: unknown[]) => svc.listAsks(...a),
+    getReaderAsk: (...a: unknown[]) => svc.getAsk(...a),
+    rateReaderAsk: (...a: unknown[]) => svc.rate(...a),
+  };
+});
 vi.mock('../../db/docChanges.js', () => ({ getDocChange: (...a: unknown[]) => svc.getChange(...a) }));
 
 vi.mock('../../services/askDocs.js', () => {
@@ -154,5 +167,43 @@ describe('GET /reader-asks — readers\' questions (#811)', () => {
     svc.getAsk.mockResolvedValueOnce(null);
     const missing = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/reader-asks/a2` });
     expect(missing.statusCode).toBe(404);
+  });
+});
+
+describe('POST /reader-asks/:askId/rating — thumbs on an answer (#819)', () => {
+  const url = `/api/maps/${MAP}/reader-asks/a1/rating`;
+
+  it('view is enough: the service gets the map, the Ask, the reader, the rating and the note', async () => {
+    const app = await buildApp();
+    svc.rate.mockResolvedValueOnce({ id: 'a1', rating: 'down', ratingNodeId: 'n1' });
+    const res = await app.inject({ method: 'POST', url, payload: { rating: 'down', note: 'Wrong file' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ id: 'a1', rating: 'down', ratingNodeId: 'n1' });
+    expect(svc.rate).toHaveBeenCalledWith(MAP, 'a1', 'u1', { rating: 'down', note: 'Wrong file' });
+
+    svc.rate.mockResolvedValueOnce({ id: 'a1', rating: 'up' });
+    await app.inject({ method: 'POST', url, payload: { rating: 'up' } });
+    expect(svc.rate).toHaveBeenLastCalledWith(MAP, 'a1', 'u1', { rating: 'up', note: null });
+  });
+
+  it('a bad rating is a 400 before the service; someone else\'s Ask keeps the service\'s 404', async () => {
+    const app = await buildApp();
+    const bad = await app.inject({ method: 'POST', url, payload: { rating: 'meh' } });
+    expect(bad.statusCode).toBe(400);
+    expect(svc.rate).not.toHaveBeenCalled();
+
+    const { AskRatingError } = await import('../../services/readerAsks.js');
+    svc.rate.mockRejectedValueOnce(new AskRatingError(404, 'NOT_FOUND', 'No such question'));
+    const missing = await app.inject({ method: 'POST', url, payload: { rating: 'up' } });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json().error.code).toBe('NOT_FOUND');
+  });
+
+  it('no access to the map: 403/404 before the service', async () => {
+    state.perm = {};
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url, payload: { rating: 'up' } });
+    expect(res.statusCode).toBeGreaterThanOrEqual(403);
+    expect(svc.rate).not.toHaveBeenCalled();
   });
 });

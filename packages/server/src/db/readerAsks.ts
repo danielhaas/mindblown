@@ -4,7 +4,7 @@
  * how it ended, and what became of it in the docs (#814).
  */
 import { and, desc, eq, gte } from 'drizzle-orm';
-import type { ReaderAsk, ReaderAskDocs, ReaderAskOutcome } from '@mindblown/core';
+import type { ReaderAsk, ReaderAskDocs, ReaderAskOutcome, ReaderAskRating } from '@mindblown/core';
 import { db } from './connection.js';
 import { readerAsks, users } from './schema.js';
 
@@ -37,13 +37,16 @@ function toAsk(r: Row, userName: string | null, now = Date.now()): ReaderAsk {
     docs: stale ? 'failed' : DOCS.includes(r.docs as ReaderAskDocs) ? (r.docs as ReaderAskDocs) : null,
     docsNote: stale ? 'it was interrupted (the server restarted) — use "Add this to the docs"' : (r.docsNote ?? null),
     docChangeId: r.docChangeId ?? null,
+    rating: r.rating === 'up' || r.rating === 'down' ? r.rating : null,
+    ratingNote: r.ratingNote ?? null,
+    ratingNodeId: r.ratingNodeId ?? null,
     createdAt: r.createdAt.toISOString(),
   };
 }
 
 const withName = () => db.select({ row: readerAsks, name: users.name }).from(readerAsks).leftJoin(users, eq(users.id, readerAsks.userId));
 
-export type NewReaderAsk = Omit<ReaderAsk, 'id' | 'userName' | 'createdAt' | 'docChangeId'> & { docChangeId?: string | null };
+export type NewReaderAsk = Omit<ReaderAsk, 'id' | 'userName' | 'createdAt' | 'docChangeId' | 'rating' | 'ratingNote' | 'ratingNodeId'> & { docChangeId?: string | null };
 
 export async function insertReaderAsk(input: NewReaderAsk): Promise<ReaderAsk> {
   const [row] = await db
@@ -95,4 +98,12 @@ export async function listAddingSince(mapId: string, since: Date): Promise<Array
     .select({ question: readerAsks.question, answer: readerAsks.answer })
     .from(readerAsks)
     .where(and(eq(readerAsks.mapId, mapId), eq(readerAsks.docs, 'adding'), gte(readerAsks.createdAt, since)));
+}
+
+/** The asker's thumbs (#819): rating and note; the ticket it filed, when one was. */
+export async function setReaderAskRating(id: string, set: { rating: ReaderAskRating | null; note: string | null; nodeId?: string | null }): Promise<void> {
+  await db
+    .update(readerAsks)
+    .set({ rating: set.rating, ratingNote: set.note, ratedAt: set.rating ? new Date() : null, ...(set.nodeId !== undefined ? { ratingNodeId: set.nodeId } : {}) })
+    .where(eq(readerAsks.id, id));
 }

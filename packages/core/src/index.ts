@@ -779,7 +779,8 @@ export {
   readerAskOutcome,
   shouldAddAnswerToDocs,
 } from './showcaseAsk.js';
-export type { ShowcaseAnswerSource, ParsedShowcaseAnswer, ReaderAsk, ReaderAskOutcome, ReaderAskDocs } from './showcaseAsk.js';
+export type { ShowcaseAnswerSource, ParsedShowcaseAnswer, ReaderAsk, ReaderAskOutcome, ReaderAskDocs, ReaderAskRating } from './showcaseAsk.js';
+export { ASK_RATING_PARENT, ASK_RATING_TAG, ASK_RATING_NOTE_MAX } from './showcaseAsk.js';
 // Status questions in the reader's chat (#817): the map answers them, matched up front
 export { isStatusQuestion, statusQueryTerms, matchStatusNodes, statusLabel, renderStatusContext, STATUS_ANSWER_RULES, MAP_SOURCE_ITEM } from './statusAsk.js';
 export type { StatusNode, StatusMatch } from './statusAsk.js';

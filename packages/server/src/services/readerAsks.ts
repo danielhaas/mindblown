@@ -18,7 +18,21 @@
  *            already written, or the question is a follow-up (its topic
  *            depends on the conversation — the button is still there).
  */
-import { ASK_DOCS_PER_DAY, parseShowcaseAnswer, type ReaderAsk } from '@mindblown/core';
+import {
+  ASK_DOCS_PER_DAY,
+  ASK_RATING_NOTE_MAX,
+  ASK_RATING_PARENT,
+  ASK_RATING_TAG,
+  SESSION_HOLD_TAG,
+  parseShowcaseAnswer,
+  userReporter,
+  type ReaderAsk,
+  type ReaderAskRating,
+} from '@mindblown/core';
+import * as mapDb from '../db/maps.js';
+import * as nodeDb from '../db/nodes.js';
+import { recordEvent } from '../db/events.js';
+import { broadcast } from '../ws.js';
 import * as readerAsksDb from '../db/readerAsks.js';
 import * as docChangesDb from '../db/docChanges.js';
 import * as permDb from '../db/permissions.js';
@@ -83,4 +97,111 @@ export async function addAskToDocs(ask: ReaderAsk, deps: { add?: typeof addAnswe
     console.warn(`[reader-asks] adding ask ${ask.id} on map ${ask.mapId} to the docs failed:`, note);
     await readerAsksDb.updateReaderAskDocs(ask.id, { docs: 'failed', docsNote: note.slice(0, 500) }).catch(() => {});
   }
+}
+
+/**
+ * Thumbs up / down on an answer (#819) — the asker's own Ask only. A
+ * thumbs down files ONE ticket (the first time) in the operator's map
+ * (ASK_FEEDBACK_MAP_ID) so the answer gets looked into. The ticket holds
+ * ids and how the run went — never the question, the answer or the note:
+ * the asked map may be a private project, and the operator's map may sync
+ * to a public tracker. They stay on the Ask (asker + that map's admins).
+ * The ticket is held from the fleet (session tag): investigating it means
+ * reading that private Ask, in a session.
+ */
+export class AskRatingError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function rateReaderAsk(
+  mapId: string,
+  askId: string,
+  viewer: string | null,
+  input: { rating: ReaderAskRating | null; note?: string | null },
+  deps: { feedbackMapId?: string | null } = {},
+): Promise<ReaderAsk> {
+  if (!viewer) throw new AskRatingError(401, 'UNAUTHORIZED', 'Not authenticated');
+  const ask = await readerAsksDb.getReaderAsk(mapId, askId).catch(() => null);
+  if (!ask || ask.userId !== viewer) throw new AskRatingError(404, 'NOT_FOUND', 'No such question');
+  const note = input.rating === 'down' ? input.note?.trim().slice(0, ASK_RATING_NOTE_MAX) || null : null;
+  let nodeId: string | null | undefined;
+  if (input.rating === 'down' && !ask.ratingNodeId) {
+    const feedbackMapId = deps.feedbackMapId !== undefined ? deps.feedbackMapId : process.env.ASK_FEEDBACK_MAP_ID?.trim() || null;
+    if (feedbackMapId) {
+      nodeId = await fileRatingTicket(feedbackMapId, { ...ask, ratingNote: note }).catch((err) => {
+        console.warn(`[reader-asks] no ticket for the thumbs down on ask ${ask.id}:`, err instanceof Error ? err.message : err);
+        return undefined;
+      });
+    }
+  }
+  await readerAsksDb.setReaderAskRating(ask.id, { rating: input.rating, note, ...(nodeId !== undefined ? { nodeId } : {}) });
+  return (await readerAsksDb.getReaderAsk(mapId, ask.id))!;
+}
+
+const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
+
+/** The ticket text: ids and how the run went, nothing the reader or the AI wrote. */
+export function ratingTicketBody(ask: ReaderAsk): string {
+  const tools = [...new Set(ask.toolCalls.map((t) => t.name))];
+  return [
+    'A reader rated a wiki answer down. The question, the answer and the reader\'s note stay on the Ask, private to the asked map\'s admins: read them there, never copy them here.',
+    '',
+    `- Asked map: ${FRONTEND_URL}/?map=${ask.mapId}&view=wiki`,
+    `- Ask: ${ask.id} — list_reader_asks on map ${ask.mapId}, or GET /api/maps/${ask.mapId}/reader-asks/${ask.id}`,
+    `- Outcome: ${ask.outcome}, ${ask.steps} step${ask.steps === 1 ? '' : 's'}, ${Math.round(ask.durationMs / 1000)} s${ask.provider ? `, ${ask.provider}${ask.model ? ` ${ask.model}` : ''}` : ''}`,
+    `- Tools called: ${tools.length ? tools.join(', ') : 'none'}`,
+    `- Docs: ${ask.docs ?? 'not added'}`,
+    `- Reader's note: ${ask.ratingNote ? 'yes (on the Ask)' : 'none'}`,
+    `- Asked: ${ask.createdAt.slice(0, 16).replace('T', ' ')} UTC`,
+    '',
+    'Held from the fleet (session tag): the Ask may hold a private project\'s content. Investigate in a session, fix the class (prompt, tools, matching), not this one answer.',
+  ].join('\n');
+}
+
+async function fileRatingTicket(feedbackMapId: string, ask: ReaderAsk): Promise<string> {
+  const data = await mapDb.getMap(feedbackMapId);
+  if (!data) throw new Error(`feedback map ${feedbackMapId} not found`);
+  const root = data.nodes.find((n) => n.parentId === null);
+  if (!root) throw new Error('the feedback map has no root');
+  const by = ask.userId!;
+  const created = async (node: Awaited<ReturnType<typeof nodeDb.createNode>>) => {
+    broadcast(feedbackMapId, { type: 'node:created', node });
+    await recordEvent({
+      mapId: feedbackMapId,
+      nodeId: node.id,
+      userId: by,
+      eventType: 'node.created',
+      newValue: { parentId: node.parentId, text: node.text, effortEstimate: null, priority: null, versionId: null },
+    }).catch(() => {});
+  };
+  let parent = data.nodes.find((n) => n.parentId === root.id && n.text === ASK_RATING_PARENT && n.tags.includes(ASK_RATING_TAG));
+  if (!parent) {
+    parent = await nodeDb.createNode({
+      mapId: feedbackMapId,
+      parentId: root.id,
+      text: ASK_RATING_PARENT,
+      description: 'Wiki answers a reader rated down (thumbs down under "Ask about this project"). Each ticket points at the private Ask; read it there.',
+      tags: [ASK_RATING_TAG, SESSION_HOLD_TAG],
+      createdBy: by,
+      reportedBy: userReporter(by),
+    });
+    await created(parent);
+  }
+  const node = await nodeDb.createNode({
+    mapId: feedbackMapId,
+    parentId: parent.id,
+    text: `Wiki answer rated down: ${ask.outcome}, ${ask.steps} step${ask.steps === 1 ? '' : 's'} (Ask ${ask.id.slice(0, 8)})`,
+    description: ratingTicketBody(ask),
+    tags: [ASK_RATING_TAG, SESSION_HOLD_TAG],
+    createdBy: by,
+    reportedBy: userReporter(by),
+  });
+  await created(node);
+  return node.id;
 }

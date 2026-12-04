@@ -16,7 +16,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { DocChangeInput } from '@mindblown/core';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { addAnswerToDocs, AskDocsError, listDocChanges, revertDocChange } from '../services/askDocs.js';
-import { getReaderAsk, listReaderAsks } from '../services/readerAsks.js';
+import { AskRatingError, getReaderAsk, listReaderAsks, rateReaderAsk } from '../services/readerAsks.js';
 import * as docChangesDb from '../db/docChanges.js';
 
 type MapParams = { Params: { id: string } };
@@ -56,6 +56,26 @@ export async function askDocsRoutes(app: FastifyInstance): Promise<void> {
     const docChange = ask.docChangeId ? await docChangesDb.getDocChange(req.params.id, ask.docChangeId) : null;
     return reply.send({ ...ask, docChange });
   });
+
+  // #819: thumbs up / down on the asker's own answer; a thumbs down files a ticket (services/readerAsks).
+  app.post<{ Params: { id: string; askId: string }; Body: { rating?: unknown; note?: unknown } }>(
+    '/api/maps/:id/reader-asks/:askId/rating',
+    { config: { mapAccess: 'view' as const } },
+    async (req, reply) => {
+      if (!req.userId) return unauthorized(reply);
+      const rating = req.body?.rating;
+      if (rating !== 'up' && rating !== 'down' && rating !== null) {
+        return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'rating must be "up", "down" or null' } });
+      }
+      const note = typeof req.body?.note === 'string' ? req.body.note : null;
+      try {
+        return reply.send(await rateReaderAsk(req.params.id, req.params.askId, req.userId, { rating, note }));
+      } catch (err) {
+        if (err instanceof AskRatingError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+        throw err;
+      }
+    },
+  );
 
   app.post<{ Params: { id: string; changeId: string }; Body: { reason?: unknown } }>(
     '/api/maps/:id/showcase/doc-changes/:changeId/revert',

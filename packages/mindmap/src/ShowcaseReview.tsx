@@ -780,6 +780,7 @@ export function ReaderAsksSection({ mapId }: { mapId: string }) {
               {' '}
               · {a.userName ?? 'someone'} · {new Date(a.createdAt).toLocaleString()} · {Math.round(a.durationMs / 1000)} s, {a.steps} step(s)
               {a.docs ? ` · wiki: ${a.docs}${a.docsNote ? ` (${a.docsNote})` : ''}` : ''}
+              {a.rating === 'up' ? ' · 👍' : a.rating === 'down' ? ` · 👎${a.ratingNote ? ` “${a.ratingNote}”` : ''}` : ''}
             </span>
           </summary>
           <div style={{ margin: '6px 0 0 14px', color: MUTED, fontSize: 12 }}>

@@ -261,6 +261,15 @@ export function isToolCallText(text: string): boolean {
 // ── Reader Asks, kept (#811) ─────────────────────────────────────────
 
 /** How a reader's Ask ended. */
+/** A reader's thumbs on an answer (#819). */
+export type ReaderAskRating = 'up' | 'down';
+
+/** The parent and tag of the tickets a thumbs down files (#819) in the operator's map. */
+export const ASK_RATING_PARENT = 'Wiki answers rated down';
+export const ASK_RATING_TAG = 'wiki-ask-rating';
+/** The longest note a reader sends with a thumbs down. */
+export const ASK_RATING_NOTE_MAX = 2000;
+
 export type ReaderAskOutcome = 'answered' | 'covered' | 'unanswered' | 'step_limit' | 'error' | 'stopped';
 
 /**
@@ -294,6 +303,12 @@ export interface ReaderAsk {
   docs: ReaderAskDocs | null;
   docsNote: string | null;
   docChangeId: string | null;
+  /** The asker's thumbs on the answer (#819); null = not rated. */
+  rating: ReaderAskRating | null;
+  /** What was wrong, in the asker's words (thumbs down; optional). Private like the Ask. */
+  ratingNote: string | null;
+  /** The ticket a thumbs down filed in the operator's map (#819), when one was filed. */
+  ratingNodeId: string | null;
   createdAt: string;
 }
 

@@ -86,6 +86,10 @@ interface Turn {
   autoDocs?: boolean;
   /** The run used up its steps without an answer (#810). */
   stepLimit?: boolean;
+  /** The Ask as the server kept it (#811): what the thumbs (#819) rate. */
+  askId?: string | null;
+  /** The reader's thumbs (#819): 'down-open' = the "what was wrong?" box is open. */
+  rating?: { value: 'up' | 'down' | 'down-open'; sending?: boolean; sent?: boolean; error?: string | null };
 }
 
 /** How often, and how long, the panel follows a doc change the server started (#814). */
@@ -207,6 +211,7 @@ export function ShowcaseAskPanel({
         toolCalls: [...toolCalls],
         running: false,
         stepLimit: stepLimit && !answer,
+        askId,
         ...(docsAdding && askId ? { documented: { state: 'sending' as const }, autoDocs: true } : {}),
       });
       if (docsAdding && askId) followDocs(index, askId);
@@ -268,6 +273,19 @@ export function ShowcaseAskPanel({
       if (change.status === 'merged') onDocsChanged?.(change);
     } catch (err) {
       patch(index, { documented: { state: 'error', message: errorText(err) } });
+    }
+  };
+
+  // Thumbs (#819): up is sent at once; down opens "what was wrong?" and is sent from there.
+  const rate = async (index: number, value: 'up' | 'down', note?: string) => {
+    const askId = turns[index].askId;
+    if (!askId) return;
+    patch(index, { rating: { value, sending: true } });
+    try {
+      await api.rateReaderAsk(mapId, askId, value, note);
+      patch(index, { rating: { value, sent: true } });
+    } catch (err) {
+      patch(index, { rating: { value: value === 'down' ? 'down-open' : value, error: errorText(err) } });
     }
   };
 
@@ -354,6 +372,7 @@ export function ShowcaseAskPanel({
               onAskOwner={(reason) => void askOwner(i, reason)}
               onSuggest={(body, sources) => void suggest(i, body, sources)}
               onAddToDocs={() => void addToDocs(i)}
+              onRate={(value, note) => (value === 'down-open' ? patch(i, { rating: { value } }) : void rate(i, value, note))}
             />
           ))}
           <div ref={endRef} />
@@ -376,6 +395,7 @@ function TurnView({
   onAskOwner,
   onSuggest,
   onAddToDocs,
+  onRate,
 }: {
   turn: Turn;
   mapId: string;
@@ -387,6 +407,7 @@ function TurnView({
   onAskOwner: (reason: string) => void;
   onSuggest: (body: string, sources: ShowcaseAnswerSource[]) => void;
   onAddToDocs: () => void;
+  onRate: (value: 'up' | 'down' | 'down-open', note?: string) => void;
 }) {
   const parsed = parseShowcaseAnswer(turn.answer, chapters, showcaseReadPaths(turn.toolCalls));
   const done = !turn.running && !turn.error;
@@ -505,6 +526,58 @@ function TurnView({
       )}
 
       {turn.error && <div style={{ fontSize: 12, color: BAD, marginTop: 6 }}>{turn.error}</div>}
+
+      {!turn.running && turn.askId && <Rating state={turn.rating} onRate={onRate} />}
+    </div>
+  );
+}
+
+/** Thumbs on an answer (#819): a thumbs down asks what was wrong (optional) and files a ticket to look into it. */
+function Rating({ state, onRate }: { state: Turn['rating']; onRate: (value: 'up' | 'down' | 'down-open', note?: string) => void }) {
+  const [note, setNote] = useState('');
+  if (state?.sent) {
+    return (
+      <div role="status" style={{ marginTop: 8, fontSize: 12, color: MUTED }}>
+        {state.value === 'up' ? 'Thanks — glad it helped.' : 'Thanks — sent to the team to look into. Your question stays private.'}
+      </div>
+    );
+  }
+  if (state?.value === 'down-open' || (state?.value === 'down' && state.sending)) {
+    return (
+      <form
+        style={{ marginTop: 8, fontSize: 12 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          onRate('down', note);
+        }}
+      >
+        <label style={{ display: 'block', color: MUTED, marginBottom: 4 }}>
+          What was wrong? (optional)
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            rows={2}
+            maxLength={2000}
+            style={{ display: 'block', width: '100%', marginTop: 4, fontSize: 12, boxSizing: 'border-box' }}
+          />
+        </label>
+        <button type="submit" disabled={!!state?.sending} style={linkButtonStyle}>
+          {state?.sending ? 'Sending…' : 'Send'}
+        </button>
+        {state?.error && <span style={{ color: BAD, marginLeft: 8 }}>{state.error}</span>}
+      </form>
+    );
+  }
+  return (
+    <div style={{ marginTop: 8, fontSize: 12, color: MUTED, display: 'flex', gap: 8, alignItems: 'center' }}>
+      <span>Was this helpful?</span>
+      <button type="button" aria-label="Helpful" title="Helpful" disabled={!!state?.sending} onClick={() => onRate('up')} style={linkButtonStyle}>
+        👍
+      </button>
+      <button type="button" aria-label="Not helpful" title="Not helpful — tell us what was wrong" disabled={!!state?.sending} onClick={() => onRate('down-open')} style={linkButtonStyle}>
+        👎
+      </button>
+      {state?.error && <span style={{ color: BAD }}>{state.error}</span>}
     </div>
   );
 }

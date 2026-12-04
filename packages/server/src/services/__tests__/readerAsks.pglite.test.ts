@@ -23,7 +23,9 @@ import { truncateAll } from '../../test/pgliteDb.js';
 import * as docChangesDb from '../../db/docChanges.js';
 import * as readerAsksDb from '../../db/readerAsks.js';
 import { AskDocsError } from '../askDocs.js';
-import { addAskToDocs, autoDocsSkipReason, getReaderAsk, listReaderAsks, recordReaderAsk } from '../readerAsks.js';
+import { addAskToDocs, autoDocsSkipReason, getReaderAsk, listReaderAsks, rateReaderAsk, recordReaderAsk } from '../readerAsks.js';
+import * as mapDb from '../../db/maps.js';
+import * as nodeDb from '../../db/nodes.js';
 
 let mapId: string;
 let owner: string;
@@ -141,5 +143,54 @@ describe('an answer the docs do not cover goes into the wiki (#814)', () => {
       },
     });
     expect(await readerAsksDb.getReaderAsk(mapId, second.id)).toMatchObject({ docs: 'failed', docsNote: 'The AI could not write the doc change.', docChangeId: null });
+  });
+});
+
+describe('thumbs on an answer (#819)', () => {
+  let opsMap: string;
+  beforeEach(async () => {
+    const [w] = await db.select().from(workspaces).limit(1);
+    const [m] = await db.insert(maps).values({ name: 'Operator', createdBy: owner, workspaceId: w.id }).returning();
+    await nodeDb.createNode({ mapId: m.id, parentId: null, text: 'Operator', createdBy: owner } as never);
+    opsMap = m.id;
+  });
+
+  it('only the asker rates; up files nothing; down files one ticket — ids and how it went, never the question, answer or note', async () => {
+    const ask = await recordReaderAsk(askInput(reader, 'What is the secret plan?'));
+    await expect(rateReaderAsk(mapId, ask.id, other, { rating: 'up' }, { feedbackMapId: opsMap })).rejects.toMatchObject({ status: 404 });
+    await expect(rateReaderAsk(mapId, ask.id, owner, { rating: 'up' }, { feedbackMapId: opsMap })).rejects.toMatchObject({ status: 404 });
+
+    const up = await rateReaderAsk(mapId, ask.id, reader, { rating: 'up', note: 'ignored' }, { feedbackMapId: opsMap });
+    expect(up).toMatchObject({ rating: 'up', ratingNote: null, ratingNodeId: null });
+
+    const down = await rateReaderAsk(mapId, ask.id, reader, { rating: 'down', note: '  It named the wrong file  ' }, { feedbackMapId: opsMap });
+    expect(down).toMatchObject({ rating: 'down', ratingNote: 'It named the wrong file' });
+    expect(down.ratingNodeId).toBeTruthy();
+
+    const ops = (await mapDb.getMap(opsMap))!.nodes;
+    const ticket = ops.find((n) => n.id === down.ratingNodeId)!;
+    const parent = ops.find((n) => n.id === ticket.parentId)!;
+    expect(parent.text).toBe('Wiki answers rated down');
+    expect(ticket.tags).toEqual(expect.arrayContaining(['wiki-ask-rating', 'session']));
+    expect(ticket.text).toMatch(/^Wiki answer rated down: answered, 2 steps \(Ask [0-9a-f]{8}\)$/);
+    const text = `${ticket.text}\n${ticket.description ?? ''}`;
+    expect(text).toContain(ask.id);
+    expect(text).toContain('read_repo_file');
+    expect(text).not.toMatch(/secret plan|Through push|wrong file|lib\/push/);
+
+    // Down again: no second ticket; a second Ask's ticket goes under the same parent.
+    const again = await rateReaderAsk(mapId, ask.id, reader, { rating: 'down' }, { feedbackMapId: opsMap });
+    expect(again.ratingNodeId).toBe(down.ratingNodeId);
+    const second = await recordReaderAsk(askInput(reader, 'Another'));
+    await rateReaderAsk(mapId, second.id, reader, { rating: 'down' }, { feedbackMapId: opsMap });
+    const after = (await mapDb.getMap(opsMap))!.nodes;
+    expect(after.filter((n) => n.text === 'Wiki answers rated down')).toHaveLength(1);
+    expect(after.filter((n) => n.parentId === parent.id)).toHaveLength(2);
+  });
+
+  it('no operator map configured: the rating and note are kept, no ticket', async () => {
+    const ask = await recordReaderAsk(askInput(reader));
+    const down = await rateReaderAsk(mapId, ask.id, reader, { rating: 'down', note: 'meh' }, { feedbackMapId: null });
+    expect(down).toMatchObject({ rating: 'down', ratingNote: 'meh', ratingNodeId: null });
   });
 });

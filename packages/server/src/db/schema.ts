@@ -1283,6 +1283,11 @@ export const readerAsks = pgTable(
     docs: text('docs'),
     docsNote: text('docs_note'),
     docChangeId: uuid('doc_change_id').references(() => docChanges.id, { onDelete: 'set null' }),
+    // #819: the asker's thumbs ('up' | 'down'), the note sent with a thumbs down, the ticket it filed.
+    rating: text('rating'),
+    ratingNote: text('rating_note'),
+    ratedAt: timestamp('rated_at', { withTimezone: true }),
+    ratingNodeId: uuid('rating_node_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('reader_asks_map_idx').on(t.mapId, t.createdAt)],
