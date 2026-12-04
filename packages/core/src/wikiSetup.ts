@@ -284,3 +284,14 @@ export function checkWikiSetupDismissed(input: unknown): { value: WikiSetupStepI
 export function readWikiSetupDismissed(stored: unknown): WikiSetupStepId[] {
   return Array.isArray(stored) ? [...new Set(stored.filter(isWikiSetupStepId))] : [];
 }
+
+/**
+ * What a person invited now would miss (#812): the steps a reader's first
+ * visit depends on — a repo, docs to read, a published tour — that are not
+ * done and not dismissed. The invite form warns with these; it never blocks.
+ */
+export const WIKI_INVITE_STEPS: readonly WikiSetupStepId[] = ['repo', 'docs', 'tourPublished'];
+
+export function wikiInviteGaps(status: Pick<WikiSetupStatus, 'steps'>): WikiSetupStep[] {
+  return status.steps.filter((s) => WIKI_INVITE_STEPS.includes(s.id) && !s.dismissed && s.state !== 'done');
+}
