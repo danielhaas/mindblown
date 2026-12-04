@@ -10,7 +10,7 @@
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
 import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -664,6 +664,11 @@ export interface ToolBackend {
   addAnswerToDocs(mapId: string, question: string): Promise<DocChange>;
   /** Docs written from readers' questions, newest first — map admins (REST GET /api/maps/:id/showcase/doc-changes). */
   listDocChanges(mapId: string): Promise<DocChange[]>;
+  /**
+   * Readers' questions on the wiki ("Ask about this project", #811), newest first — a map admin gets
+   * everyone's, anyone else only their own (REST GET /api/maps/:id/reader-asks).
+   */
+  listReaderAsks(mapId: string): Promise<ReaderAsk[]>;
   /** Fill the docs (Showcase 16) — map admins (REST GET /api/maps/:id/showcase/docs-fill): can it fill, under way, offered. */
   getDocsFill(mapId: string): Promise<DocsFillReadiness>;
   /**

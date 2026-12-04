@@ -110,7 +110,7 @@ import { WikiSetupCard } from './WikiSetupCard.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong, WaitingFixBadge } from './ShowcaseWrong.js';
 import { SuggestChangeLink, SuggestIdeaButton } from './SuggestProposal.js';
 import { SHOWCASE_ASK_CSS, ShowcaseAskPanel } from './ShowcaseAskPanel.js';
-import { DocChangesSection } from './ShowcaseReview.js';
+import { DocChangesSection, ReaderAsksSection } from './ShowcaseReview.js';
 import { useIsMapAdmin } from './SetupView.js';
 import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
 import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, useDecidedSinceLastVisit, type ProposalsPaneState } from './WikiProposals.js';
@@ -1362,6 +1362,7 @@ export function DocsView() {
                 ← Back to the page
               </button>
               <DocChangesSection mapId={mapId} />
+              <ReaderAsksSection mapId={mapId} />
             </div>
           ) : edit && editGone ? (
             <div className="mb-docs-editor">

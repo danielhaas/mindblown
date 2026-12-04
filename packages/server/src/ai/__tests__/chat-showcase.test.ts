@@ -35,6 +35,17 @@ vi.mock('../../services/showcase.js', () => ({
   })),
 }));
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+vi.mock('../../services/repoDocs.js', () => ({
+  listRepoDocs: vi.fn(async () => ({ docs: [{ path: 'README.md' }, { path: 'docs/architecture.md' }] })),
+  readRepoDoc: vi.fn(async () => {
+    throw new Error('no such doc');
+  }),
+}));
+vi.mock('../../services/readerAsks.js', () => ({
+  recordReaderAsk: vi.fn(async (input: Record<string, unknown>) => ({ ...input, id: 'ask-1' })),
+  autoDocsSkipReason: vi.fn(async () => null),
+  addAskToDocs: vi.fn(async () => {}),
+}));
 vi.mock('../../db/settings.js', () => ({ getAiProviderSettings: vi.fn(async () => ({ preference: 'auto' })), setAiProviderSettings: vi.fn() }));
 vi.mock('../../ai/client.js', () => ({
   aiEnabled: true,
@@ -56,6 +67,9 @@ vi.mock('../../ai/policy.js', () => {
 import { aiRoutes } from '../../routes/ai.js';
 import { executeTool, getShowcaseToolSpecs } from '../../ai/tools.js';
 import { getShowcaseView } from '../../services/showcase.js';
+import { listRepoDocs, readRepoDoc } from '../../services/repoDocs.js';
+import { addAskToDocs, autoDocsSkipReason, recordReaderAsk } from '../../services/readerAsks.js';
+import { SHOWCASE_LAST_STEP_RULE } from '@mindblown/core';
 
 async function* turn(events: ProviderEvent[]): AsyncIterable<ProviderEvent> {
   for (const e of events) yield e;
@@ -85,6 +99,11 @@ beforeEach(() => {
   state.policy = 'any';
   fake.turn.mockReset();
   vi.mocked(executeTool).mockClear();
+  vi.mocked(recordReaderAsk).mockClear();
+  vi.mocked(addAskToDocs).mockClear();
+  vi.mocked(autoDocsSkipReason).mockClear().mockResolvedValue(null);
+  vi.mocked(readRepoDoc).mockRejectedValue(new Error('no such doc'));
+  vi.mocked(listRepoDocs).mockResolvedValue({ docs: [{ path: 'README.md' }, { path: 'docs/architecture.md' }] } as never);
 });
 
 describe('POST /api/ai/chat — surface showcase', () => {
@@ -161,6 +180,108 @@ describe('POST /api/ai/chat — surface showcase', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json().error.code).toBe('AI_POLICY');
     expect(fake.turn).not.toHaveBeenCalled();
+  });
+
+  it('#813: the docs a reader may see are in the prompt — no list_docs step for them', async () => {
+    fake.turn.mockImplementationOnce(() => turn(say('ok')));
+    await ask();
+    const opts = fake.turn.mock.calls[0][0] as RunTurnOptions;
+    expect(listRepoDocs).toHaveBeenCalledWith('m1', 'reader-1');
+    expect(opts.systemPrompt).toContain("The repo's docs (no need to call list_docs");
+    expect(opts.systemPrompt).toContain('- docs/architecture.md');
+  });
+
+  it('#813: asked from a wiki page, the page\'s text (as the reader may see it) is in the prompt — no read_doc for it', async () => {
+    vi.mocked(readRepoDoc).mockResolvedValueOnce({ path: 'docs/architecture.md', text: '# Architecture\nSessions live in Redis.' } as never);
+    fake.turn.mockImplementationOnce(() => turn(say('In Redis.\n\nSources: docs/architecture.md')));
+    await ask({ chapterId: null, page: 'docs/architecture.md' });
+    const opts = fake.turn.mock.calls[0][0] as RunTurnOptions;
+    expect(readRepoDoc).toHaveBeenCalledWith('m1', 'docs/architecture.md', 'reader-1');
+    expect(opts.systemPrompt).toContain('Its text is below');
+    expect(opts.systemPrompt).toContain('Sessions live in Redis.');
+    expect(opts.systemPrompt).not.toContain('Read that page first (read_doc)');
+  });
+
+  it('#810: the last step runs with tools off and is told to answer — the reader gets an answer, not a cut-off run', async () => {
+    for (let i = 0; i < 11; i++) fake.turn.mockImplementationOnce(() => turn(read(`src/f${i}.ts`)));
+    fake.turn.mockImplementationOnce(() => turn(say('It is f3.\n\nSources: src/f3.ts')));
+    const res = await ask();
+    expect(fake.turn).toHaveBeenCalledTimes(12);
+    const early = fake.turn.mock.calls[10][0] as RunTurnOptions;
+    expect(early.toolChoice).toBeUndefined();
+    expect(early.systemPrompt).not.toContain(SHOWCASE_LAST_STEP_RULE);
+    const last = fake.turn.mock.calls[11][0] as RunTurnOptions;
+    expect(last.toolChoice).toBe('none');
+    expect(last.systemPrompt).toContain(SHOWCASE_LAST_STEP_RULE);
+    expect(res.body).not.toContain('event: step_limit');
+    expect(res.body).toContain('It is f3.');
+    expect(recordReaderAsk).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'answered', steps: 12 }));
+  });
+
+  it('#810: a tool call on the last step is not run — step_limit, kept as such', async () => {
+    for (let i = 0; i < 12; i++) fake.turn.mockImplementationOnce(() => turn(read(`src/f${i}.ts`)));
+    const res = await ask();
+    expect(executeTool).toHaveBeenCalledTimes(11);
+    expect(res.body).toContain('event: step_limit');
+    expect(recordReaderAsk).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'step_limit', answer: '' }));
+    expect(addAskToDocs).not.toHaveBeenCalled();
+  });
+
+  it('#810: a tool call written as text on the last step (vLLM under tool_choice none) is no answer — step_limit', async () => {
+    for (let i = 0; i < 11; i++) fake.turn.mockImplementationOnce(() => turn(read(`src/f${i}.ts`)));
+    fake.turn.mockImplementationOnce(() => turn(say('<tool_call>\n<function=read_repo_file>\n<parameter=path>src/x.ts</parameter>\n</function>\n</tool_call>')));
+    const res = await ask();
+    expect(res.body).toContain('event: step_limit');
+    expect(recordReaderAsk).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'step_limit', answer: '', docs: null }));
+    expect(addAskToDocs).not.toHaveBeenCalled();
+  });
+
+  it('#811/#814: an answer the docs do not cover is kept and goes into the wiki on its own', async () => {
+    fake.turn
+      .mockImplementationOnce(() => turn(read('lib/push-core.ts')))
+      .mockImplementationOnce(() => turn(say('It goes through `push()`.\n\nSources: lib/push-core.ts')));
+    const res = await ask();
+    expect(recordReaderAsk).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mapId: 'm1',
+        userId: 'reader-1',
+        question: 'How does a push get sent?',
+        outcome: 'answered',
+        toolCalls: [{ name: 'read_repo_file', args: { path: 'lib/push-core.ts' } }],
+        steps: 2,
+        provider: 'anthropic',
+        docs: 'adding',
+        docsNote: null,
+      }),
+    );
+    expect(autoDocsSkipReason).toHaveBeenCalledWith('m1', 'reader-1', 'How does a push get sent?', { followUp: false });
+    expect(addAskToDocs).toHaveBeenCalledWith(expect.objectContaining({ id: 'ask-1' }));
+    expect(res.body).toContain('event: ask_saved');
+    expect(res.body).toContain('"docs":"adding"');
+    expect(res.body.indexOf('event: ask_saved')).toBeLessThan(res.body.indexOf('event: done'));
+  });
+
+  it('#814: covered by the docs, unanswered, or skipped — nothing is written', async () => {
+    fake.turn.mockImplementationOnce(() => turn(say('Via push().\n\nCovered by the docs: docs/architecture.md § Pushes\nSources: docs/architecture.md')));
+    await ask();
+    expect(recordReaderAsk).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'covered', docs: null }));
+
+    fake.turn.mockImplementationOnce(() => turn(say('UNANSWERED: nothing names the customers.')));
+    await ask();
+    expect(recordReaderAsk).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'unanswered', docs: null }));
+
+    vi.mocked(autoDocsSkipReason).mockResolvedValueOnce('the map has no repo to write the docs into');
+    fake.turn.mockImplementationOnce(() => turn(say('Via push().\n\nSources: lib/push-core.ts')));
+    const res = await ask();
+    expect(recordReaderAsk).toHaveBeenLastCalledWith(expect.objectContaining({ docs: 'skipped', docsNote: 'the map has no repo to write the docs into' }));
+    expect(res.body).toContain('"docs":"skipped"');
+    expect(addAskToDocs).not.toHaveBeenCalled();
+  });
+
+  it('a dive is not kept as a reader question', async () => {
+    fake.turn.mockImplementationOnce(() => turn(say('### Retries\n- Three tries.\nSources: README.md')));
+    await ask({ chapterId: 'c0', dive: 'The retry queue', messages: [{ role: 'user', content: 'Dive into: The retry queue' }] });
+    expect(recordReaderAsk).not.toHaveBeenCalled();
   });
 
   it('the map chat (no surface) keeps its own prompt and tools', async () => {

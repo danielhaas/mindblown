@@ -9,7 +9,13 @@ import Fastify, { type FastifyInstance } from 'fastify';
 
 const MAP = 'mmmm-mmmm';
 const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
-const svc = vi.hoisted(() => ({ add: vi.fn(), list: vi.fn(), revert: vi.fn() }));
+const svc = vi.hoisted(() => ({ add: vi.fn(), list: vi.fn(), revert: vi.fn(), listAsks: vi.fn(), getAsk: vi.fn(), getChange: vi.fn() }));
+
+vi.mock('../../services/readerAsks.js', () => ({
+  listReaderAsks: (...a: unknown[]) => svc.listAsks(...a),
+  getReaderAsk: (...a: unknown[]) => svc.getAsk(...a),
+}));
+vi.mock('../../db/docChanges.js', () => ({ getDocChange: (...a: unknown[]) => svc.getChange(...a) }));
 
 vi.mock('../../services/askDocs.js', () => {
   class AskDocsError extends Error {
@@ -114,5 +120,39 @@ describe('the review list and the revert need admin', () => {
     const edited = await app.inject({ method: 'POST', url: `${base}/doc-changes/c1/revert` });
     expect(edited.statusCode).toBe(409);
     expect(edited.json().error.code).toBe('EDITED');
+  });
+});
+
+describe('GET /reader-asks — readers\' questions (#811)', () => {
+  it('view is enough; the service scopes the list to the viewer', async () => {
+    const app = await buildApp();
+    svc.listAsks.mockResolvedValueOnce([{ id: 'a1' }]);
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/reader-asks` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ asks: [{ id: 'a1' }] });
+    expect(svc.listAsks).toHaveBeenCalledWith(MAP, 'u1');
+  });
+
+  it('no access to the map: 403/404 before the service', async () => {
+    state.perm = {};
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/reader-asks` });
+    expect(res.statusCode).toBeGreaterThanOrEqual(403);
+    expect(svc.listAsks).not.toHaveBeenCalled();
+  });
+
+  it('one Ask comes with its doc change (#814); someone else\'s is a 404', async () => {
+    const app = await buildApp();
+    svc.getAsk.mockResolvedValueOnce({ id: 'a1', docs: 'added', docChangeId: 'c1' });
+    svc.getChange.mockResolvedValueOnce({ id: 'c1', status: 'merged' });
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/reader-asks/a1` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ id: 'a1', docs: 'added', docChangeId: 'c1', docChange: { id: 'c1', status: 'merged' } });
+    expect(svc.getAsk).toHaveBeenCalledWith(MAP, 'a1', 'u1');
+    expect(svc.getChange).toHaveBeenCalledWith(MAP, 'c1');
+
+    svc.getAsk.mockResolvedValueOnce(null);
+    const missing = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/reader-asks/a2` });
+    expect(missing.statusCode).toBe(404);
   });
 });

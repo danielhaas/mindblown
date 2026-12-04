@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseShowcaseAnswer, showcaseAnswerText, showcaseReadPaths, showcaseToolLabel } from '../showcaseAsk.js';
+import { parseShowcaseAnswer, readerAskOutcome, shouldAddAnswerToDocs, showcaseAnswerText, showcaseReadPaths, showcaseToolLabel } from '../showcaseAsk.js';
 
 const chapters = [
   { id: 'c0', title: 'What it is', position: 0 },
@@ -88,5 +88,36 @@ describe('showcaseAnswerText', () => {
     expect(showcaseAnswerText(['First.', 'Second.', ''])).toBe('First.\n\nSecond.');
     expect(showcaseAnswerText(['Plain answer.'])).toBe('Plain answer.');
     expect(showcaseAnswerText([])).toBe('');
+  });
+});
+
+describe('readerAskOutcome (#811)', () => {
+  it('names how an Ask ended', () => {
+    expect(readerAskOutcome('Via push().\n\nSources: lib/push.ts')).toBe('answered');
+    expect(readerAskOutcome('Via push().\n\nCovered by the docs: docs/api.md § Push\nSources: docs/api.md')).toBe('covered');
+    expect(readerAskOutcome('UNANSWERED: nothing says.')).toBe('unanswered');
+    expect(readerAskOutcome('', { stepLimit: true })).toBe('step_limit');
+    expect(readerAskOutcome('', { stopped: true })).toBe('stopped');
+    expect(readerAskOutcome('half', { error: 'AI_TIMEOUT' })).toBe('error');
+  });
+});
+
+describe('shouldAddAnswerToDocs (#814)', () => {
+  it('a real answer with a source that no doc covers goes into the wiki', () => {
+    const a = 'Via push().\n\nSources: lib/push.ts';
+    expect(shouldAddAnswerToDocs(a, readerAskOutcome(a))).toBe(true);
+  });
+
+  it('a file the tools read counts as a source even when the Sources line is missing', () => {
+    expect(shouldAddAnswerToDocs('Via push().', 'answered', ['lib/push.ts'])).toBe(true);
+    expect(shouldAddAnswerToDocs('Via push().', 'answered')).toBe(false);
+  });
+
+  it('covered, unanswered, cut off or failed answers do not', () => {
+    const covered = 'Via push().\n\nCovered by the docs: docs/api.md § Push\nSources: docs/api.md';
+    expect(shouldAddAnswerToDocs(covered, readerAskOutcome(covered))).toBe(false);
+    expect(shouldAddAnswerToDocs('UNANSWERED: x', 'unanswered')).toBe(false);
+    expect(shouldAddAnswerToDocs('', 'step_limit')).toBe(false);
+    expect(shouldAddAnswerToDocs('Via push().\n\nSources: lib/push.ts', 'error')).toBe(false);
   });
 });

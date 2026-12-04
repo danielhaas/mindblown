@@ -84,6 +84,7 @@ import type {
   DocChange,
 } from '@mindblown/core';
 import type { DocDriftRun } from '@mindblown/core';
+import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
@@ -2733,7 +2734,7 @@ export function setAiProvider(settings: AiProviderSettings): Promise<AiProviderS
 }
 
 export interface ChatSSEEvent {
-  type: 'delta' | 'tool_call' | 'tool_result' | 'step_limit' | 'done' | 'error';
+  type: 'delta' | 'tool_call' | 'tool_result' | 'step_limit' | 'ask_saved' | 'done' | 'error';
   content?: string;
   id?: string;
   name?: string;
@@ -2742,6 +2743,10 @@ export interface ChatSSEEvent {
   message?: string;
   code?: string;
   maxSteps?: number;
+  /** ask_saved (surface 'showcase', #811/#814): the kept Ask, and whether its answer is going into the wiki. */
+  askId?: string;
+  docs?: ReaderAskDocs | null;
+  docsNote?: string | null;
 }
 
 /**
@@ -3533,6 +3538,16 @@ export function addAnswerToDocs(mapId: string, question: string): Promise<DocCha
 }
 
 export type DocChangeResult = DocChange;
+
+/** A reader's Ask (#811) with the doc change its answer started (#814) — the asker or a map admin. */
+export function getReaderAsk(mapId: string, askId: string): Promise<ReaderAsk & { docChange: DocChange | null }> {
+  return request(`/api/maps/${mapId}/reader-asks/${askId}`);
+}
+
+/** Readers' questions on the map: a map admin gets everyone's, anyone else their own. */
+export async function listReaderAsks(mapId: string): Promise<ReaderAsk[]> {
+  return (await request<{ asks: ReaderAsk[] }>(`/api/maps/${mapId}/reader-asks`)).asks;
+}
 
 /** Docs written from readers' questions (admins: the Showcase review). */
 export async function listDocChanges(mapId: string): Promise<DocChange[]> {

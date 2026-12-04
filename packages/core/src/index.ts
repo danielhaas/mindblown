@@ -773,8 +773,12 @@ export {
   showcaseToolLabel,
   showcaseReadPaths,
   showcaseAnswerText,
+  SHOWCASE_LAST_STEP_RULE,
+  isToolCallText,
+  readerAskOutcome,
+  shouldAddAnswerToDocs,
 } from './showcaseAsk.js';
-export type { ShowcaseAnswerSource, ParsedShowcaseAnswer } from './showcaseAsk.js';
+export type { ShowcaseAnswerSource, ParsedShowcaseAnswer, ReaderAsk, ReaderAskOutcome, ReaderAskDocs } from './showcaseAsk.js';
 
 // Showcase draft: the file a map's fleet writes, imported on merge (server services/showcaseDraft.ts)
 export {

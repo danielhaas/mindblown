@@ -11,6 +11,7 @@ import * as showcaseService from '../services/showcase.js';
 import * as showcaseDraft from '../services/showcaseDraft.js';
 import { buildQuickShowcase } from '../services/showcaseQuick.js';
 import * as askDocs from '../services/askDocs.js';
+import * as readerAsks from '../services/readerAsks.js';
 import * as docsFill from '../services/docsFill.js';
 import * as wikiSetup from '../services/wikiSetup.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
@@ -380,6 +381,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     },
     addAnswerToDocs: (mapId, question) => askDocs.addAnswerToDocs(mapId, userId, { question }),
     listDocChanges: (mapId) => askDocs.listDocChanges(mapId),
+    listReaderAsks: (mapId) => readerAsks.listReaderAsks(mapId, userId === 'system' ? null : userId),
     async getDocsFill(mapId) {
       const ready = await docsFill.docsFillReadiness(mapId);
       if (!ready) throw new Error(`Map ${mapId} not found`);
@@ -906,6 +908,8 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'getProposal',
   'listDecisions',
   'listPeople',
+  // Reader questions (#811): services/readerAsks scopes them — admin all, else the person's own.
+  'listReaderAsks',
 ]);
 
 /**

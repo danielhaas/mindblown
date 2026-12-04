@@ -17,12 +17,19 @@
  *
  * Docs first (Showcase 15): an answer a doc of the repo already covers
  * says so and links the doc's section in the Docs tab. An answer the docs
- * do not cover offers "Add this to the docs" to every reader (view): the
- * map's AI writes a docs/ section from the code, a second check reads it
- * against the code, and it merges on its own when every guard holds — else
- * its PR waits for a person; the panel says which, and why.
+ * do not cover goes into the wiki on its own (#814): the server starts the
+ * "Add this to the docs" flow after the answer (ask_saved, docs 'adding')
+ * and the panel follows it (GET …/reader-asks/:askId) — the map's AI writes
+ * a docs/ section from the code, a second check reads it against the code,
+ * and it merges on its own when every guard holds, else its PR waits for a
+ * person; the panel says which, and why. When the server skipped it (no
+ * repo, the daily limit, a follow-up question) the button is offered.
  *
- * The conversation is the reader's own: it lives in this panel only. A
+ * The Ask ends in an answer or a clear "couldn't finish" (#810): a run
+ * that used up its steps without an answer never shows the AI's progress
+ * notes as one, and offers "Ask the map owner".
+ *
+ * Each Ask is kept (#811) for the reader and the map's admins only. A
  * reader who may edit can suggest an answer for the showcase: a private
  * dive on the chapter the answer names first (else the open one) and a
  * keep-dive suggestion the owner decides on.
@@ -32,6 +39,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import {
+  isToolCallText,
   parseShowcaseAnswer,
   showcaseAnswerText,
   showcaseReadPaths,
@@ -74,7 +82,15 @@ interface Turn {
   asked?: Pending<api.ShowcaseQuestionOutcome>;
   suggested?: Pending<{ chapterTitle: string }>;
   documented?: Pending<api.DocChangeResult>;
+  /** documented came from the server on its own (#814), not from the button. */
+  autoDocs?: boolean;
+  /** The run used up its steps without an answer (#810). */
+  stepLimit?: boolean;
 }
+
+/** How often, and how long, the panel follows a doc change the server started (#814). */
+const DOCS_POLL_MS = 5_000;
+const DOCS_POLL_MAX_MS = 15 * 60_000;
 
 export interface ShowcaseAskPanelProps {
   mapId: string;
@@ -114,6 +130,14 @@ export function ShowcaseAskPanel({
   const [input, setInput] = useState('');
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const pollsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  useEffect(() => {
+    const polls = pollsRef.current;
+    return () => {
+      for (const t of polls) clearTimeout(t);
+      polls.clear();
+    };
+  }, []);
   const running = turns.some((t) => t.running);
 
   // Leaving (or another map): stop the running answer. Another map gets a
@@ -146,6 +170,9 @@ export function ShowcaseAskPanel({
     // One segment per turn: the text before a tool call is progress, not the answer (showcaseAnswerText).
     const segments: string[] = [''];
     let answer = '';
+    let stepLimit = false;
+    let askId: string | null = null;
+    let docsAdding = false;
     const toolCalls: ToolCall[] = [];
     try {
       for await (const ev of api.aiChat(mapId, [...history, { role: 'user', content: question }], {
@@ -164,16 +191,62 @@ export function ShowcaseAskPanel({
         else if (ev.type === 'tool_result') {
           const tc = toolCalls.find((t) => t.id === ev.id) ?? toolCalls.find((t) => t.name === ev.name && t.result === undefined);
           if (tc) tc.result = ev.result;
+        } else if (ev.type === 'step_limit') {
+          stepLimit = true;
+        } else if (ev.type === 'ask_saved') {
+          askId = ev.askId ?? null;
+          docsAdding = ev.docs === 'adding';
         } else if (ev.type === 'error') throw new Error(ev.message ?? 'The AI stopped with an error.');
         patch(index, { answer, toolCalls: [...toolCalls] });
       }
-      patch(index, { answer, toolCalls: [...toolCalls], running: false });
+      // Out of steps with nothing after the last lookup: the notes before it are progress, not an answer.
+      const lastSegment = segments[segments.length - 1];
+      if (stepLimit && (!lastSegment.trim() || isToolCallText(lastSegment))) answer = '';
+      patch(index, {
+        answer,
+        toolCalls: [...toolCalls],
+        running: false,
+        stepLimit: stepLimit && !answer,
+        ...(docsAdding && askId ? { documented: { state: 'sending' as const }, autoDocs: true } : {}),
+      });
+      if (docsAdding && askId) followDocs(index, askId);
     } catch (err) {
       if (controller.signal.aborted) patch(index, { running: false, error: answer ? null : 'Stopped.' });
       else patch(index, { running: false, error: errorText(err) });
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
+  };
+
+  // The server is writing the answer into the wiki (#814): follow it until it is a doc change.
+  const followDocs = (index: number, askId: string) => {
+    const started = Date.now();
+    const tick = async () => {
+      try {
+        const ask = await api.getReaderAsk(mapId, askId);
+        if (ask.docs === 'added' && ask.docChange) {
+          patch(index, { documented: { state: 'done', value: ask.docChange } });
+          if (ask.docChange.status === 'merged') onDocsChanged?.(ask.docChange);
+          return;
+        }
+        if (ask.docs === 'failed' || ask.docs === 'skipped') {
+          patch(index, { documented: { state: 'error', message: `Not added to the wiki: ${(ask.docsNote ?? 'it failed').replace(/[.\s]+$/, '')}.` } });
+          return;
+        }
+      } catch {
+        // A blip: try again until the window closes.
+      }
+      if (Date.now() - started > DOCS_POLL_MAX_MS) {
+        patch(index, { documented: undefined, autoDocs: false });
+        return;
+      }
+      const t = setTimeout(() => {
+        pollsRef.current.delete(t);
+        void tick();
+      }, DOCS_POLL_MS);
+      pollsRef.current.add(t);
+    };
+    void tick();
   };
 
   const askOwner = async (index: number, reason: string) => {
@@ -248,8 +321,8 @@ export function ShowcaseAskPanel({
         <div style={{ fontSize: 13, fontWeight: 700, color: INK }}>Ask about this project</div>
         <div style={{ fontSize: 11.5, color: MUTED, marginTop: 2, lineHeight: 1.5 }}>
           {top
-            ? 'Answers from the wiki, the code and the showcase — with sources. Only you see them.'
-            : "Answers from the showcase, the repo's docs and code — with sources. Only you see them."}
+            ? "Answers from the wiki, the code and the showcase — with sources. Only you and the map's admins see your questions; an answer the wiki lacks is added to it."
+            : "Answers from the showcase, the repo's docs and code — with sources. Only you and the map's admins see your questions; an answer the docs lack is added to them."}
         </div>
       </div>
       {top && form}
@@ -337,6 +410,29 @@ function TurnView({
         </div>
       )}
 
+      {done && turn.stepLimit && !parsed.body && (
+        <div style={unknownStyle}>
+          <div style={{ fontWeight: 600, color: INK, marginBottom: 4 }}>I couldn't finish looking this up.</div>
+          <div style={{ marginBottom: 8 }}>It took more lookups than one question may use. Try asking it more narrowly, or send it to the map owner.</div>
+          {!turn.asked || turn.asked.state === 'error' ? (
+            <>
+              <button type="button" onClick={() => onAskOwner('The AI ran out of lookups before it found the answer.')} style={buttonStyle}>
+                Ask the map owner
+              </button>
+              {turn.asked?.state === 'error' && <div style={{ color: BAD, marginTop: 6 }}>{turn.asked.message}</div>}
+            </>
+          ) : turn.asked.state === 'sending' ? (
+            <div>Sending…</div>
+          ) : (
+            <div style={{ color: GOOD }}>
+              Sent to {turn.asked.value.answerer}
+              {turn.asked.value.onQuestionsCard ? ' on the Questions card' : ''}. The answer will be written on the ticket “
+              {turn.asked.value.node.text}” on this map.
+            </div>
+          )}
+        </div>
+      )}
+
       {done && parsed.unanswered && (
         <div style={unknownStyle}>
           <div style={{ fontWeight: 600, color: INK, marginBottom: 4 }}>I can't answer this from the showcase, the docs or the code.</div>
@@ -402,7 +498,7 @@ function TurnView({
       )}
 
       {done && !parsed.unanswered && parsed.body && !parsed.coveredBy && repo && (
-        <AddToDocs state={turn.documented} mapId={mapId} onAdd={onAddToDocs} onOpenDoc={onOpenDoc} />
+        <AddToDocs state={turn.documented} auto={!!turn.autoDocs} mapId={mapId} onAdd={onAddToDocs} onOpenDoc={onOpenDoc} />
       )}
 
       {turn.error && <div style={{ fontSize: 12, color: BAD, marginTop: 6 }}>{turn.error}</div>}
@@ -413,11 +509,14 @@ function TurnView({
 /** "Add this to the docs" and what came of it: merged (a link to the section), merging, waiting with the reasons, refused. */
 function AddToDocs({
   state,
+  auto,
   mapId,
   onAdd,
   onOpenDoc,
 }: {
   state: Pending<api.DocChangeResult> | undefined;
+  /** Started by the server on its own (#814). */
+  auto: boolean;
   mapId: string;
   onAdd: () => void;
   onOpenDoc: (path: string, hash: string | null) => void;
@@ -435,7 +534,9 @@ function AddToDocs({
   if (state.state === 'sending') {
     return (
       <div role="status" style={{ marginTop: 8, fontSize: 12, color: MUTED }}>
-        Writing it from the code and checking it against the code — this takes a minute…
+        {auto
+          ? "The wiki doesn't cover this yet — adding it: writing it from the code and checking it against the code. This takes a few minutes…"
+          : 'Writing it from the code and checking it against the code — this takes a minute…'}
       </div>
     );
   }

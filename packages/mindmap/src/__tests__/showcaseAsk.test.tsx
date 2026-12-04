@@ -23,6 +23,7 @@ const m = vi.hoisted(() => ({
   createShowcaseDive: vi.fn(),
   suggestKeepShowcaseDive: vi.fn(),
   addAnswerToDocs: vi.fn(),
+  getReaderAsk: vi.fn(),
   // The view also loads these (live blocks, the reader's own suggestions):
   // stubbed so no test reaches the real network, which behaves differently on CI.
   fetchFleetJournal: vi.fn(),
@@ -219,6 +220,30 @@ describe('Ask about this project', () => {
     expect(panel.getByText('Three routes.')).toBeTruthy();
   });
 
+  it('#810: out of lookups with no answer → "couldn\'t finish", never the progress notes, and Ask the map owner', async () => {
+    m.aiChat.mockImplementation(
+      streamOf([
+        { type: 'delta', content: "I'll look at the capture code first." },
+        { type: 'tool_call', id: 't1', name: 'search_repo', args: { query: 'capture' } },
+        { type: 'tool_result', id: 't1', name: 'search_repo', result: 'src/capture.rs' },
+        { type: 'delta', content: '<tool_call>\n<function=read_repo_file>\n</function>\n</tool_call>' },
+        { type: 'step_limit', maxSteps: 12 },
+        { type: 'done' },
+      ]),
+    );
+    m.askShowcaseOwner.mockResolvedValue({ node: { id: 'n9', text: 'Reader question: How does capture work?' }, answerer: 'Dan', onQuestionsCard: true });
+    const panel = await askPanel();
+    fireEvent.change(panel.getByRole('textbox', { name: 'Your question' }), { target: { value: 'How does capture work?' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
+    await panel.findByText("I couldn't finish looking this up.");
+    expect(panel.queryByText(/look at the capture code first/)).toBeNull();
+    expect(panel.queryByText(/tool_call/)).toBeNull();
+    expect(panel.queryByRole('button', { name: 'Add this to the docs' })).toBeNull();
+    fireEvent.click(panel.getByRole('button', { name: 'Ask the map owner' }));
+    await panel.findByText(/Sent to Dan/);
+    expect(m.askShowcaseOwner).toHaveBeenCalledWith('m1', 'How does capture work?', 'The AI ran out of lookups before it found the answer.');
+  });
+
   it('sends the conversation so far with the next question', async () => {
     m.aiChat
       .mockImplementationOnce(
@@ -347,6 +372,54 @@ describe('Ask writes the docs (Showcase 15)', () => {
     const panel = await ask('A REST API.\n\nSources: lib/server.ts');
     fireEvent.click(await panel.findByRole('button', { name: 'Add this to the docs' }));
     await panel.findByText('This map uses no AI');
+    expect(panel.getByRole('button', { name: 'Add this to the docs' })).toBeTruthy();
+  });
+  it('#814: an answer the docs do not cover is added on its own — no click — and the panel follows it to merged', async () => {
+    m.aiChat.mockImplementation(
+      streamOf([
+        { type: 'delta', content: 'A REST API in lib/server.ts.\n\nSources: lib/server.ts' },
+        { type: 'ask_saved', askId: 'a1', docs: 'adding', docsNote: null },
+        { type: 'done' },
+      ]),
+    );
+    m.getReaderAsk.mockResolvedValueOnce({ id: 'a1', docs: 'added', docChangeId: 'dc1', docChange: change });
+    const panel = await askPanel();
+    fireEvent.change(panel.getByRole('textbox', { name: 'Your question' }), { target: { value: 'Describe the API' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
+    await panel.findByText(/checked against the code and merged/);
+    expect(m.getReaderAsk).toHaveBeenCalledWith('m1', 'a1');
+    expect(m.addAnswerToDocs).not.toHaveBeenCalled();
+    expect(panel.queryByRole('button', { name: 'Add this to the docs' })).toBeNull();
+  });
+
+  it('#814: while it is written the panel says so; a skipped add leaves the button', async () => {
+    m.aiChat.mockImplementation(
+      streamOf([
+        { type: 'delta', content: 'A REST API.\n\nSources: lib/server.ts' },
+        { type: 'ask_saved', askId: 'a2', docs: 'skipped', docsNote: 'a follow-up question' },
+        { type: 'done' },
+      ]),
+    );
+    const panel = await askPanel();
+    fireEvent.change(panel.getByRole('textbox', { name: 'Your question' }), { target: { value: 'And the API?' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
+    expect(await panel.findByRole('button', { name: 'Add this to the docs' })).toBeTruthy();
+    expect(m.getReaderAsk).not.toHaveBeenCalled();
+  });
+
+  it('#814: a failed add says why and offers the button', async () => {
+    m.aiChat.mockImplementation(
+      streamOf([
+        { type: 'delta', content: 'A REST API.\n\nSources: lib/server.ts' },
+        { type: 'ask_saved', askId: 'a3', docs: 'adding', docsNote: null },
+        { type: 'done' },
+      ]),
+    );
+    m.getReaderAsk.mockResolvedValueOnce({ id: 'a3', docs: 'failed', docsNote: 'The AI could not write the doc change', docChangeId: null, docChange: null });
+    const panel = await askPanel();
+    fireEvent.change(panel.getByRole('textbox', { name: 'Your question' }), { target: { value: 'Describe the API' } });
+    fireEvent.click(panel.getByRole('button', { name: 'Ask' }));
+    await panel.findByText('Not added to the wiki: The AI could not write the doc change.');
     expect(panel.getByRole('button', { name: 'Add this to the docs' })).toBeTruthy();
   });
 });

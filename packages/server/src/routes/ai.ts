@@ -58,10 +58,22 @@ import { hiddenSpamIds } from '../services/proposalSpam.js';
 import * as nodeDb from '../db/nodes.js';
 import * as mapDb from '../db/maps.js';
 import { broadcast } from '../ws.js';
-import { computeTree, userReporter, type Node as CoreNode } from '@mindblown/core';
+import {
+  computeTree,
+  userReporter,
+  readerAskOutcome,
+  shouldAddAnswerToDocs,
+  showcaseReadPaths,
+  SHOWCASE_LAST_STEP_RULE,
+  isToolCallText,
+  type Node as CoreNode,
+  type ReaderAskDocs,
+} from '@mindblown/core';
 import { buildMcpInjector } from './mcp.js';
 import { showcaseSystemPrompt, wikiPageContext } from '../ai/showcaseChat.js';
 import { getShowcaseView } from '../services/showcase.js';
+import { listRepoDocs, readRepoDoc } from '../services/repoDocs.js';
+import { addAskToDocs, autoDocsSkipReason, recordReaderAsk } from '../services/readerAsks.js';
 
 // ── Helpers ──────────────────────────────────────────────────────
 
@@ -587,6 +599,53 @@ Node to break down: "${targetNode.text}"`;
     };
     reply.raw.on('close', onClientClose);
 
+    // The reader's Ask, kept (#811): what it called, its final text, how it
+    // ended; an answer the docs do not cover goes into the wiki (#814).
+    const isDive = typeof body.dive === 'string' && body.dive.trim() !== '';
+    const recordAsk = body.surface === 'showcase' && !isDive && userId !== 'system';
+    const askStarted = Date.now();
+    const askCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    let askAnswer = '';
+    let askSteps = 0;
+    let askProvider: Pick<ChatProvider, 'name' | 'model'> | null = null;
+    const saveAsk = async (end: { stepLimit?: boolean; stopped?: boolean; error?: string | null }): Promise<{ askId: string; docs: ReaderAskDocs | null; docsNote: string | null } | null> => {
+      try {
+        const users = body.messages.filter((m) => m.role === 'user');
+        const question = (users[users.length - 1]?.content ?? '').trim().slice(0, 4000);
+        if (!question) return null;
+        const outcome = readerAskOutcome(askAnswer, end);
+        let docs: ReaderAskDocs | null = null;
+        let docsNote: string | null = null;
+        if (shouldAddAnswerToDocs(askAnswer, outcome, showcaseReadPaths(askCalls))) {
+          docsNote = await autoDocsSkipReason(body.mapId, userId, question, { followUp: users.length > 1 });
+          docs = docsNote ? 'skipped' : 'adding';
+        }
+        const ask = await recordReaderAsk({
+          mapId: body.mapId,
+          userId,
+          question,
+          answer: askAnswer,
+          outcome,
+          toolCalls: askCalls,
+          steps: askSteps,
+          error: end.error ?? null,
+          provider: askProvider?.name ?? null,
+          model: askProvider?.model ?? null,
+          page: wikiPageContext(body.page),
+          chapterId: typeof body.chapterId === 'string' && /^[0-9a-f-]{36}$/i.test(body.chapterId) ? body.chapterId : null,
+          durationMs: Date.now() - askStarted,
+          docs,
+          docsNote,
+        });
+        // In the background: the reader has the answer; the panel follows the doc change.
+        if (docs === 'adding') void addAskToDocs(ask);
+        return { askId: ask.id, docs, docsNote };
+      } catch (err) {
+        console.warn(`[reader-asks] could not keep an Ask on map ${body.mapId}:`, err instanceof Error ? err.message : err);
+        return null;
+      }
+    };
+
     try {
       const resolveChat = () => resolveProviderForMap(body.mapId);
       let provider = await resolveChat();
@@ -607,6 +666,19 @@ Node to break down: "${targetNode.text}"`;
       const showcaseChat = body.surface === 'showcase';
       const showcaseView = showcaseChat ? await getShowcaseView(body.mapId, userId === 'system' ? null : userId) : null;
       const toolsFor = (p: ChatProvider) => (showcaseChat ? getShowcaseToolSpecs(p) : getChatToolSpecs(p));
+      // Fewer round trips on a slow local model (#813): the docs a reader may
+      // see, and the wiki page asked from, go into the prompt up front — no
+      // list_docs / read_doc step for what is already known.
+      const viewer = userId === 'system' ? null : userId;
+      const askPage = showcaseChat ? wikiPageContext(body.page) : null;
+      const [docPaths, pageDoc] = showcaseView
+        ? await Promise.all([
+            listRepoDocs(body.mapId, viewer)
+              .then((l) => l.docs.map((d) => d.path))
+              .catch(() => null),
+            askPage ? readRepoDoc(body.mapId, askPage, viewer).catch(() => null) : Promise.resolve(null),
+          ])
+        : [null, null];
       // Focus context: when the user has a node selected, give the model a
       // tighter view (path + subtree) so deictic phrases like "this" / "here"
       // resolve. Falls through to the full-tree render if nothing is selected
@@ -629,7 +701,9 @@ Node to break down: "${targetNode.text}"`;
           mapName: mapDetail.map.name,
           view: showcaseView,
           chapterTitle: showcaseView.chapters.find((c) => c.id === body.chapterId)?.title ?? null,
-          page: wikiPageContext(body.page),
+          page: askPage,
+          pageText: pageDoc?.text ?? null,
+          docPaths,
           dive:
             typeof body.dive === 'string' && body.dive.trim()
               ? { topic: body.dive.trim().slice(0, 200), chapter: showcaseView.chapters.find((c) => c.id === body.chapterId) ?? null }
@@ -774,11 +848,17 @@ Rules:
         };
         armWatchdog();
 
+        // The reader's chat ends in an answer (#810): its last step runs with
+        // tools off and is told to answer from what it read.
+        const lastShowcaseStep = showcaseChat && step === MAX_STEPS - 1;
+        askSteps++;
+        askProvider = provider;
         try {
           for await (const ev of provider.runTurn({
-            systemPrompt,
+            systemPrompt: lastShowcaseStep ? `${systemPrompt}\n\n${SHOWCASE_LAST_STEP_RULE}` : systemPrompt,
             messages,
             tools: toolsFor(provider),
+            ...(lastShowcaseStep ? { toolChoice: 'none' as const } : {}),
             signal: controller.signal,
             interactive: true,
           })) {
@@ -801,6 +881,7 @@ Rules:
             systemPrompt = promptFor(provider);
             fellBack = true;
             step--;
+            askSteps--;
             continue;
           }
           if (fellBack && err instanceof Error && err.constructor === Error) throw bothFailedError(err);
@@ -820,7 +901,22 @@ Rules:
           });
         }
 
-        if (!firstToolCall) break;
+        if (!firstToolCall) {
+          // With tools off, a local model may still write its call as text
+          // (vLLM does not parse calls under tool_choice none): not an answer.
+          if (lastShowcaseStep && isToolCallText(assistantText)) {
+            hitStepLimit = true;
+            break;
+          }
+          askAnswer = assistantText;
+          break;
+        }
+        // Tools were off: a call now is not run — the reader gets "couldn't finish".
+        if (lastShowcaseStep) {
+          hitStepLimit = true;
+          break;
+        }
+        askCalls.push({ name: firstToolCall.name, args: firstToolCall.args ?? {} });
 
         // If this was the final allowed iteration and the model still wants
         // to call tools, we'll execute this one but mark that we ran out of
@@ -870,8 +966,18 @@ Rules:
       }
 
       if (hitStepLimit) send('step_limit', { maxSteps: MAX_STEPS });
+      if (recordAsk) {
+        const saved = await saveAsk({ stepLimit: hitStepLimit, stopped: clientGone });
+        if (saved) send('ask_saved', saved);
+      }
       send('done', {});
     } catch (err: any) {
+      if (recordAsk) {
+        await saveAsk({
+          stopped: abortReason === 'client_disconnect',
+          error: abortReason === 'client_disconnect' ? null : abortReason === 'timeout' ? 'AI_TIMEOUT' : String(err?.message ?? err).slice(0, 500),
+        });
+      }
       if (policyDenied(reply, err)) return;
       if (abortReason === 'client_disconnect') {
         // Client is gone, no one's listening \u2014 just unwind silently.

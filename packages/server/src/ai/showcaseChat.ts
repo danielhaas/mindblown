@@ -60,6 +60,10 @@ One \`\`\`mermaid block after the points is allowed when a picture helps. If the
 export const ASK_CANT_EDIT_LINE = "I can't edit, but you can add this answer to the docs below.";
 
 const PAGE_MAX_CHARS = 300;
+/** How much of the open wiki page goes into the prompt (#813); the rest is one read_doc away. */
+export const PAGE_TEXT_PROMPT_CHARS = 8_000;
+/** How many doc paths go into the prompt (#813). */
+export const DOC_PATHS_PROMPT_MAX = 80;
 
 /**
  * The wiki page the reader has open, as the request names it — a markdown
@@ -82,10 +86,28 @@ export function showcaseSystemPrompt(opts: {
   chapterTitle: string | null;
   /** The wiki page the reader asked from (wikiPageContext): read first. */
   page?: string | null;
+  /** That page's text, read for the reader (#813): in the prompt, so no read_doc step for it. */
+  pageText?: string | null;
+  /** The repo's docs the reader may see (#813): in the prompt, so no list_docs step. Null = not known. */
+  docPaths?: string[] | null;
   /** Dive in more: build a section on this topic of the open chapter instead of a chat answer. */
   dive?: { topic: string; chapter: ShowcaseChapterView | null } | null;
 }): string {
   const { mapId, mapName, view, chapterTitle, page, dive } = opts;
+  const pageText = page && opts.pageText?.trim() ? opts.pageText : null;
+  const docPaths = opts.docPaths ?? null;
+  const docsBlock =
+    docPaths === null
+      ? ''
+      : docPaths.length === 0
+        ? '\nThe repo has no docs yet — skip step 2.\n'
+        : `\nThe repo's docs (no need to call list_docs; read_doc the ones that fit the question):\n${docPaths
+            .slice(0, DOC_PATHS_PROMPT_MAX)
+            .map((p) => `- ${p}`)
+            .join('\n')}${docPaths.length > DOC_PATHS_PROMPT_MAX ? `\n- … ${docPaths.length - DOC_PATHS_PROMPT_MAX} more (list_docs)` : ''}\n`;
+  const pageBlock = pageText
+    ? `\nThe page's text (already read for you — do not read_doc it again${pageText.length > PAGE_TEXT_PROMPT_CHARS ? '; cut here, read_doc has the rest' : ''}):\n<page>\n${pageText.slice(0, PAGE_TEXT_PROMPT_CHARS).replace(/<\/?page>/gi, '')}\n</page>\n`
+    : '';
   const showcase = view.showcase
     ? `The showcase (written from ${view.showcase.sourceCommit ? `commit ${view.showcase.sourceCommit.slice(0, 7)}` : 'the repo'}):\n\n${chapterDigest(view)}`
     : 'This map has no showcase yet.';
@@ -94,7 +116,7 @@ export function showcaseSystemPrompt(opts: {
 mapId = "${mapId}"
 ${chapterTitle ? `\nThe reader is on the chapter "${chapterTitle}".\n` : ''}${
     page
-      ? `\nThe reader is on the wiki page "${page}" (a doc of the repo) and asks from there. Read that page first (read_doc) — "this", "here" and "it" mean that page — then answer the reader's question as asked, not a summary of the page; look further (the order below) when the page does not answer it.\n`
+      ? `\nThe reader is on the wiki page "${page}" (a doc of the repo) and asks from there. ${pageText ? 'Its text is below' : 'Read that page first (read_doc)'} — "this", "here" and "it" mean that page — then answer the reader's question as asked, not a summary of the page; look further (the order below) when the page does not answer it.\n`
       : ''
   }
 Look for the answer in this order and stop as soon as you have it:
@@ -102,7 +124,7 @@ Look for the answer in this order and stop as soon as you have it:
 2. the repo's docs (list_docs, read_doc);
 3. the code (search_repo, then read_repo_file);
 4. the map of the work (get_map, search_nodes).
-
+${docsBlock}${pageBlock}
 ${showcase}
 
 How to answer:

@@ -139,6 +139,7 @@ export const ollamaProvider: ChatProvider = {
           model: AI_MODEL,
           messages: toOpenAiMessages(opts.systemPrompt, opts.messages),
           tools,
+          ...(opts.toolChoice === 'none' ? { tool_choice: 'none' as const } : {}),
           temperature: 0.3,
           ...tokenParams(opts.maxTokens ?? 2048),
           ...priorityParam(opts.interactive),

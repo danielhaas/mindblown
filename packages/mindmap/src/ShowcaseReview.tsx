@@ -23,6 +23,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type {
   DocChange,
+  ReaderAsk,
   Showcase,
   ShowcaseAudience,
   ShowcaseChapterView,
@@ -728,6 +729,67 @@ export function DocChangesSection({ mapId }: { mapId: string }) {
       {docChanges && docChanges.length === 0 && <div style={noteStyle}>None yet.</div>}
       {docChanges?.map((c) => (
         <DocChangeRow key={c.id} change={c} busy={busy} onRevert={(reason) => void revert(c.id, reason)} />
+      ))}
+    </section>
+  );
+}
+
+const ASK_OUTCOME: Record<ReaderAsk['outcome'], string> = {
+  answered: 'answered',
+  covered: 'answered from the docs',
+  unanswered: "couldn't answer",
+  step_limit: 'ran out of lookups',
+  error: 'failed',
+  stopped: 'stopped',
+};
+
+/**
+ * "Readers' questions" (#811): every "Ask about this project" on the map —
+ * the question, how it ended, how long it took, the tools it used, and
+ * whether its answer went into the wiki (#814). For the map's admins, next
+ * to "Docs written from questions"; the server lists only the person's own
+ * to anyone else.
+ */
+export function ReaderAsksSection({ mapId }: { mapId: string }) {
+  const [asks, setAsks] = useState<ReaderAsk[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    api
+      .listReaderAsks(mapId)
+      .then((a) => live && setAsks(a))
+      .catch(() => live && setAsks([]));
+    return () => {
+      live = false;
+    };
+  }, [mapId]);
+  return (
+    <section style={sectionStyle} aria-label="Readers' questions">
+      <h2 style={h2Style}>Readers&rsquo; questions{asks ? ` (${asks.length})` : ''}</h2>
+      <div style={{ ...noteStyle, marginBottom: 8 }}>What readers asked on the wiki and how it went. Only you (as an admin) and each asker see these.</div>
+      {!asks && <div style={noteStyle}>Loading…</div>}
+      {asks && asks.length === 0 && <div style={noteStyle}>None yet.</div>}
+      {asks?.map((a) => (
+        <details key={a.id} style={{ borderTop: `1px solid ${HAIRLINE}`, padding: '8px 0', fontSize: 12.5, color: INK }}>
+          <summary style={{ cursor: 'pointer' }}>
+            <strong>{a.question.length > 140 ? `${a.question.slice(0, 140)}…` : a.question}</strong>
+            <span style={{ color: a.outcome === 'answered' || a.outcome === 'covered' ? MUTED : BAD }}>
+              {' '}
+              · {ASK_OUTCOME[a.outcome]}
+            </span>
+            <span style={{ color: MUTED }}>
+              {' '}
+              · {a.userName ?? 'someone'} · {new Date(a.createdAt).toLocaleString()} · {Math.round(a.durationMs / 1000)} s, {a.steps} step(s)
+              {a.docs ? ` · wiki: ${a.docs}${a.docsNote ? ` (${a.docsNote})` : ''}` : ''}
+            </span>
+          </summary>
+          <div style={{ margin: '6px 0 0 14px', color: MUTED, fontSize: 12 }}>
+            {a.page && <div>Asked on {a.page}</div>}
+            {a.toolCalls.length > 0 && <div>Looked at: {a.toolCalls.map((t) => (typeof t.args.path === 'string' ? `${t.name} ${t.args.path}` : typeof t.args.query === 'string' ? `${t.name} “${t.args.query}”` : t.name)).join(' · ')}</div>}
+            {a.error && <div style={{ color: BAD }}>Error: {a.error}</div>}
+            {a.provider && <div>Model: {a.provider}{a.model ? ` / ${a.model}` : ''}</div>}
+            <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', color: INK, margin: '6px 0 0' }}>{a.answer.trim() || '(no answer)'}</pre>
+          </div>
+        </details>
       ))}
     </section>
   );
