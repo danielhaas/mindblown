@@ -49,6 +49,7 @@ export const httpBackend: ToolBackend = {
   importShowcaseDraft: (mapId) => api.importShowcaseDraft(mapId),
   addAnswerToDocs: (mapId, question) => api.addAnswerToDocs(mapId, question),
   listDocChanges: (mapId) => api.listDocChanges(mapId),
+  listReaderAsks: (mapId) => api.listReaderAsks(mapId),
   getDocsFill: (mapId) => api.getDocsFill(mapId),
   startDocsFill: (mapId) => api.startDocsFill(mapId),
   getWikiSetup: (mapId) => api.getWikiSetup(mapId),

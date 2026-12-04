@@ -6,8 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { docsGapCheck } from '@mindblown/core';
-import type { DocChange, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseView } from '@mindblown/core';
-import { addAnswerToDocsTool, buildQuickShowcaseTool, draftShowcaseTool, importShowcaseDraftTool, fillDocsTool, listDocChangesTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
+import type { DocChange, ReaderAsk, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseView } from '@mindblown/core';
+import { addAnswerToDocsTool, buildQuickShowcaseTool, draftShowcaseTool, importShowcaseDraftTool, fillDocsTool, listDocChangesTool, listReaderAsksTool, getShowcaseTool, listShowcaseSuggestionsTool, updateShowcaseChapterTool } from '../showcase.js';
 import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
 
@@ -320,5 +320,34 @@ describe('showcase tools', () => {
     expect(out).toContain("Docs fill (the map's docsFill setting):");
     expect(out).toContain('[ticket id: n2]');
     expect(out).toContain('- **Glossary**: missing — write `docs/glossary.md`');
+  });
+});
+
+describe('list_reader_asks (#811)', () => {
+  it('round trip: the backend\'s list (scoped by the server) comes back one line per question, with how it went', async () => {
+    const ask: ReaderAsk = {
+      id: 'a1', mapId: 'm1', userId: 'u1', userName: 'Maren', question: 'How does capture work?', answer: 'Through pcap.\n\nSources: src/capture.rs',
+      outcome: 'answered', toolCalls: [{ name: 'read_doc', args: { path: 'docs/arch.md' } }, { name: 'read_repo_file', args: { path: 'src/capture.rs' } }],
+      steps: 3, error: null, provider: 'ollama', model: 'qwen', page: 'docs/arch.md', chapterId: null, durationMs: 41_000,
+      docs: 'added', docsNote: null, docChangeId: 'c9', createdAt: T,
+    };
+    const calls: string[] = [];
+    const backend = {
+      listReaderAsks: async (mapId: string) => {
+        calls.push(mapId);
+        return [ask, { ...ask, id: 'a2', userName: null, outcome: 'step_limit', answer: '', docs: 'skipped', docsNote: 'a follow-up question', docChangeId: null }];
+      },
+    } as unknown as ToolBackend;
+    const out = await listReaderAsksTool.handler(backend, { mapId: 'm1' } as never);
+    expect(calls).toEqual(['m1']);
+    expect(out).toContain('2 reader question(s)');
+    expect(out).toContain('Maren on docs/arch.md: "How does capture work?" → answered · 3 step(s), 41 s · ollama/qwen · tools: read_doc, read_repo_file · docs: added [doc change c9] [id: a1]');
+    expect(out).toContain('Answer: Through pcap. Sources: src/capture.rs');
+    expect(out).toContain('someone on docs/arch.md: "How does capture work?" → step_limit');
+    expect(out).toContain('docs: skipped (a follow-up question)');
+    expect(allTools.map((t) => t.name)).toContain('list_reader_asks');
+
+    const empty = { listReaderAsks: async () => [] } as unknown as ToolBackend;
+    expect(await listReaderAsksTool.handler(empty, { mapId: 'm1' } as never)).toBe('No reader questions you may see on this map.');
   });
 });

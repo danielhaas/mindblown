@@ -220,3 +220,72 @@ export function showcaseAnswerText(segments: readonly string[]): string {
   if (last.trim()) return last.trim();
   return segments.map((s) => s.trim()).filter(Boolean).join('\n\n');
 }
+
+/**
+ * The reader's chat has a step budget (the chat's MAX_STEPS). Its last
+ * step runs with tools switched off and this line added to the prompt, so
+ * a reader always gets an answer or the UNANSWERED line — never a run that
+ * stops after a tool call with only the model's progress notes to show.
+ */
+export const SHOWCASE_LAST_STEP_RULE = `You have used all your lookups: no more tools. Answer the reader's question NOW from what you have read so far, in the shape asked above (with its Sources line). If what you read does not answer it, reply with the single ${SHOWCASE_UNANSWERED_MARKER} line.`;
+
+// ── Reader Asks, kept (#811) ─────────────────────────────────────────
+
+/** How a reader's Ask ended. */
+export type ReaderAskOutcome = 'answered' | 'covered' | 'unanswered' | 'step_limit' | 'error' | 'stopped';
+
+/**
+ * What happened about the docs after the answer (#814): an answer the docs
+ * do not cover is added to the wiki on its own.
+ *   adding   — the doc change is being written and checked
+ *   added    — a doc change exists (docChangeId; its own status says merged / waiting / refused)
+ *   skipped  — not added; `docsNote` says why
+ *   failed   — the writer or the forge failed; `docsNote` says how
+ */
+export type ReaderAskDocs = 'adding' | 'added' | 'skipped' | 'failed';
+
+export interface ReaderAsk {
+  id: string;
+  mapId: string;
+  userId: string | null;
+  userName: string | null;
+  question: string;
+  /** The final answer as the model wrote it (with its Sources / marker lines). */
+  answer: string;
+  outcome: ReaderAskOutcome;
+  /** The tools it called, in order — names and arguments only, never results. */
+  toolCalls: Array<{ name: string; args: Record<string, unknown> }>;
+  steps: number;
+  error: string | null;
+  provider: string | null;
+  model: string | null;
+  page: string | null;
+  chapterId: string | null;
+  durationMs: number;
+  docs: ReaderAskDocs | null;
+  docsNote: string | null;
+  docChangeId: string | null;
+  createdAt: string;
+}
+
+/** How an Ask ended, from its final text (and whether it ran out of steps or failed). */
+export function readerAskOutcome(answer: string, opts: { stepLimit?: boolean; error?: string | null; stopped?: boolean } = {}): ReaderAskOutcome {
+  if (opts.error) return 'error';
+  if (opts.stopped && !answer.trim()) return 'stopped';
+  if (opts.stepLimit && !answer.trim()) return 'step_limit';
+  const parsed = parseShowcaseAnswer(answer, []);
+  if (parsed.unanswered) return 'unanswered';
+  if (!parsed.body) return opts.stepLimit ? 'step_limit' : 'stopped';
+  return parsed.coveredBy ? 'covered' : 'answered';
+}
+
+/**
+ * Whether an answer goes into the wiki on its own (#814): a real answer
+ * (not UNANSWERED, not cut off) that names at least one source and that no
+ * doc already covers. A dive is a showcase section, not a question.
+ */
+export function shouldAddAnswerToDocs(answer: string, outcome: ReaderAskOutcome, readPaths: string[] = []): boolean {
+  if (outcome !== 'answered') return false;
+  const parsed = parseShowcaseAnswer(answer, [], readPaths);
+  return !!parsed.body && !parsed.coveredBy && parsed.sources.length > 0;
+}

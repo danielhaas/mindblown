@@ -110,6 +110,7 @@ export const anthropicProvider: ChatProvider = {
           },
         ],
         tools,
+        ...(opts.toolChoice === 'none' ? ({ tool_choice: { type: 'none' } } as Record<string, unknown>) : {}),
         messages: toAnthropicMessages(opts.messages),
       },
       // The stream's timeout covers the wait for response headers only. With a

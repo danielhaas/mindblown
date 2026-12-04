@@ -1259,6 +1259,36 @@ export const docChanges = pgTable(
   (t) => [index('doc_changes_map_idx').on(t.mapId, t.createdAt)],
 );
 
+// A reader's Ask on the wiki / showcase (#811): the question, the final
+// answer and the tools it called, kept so the map's admins can see what
+// readers asked and how it went. Private: the asker and the map's admins.
+export const readerAsks = pgTable(
+  'reader_asks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    question: text('question').notNull(),
+    answer: text('answer').notNull().default(''),
+    outcome: text('outcome').notNull(),
+    toolCalls: jsonb('tool_calls').notNull().default([]),
+    steps: integer('steps').notNull().default(0),
+    error: text('error'),
+    provider: text('provider'),
+    model: text('model'),
+    page: text('page'),
+    chapterId: uuid('chapter_id'),
+    durationMs: integer('duration_ms').notNull().default(0),
+    // #814: 'adding' | 'added' | 'skipped' | 'failed' — the answer into the wiki on its own.
+    docs: text('docs'),
+    docsNote: text('docs_note'),
+    docChangeId: uuid('doc_change_id').references(() => docChanges.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('reader_asks_map_idx').on(t.mapId, t.createdAt)],
+);
+
+
 // ── Setup suggestions (#723) ──────────────────────────────────────
 // One row per (person, map, suggestion key): what the last sweep found
 // (`suggestion`, `holds`), when it was first shown, and the person's

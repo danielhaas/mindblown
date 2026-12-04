@@ -39,6 +39,12 @@ export interface RunTurnOptions {
    * background jobs leave it unset. Claude ignores it.
    */
   interactive?: boolean;
+  /**
+   * 'none': the tools stay declared (the history may hold tool calls) but
+   * the model may not call one — it has to answer in text. The reader's
+   * chat uses it for its last step (#810).
+   */
+  toolChoice?: 'none';
 }
 
 export type ProviderName = 'ollama' | 'anthropic';

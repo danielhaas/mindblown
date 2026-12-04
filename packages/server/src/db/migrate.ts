@@ -2198,5 +2198,31 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // Reader Asks (#811): each "Ask about this project", kept for the asker
+  // and the map's admins; docs/doc_change_id: the answer into the wiki (#814).
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS reader_asks (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+      question TEXT NOT NULL,
+      answer TEXT NOT NULL DEFAULT '',
+      outcome TEXT NOT NULL,
+      tool_calls JSONB NOT NULL DEFAULT '[]'::jsonb,
+      steps INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      provider TEXT,
+      model TEXT,
+      page TEXT,
+      chapter_id UUID,
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      docs TEXT,
+      docs_note TEXT,
+      doc_change_id UUID REFERENCES doc_changes(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS reader_asks_map_idx ON reader_asks (map_id, created_at)`);
+
   console.log('[db] Migrations complete.');
 }

@@ -208,6 +208,7 @@ function makeRecorder(): Recorder {
     importShowcaseDraft: async () => { throw new Error('not used'); },
     addAnswerToDocs: async () => { throw new Error('not used'); },
     listDocChanges: async () => { throw new Error('not used'); },
+    listReaderAsks: async () => { throw new Error('not used'); },
     getDocsFill: async () => { throw new Error('not used'); },
     startDocsFill: async () => { throw new Error('not used'); },
     getWikiSetup: async () => { throw new Error('not used'); },
