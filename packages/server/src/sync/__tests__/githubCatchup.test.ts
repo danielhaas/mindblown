@@ -116,7 +116,7 @@ vi.mock('@mindblown/integrations', () => {
   };
 });
 
-vi.mock('../prSync.js', () => ({ handlePrClosed: vi.fn(async () => 1) }));
+vi.mock('../prSync.js', () => ({ handlePrClosed: vi.fn(async () => 1), releaseUnreferencedMirrors: vi.fn(async () => 1) }));
 
 vi.mock('../parentEpicRollup.js', () => ({
   parseParentReferences: () => [],
@@ -165,7 +165,7 @@ import {
 } from '../githubCatchup.js';
 import { forgeRefusalFor, resetForgeRefusals } from '../forgeRefusals.js';
 import { fetchChangedIssues, getGitHubIssue, GitHubApiError, updateGitHubIssue, probeIssueLanded, reopenGitHubIssue, type ForgeClient } from '@mindblown/integrations';
-import { handlePrClosed } from '../prSync.js';
+import { handlePrClosed, releaseUnreferencedMirrors } from '../prSync.js';
 import type { ExternalLink, LinkedPrState } from '@mindblown/core';
 import * as nodeDb from '../../db/nodes.js';
 
@@ -1202,6 +1202,7 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
     vi.mocked(nodeDb.updateNode).mockImplementation(async (id: string, u: object) => ({ id, mapId: 'm1', ...u }) as never);
     vi.mocked(nodeDb.setExternalLinkState).mockReset();
     vi.mocked(handlePrClosed).mockClear();
+    vi.mocked(releaseUnreferencedMirrors).mockClear();
     vi.mocked(updateGitHubIssue).mockReset();
     vi.mocked(updateGitHubIssue).mockResolvedValue({ stateAction: 'held', holdReason: 'pr_not_landed' } as never);
     probe.mockReset();
@@ -1218,6 +1219,16 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
     await resolveHeldCloses(makeTarget('o', 'r'), forge, 10, t0 + 31 * 60_000);
     expect(forge.getPullRequest).toHaveBeenCalledTimes(2);
     expect(handlePrClosed).not.toHaveBeenCalled();
+  });
+
+  it('#821: merged after its text stopped closing the issue — only the mirror is released, the issue and node untouched', async () => {
+    forgePr = pr({ merged: true, merged_at: T_DEATH, body: 'Parts 1–4 of #5 (#5 stays open).' });
+    expect(await resolveHeldCloses(makeTarget('o', 'r'), forge)).toEqual({ checked: 1, closed: 0, rolledBack: 0, mirrorsCleared: 1 });
+    expect(releaseUnreferencedMirrors).toHaveBeenCalledWith('o/r', expect.objectContaining({ number: 9 }), { onlyNodeId: 'n1', closedAt: T_DEATH });
+    expect(handlePrClosed).not.toHaveBeenCalled();
+    expect(updateGitHubIssue).not.toHaveBeenCalled();
+    expect(nodeDb.updateNode).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
   });
 
   it('closed unmerged: replayed with the PR\'s own close time, node back off done, issue untouched', async () => {
@@ -1301,11 +1312,21 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
     expect(updateGitHubIssue).not.toHaveBeenCalled();
   });
 
-  it('a PR that no longer references the issue: left alone', async () => {
+  it('a closed PR that no longer references the issue: issue and node left alone, only its mirror released (#821)', async () => {
     forgePr = pr({ body: 'unrelated' });
     await resolveHeldCloses(makeTarget('o', 'r'), forge);
     expect(probe).not.toHaveBeenCalled();
+    expect(updateGitHubIssue).not.toHaveBeenCalled();
+    expect(nodeDb.updateNode).not.toHaveBeenCalled();
+    expect(releaseUnreferencedMirrors).toHaveBeenCalledWith('o/r', expect.objectContaining({ number: 9 }), { onlyNodeId: 'n1', closedAt: T_DEATH });
     expect(handlePrClosed).not.toHaveBeenCalled();
+  });
+
+  it('an open PR that no longer references the issue: nothing (the next webhook edit releases it)', async () => {
+    forgePr = pr({ body: 'unrelated', state: 'open', closed_at: null });
+    await resolveHeldCloses(makeTarget('o', 'r'), forge);
+    expect(handlePrClosed).not.toHaveBeenCalled();
+    expect(releaseUnreferencedMirrors).not.toHaveBeenCalled();
   });
 
   it('a NOT-done node whose PR died: only the mirror learns it — no rollback, no close (#308)', async () => {

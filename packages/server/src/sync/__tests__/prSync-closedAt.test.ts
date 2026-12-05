@@ -15,7 +15,7 @@ const mirror: LinkedPrState = {
 const link = { provider: 'gitea', externalId: 'o/r#5', url: 'u', syncEnabled: true, lastSyncedAt: null } as ExternalLink;
 
 const link6 = { ...link, externalId: 'o/r#6' } as ExternalLink;
-let rows: Array<{ id: string; externalLinks: ExternalLink[]; linkedPr: LinkedPrState }> = [];
+let rows: Array<{ id: string; externalLinks: ExternalLink[]; linkedPr: LinkedPrState; status?: string; percentComplete?: number }> = [];
 vi.mock('../../db/connection.js', () => ({
   db: { select: () => ({ from: () => ({ where: async () => rows }) }) },
 }));
@@ -90,5 +90,51 @@ describe('headSince — when the head was pushed (#750)', () => {
     rows = [{ id: 'n1', externalLinks: [link], linkedPr: mirror }];
     await handlePrSnapshot('o/r', open, [], 'edited');
     expect(written().headSince).toBeUndefined();
+  });
+});
+
+describe('a PR that stops closing the ticket lets go of its mirror (#821)', () => {
+  const noLongerCloses = 'Parts 1–4 of #5 (#5 stays open for the rest).';
+
+  it('an edit that drops `Closes #5` releases the ticket\'s mirror', async () => {
+    expect(await handlePrSnapshot('o/r', { ...pr, state: 'open', body: noLongerCloses }, [], 'edited')).toBe(1);
+    expect(updateNode).toHaveBeenCalledWith('n1', { linkedPr: null });
+  });
+
+  it('merged after such an edit: the mirror is released, not left open (a merged PR listed as waiting)', async () => {
+    expect(await handlePrClosed('o/r', { ...pr, body: noLongerCloses, merged: true }, 'main')).toBe(1);
+    expect(updateNode).toHaveBeenCalledWith('n1', { linkedPr: null });
+  });
+
+  it('a mirror of another PR (a replacement took over) is left alone', async () => {
+    rows = [{ id: 'n1', externalLinks: [link], linkedPr: { ...mirror, number: 10 } }];
+    expect(await handlePrClosed('o/r', { ...pr, body: noLongerCloses, merged: true }, 'main')).toBe(0);
+    expect(await handlePrSnapshot('o/r', { ...pr, state: 'open', body: noLongerCloses }, [], 'edited')).toBe(0);
+    expect(updateNode).not.toHaveBeenCalled();
+  });
+
+  it('a done ticket whose issue is still open keeps the gate armed: mirror marked closed, not cleared (no probe-close of "#5 stays open")', async () => {
+    rows = [{ id: 'n1', externalLinks: [{ ...link, state: 'open' } as ExternalLink], linkedPr: mirror, status: 'done', percentComplete: 100 }];
+    expect(await handlePrSnapshot('o/r', { ...pr, state: 'open', body: noLongerCloses }, [], 'edited')).toBe(1);
+    expect(updateNode).toHaveBeenCalledWith('n1', { linkedPr: expect.objectContaining({ number: 9, state: 'closed' }) });
+    rows = [{ ...rows[0], linkedPr: { ...mirror, state: 'closed' } }];
+    updateNode.mockReset();
+    expect(await handlePrSnapshot('o/r', { ...pr, state: 'open', body: noLongerCloses }, [], 'edited')).toBe(0); // already let go
+    expect(updateNode).not.toHaveBeenCalled();
+  });
+
+  it('a done ticket whose issue is closed: the mirror is cleared', async () => {
+    rows = [{ id: 'n1', externalLinks: [{ ...link, state: 'closed' } as ExternalLink], linkedPr: mirror, status: 'done', percentComplete: 100 }];
+    expect(await handlePrClosed('o/r', { ...pr, body: noLongerCloses, merged: true }, 'main')).toBe(1);
+    expect(updateNode).toHaveBeenCalledWith('n1', { linkedPr: null });
+  });
+
+  it('a catch-up replay for one node releases only that node', async () => {
+    rows = [
+      { id: 'n1', externalLinks: [link], linkedPr: mirror },
+      { id: 'n2', externalLinks: [link6], linkedPr: mirror },
+    ];
+    expect(await handlePrClosed('o/r', { ...pr, body: noLongerCloses }, 'main', '2026-10-05T00:00:00Z', 'n2')).toBe(1);
+    expect(updateNode.mock.calls).toEqual([['n2', { linkedPr: null }]]);
   });
 });
