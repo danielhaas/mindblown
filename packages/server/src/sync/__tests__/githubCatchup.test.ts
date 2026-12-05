@@ -1220,6 +1220,15 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
     expect(handlePrClosed).not.toHaveBeenCalled();
   });
 
+  it('#821: merged after its text stopped closing the issue — only the mirror is released, the issue and node untouched', async () => {
+    forgePr = pr({ merged: true, merged_at: T_DEATH, body: 'Parts 1–4 of #5 (#5 stays open).' });
+    expect(await resolveHeldCloses(makeTarget('o', 'r'), forge)).toEqual({ checked: 1, closed: 0, rolledBack: 0, mirrorsCleared: 1 });
+    expect(handlePrClosed).toHaveBeenCalledWith('o/r', expect.objectContaining({ number: 9, merged: true }), null, T_DEATH, 'n1');
+    expect(updateGitHubIssue).not.toHaveBeenCalled();
+    expect(nodeDb.updateNode).not.toHaveBeenCalled();
+    expect(probe).not.toHaveBeenCalled();
+  });
+
   it('closed unmerged: replayed with the PR\'s own close time, node back off done, issue untouched', async () => {
     forgePr = pr({});
     vi.mocked(nodeDb.getNode).mockResolvedValue(doneNode(mirror('closed', T_DEATH)) as never);
@@ -1301,10 +1310,18 @@ describe('resolveHeldCloses (#423) — a PR close the webhook never delivered', 
     expect(updateGitHubIssue).not.toHaveBeenCalled();
   });
 
-  it('a PR that no longer references the issue: left alone', async () => {
+  it('a closed PR that no longer references the issue: issue and node left alone, only its mirror released (#821)', async () => {
     forgePr = pr({ body: 'unrelated' });
     await resolveHeldCloses(makeTarget('o', 'r'), forge);
     expect(probe).not.toHaveBeenCalled();
+    expect(updateGitHubIssue).not.toHaveBeenCalled();
+    expect(nodeDb.updateNode).not.toHaveBeenCalled();
+    expect(handlePrClosed).toHaveBeenCalledWith('o/r', expect.objectContaining({ number: 9, merged: false }), null, T_DEATH, 'n1');
+  });
+
+  it('an open PR that no longer references the issue: nothing (the next webhook edit releases it)', async () => {
+    forgePr = pr({ body: 'unrelated', state: 'open', closed_at: null });
+    await resolveHeldCloses(makeTarget('o', 'r'), forge);
     expect(handlePrClosed).not.toHaveBeenCalled();
   });
 

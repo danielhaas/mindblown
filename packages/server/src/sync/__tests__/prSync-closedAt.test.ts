@@ -92,3 +92,33 @@ describe('headSince — when the head was pushed (#750)', () => {
     expect(written().headSince).toBeUndefined();
   });
 });
+
+describe('a PR that stops closing the ticket lets go of its mirror (#821)', () => {
+  const noLongerCloses = 'Parts 1–4 of #5 (#5 stays open for the rest).';
+
+  it('an edit that drops `Closes #5` releases the ticket\'s mirror', async () => {
+    expect(await handlePrSnapshot('o/r', { ...pr, state: 'open', body: noLongerCloses }, [], 'edited')).toBe(1);
+    expect(updateNode).toHaveBeenCalledWith('n1', { linkedPr: null });
+  });
+
+  it('merged after such an edit: the mirror is released, not left open (a merged PR listed as waiting)', async () => {
+    expect(await handlePrClosed('o/r', { ...pr, body: noLongerCloses, merged: true }, 'main')).toBe(1);
+    expect(updateNode).toHaveBeenCalledWith('n1', { linkedPr: null });
+  });
+
+  it('a mirror of another PR (a replacement took over) is left alone', async () => {
+    rows = [{ id: 'n1', externalLinks: [link], linkedPr: { ...mirror, number: 10 } }];
+    expect(await handlePrClosed('o/r', { ...pr, body: noLongerCloses, merged: true }, 'main')).toBe(0);
+    expect(await handlePrSnapshot('o/r', { ...pr, state: 'open', body: noLongerCloses }, [], 'edited')).toBe(0);
+    expect(updateNode).not.toHaveBeenCalled();
+  });
+
+  it('a catch-up replay for one node releases only that node', async () => {
+    rows = [
+      { id: 'n1', externalLinks: [link], linkedPr: mirror },
+      { id: 'n2', externalLinks: [link6], linkedPr: mirror },
+    ];
+    expect(await handlePrClosed('o/r', { ...pr, body: noLongerCloses }, 'main', '2026-10-05T00:00:00Z', 'n2')).toBe(1);
+    expect(updateNode.mock.calls).toEqual([['n2', { linkedPr: null }]]);
+  });
+});
