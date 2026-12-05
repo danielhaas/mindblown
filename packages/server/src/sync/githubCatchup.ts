@@ -46,7 +46,7 @@ import {
 } from './parentEpicRollup.js';
 import { ingestNewIssuesForRepo } from './githubIngest.js';
 import { markWorkStarted } from './workStartSync.js';
-import { handlePrClosed, type GhPrPayload } from './prSync.js';
+import { handlePrClosed, releaseUnreferencedMirrors, type GhPrPayload } from './prSync.js';
 import { pushKumaHeartbeat } from './kumaPush.js';
 import { sdNotifyWatchdog } from './sdNotify.js';
 import { appBindingKey, clearForgeRefusal, noteForgeRefusal, refusalStatus, rowBindingKey } from './forgeRefusals.js';
@@ -493,14 +493,8 @@ export async function resolveHeldCloses(
       const closedAt = pr.closed_at ?? pr.merged_at ?? null;
       if (!extractClosingIssueRefs(`${pr.title ?? ''}\n${pr.body ?? ''}`).includes(issueNumber)) {
         // The PR was edited to stop closing this issue (#821): it holds nothing here, and it is gone —
-        // only the mirror lets go (handlePrClosed releases it), so it stops counting as an open PR.
-        const released = await handlePrClosed(
-          repoFullName,
-          { number: pr.number, title: pr.title, body: pr.body, state: 'closed', merged, base: { ref: pr.base.ref } } as GhPrPayload,
-          null,
-          closedAt,
-          c.nodeId,
-        );
+        // only the mirror lets go, so it stops counting as an open PR.
+        const released = await releaseUnreferencedMirrors(repoFullName, pr, { onlyNodeId: c.nodeId, closedAt });
         if (released > 0) {
           mirrorsCleared++;
           console.log(`[catchup] stale PR mirror released: ${c.externalId} — PR #${pr.number} ${merged ? 'merged' : 'closed'}, no longer closes it`);

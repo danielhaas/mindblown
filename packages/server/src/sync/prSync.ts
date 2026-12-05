@@ -96,7 +96,7 @@ function closesRefsFromPr(pr: Pick<GhPrPayload, 'title' | 'body'>): number[] {
 
 // ── Node lookup ────────────────────────────────────────────────────
 
-interface NodeRef {
+export interface NodeRef {
   id: string;
   externalId: string;
   linkedPr: LinkedPrState | null;
@@ -143,10 +143,10 @@ async function findNodesByExternalIds(
  * still says the PR is open — a merged PR stayed listed as waiting (and
  * its Slack merge DM up) forever.
  */
-async function findOwnMirrorsNotReferenced(repo: string, prNumber: number, referenced: NodeRef[]): Promise<string[]> {
+async function findOwnMirrorsNotReferenced(repo: string, prNumber: number, referenced: NodeRef[]) {
   const known = new Set(referenced.map((r) => r.id));
   const rows = await db
-    .select({ id: nodes.id, linkedPr: nodes.linkedPr })
+    .select({ id: nodes.id, linkedPr: nodes.linkedPr, status: nodes.status, percentComplete: nodes.percentComplete, externalLinks: nodes.externalLinks })
     .from(nodes)
     .where(
       and(
@@ -156,21 +156,43 @@ async function findOwnMirrorsNotReferenced(repo: string, prNumber: number, refer
         sql`${nodes.linkedPr}->>'number' = ${String(prNumber)}`,
       ),
     );
-  return rows
-    .filter((r) => {
-      const pr = r.linkedPr as LinkedPrState | null;
-      return !known.has(r.id) && pr?.repo === repo && pr.number === prNumber;
-    })
-    .map((r) => r.id);
+  return rows.filter((r) => {
+    const pr = r.linkedPr as LinkedPrState | null;
+    return !known.has(r.id) && pr?.repo === repo && pr.number === prNumber;
+  });
 }
 
-/** Release the mirrors of a PR that no longer closes their ticket: nothing is held on its account. */
-async function releaseUnreferencedMirrors(repo: string, prNumber: number, referenced: NodeRef[], onlyNodeId: string | null = null): Promise<number> {
+/**
+ * Let go of the mirrors of a PR that no longer closes their ticket (#821),
+ * so it stops counting as that ticket's open PR.
+ *
+ * Cleared, as a rule. Except on a done ticket whose issue in this repo is
+ * still open: there the mirror is kept, marked `closed` — as a PR that died
+ * without landing the work. A cleared mirror would leave the outbound sync
+ * free to probe and close the issue as COMPLETED, against the PR's own "#N
+ * stays open"; a `closed` one keeps the close gate armed, and the catch-up
+ * may take the ticket back off done (the abandoned-PR rule).
+ */
+export async function releaseUnreferencedMirrors(
+  repo: string,
+  pr: Pick<GhPrPayload, 'number' | 'title' | 'body'>,
+  opts: { onlyNodeId?: string | null; closedAt?: string | null; referenced?: NodeRef[] } = {},
+): Promise<number> {
+  const referenced = opts.referenced ?? (await findNodesByExternalIds(closesRefsFromPr(pr).map((n) => `${repo}#${n}`)));
   let released = 0;
-  for (const id of await findOwnMirrorsNotReferenced(repo, prNumber, referenced)) {
-    if (onlyNodeId != null && id !== onlyNodeId) continue;
-    await nodeDb.updateNode(id, { linkedPr: null });
-    console.log(`[pr-sync] ${repo}#${prNumber} no longer closes the ticket of node ${id}: its PR mirror released`);
+  for (const row of await findOwnMirrorsNotReferenced(repo, pr.number, referenced)) {
+    if (opts.onlyNodeId != null && row.id !== opts.onlyNodeId) continue;
+    const cur = row.linkedPr as LinkedPrState;
+    const done = row.percentComplete === 100 || row.status === 'done';
+    const issueOpen = ((row.externalLinks as ExternalLink[]) ?? []).some(
+      (l) => isForgeLink(l) && l.externalId?.startsWith(`${repo}#`) && l.state !== 'closed',
+    );
+    const keepArmed = done && issueOpen;
+    if (keepArmed && cur.state === 'closed') continue; // already let go
+    await nodeDb.updateNode(row.id, {
+      linkedPr: keepArmed ? { ...cur, state: 'closed', lastSyncedAt: opts.closedAt ?? new Date().toISOString() } : null,
+    });
+    console.log(`[pr-sync] ${repo}#${pr.number} no longer closes the ticket of node ${row.id}: its PR mirror ${keepArmed ? 'marked closed' : 'released'}`);
     released += 1;
   }
   return released;
@@ -208,7 +230,7 @@ export async function handlePrSnapshot(
   const externalIds = issueNumbers.map((n) => `${repo}#${n}`);
   const refs = await findNodesByExternalIds(externalIds);
   // An edit that drops `Closes #N` lets go of #N's ticket (#821).
-  let updated = await releaseUnreferencedMirrors(repo, pr.number, refs);
+  let updated = await releaseUnreferencedMirrors(repo, pr, { referenced: refs });
   for (const ref of refs) {
     // Carry forward existing reviews + checks unless this event
     // explicitly resets them. The PR snapshot only updates the
@@ -398,7 +420,7 @@ export async function handlePrClosed(
   const externalIds = issueNumbers.map((n) => `${repo}#${n}`);
   const refs = await findNodesByExternalIds(externalIds);
   // Its own mirrors on tickets it no longer names (#821): the PR is gone, and held nothing for them.
-  let updated = await releaseUnreferencedMirrors(repo, pr.number, refs, onlyNodeId);
+  let updated = await releaseUnreferencedMirrors(repo, pr, { referenced: refs, onlyNodeId, closedAt });
 
   const baseRef = pr.base?.ref ?? null;
   const mergedToDefault =
