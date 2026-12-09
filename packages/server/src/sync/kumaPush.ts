@@ -6,7 +6,8 @@
  *   - `/api/v1/endpoints/<key>/external` → Gatus. POST with
  *      Authorization: Bearer ${process.env.GATUS_PUSH_TOKEN}.
  *      Query params: success=true|false, duration=10ms[, error=<msg>].
- *   - `/api/push/<token>` → Kuma. GET with status=up|down&msg=<msg>&ping=...
+ *   - `/api/push/<token>` → Kuma. GET with status=up|down&msg=<msg> (no ping:
+ *      Kuma 2 rejects values outside 0–1e11 ms, #823).
  *      Token is embedded in the path; no bearer header.
  *
  * Failed pushes are logged at `warn` and swallowed — the caller's main
@@ -87,11 +88,13 @@ function prepareRequest(
     };
   }
 
-  // Legacy Kuma push monitor. GET with status/msg in query, plus a ping
-  // marker so each push is unique even with proxies that dedupe GETs.
+  // Kuma push monitor. GET with status/msg in query. No `ping` (#823):
+  // Kuma reads it as the response time in ms, and Kuma 2 rejects anything
+  // outside 0–1e11 with a 404 — the epoch timestamp sent here before made
+  // every push fail. (Server-side fetch has no cache; each push goes out.)
   const url = `${rawUrl}${sep}status=${encodeURIComponent(
     status,
-  )}&msg=${encodeURIComponent(msg)}&ping=${Date.now()}`;
+  )}&msg=${encodeURIComponent(msg)}`;
   return {
     url,
     init: {
