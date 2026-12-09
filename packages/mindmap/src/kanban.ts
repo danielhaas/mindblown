@@ -35,7 +35,7 @@ import {
   type NodeMap,
   type StatusDef,
 } from '@mindblown/core';
-import { localDateTime } from './localTime.js';
+import { localDateTime, localDay } from './localTime.js';
 
 /**
  * Which column a leaf's card sits in: the workflow step its status names
@@ -192,10 +192,32 @@ export function startedLabel(
         : hours < 24 ? `${hours}h ago`
           : days < 14 ? `${days}d ago`
             : started.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const full = started.toLocaleString('en-US', {
-    month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
-  return { short: `started ${ago}`, full: `Started ${full}` };
+  return { short: `started ${ago}`, full: `Started ${localDateTime(started)}` };
+}
+
+// ── Due ──
+
+/**
+ * A card's due date (node.dueDate). The column is a calendar date
+ * ("2026-11-13"), not an instant: it reads as that same day in every zone —
+ * parsed as UTC midnight it would show the day before west of Greenwich.
+ * It is overdue once the viewer's own day is past it. A full timestamp (older
+ * data) is read on the viewer's clock. null without a due date.
+ */
+export function dueLabel(
+  dueDate: string | null | undefined,
+  now: Date = new Date(),
+): { short: string; full: string; overdue: boolean } | null {
+  if (!dueDate) return null;
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(dueDate)
+    ? dueDate
+    : Number.isFinite(Date.parse(dueDate)) ? localDay(new Date(dueDate)) : null;
+  if (!day) return null;
+  const [y, m, d] = day.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  const short = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const full = `Due ${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} (end of day, your local time)`;
+  return { short, full, overdue: day < localDay(now) };
 }
 
 // ── ETA ──
