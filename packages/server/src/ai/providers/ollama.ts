@@ -36,17 +36,18 @@ const REASONING_HEADROOM = 4096;
  * 2×5080 vLLM with qwen3.6-27b: a JSON draft took 10 s and 1,200 reasoning
  * tokens with thinking, 0.6 s without, same answer. `reasoning_effort`
  * does not change that on vLLM. Opt-in: Ollama's /v1 may reject the
- * unknown field on older versions.
+ * unknown field on older versions. It wins over AI_REASONING_EFFORT: vLLM
+ * 400s a request carrying both ("conflict thinking settings"), and with
+ * thinking off there are no reasoning tokens to make headroom for.
  */
 const AI_THINKING_OFF = (process.env.AI_THINKING ?? '').trim().toLowerCase() === 'off';
 
 function tokenParams(maxTokens: number) {
-  const thinking = AI_THINKING_OFF ? { chat_template_kwargs: { enable_thinking: false } } : {};
-  if (!AI_REASONING_EFFORT) return { max_tokens: maxTokens, ...thinking };
+  if (AI_THINKING_OFF) return { max_tokens: maxTokens, chat_template_kwargs: { enable_thinking: false } };
+  if (!AI_REASONING_EFFORT) return { max_tokens: maxTokens };
   return {
     max_tokens: maxTokens + REASONING_HEADROOM,
     reasoning_effort: AI_REASONING_EFFORT as OpenAI.ReasoningEffort,
-    ...thinking,
   };
 }
 

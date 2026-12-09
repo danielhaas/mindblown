@@ -130,6 +130,24 @@ describe('ollamaProvider.complete', () => {
     }
   });
 
+  it('AI_THINKING=off beats AI_REASONING_EFFORT: vLLM 400s both together', async () => {
+    vi.resetModules();
+    vi.stubEnv('AI_THINKING', 'off');
+    vi.stubEnv('AI_REASONING_EFFORT', 'low');
+    try {
+      const { ollamaProvider } = await import('../ollama.js');
+      openai.create.mockResolvedValue({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] });
+      await ollamaProvider.complete({ systemPrompt: 's', parts: [{ text: 'x' }], maxTokens: 500 });
+      const req = openai.create.mock.calls[0][0];
+      expect(req.reasoning_effort).toBeUndefined();
+      expect(req.max_tokens).toBe(500);
+      expect(req.chat_template_kwargs).toEqual({ enable_thinking: false });
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+
   it('without AI_THINKING the request carries no chat_template_kwargs (Ollama may reject it)', async () => {
     vi.resetModules();
     const { ollamaProvider } = await import('../ollama.js');
