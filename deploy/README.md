@@ -327,6 +327,19 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/j
 
 File a ticket for every Fail; fixing it is not part of the smoke test.
 
+**Last run: 2026-12-09, mind.project.li** (keep the table above blank for the next move):
+
+| # | Check | Pass / Fail | Notes / follow-up ticket |
+|---|---|---|---|
+| 0 | DNS, `/api/health`, `/api/version` commit | Pass | health ok, version `7116d9d9` = master; Slack routes 401, forge webhook route 400 |
+| 1 | Slack: DM arrives, button click lands, ask in channel | Pass | blocker question DM arrived, answer click approved and landed on the ticket (Dan) |
+| 2 | Pushover: approval push, canary | Pass | Dan |
+| 3 | Mobile: app loads, map opens, status change saved | Pass | Dan |
+| 4 | Gitea: webhook delivers, PR mirror, issue closes on merge | Pass | Dan |
+| 5 | Deploy probe on the new host | — | not part of this pass |
+
+No Fail, no follow-up tickets.
+
 ---
 
 ## Updates / redeploys
