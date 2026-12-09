@@ -1,0 +1,104 @@
+/**
+ * pr_merge_approvals: "merge when CI passes" — a person's approval of one
+ * PR head while CI runs. The rules live in services/prMergeApprovals.ts.
+ */
+import { and, eq, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import type { PrMergeApproval } from '@mindblown/core';
+import { db } from './connection.js';
+import { prMergeApprovals, users } from './schema.js';
+
+export type ApprovalRow = typeof prMergeApprovals.$inferSelect;
+
+/** A claim older than this is a crashed attempt: the next sweep may take the approval again. */
+export const CLAIM_STALE_MS = 5 * 60 * 1000;
+
+export interface NewApproval {
+  mapId: string;
+  nodeId: string;
+  repo: string;
+  prNumber: number;
+  headSha: string;
+  userId: string;
+  method: string | null;
+  approvedAt: Date;
+  expiresAt: Date;
+}
+
+/** Store (or replace) the ticket's approval — a ticket has at most one. */
+export async function upsertApproval(a: NewApproval): Promise<ApprovalRow> {
+  const set = { ...a, claimedAt: null, slackChannel: null, slackTs: null, slackSummary: null };
+  const [row] = await db.insert(prMergeApprovals).values(a).onConflictDoUpdate({ target: prMergeApprovals.nodeId, set }).returning();
+  return row;
+}
+
+/** The DM the ticket's approval (of `headSha`) came from — rewritten when it merges or lapses. */
+export async function setSlackMessage(nodeId: string, headSha: string, slack: { channel: string; ts: string; summary: string }): Promise<void> {
+  await db
+    .update(prMergeApprovals)
+    .set({ slackChannel: slack.channel, slackTs: slack.ts, slackSummary: slack.summary })
+    .where(and(eq(prMergeApprovals.nodeId, nodeId), eq(prMergeApprovals.headSha, headSha)));
+}
+
+/** Every approval, or those for some PRs of one repo (a check_suite webhook). */
+export async function listApprovals(filter?: { repo: string; prNumbers: number[]; headSha?: string | null }): Promise<ApprovalRow[]> {
+  if (!filter) return db.select().from(prMergeApprovals);
+  const byPr = filter.prNumbers.length > 0 ? inArray(prMergeApprovals.prNumber, filter.prNumbers) : undefined;
+  const bySha = filter.headSha ? eq(prMergeApprovals.headSha, filter.headSha.toLowerCase()) : undefined;
+  const which = byPr && bySha ? or(byPr, bySha) : (byPr ?? bySha);
+  if (!which) return [];
+  return db
+    .select()
+    .from(prMergeApprovals)
+    .where(and(sql`lower(${prMergeApprovals.repo}) = ${filter.repo.toLowerCase()}`, which));
+}
+
+/**
+ * Take an approval for one merge attempt: true for exactly one caller (the
+ * webhook and the sweep, or two API processes, never both merge).
+ */
+export async function claim(id: string, now: Date = new Date()): Promise<boolean> {
+  const rows = await db
+    .update(prMergeApprovals)
+    .set({ claimedAt: now })
+    .where(
+      and(
+        eq(prMergeApprovals.id, id),
+        or(isNull(prMergeApprovals.claimedAt), lt(prMergeApprovals.claimedAt, new Date(now.getTime() - CLAIM_STALE_MS))),
+      ),
+    )
+    .returning({ id: prMergeApprovals.id });
+  return rows.length > 0;
+}
+
+/** The attempt ended without a decision (forge unreachable): the next sweep tries again. */
+export async function release(id: string): Promise<void> {
+  await db.update(prMergeApprovals).set({ claimedAt: null }).where(eq(prMergeApprovals.id, id));
+}
+
+export async function deleteApproval(id: string): Promise<void> {
+  await db.delete(prMergeApprovals).where(eq(prMergeApprovals.id, id));
+}
+
+/** The standing approvals of these tickets, as surfaces show them (who, when, which head). */
+export async function approvalsForNodes(nodeIds: string[]): Promise<Map<string, PrMergeApproval & { prNumber: number }>> {
+  const out = new Map<string, PrMergeApproval & { prNumber: number }>();
+  if (nodeIds.length === 0) return out;
+  const rows = await db
+    .select({ a: prMergeApprovals, name: users.name })
+    .from(prMergeApprovals)
+    .leftJoin(users, eq(users.id, prMergeApprovals.userId))
+    .where(inArray(prMergeApprovals.nodeId, nodeIds));
+  for (const { a, name } of rows) out.set(a.nodeId, { ...toCore(a, name ?? null), prNumber: a.prNumber });
+  return out;
+}
+
+export function toCore(a: ApprovalRow, by: string | null): PrMergeApproval {
+  return {
+    userId: a.userId,
+    by,
+    headSha: a.headSha,
+    approvedAt: a.approvedAt.toISOString(),
+    expiresAt: a.expiresAt.toISOString(),
+    method: (a.method as PrMergeApproval['method']) ?? null,
+  };
+}

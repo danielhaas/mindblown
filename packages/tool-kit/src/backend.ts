@@ -874,7 +874,7 @@ export interface ToolBackend {
   /** The node's PR, read live from the map's forge (view on the map). */
   prSummary(mapId: string, nodeId: string): Promise<PrSummary>;
   /** Merge it — only on a person's explicit decision; refusals come back as `merged: false`. */
-  mergePr(mapId: string, nodeId: string, input: { expectedHeadSha: string; method?: 'merge' | 'squash' | 'rebase' }): Promise<MergePrResult>;
+  mergePr(mapId: string, nodeId: string, input: { expectedHeadSha: string; method?: 'merge' | 'squash' | 'rebase'; whenCiPasses?: boolean }): Promise<MergePrResult>;
   /** Open PRs waiting on a person: one map, a fleet's maps, or every map the caller can view. */
   prsWaiting(scope: { mapId?: string; fleetId?: string }): Promise<PrsWaitingList>;
 

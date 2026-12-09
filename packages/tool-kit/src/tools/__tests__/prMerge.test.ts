@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mergeRefusal } from '@mindblown/core';
+import { approvalRefusal, mergeRefusal } from '@mindblown/core';
 import type { MergePrResult, MergeRefusalCode, PrCheck, PrSummary } from '@mindblown/core';
 import { mergePrTool, prSummaryTool, prsWaitingTool, renderMergeResult, renderPrSummary, renderPrsWaiting } from '../prMerge.js';
 import type { ToolBackend } from '../../backend.js';
@@ -32,6 +32,7 @@ const summary = (over: Partial<PrSummary> = {}): PrSummary => ({
   additions: 400,
   deletions: 30,
   risk: null,
+  approval: null,
   readAt: '2026-11-18T09:00:00Z',
   ...over,
 });
@@ -196,5 +197,76 @@ describe('prs_waiting', () => {
     await prsWaitingTool.handler(backend, { fleetId: 'f1' } as never);
     expect(backend.prsWaiting).toHaveBeenCalledWith({ mapId: undefined, fleetId: 'f1' });
     await expect(prsWaitingTool.handler(backend, { mapId: 'm', fleetId: 'f' } as never)).rejects.toThrow();
+  });
+});
+
+describe('merge_pr — whenCiPasses ("merge when CI passes")', () => {
+  const approved: MergePrResult = {
+    merged: false,
+    approved: true,
+    repo: 'dan/avatar',
+    number: 12,
+    url: 'https://u',
+    headSha: SHA,
+    approvedAt: '2026-11-18T09:00:00.000Z',
+    expiresAt: '2026-11-19T09:00:00.000Z',
+  };
+
+  it('round trip: the schema takes the flag, the handler passes it, the approval comes back in words', async () => {
+    const args = mergePrTool.schema.whenCiPasses.parse(true);
+    expect(args).toBe(true);
+    expect(mergePrTool.schema.whenCiPasses.safeParse('yes').success).toBe(false);
+    const backend = { mergePr: vi.fn(async () => approved) } as unknown as ToolBackend;
+    const out = await mergePrTool.handler(backend, { mapId: 'm1', nodeId: 'n1', expectedHeadSha: SHA, whenCiPasses: true } as never);
+    expect(backend.mergePr).toHaveBeenCalledWith('m1', 'n1', { expectedHeadSha: SHA, method: undefined, whenCiPasses: true });
+    expect(out).toContain('Approved PR #12 in dan/avatar at head abc1234def — MindBlown merges it as you once CI passes.');
+    expect(out).toContain('CI has not passed by 2026-11-19 09:00 UTC');
+  });
+
+  it('without the flag nothing extra goes to the server', async () => {
+    const backend = { mergePr: vi.fn(async () => ({ merged: false, code: 'CI_RUNNING', message: 'running' })) } as unknown as ToolBackend;
+    await mergePrTool.handler(backend, { mapId: 'm1', nodeId: 'n1', expectedHeadSha: SHA } as never);
+    expect(backend.mergePr).toHaveBeenCalledWith('m1', 'n1', { expectedHeadSha: SHA, method: undefined });
+  });
+
+  it('pr_summary offers it while CI runs, and shows a standing approval (who, when, which head) instead', () => {
+    const running = summary({ ci: 'pending', checks: [{ name: 'test', state: 'pending', url: null }] });
+    expect(renderPrSummary(running)).toContain('add whenCiPasses=true');
+    const out = renderPrSummary({
+      ...running,
+      approval: { userId: 'u1', by: 'Dan', headSha: SHA, approvedAt: '2026-11-18T09:00:00.000Z', expiresAt: '2026-11-19T09:00:00.000Z', method: null },
+    });
+    expect(out).toContain('Approved by Dan at 2026-11-18 09:00 UTC for head abc1234def — merges when CI passes (lapses 2026-11-19 09:00 UTC)');
+    expect(out).not.toContain('add whenCiPasses=true');
+  });
+
+  it('prs_waiting shows a standing approval under the row', () => {
+    const out = renderPrsWaiting({
+      now: 'x',
+      items: [{
+        mapId: 'm1', mapName: 'M', nodeId: 'n1', ticket: 'T', repo: 'o/r', number: 3, url: null, title: null, ci: 'pending', waits: 'Needs a human merge', since: null,
+        approval: { userId: 'u1', by: 'Dan', headSha: SHA, approvedAt: '2026-11-18T09:00:00.000Z', expiresAt: '2026-11-19T09:00:00.000Z', method: null },
+      }],
+    });
+    expect(out).toContain('  Approved by Dan at 2026-11-18 09:00 UTC for head abc1234def');
+  });
+});
+
+describe('core approvalRefusal — what may be approved while CI runs', () => {
+  const pr = { state: 'open' as 'open' | 'closed', merged: false, draft: false, headSha: SHA, mergeable: true as boolean | null, number: 12 };
+  const running: PrCheck[] = [{ name: 'test', state: 'pending', url: null }];
+  const code = (p: Partial<typeof pr>, checks: PrCheck[] = running, sha = SHA) => approvalRefusal({ ...pr, ...p }, checks, sha)?.code ?? null;
+
+  it('CI running and mergeable not known yet are what it waits for', () => {
+    expect(code({})).toBeNull();
+    expect(code({ mergeable: null })).toBeNull();
+  });
+  it('everything else a merge refuses still refuses', () => {
+    expect(code({ mergeable: false })).toBe('CONFLICTS');
+    expect(code({}, [...running, { name: 'lint', state: 'failure', url: null }])).toBe('CI_FAILED');
+    expect(code({ mergeable: null }, [{ name: 'lint', state: 'failure', url: null }])).toBe('CI_FAILED');
+    expect(code({ draft: true })).toBe('DRAFT');
+    expect(code({ state: 'closed' })).toBe('NOT_OPEN');
+    expect(code({}, running, 'ffff0000')).toBe('HEAD_MOVED');
   });
 });

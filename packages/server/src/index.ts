@@ -87,6 +87,7 @@ import { runStaleClaimSweep } from './sync/staleClaimSweeper.js';
 import { runBlockerTriage } from './services/flagBlocker.js';
 import { runAutoCheck } from './services/asksInbox.js';
 import { runApprovalNotifications } from './services/approvalNotifications.js';
+import { MERGE_APPROVAL_SWEEP_MS, runMergeApprovals } from './services/prMergeApprovals.js';
 import { runApprovalReviews } from './services/approvalReview.js';
 import { runReporterChecks } from './services/reporterCheck.js';
 import { pinnedGit, setRunningGit, signalSelfDeploy } from './services/selfDeploy.js';
@@ -557,6 +558,22 @@ async function main(): Promise<void> {
     }
   };
   setInterval(approvalPushTick, APPROVAL_PUSH_INTERVAL_MS);
+
+  // ── "Merge when CI passes" ───────────────────────────────────
+  // Every 2 min: standing approvals whose CI went green merge as their
+  // approver; a moved head, red CI, a conflict or 24 h drop them. The
+  // check_suite webhook does the same at once — this is the fallback for a
+  // missed webhook and for Gitea maps.
+  const mergeApprovalTick = async (): Promise<void> => {
+    try {
+      const r = await runMergeApprovals();
+      const done = r.filter((x) => x.outcome === 'merged' || x.outcome === 'lapsed');
+      if (done.length > 0) console.log(`[merge-when-ci] merged=${done.filter((x) => x.outcome === 'merged').length} lapsed=${done.filter((x) => x.outcome === 'lapsed').length}`);
+    } catch (err) {
+      console.error('[merge-when-ci] tick caught unexpected error:', err);
+    }
+  };
+  setInterval(mergeApprovalTick, MERGE_APPROVAL_SWEEP_MS);
 
   // ── Slack DMs (#690) ─────────────────────────────────────────
   // Every minute: each person with a verified Slack link gets a DM per

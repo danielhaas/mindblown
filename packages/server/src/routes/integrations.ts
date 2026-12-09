@@ -2149,6 +2149,18 @@ export async function integrationRoutes(app: FastifyInstance): Promise<void> {
               return null;
             }
           });
+          // "Merge when CI passes": a standing approval of one of these PRs may merge now (or lapse on red CI).
+          // Not awaited — the merge reads the forge; the 2-min sweep (index.ts) is the fallback.
+          // Loaded on use: the merge service's imports stay out of this route module's load.
+          void import('../services/prMergeApprovals.js')
+            .then(({ runMergeApprovals }) =>
+              runMergeApprovals({
+                repo: repoFullName,
+                prNumbers: (suite.pull_requests ?? []).map((p) => p.number),
+                headSha: suite.head_sha ?? null,
+              }),
+            )
+            .catch((err) => console.warn('[merge-when-ci] webhook run failed:', err instanceof Error ? err.message : err));
         }
       } catch (err) {
         console.warn(

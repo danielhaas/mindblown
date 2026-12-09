@@ -2,7 +2,7 @@
  * A person merges a fleet PR through MindBlown (services/prMerge.ts).
  *
  *   GET  /api/maps/:id/nodes/:nodeId/pr        — pr_summary (view)
- *   POST /api/maps/:id/nodes/:nodeId/pr/merge  — merge_pr { expectedHeadSha, method? } (edit; a person on the trusted list)
+ *   POST /api/maps/:id/nodes/:nodeId/pr/merge  — merge_pr { expectedHeadSha, method?, whenCiPasses? } (edit; a person on the trusted list)
  *   GET  /api/prs/waiting                      — prs_waiting, every map the reader can view
  *   GET  /api/maps/:id/prs/waiting             — one map
  *   GET  /api/fleets/:id/prs/waiting           — a fleet's maps the reader can view
@@ -15,6 +15,9 @@
  *
  * A refusal (head moved, CI red, conflicts …) is a 409 carrying
  * `{ merged: false, code, message }` so a client reads it like a result.
+ * `whenCiPasses: true` while CI runs: 200 `{ merged: false, approved: true,
+ * headSha, … }` — approved at that head, merged once CI is green
+ * (services/prMergeApprovals.ts) — instead of the CI_RUNNING refusal.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import * as nodeDb from '../db/nodes.js';
@@ -36,16 +39,21 @@ export async function prMergeRoutes(app: FastifyInstance): Promise<void> {
     return 'code' in out ? fail(reply, out) : reply.send(out);
   });
 
-  app.post<{ Params: { id: string; nodeId: string }; Body: { expectedHeadSha?: unknown; method?: unknown } }>(
+  app.post<{ Params: { id: string; nodeId: string }; Body: { expectedHeadSha?: unknown; method?: unknown; whenCiPasses?: unknown } }>(
     '/api/maps/:id/nodes/:nodeId/pr/merge',
     async (req, reply) => {
       if (!req.userId) return unauthorized(reply);
       const body = req.body ?? {};
+      if (body.whenCiPasses !== undefined && typeof body.whenCiPasses !== 'boolean') {
+        return fail(reply, { status: 400, code: 'VALIDATION_ERROR', message: 'whenCiPasses must be true or false' });
+      }
       const out = await mergePr(req.userId, req.params.id, req.params.nodeId, {
         expectedHeadSha: typeof body.expectedHeadSha === 'string' ? body.expectedHeadSha.trim() : '',
         method: typeof body.method === 'string' ? (body.method as MergeMethod) : undefined,
+        ...(body.whenCiPasses === true ? { whenCiPasses: true } : {}),
       });
       if ('merged' in out) {
+        if (out.approved) return reply.send(out);
         // A refusal also carries the usual `error` envelope, so a client that only reads errors sees why.
         return out.merged ? reply.send(out) : reply.status(409).send({ ...out, error: { code: out.code, message: out.message } });
       }

@@ -237,6 +237,8 @@ export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, front
   const groups = new Map<string, PrWaiting[]>();
   for (const p of list) {
     if (!maps.has(p.mapId) || p.mapArchived) continue;
+    // A standing "merge when CI passes" waits on CI, not on anyone: no DM while it stands (one comes back when it lapses).
+    if (p.approval) continue;
     // Per map (mute and the View link follow the map). A fleet row without a forge context has no repo: one DM per ticket.
     const id = p.repo ? `${p.mapId}\u0000${p.repo}#${p.number}` : `${p.nodeId}:${p.number}`;
     groups.set(id, [...(groups.get(id) ?? []), p]);
@@ -559,12 +561,28 @@ export function slackResolvedMessage(summary: string): SlackMessage {
   };
 }
 
-/** The DM rewritten after a click in Slack: who did what. `outcome` e.g. "Dan answered: Yes". */
-export function slackDoneMessage(summary: string, outcome: string): SlackMessage {
+/**
+ * A time in Slack's date token: each reader sees it on their own clock
+ * (`{time}` = HH:MM); `fallback` is what clients without it show (UTC).
+ */
+export function slackTime(iso: string): { mrkdwn: string; plain: string } {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return { mrkdwn: slackEscape(iso), plain: iso };
+  const plain = `${new Date(ms).toISOString().slice(11, 16)} UTC`;
+  return { mrkdwn: `<!date^${Math.floor(ms / 1000)}^{time}|${plain}>`, plain };
+}
+
+/**
+ * The DM rewritten after a click in Slack: who did what. `outcome` e.g. "Dan answered: Yes".
+ * `{ text, mrkdwn }` = an outcome with markup of its own (a slackTime), already escaped.
+ */
+export function slackDoneMessage(summary: string, outcome: string | { text: string; mrkdwn: string }): SlackMessage {
+  const plain = typeof outcome === 'string' ? outcome : outcome.text;
+  const mrkdwn = typeof outcome === 'string' ? slackEscape(outcome) : outcome.mrkdwn;
   return {
-    text: `${outcome} — ${summary}`,
+    text: `${plain} — ${summary}`,
     blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: shorten(`✓ *${slackEscape(outcome)}*`, SLACK_TEXT_MAX) } },
+      { type: 'section', text: { type: 'mrkdwn', text: shorten(`✓ *${mrkdwn}*`, SLACK_TEXT_MAX) } },
       { type: 'context', elements: [{ type: 'mrkdwn', text: shorten(slackEscape(summary), SLACK_TEXT_MAX) }] },
     ],
   };
@@ -616,6 +634,13 @@ export interface SlackMergeContext {
   channel: string;
   ts: string;
   headSha: string;
+  /** The dialog offered "Merge when CI passes" (CI ran when it opened): the submit approves instead of being refused. */
+  whenCiPasses?: boolean;
+}
+
+/** CI still runs and nothing else stands in the way: the merge dialog offers "Merge when CI passes". */
+export function slackOffersWhenCiPasses(pr: Pick<PrSummary, 'ci' | 'draft' | 'mergeable' | 'state'>): boolean {
+  return pr.state === 'open' && pr.ci === 'pending' && !pr.draft && pr.mergeable !== false;
 }
 
 /**
@@ -641,19 +666,23 @@ export function slackMergeView(ctx: SlackMergeContext, pr: PrSummary): Record<st
   const risk = pr.risk
     ? [`*Merge risk: ${pr.risk.tier}*`, ...pr.risk.reasons.map((r) => `• ${slackEscape(r)}`), ...(pr.risk.summary ? [`_${slackEscape(pr.risk.summary)}_`] : [])].join('\n')
     : null;
+  const later = !!ctx.whenCiPasses;
+  const pin = later
+    ? `CI is still running. *Merge when CI passes* approves head \`${pr.headSha.slice(0, 7)}\`: MindBlown merges it as you once CI is green. A push, red CI, a conflict or 24 h without green CI drop the approval, and you get the PR again.`
+    : `Merges exactly head \`${pr.headSha.slice(0, 7)}\`. If the PR changes before you press Merge, nothing is merged.`;
   return {
     type: 'modal',
     callback_id: SLACK_MERGE_VIEW,
     private_metadata: JSON.stringify(ctx),
     title: { type: 'plain_text', text: 'Merge PR' },
-    submit: { type: 'plain_text', text: 'Merge' },
+    submit: { type: 'plain_text', text: later ? 'Merge when CI passes' : 'Merge' },
     close: { type: 'plain_text', text: 'Cancel' },
     blocks: [
       { type: 'section', text: { type: 'mrkdwn', text: shorten(head, SLACK_TEXT_MAX) } },
       ...(risk ? [{ type: 'section', text: { type: 'mrkdwn', text: shorten(risk, SLACK_TEXT_MAX) } }] : []),
       { type: 'section', text: { type: 'mrkdwn', text: shorten(`*Checks*\n${checks}`, SLACK_TEXT_MAX) } },
       ...(files ? [{ type: 'section', text: { type: 'mrkdwn', text: shorten(`*Files*\n${files}${pr.filesTotal > 12 ? `\n… ${pr.filesTotal - 12} more` : ''}`, SLACK_TEXT_MAX) } }] : []),
-      { type: 'context', elements: [{ type: 'mrkdwn', text: `Merges exactly head \`${pr.headSha.slice(0, 7)}\`. If the PR changes before you press Merge, nothing is merged.` }] },
+      { type: 'context', elements: [{ type: 'mrkdwn', text: pin }] },
     ],
   };
 }
@@ -663,7 +692,9 @@ export function parseSlackMergeContext(raw: unknown): SlackMergeContext | null {
   try {
     const c = JSON.parse(raw) as Record<string, unknown>;
     const value = decodeSlackAction(JSON.stringify(c.value));
-    return value && value.ref.kind === 'pr' && str(c.channel) && str(c.ts) && str(c.headSha) ? { value, channel: c.channel, ts: c.ts, headSha: c.headSha } : null;
+    return value && value.ref.kind === 'pr' && str(c.channel) && str(c.ts) && str(c.headSha)
+      ? { value, channel: c.channel, ts: c.ts, headSha: c.headSha, ...(c.whenCiPasses === true ? { whenCiPasses: true } : {}) }
+      : null;
   } catch {
     return null;
   }

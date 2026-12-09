@@ -22,6 +22,9 @@ import {
   SLACK_ANSWER_VIEW,
   SLACK_MERGE_VIEW,
   slackMergeView,
+  slackOffersWhenCiPasses,
+  slackTime,
+  slackEscape,
   slackAnswerView,
   slackDoneMessage,
   slackItemMessage,
@@ -42,6 +45,7 @@ import { markDeployedLanded } from './landedCheck.js';
 import * as permDb from '../db/permissions.js';
 import type { DeployedResult } from '@mindblown/core';
 import { forgetSlackPrReads } from './slack.js';
+import * as approvalDb from '../db/prMergeApprovals.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -113,9 +117,10 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
       if (!ctx || ctx.value.ref.kind !== 'pr') return NOTHING;
       // The dialog stays open as the progress view: "Merging…" now, the outcome once the forge answers.
       const viewId = s(view.id);
+      const doing = ctx.whenCiPasses ? 'Approving' : 'Merging';
       return {
-        ack: { response_action: 'update', view: noteView(`⏳ Merging PR #${ctx.value.ref.number}…`) },
-        after: () => performMerge(slackUser, ctx.channel, ctx.ts, ctx.value, ctx.headSha, viewId),
+        ack: { response_action: 'update', view: noteView(`⏳ ${doing} PR #${ctx.value.ref.number}…`) },
+        after: () => performMerge(slackUser, ctx.channel, ctx.ts, ctx.value, ctx.headSha, viewId, !!ctx.whenCiPasses),
       };
     }
     if (view.callback_id !== SLACK_ANSWER_VIEW) return NOTHING;
@@ -195,7 +200,9 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
     await updateView(viewId, noteView(`PR #${number} has merge conflicts with its base \`${pr.base}\` — it can't be merged.\n${next}`));
     return;
   }
-  await updateView(viewId, slackMergeView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha }, pr));
+  // CI still running: the submit approves this head ("Merge when CI passes") instead of being refused.
+  const later = slackOffersWhenCiPasses(pr);
+  await updateView(viewId, slackMergeView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha, ...(later ? { whenCiPasses: true } : {}) }, pr));
 }
 
 /**
@@ -204,8 +211,19 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
  * closed); a refusal (head moved, CI, conflicts, protected branch) opens it
  * again and tells the person why — in the dialog, which stays open as the
  * progress view (an ephemeral only when it can't be updated).
+ * `whenCiPasses` (the dialog said "Merge when CI passes"): while CI runs the
+ * submit stores an approval of this head (services/prMergeApprovals.ts merges
+ * it once CI is green) and the DM says so, without buttons.
  */
-async function performMerge(slackUser: string, channel: string, ts: string, value: SlackActionValue, headSha: string, viewId: string | null): Promise<void> {
+async function performMerge(
+  slackUser: string,
+  channel: string,
+  ts: string,
+  value: SlackActionValue,
+  headSha: string,
+  viewId: string | null,
+  whenCiPasses = false,
+): Promise<void> {
   if (value.ref.kind !== 'pr') return;
   // The outcome goes into the dialog; an ephemeral only when that fails (closed already: not_found, expected).
   // A merge needs no fallback: the DM edit says it.
@@ -235,7 +253,22 @@ async function performMerge(slackUser: string, channel: string, ts: string, valu
     }
     claimed = true;
     const { mapId, nodeId } = value.ref;
-    const out = await mergePr(userId, mapId, nodeId, { expectedHeadSha: headSha });
+    const out = await mergePr(userId, mapId, nodeId, { expectedHeadSha: headSha, ...(whenCiPasses ? { whenCiPasses: true } : {}) });
+    if ('merged' in out && out.approved) {
+      claimed = false;
+      forgetSlackPrReads(userId);
+      await approvalDb
+        .setSlackMessage(nodeId, out.headSha, { channel, ts, summary })
+        .catch((err) => console.warn(`[slack] ${value.key}: approved, but the DM was not recorded on it:`, err));
+      const by = await userAnswerer(userId);
+      const at = slackTime(out.approvedAt);
+      const head = `${by} approved PR #${out.number} at `;
+      const tail = ' — merges when CI passes';
+      await tell(`✅ Approved — PR #${out.number} merges when CI passes`, false);
+      const res = await updateMessage(channel, ts, slackDoneMessage(summary, { text: `${head}${at.plain}${tail}`, mrkdwn: `${slackEscape(head)}${at.mrkdwn}${tail}` }));
+      if (!res.ok) console.warn(`[slack] ${value.key}: approved, but the DM edit failed: ${res.error}`);
+      return;
+    }
     if (!('merged' in out) || !out.merged) {
       await slackDb.reopenItem(userId, value.key);
       claimed = false;

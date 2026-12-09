@@ -57,8 +57,29 @@ export interface PrSummary {
   deletions: number;
   /** The newest merge-risk review of this head (#740); null = not reviewed (or only an older head was). */
   risk: PrRisk | null;
+  /** A person's standing "merge when CI passes" for this PR; null = none. */
+  approval: PrMergeApproval | null;
   readAt: string;
 }
+
+/**
+ * "Merge when CI passes": a person approved this PR at `headSha` while CI
+ * ran; MindBlown merges it as them once CI is green. It lapses when the
+ * head moves, CI turns red, the PR conflicts or closes, or after
+ * MERGE_APPROVAL_TTL_MS.
+ */
+export interface PrMergeApproval {
+  userId: string;
+  /** The approver's name, for people reading it. */
+  by: string | null;
+  headSha: string;
+  approvedAt: string;
+  expiresAt: string;
+  method: 'merge' | 'squash' | 'rebase' | null;
+}
+
+/** A standing approval lapses this long after it was given. */
+export const MERGE_APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** A PR head's merge-risk level as surfaces show it (#740). */
 export interface PrRisk {
@@ -94,6 +115,7 @@ export interface MergeRefusal {
 export type MergePrResult =
   | {
       merged: true;
+      approved?: false;
       repo: string;
       number: number;
       url: string;
@@ -103,7 +125,18 @@ export type MergePrResult =
       nodeStatus: string | null;
       landedOnDefault: boolean;
     }
-  | ({ merged: false } & MergeRefusal);
+  | {
+      /** Not merged yet: approved at `headSha`, merges by itself once CI passes ("merge when CI passes"). */
+      merged: false;
+      approved: true;
+      repo: string;
+      number: number;
+      url: string;
+      headSha: string;
+      approvedAt: string;
+      expiresAt: string;
+    }
+  | ({ merged: false; approved?: false } & MergeRefusal);
 
 /** prs_waiting: one open PR a person has to act on. */
 export interface PrWaiting {
@@ -121,6 +154,8 @@ export interface PrWaiting {
   waits: string;
   /** The newest merge-risk review of this PR (#740), whichever head it was for; null = none. */
   risk?: Pick<PrRisk, 'tier' | 'reasons' | 'headSha'> | null;
+  /** A standing "merge when CI passes" (who, when, which head): it waits on CI, not on a person. */
+  approval?: PrMergeApproval | null;
   /** Since when it waits: the fleet's phase start, else the PR's last activity MindBlown saw. */
   since: string | null;
 }
@@ -201,4 +236,18 @@ export function mergeRefusal(
   const running = checks.filter((c) => c.state === 'pending');
   if (running.length > 0) return { code: 'CI_RUNNING', message: `CI is still running on PR #${pr.number}: ${running.map((c) => c.name).join(', ')}. Wait for it to finish.` };
   return null;
+}
+
+/**
+ * Why a PR must not be approved to merge when CI passes, or null. The
+ * refusals of a merge, except CI still running and the forge not yet knowing
+ * whether it merges cleanly — those are what the approval waits for. A
+ * conflict refuses: its fix changes the code, so the person must look again.
+ */
+export function approvalRefusal(
+  pr: { state: 'open' | 'closed'; merged: boolean; draft: boolean; headSha: string; mergeable: boolean | null; number: number },
+  checks: PrCheck[],
+  expectedHeadSha: string,
+): MergeRefusal | null {
+  return mergeRefusal({ ...pr, mergeable: pr.mergeable ?? true }, checks.filter((c) => c.state !== 'pending'), expectedHeadSha);
 }

@@ -1022,6 +1022,33 @@ export const mergeReviews = pgTable(
   (t) => [index('merge_reviews_node_idx').on(t.nodeId, t.createdAt), index('merge_reviews_map_idx').on(t.mapId, t.createdAt)],
 );
 
+// ── "Merge when CI passes" (services/prMergeApprovals.ts) ──────────
+// A person's approval of one PR head while CI runs; MindBlown merges it as
+// them once CI is green. At most one per ticket; the row goes when it is
+// carried out or lapses. `claimed_at` = a merge attempt in flight (the
+// webhook and the sweep never both merge). The Slack columns name the DM
+// the approval came from, rewritten when it merges or lapses.
+export const prMergeApprovals = pgTable(
+  'pr_merge_approvals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+    repo: text('repo').notNull(),
+    prNumber: integer('pr_number').notNull(),
+    headSha: text('head_sha').notNull(),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    method: text('method'),
+    approvedAt: timestamp('approved_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    slackChannel: text('slack_channel'),
+    slackTs: text('slack_ts'),
+    slackSummary: text('slack_summary'),
+  },
+  (t) => [unique('pr_merge_approvals_node_key').on(t.nodeId), index('pr_merge_approvals_repo_idx').on(t.repo, t.prNumber)],
+);
+
 export const slackMessages = pgTable(
   'slack_messages',
   {
