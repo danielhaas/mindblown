@@ -8,7 +8,7 @@ import { ForgeIcon } from './icons/ForgeIcon.js';
 import { useTicketPhases, type CardPhase } from './useTicketPhases.js';
 import { StopTicketButton } from './StopTicketButton.js';
 import { NoteToAgentButton } from './NoteToAgent.js';
-import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, durationLabels, outsideGate, personHolds, holdPersonName, needsLabel, type CardBlock } from './kanban.js';
+import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, dueLabel, durationLabels, outsideGate, personHolds, holdPersonName, needsLabel, type CardBlock } from './kanban.js';
 
 // ── Constants ────────────────────────────────────────────────────
 
@@ -59,17 +59,6 @@ function formatEffort(estimate: number | null, unit: string): string | null {
 function getInitials(userId: string): string {
   // UserIds are opaque strings; show first 2 chars uppercased as initials
   return userId.slice(0, 2).toUpperCase();
-}
-
-function isOverdue(dueDate: string | null): boolean {
-  if (!dueDate) return false;
-  return new Date(dueDate) < new Date();
-}
-
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  const month = d.toLocaleString('en-US', { month: 'short' });
-  return `${month} ${d.getDate()}`;
 }
 
 // ── Card Component ───────────────────────────────────────────────
@@ -123,7 +112,7 @@ function Card({
 }) {
   const { node, breadcrumb, healthSignal, computedProgress } = card;
   const effort = formatEffort(node.effortEstimate, effortUnit);
-  const overdue = isOverdue(node.dueDate);
+  const due = dueLabel(node.dueDate);
   const borderColor = HEALTH_BORDER[healthSignal];
   const progress = node.percentComplete ?? computedProgress;
   const githubLink = node.externalLinks.find((l) => isForgeLink(l));
@@ -317,15 +306,17 @@ function Card({
         )}
 
         {/* Due date */}
-        {node.dueDate && (
+        {due && (
           <span
+            data-testid="kanban-card-due"
+            title={due.full}
             style={{
               fontSize: 10,
               fontWeight: 500,
-              color: overdue ? '#dc2626' : '#64748b',
+              color: due.overdue ? '#dc2626' : '#64748b',
             }}
           >
-            {formatDate(node.dueDate)}
+            {due.short}
           </span>
         )}
 
