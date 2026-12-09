@@ -2229,5 +2229,29 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS rated_at TIMESTAMPTZ`);
   await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS rating_node_id UUID`);
 
+  // ── "Merge when CI passes" (services/prMergeApprovals.ts) ────────
+  // A person's approval of a PR head while CI runs — in the DB so a restart
+  // keeps it. At most one per ticket.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS pr_merge_approvals (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      node_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+      repo TEXT NOT NULL,
+      pr_number INTEGER NOT NULL,
+      head_sha TEXT NOT NULL,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      method TEXT,
+      approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      expires_at TIMESTAMPTZ NOT NULL,
+      claimed_at TIMESTAMPTZ,
+      slack_channel TEXT,
+      slack_ts TEXT,
+      slack_summary TEXT,
+      CONSTRAINT pr_merge_approvals_node_key UNIQUE (node_id)
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS pr_merge_approvals_repo_idx ON pr_merge_approvals (repo, pr_number)`);
+
   console.log('[db] Migrations complete.');
 }

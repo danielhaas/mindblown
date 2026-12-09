@@ -272,7 +272,7 @@ describe('validation', () => {
   });
 });
 
-import { foldBlockerAsksIntoPrs, slackDmWorthyAsk, askSlackItems as askItems2, prSlackItems as prItems, slackItemMessage as itemMessage, decodeSlackAction as decodeAction, encodeSlackAction as encodeAction, slackMergeView, parseSlackMergeContext, SLACK_ACTION as ACTION } from '../slack.js';
+import { foldBlockerAsksIntoPrs, slackDmWorthyAsk, askSlackItems as askItems2, prSlackItems as prItems, slackItemMessage as itemMessage, decodeSlackAction as decodeAction, encodeSlackAction as encodeAction, slackMergeView, slackOffersWhenCiPasses, slackTime, parseSlackMergeContext, SLACK_ACTION as ACTION } from '../slack.js';
 import type { PrWaiting, PrSummary } from '../prMerge.js';
 
 describe('PRs waiting on a person (#711)', () => {
@@ -329,6 +329,42 @@ describe('PRs waiting on a person (#711)', () => {
     expect(text).toContain('❌ test');
     expect(text).toContain('Fix &lt;script&gt;');
     expect(parseSlackMergeContext((view as { private_metadata: string }).private_metadata)).toEqual(ctx);
+  });
+});
+
+describe('"Merge when CI passes" in Slack', () => {
+  const ctx = { value: { key: 'pr:n1:12', ref: { kind: 'pr' as const, mapId: 'm1', nodeId: 'n1', number: 12 } }, channel: 'D1', ts: '1.2', headSha: 'abc1234def' };
+  const pr = {
+    repo: 'o/r', number: 12, url: 'https://x', title: 'T', author: null, base: 'main', head: 'h', headSha: 'abc1234def', state: 'open',
+    draft: false, mergeable: true, ci: 'pending', checks: [{ name: 'test', state: 'pending', url: null }], files: [], filesTotal: 0, additions: 0, deletions: 0,
+  } as unknown as PrSummary;
+
+  it('offered only while CI runs and nothing else refuses', () => {
+    expect(slackOffersWhenCiPasses(pr)).toBe(true);
+    expect(slackOffersWhenCiPasses({ ...pr, ci: 'success' })).toBe(false);
+    expect(slackOffersWhenCiPasses({ ...pr, ci: 'failure' })).toBe(false);
+    expect(slackOffersWhenCiPasses({ ...pr, mergeable: false })).toBe(false);
+    expect(slackOffersWhenCiPasses({ ...pr, draft: true })).toBe(false);
+    expect(slackOffersWhenCiPasses({ ...pr, mergeable: null })).toBe(true);
+  });
+
+  it('the dialog submit says it, and the flag survives the round trip through private_metadata', () => {
+    const view = slackMergeView({ ...ctx, whenCiPasses: true }, pr) as { submit: { text: string }; private_metadata: string };
+    expect(view.submit.text).toBe('Merge when CI passes');
+    expect(JSON.stringify(view)).toContain('MindBlown merges it as you once CI is green');
+    expect(parseSlackMergeContext(view.private_metadata)).toEqual({ ...ctx, whenCiPasses: true });
+    expect((slackMergeView(ctx, pr) as { submit: { text: string } }).submit.text).toBe('Merge');
+  });
+
+  it('a PR with a standing approval gets no DM (it waits on CI, not a person)', () => {
+    const approval = { userId: 'u1', by: 'Dan', headSha: 'abc1234def', approvedAt: 'x', expiresAt: 'y', method: null };
+    const row: PrWaiting = { mapId: 'm1', mapName: 'Navy', nodeId: 'n1', ticket: 'T', repo: 'o/r', number: 12, url: null, title: null, ci: 'pending', waits: 'Needs a human merge', since: null };
+    expect(prItems([{ ...row, approval }], new Map([['m1', 'Navy']]), 'https://mb')).toEqual([]);
+    expect(prItems([{ ...row, approval: null }], new Map([['m1', 'Navy']]), 'https://mb')).toHaveLength(1);
+  });
+
+  it('slackTime: each reader\'s own clock, a UTC fallback', () => {
+    expect(slackTime('2026-12-09T08:30:00.000Z')).toEqual({ mrkdwn: `<!date^${Date.parse('2026-12-09T08:30:00Z') / 1000}^{time}|08:30 UTC>`, plain: '08:30 UTC' });
   });
 });
 

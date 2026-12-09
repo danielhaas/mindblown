@@ -6,7 +6,7 @@
  * decision; a fleet key is refused by the server.
  */
 import { z } from 'zod';
-import type { MergePrResult, PrSummary, PrsWaitingList } from '@mindblown/core';
+import type { MergePrResult, PrMergeApproval, PrSummary, PrsWaitingList } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
 const CHECK_MARK: Record<string, string> = { success: '✓', failure: '✗', pending: '…', neutral: '○' };
@@ -16,6 +16,13 @@ const CI_TEXT: Record<string, string> = { success: 'green', failure: 'red', pend
 function oneLine(text: string, max = 200): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+}
+
+const at = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+
+/** A standing "merge when CI passes": who, when, which head, until when. */
+function approvalLine(a: PrMergeApproval): string {
+  return `Approved by ${a.by ?? a.userId} at ${at(a.approvedAt)} for head ${a.headSha.slice(0, 10)} — merges when CI passes (lapses ${at(a.expiresAt)})`;
 }
 
 export function renderPrSummary(s: PrSummary): string {
@@ -28,6 +35,7 @@ export function renderPrSummary(s: PrSummary): string {
     `State: ${s.state}${s.draft ? ' (draft)' : ''} · ${s.mergeable === true ? 'merges cleanly' : s.mergeable === false ? 'HAS CONFLICTS' : 'mergeable not known yet'}`,
   ];
   if (s.waits) lines.push(`Waits: ${s.waits}`);
+  if (s.approval) lines.push(approvalLine(s.approval));
   lines.push(`CI: ${CI_TEXT[s.ci] ?? s.ci}${s.checks.length ? ` (${s.checks.length} check${s.checks.length === 1 ? '' : 's'})` : ''}`);
   for (const c of s.checks) lines.push(`  ${CHECK_MARK[c.state] ?? '?'} ${c.name}${c.state === 'failure' && c.url ? ` — ${c.url}` : ''}`);
   if (s.reviews.length === 0) lines.push('Reviews: none');
@@ -47,11 +55,19 @@ export function renderPrSummary(s: PrSummary): string {
   if (s.filesTotal > s.files.length) lines.push(`  … ${s.filesTotal - s.files.length} more`);
   if (s.state === 'open') {
     lines.push('', `Only after the person said yes: merge_pr mapId=${s.mapId} nodeId=${s.nodeId} expectedHeadSha=${s.headSha}`);
+    if (s.ci === 'pending' && !s.approval) lines.push('CI is still running: add whenCiPasses=true to approve this head now — MindBlown merges it once CI is green.');
   }
   return lines.join('\n');
 }
 
 export function renderMergeResult(r: MergePrResult): string {
+  if (r.approved) {
+    return [
+      `Approved PR #${r.number} in ${r.repo} at head ${r.headSha.slice(0, 10)} — MindBlown merges it as you once CI passes.`,
+      `It lapses (not merged) if someone pushes, CI turns red, it conflicts or closes, or CI has not passed by ${at(r.expiresAt)}.`,
+      r.url,
+    ].join('\n');
+  }
   if (!r.merged) return `Not merged (${r.code}): ${r.message}`;
   const lines = [`Merged PR #${r.number} in ${r.repo} (${r.method})${r.mergeCommitSha ? ` as ${r.mergeCommitSha.slice(0, 10)}` : ''}.`, r.url];
   if (!r.landedOnDefault) lines.push('It merged into a branch other than the default branch — the ticket stays open until the work lands there.');
@@ -69,6 +85,7 @@ export function renderPrsWaiting(res: PrsWaitingList): string {
       `- [${p.mapName}]${p.mapArchived ? ' [ARCHIVED]' : ''} ${ref} · ${p.title ?? p.ticket}`,
       `  ${p.waits} · CI ${CI_TEXT[p.ci] ?? p.ci}${p.since ? ` · since ${p.since.slice(0, 16).replace('T', ' ')}` : ''} · node ${p.nodeId}${p.url ? ` · ${p.url}` : ''}`,
     );
+    if (p.approval) lines.push(`  ${approvalLine(p.approval)}`);
     if (p.risk) lines.push(`  Merge risk ${p.risk.tier}${p.risk.reasons.length ? `: ${oneLine(p.risk.reasons.join('; '), 240)}` : ''} (head ${p.risk.headSha.slice(0, 10)})`);
   }
   lines.push('', 'Read one with pr_summary mapId=<map> nodeId=<node> before deciding.');
@@ -81,7 +98,8 @@ export const prsWaitingTool = defineTool({
     'Open PRs waiting on a person: the fleet says "Needs a human merge", "No CI",',
     '"CI red" or "Merge conflict", or an open PR outside the fleet that is not',
     'waiting on CI. One row each: map, repo#number, title, why it waits, CI',
-    'result, since when, node id. Read-only. Without mapId: every map you can',
+    'result, since when, node id, and a standing "merge when CI passes"',
+    'approval (who, when, which head) if one waits for CI. Read-only. Without mapId: every map you can',
     'view (or the fleet\'s), archived maps left out — they are on hold; name an',
     'archived map by mapId to see its PRs (marked [ARCHIVED]). Next step:',
     'pr_summary on the one the person asks about.',
@@ -102,7 +120,8 @@ export const prSummaryTool = defineTool({
     "A ticket's open PR, read live from the map's forge: repo, number, URL,",
     'title, ticket, author and worker, base ← head and the head SHA, mergeable',
     'or conflicts, every CI check, reviews, why it waits, the merge-risk level of',
-    'this head (safe/low/high, with reasons and the fleet review, #740), and the',
+    'this head (safe/low/high, with reasons and the fleet review, #740), a standing',
+    '"merge when CI passes" approval (who, when, which head), and the',
     'files changed with +/- (top 20) and the total diff stat. Read-only. Tell the person what',
     'it says before asking whether to merge; merge_pr needs the head SHA from',
     'this read.',
@@ -123,7 +142,12 @@ export const mergePrTool = defineTool({
     'judgment, never to clear a queue. A fleet key is refused.',
     'Refused, with the reason, when the PR is not open or is a draft, the head',
     'moved past expectedHeadSha, it has conflicts, CI failed or is still',
-    'running, or the forge protects the branch. There is no force. Afterwards',
+    'running, or the forge protects the branch. There is no force.',
+    'whenCiPasses=true: while CI is still running, the yes is stored as an',
+    'approval of expectedHeadSha instead of refused, and MindBlown merges it as',
+    'the person once CI is green. It lapses — not merged, the PR waits on a',
+    'person again — if the head moves, CI turns red, it conflicts or closes, or',
+    'after 24 h. A conflicted PR cannot be approved. Afterwards',
     'the ticket goes done and its claim is released, as for a merge on the',
     'forge, and change_history records who merged.',
   ].join('\n'),
@@ -132,9 +156,13 @@ export const mergePrTool = defineTool({
     nodeId: z.string().describe('The ticket (node) whose PR to merge'),
     expectedHeadSha: z.string().min(7).describe('The head SHA pr_summary showed the person — the merge is refused if the PR moved since'),
     method: z.enum(['merge', 'squash', 'rebase']).optional().describe("How to merge; default: the repo's setting"),
+    whenCiPasses: z
+      .boolean()
+      .optional()
+      .describe('CI still running: approve this head now and let MindBlown merge it once CI is green, instead of being refused'),
   },
-  handler: async (backend, { mapId, nodeId, expectedHeadSha, method }) =>
-    renderMergeResult(await backend.mergePr(mapId, nodeId, { expectedHeadSha, method })),
+  handler: async (backend, { mapId, nodeId, expectedHeadSha, method, whenCiPasses }) =>
+    renderMergeResult(await backend.mergePr(mapId, nodeId, { expectedHeadSha, method, ...(whenCiPasses ? { whenCiPasses: true } : {}) })),
 });
 
 export const prMergeTools = [prsWaitingTool, prSummaryTool, mergePrTool];

@@ -104,6 +104,25 @@ describe('PR merge routes', () => {
     expect(res.json()).toEqual({ merged: false, code: 'CI_RUNNING', message: 'CI is still running', error: { code: 'CI_RUNNING', message: 'CI is still running' } });
   });
 
+  it('whenCiPasses: true goes to the service; an approval is a 200 { approved: true, headSha }, not a CI_RUNNING refusal', async () => {
+    const approved = { merged: false, approved: true, repo: 'o/r', number: 12, url: 'u', headSha: 'abc1234def', approvedAt: 'a', expiresAt: 'b' };
+    mergeMock.mockResolvedValue(approved);
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/pr/merge`, payload: { expectedHeadSha: 'abc1234def', whenCiPasses: true } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ approved: true, headSha: 'abc1234def' });
+    expect(mergeMock).toHaveBeenCalledWith('u1', MAP, 'n1', { expectedHeadSha: 'abc1234def', method: undefined, whenCiPasses: true });
+
+    // false or absent: a plain merge; anything else is a 400 before the service.
+    mergeMock.mockClear();
+    await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/pr/merge`, payload: { expectedHeadSha: 'abc1234def', whenCiPasses: false } });
+    expect(mergeMock).toHaveBeenCalledWith('u1', MAP, 'n1', { expectedHeadSha: 'abc1234def', method: undefined });
+    mergeMock.mockClear();
+    const bad = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/pr/merge`, payload: { expectedHeadSha: 'abc1234def', whenCiPasses: 'yes' } });
+    expect(bad.statusCode).toBe(400);
+    expect(mergeMock).not.toHaveBeenCalled();
+  });
+
   it('prs_waiting: all maps, one map, one fleet', async () => {
     const app = await buildApp();
     await app.inject({ method: 'GET', url: '/api/prs/waiting' });

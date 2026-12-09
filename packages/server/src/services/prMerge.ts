@@ -15,6 +15,10 @@
  *                 fleet key (users.kind 'fleet') never merges. Afterwards
  *                 the same post-merge flow as a webhook merge runs
  *                 (sync/prMerged.ts), with the person as the actor.
+ *                 `whenCiPasses`: while CI runs (or the forge has not
+ *                 worked out mergeable yet) the person's yes is stored as
+ *                 an approval of that head instead of refused — carried
+ *                 out by services/prMergeApprovals.ts once CI is green.
  *   prsWaiting  — the open PRs waiting on a person.
  *
  * Which PR: the node's `linked_pr` mirror when it is open, else the PR the
@@ -23,7 +27,9 @@
  */
 import { eq } from 'drizzle-orm';
 import {
+  approvalRefusal,
   ciResult,
+  MERGE_APPROVAL_TTL_MS,
   mergeRefusal,
   PR_SUMMARY_FILES,
   snapshotCi,
@@ -52,6 +58,7 @@ import * as fleetDb from '../db/fleet.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as events from '../db/events.js';
 import * as reviewDb from '../db/mergeReviews.js';
+import * as approvalDb from '../db/prMergeApprovals.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
 import { handlePrClosed } from '../sync/prSync.js';
 import { applyMergedPr } from '../sync/prMerged.js';
@@ -156,6 +163,7 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
 
   const sorted = [...files].sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions));
   const review = await reviewDb.latestReview(node.id, { number, headSha: detail.headSha });
+  const approval = state === 'open' ? (await approvalDb.approvalsForNodes([node.id])).get(node.id) : undefined;
   return {
     mapId,
     nodeId: node.id,
@@ -184,8 +192,14 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
     risk: review
       ? { tier: review.tier, reasons: review.reasons, summary: review.summary, decision: review.decision, headSha: review.headSha, reviewedAt: review.reviewedAt }
       : null,
+    approval: approval && approval.prNumber === number ? withoutNumber(approval) : null,
     readAt: now.toISOString(),
   };
+}
+
+function withoutNumber<T extends { prNumber: number }>(a: T): Omit<T, 'prNumber'> {
+  const { prNumber: _n, ...rest } = a;
+  return rest;
 }
 
 // ── merge_pr ───────────────────────────────────────────────────────
@@ -222,6 +236,8 @@ function forgeRefusal(err: ForgeApiError, number: number, base: string): MergeRe
 export interface MergePrInput {
   expectedHeadSha: string;
   method?: MergeMethod;
+  /** CI still running is not a refusal: approve this head, MindBlown merges it once CI is green. */
+  whenCiPasses?: boolean;
 }
 
 export async function mergePr(userId: string, mapId: string, nodeId: string, input: MergePrInput): Promise<MergePrResult | PrMergeError> {
@@ -250,6 +266,34 @@ export async function mergePr(userId: string, mapId: string, nodeId: string, inp
     return forgeError(err, `read PR #${number} before merging`);
   }
   const no = mergeRefusal(detail, checks, input.expectedHeadSha);
+  if (no && input.whenCiPasses && (no.code === 'CI_RUNNING' || no.code === 'MERGEABLE_UNKNOWN')) {
+    // Everything else a merge refuses still refuses the approval (a conflict, red CI, draft, a moved head).
+    const lapse = approvalRefusal(detail, checks, input.expectedHeadSha);
+    if (lapse) return refused(lapse);
+    const approvedAt = new Date();
+    const row = await approvalDb.upsertApproval({
+      mapId,
+      nodeId: node.id,
+      repo,
+      prNumber: number,
+      headSha: detail.headSha.toLowerCase(),
+      userId,
+      method: input.method ?? null,
+      approvedAt,
+      expiresAt: new Date(approvedAt.getTime() + MERGE_APPROVAL_TTL_MS),
+    });
+    console.info(`[merge-pr] ${repo}#${number} approved by ${userId} at ${row.headSha.slice(0, 10)} — merges when CI passes`);
+    return {
+      merged: false,
+      approved: true,
+      repo,
+      number,
+      url: detail.url,
+      headSha: row.headSha,
+      approvedAt: row.approvedAt.toISOString(),
+      expiresAt: row.expiresAt.toISOString(),
+    };
+  }
   if (no) return refused(no);
 
   const method = input.method ?? settings.defaultMethod;
@@ -419,9 +463,12 @@ export async function prsWaiting(userId: string, scope: { mapId?: string; fleetI
   }
   // The newest merge-risk review of each PR (#740), whichever head it was for.
   const reviews = await reviewDb.latestReviewsForNodes(items.map((i) => i.nodeId));
+  const approvals = await approvalDb.approvalsForNodes(items.map((i) => i.nodeId));
   for (const item of items) {
     const r = reviews.get(item.nodeId);
     item.risk = r && r.number === item.number ? { tier: r.tier, reasons: r.reasons, headSha: r.headSha } : null;
+    const a = approvals.get(item.nodeId);
+    item.approval = a && a.prNumber === item.number ? withoutNumber(a) : null;
   }
   items.sort((a, b) => (a.since ?? '').localeCompare(b.since ?? ''));
   return { items, now: new Date().toISOString() };

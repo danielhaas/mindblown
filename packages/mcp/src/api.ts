@@ -2117,13 +2117,13 @@ export function prSummary(mapId: string, nodeId: string): Promise<PrSummary> {
   return request<PrSummary>(`/api/maps/${mapId}/nodes/${nodeId}/pr`);
 }
 
-/** merge_pr: a refusal is a 409 — returned as `merged: false`, not thrown. */
-export async function mergePr(mapId: string, nodeId: string, input: { expectedHeadSha: string; method?: string }): Promise<MergePrResult> {
+/** merge_pr: a refusal is a 409 — returned as `merged: false`, not thrown. `whenCiPasses`: approved while CI runs, `approved: true`. */
+export async function mergePr(mapId: string, nodeId: string, input: { expectedHeadSha: string; method?: string; whenCiPasses?: boolean }): Promise<MergePrResult> {
   try {
     return await request<MergePrResult>(`/api/maps/${mapId}/nodes/${nodeId}/pr/merge`, { method: 'POST', body: JSON.stringify(input) });
   } catch (err) {
     if (err instanceof ApiError && err.status === 409 && err.code) {
-      return { merged: false, code: err.code as Extract<MergePrResult, { merged: false }>['code'], message: err.message };
+      return { merged: false, code: err.code as Extract<MergePrResult, { code: string }>['code'], message: err.message };
     }
     throw err;
   }

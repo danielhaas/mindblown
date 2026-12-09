@@ -40,6 +40,7 @@ const m = vi.hoisted(() => ({
   markDeployed: vi.fn(),
   getPermission: vi.fn(),
   broadcast: vi.fn(),
+  setApprovalSlack: vi.fn(),
 }));
 
 vi.mock('../../services/asks.js', () => {
@@ -61,6 +62,7 @@ vi.mock('../../lib/slack.js', async (orig) => ({
 }));
 vi.mock('../../services/prMerge.js', () => ({ mergePr: m.mergePr, mergerRefusal: m.mergerRefusal, prSummary: m.prSummary }));
 vi.mock('../../services/slack.js', () => ({ forgetSlackPrReads: m.forgetSlackPrReads }));
+vi.mock('../../db/prMergeApprovals.js', () => ({ setSlackMessage: m.setApprovalSlack }));
 // Every Mark deployed goes through the one landed check (#731).
 vi.mock('../../services/landedCheck.js', () => ({ markDeployedLanded: m.markDeployed }));
 vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasPermission: (p: string | null, need: string) => !!p && (need !== 'edit' || p !== 'view') }));
@@ -499,6 +501,50 @@ describe('merging a PR from a DM (#711)', () => {
     expect(m.reopenItem).toHaveBeenCalledWith('u1', 'pr:n1:12');
     expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('CI still running: the dialog\'s submit says "Merge when CI passes" and the dialog carries it', async () => {
+    m.openView.mockResolvedValue({ ok: true, data: { view: { id: 'V1' } } });
+    m.mergerRefusal.mockResolvedValue(null);
+    m.updateView.mockResolvedValue({ ok: true });
+    m.prSummary.mockResolvedValue({ ...summary, ci: 'pending', checks: [{ name: 'check', state: 'pending', url: null }] });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.merge, PR)));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    const view = m.updateView.mock.calls[0][1] as { submit: { text: string }; private_metadata: string };
+    expect(view.submit.text).toBe('Merge when CI passes');
+    expect(JSON.parse(view.private_metadata)).toMatchObject({ headSha: 'abc1234def', whenCiPasses: true });
+    // Green CI (the first test) keeps plain "Merge"; red CI too — that submit is refused as before.
+    m.updateView.mockClear();
+    m.prSummary.mockResolvedValue({ ...summary, ci: 'failure', checks: [{ name: 'check', state: 'failure', url: null }] });
+    await app.inject(signed(clicked(SLACK_ACTION.merge, PR)));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    const red = m.updateView.mock.calls[0][1] as { submit: { text: string }; private_metadata: string };
+    expect(red.submit.text).toBe('Merge');
+    expect(JSON.parse(red.private_metadata).whenCiPasses).toBeUndefined();
+  });
+
+  it('"Merge when CI passes" submitted: approved, the dialog says so, the DM says who approved when — no buttons — and the approval knows the DM', async () => {
+    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def', whenCiPasses: true });
+    m.updateView.mockResolvedValue({ ok: true });
+    m.setApprovalSlack.mockResolvedValue(undefined);
+    m.mergePr.mockResolvedValueOnce({
+      merged: false, approved: true, repo: 'o/r', number: 12, url: 'u', headSha: 'abc1234def',
+      approvedAt: '2026-12-09T08:30:00.000Z', expiresAt: '2026-12-10T08:30:00.000Z',
+    });
+    const app = await buildApp();
+    const res = await app.inject(signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_MERGE_VIEW, private_metadata: ctx } }));
+    expect(JSON.stringify((res.json() as { view: unknown }).view)).toContain('Approving PR #12');
+    await settled();
+    expect(m.mergePr).toHaveBeenCalledWith('u1', 'm1', 'n1', { expectedHeadSha: 'abc1234def', whenCiPasses: true });
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('✅ Approved — PR #12 merges when CI passes');
+    const dm = m.updateMessage.mock.calls[0][2] as { text: string; blocks: Array<{ type: string; text?: { text: string } }> };
+    expect(dm.text).toBe('Dan approved PR #12 at 08:30 UTC — merges when CI passes — MindBlown: Payments');
+    expect(dm.blocks[0].text?.text).toContain(`<!date^${Date.parse('2026-12-09T08:30:00.000Z') / 1000}^{time}|08:30 UTC>`);
+    expect(dm.blocks.some((b) => b.type === 'actions')).toBe(false);
+    expect(m.setApprovalSlack).toHaveBeenCalledWith('n1', 'abc1234def', { channel: 'D0DM', ts: '111.222', summary: 'MindBlown: Payments' });
+    expect(m.reopenItem).not.toHaveBeenCalled();
+    expect(m.postEphemeral).not.toHaveBeenCalled();
   });
 
   it('an early exit (already handled) shows in the dialog too', async () => {
