@@ -105,7 +105,11 @@ export type MergeRefusalCode =
   | 'MERGEABLE_UNKNOWN'
   | 'CI_FAILED'
   | 'CI_RUNNING'
-  | 'PROTECTED';
+  | 'PROTECTED'
+  /** No CI ran on the head (past NO_CI_GRACE_MS): nothing to wait for — a person merges it by hand or not. */
+  | 'NO_CI'
+  /** The map is archived (on hold): nothing is approved to merge by itself there. */
+  | 'MAP_ARCHIVED';
 
 export interface MergeRefusal {
   code: MergeRefusalCode;
@@ -243,11 +247,26 @@ export function mergeRefusal(
  * refusals of a merge, except CI still running and the forge not yet knowing
  * whether it merges cleanly — those are what the approval waits for. A
  * conflict refuses: its fix changes the code, so the person must look again.
+ * No checks at all on a head pushed more than NO_CI_GRACE_MS ago refuses too:
+ * that is the "No CI, merge it by hand" case, decided with a normal merge.
+ * Within the grace (or when the push time is not known) it is approvable — CI
+ * may not have started yet; the approval itself never merges without CI.
  */
 export function approvalRefusal(
   pr: { state: 'open' | 'closed'; merged: boolean; draft: boolean; headSha: string; mergeable: boolean | null; number: number },
   checks: PrCheck[],
   expectedHeadSha: string,
+  headSince?: string | null,
+  now: Date = new Date(),
 ): MergeRefusal | null {
-  return mergeRefusal({ ...pr, mergeable: pr.mergeable ?? true }, checks.filter((c) => c.state !== 'pending'), expectedHeadSha);
+  const no = mergeRefusal({ ...pr, mergeable: pr.mergeable ?? true }, checks.filter((c) => c.state !== 'pending'), expectedHeadSha);
+  if (no) return no;
+  const pushed = headSince ? Date.parse(headSince) : NaN;
+  if (checks.length === 0 && !Number.isNaN(pushed) && now.getTime() - pushed >= NO_CI_GRACE_MS) {
+    return {
+      code: 'NO_CI',
+      message: `No CI ran on PR #${pr.number}'s head — there is nothing to wait for. If it should merge without CI, merge it by hand.`,
+    };
+  }
+  return null;
 }

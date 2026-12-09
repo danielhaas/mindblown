@@ -19,6 +19,9 @@
  *                 worked out mergeable yet) the person's yes is stored as
  *                 an approval of that head instead of refused — carried
  *                 out by services/prMergeApprovals.ts once CI is green.
+ *                 Not on an archived map, and not when no CI ran on the
+ *                 head past NO_CI_GRACE_MS (merge that by hand). A merge
+ *                 ends any standing approval of the PR.
  *   prsWaiting  — the open PRs waiting on a person.
  *
  * Which PR: the node's `linked_pr` mirror when it is open, else the PR the
@@ -59,6 +62,7 @@ import * as fleetEntityDb from '../db/fleets.js';
 import * as events from '../db/events.js';
 import * as reviewDb from '../db/mergeReviews.js';
 import * as approvalDb from '../db/prMergeApprovals.js';
+import { isMapArchived } from '../db/archived.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
 import { handlePrClosed } from '../sync/prSync.js';
 import { applyMergedPr } from '../sync/prMerged.js';
@@ -66,6 +70,7 @@ import { recordMergedPr } from '../sync/mergedPrCatchup.js';
 import { broadcast } from '../ws.js';
 import { loadTrustContext } from './trustPolicy.js';
 import { mapsInScope } from './approvals.js';
+import { tellApprovalsMerged } from './prMergeApprovalDm.js';
 
 /** A webhook snapshot older than this is refreshed by a pr_summary read. */
 export const SNAPSHOT_STALE_MS = 5 * 60 * 1000;
@@ -253,7 +258,7 @@ export async function mergePr(userId: string, mapId: string, nodeId: string, inp
     if (loc.code === 'NO_PR' || loc.code === 'NO_FORGE') return refused({ code: loc.code, message: loc.message });
     return loc;
   }
-  const { node, ctx, repo, number } = loc;
+  const { node, ctx, repo, number, snapshot, phase } = loc;
 
   let detail, checks, settings;
   try {
@@ -266,10 +271,18 @@ export async function mergePr(userId: string, mapId: string, nodeId: string, inp
     return forgeError(err, `read PR #${number} before merging`);
   }
   const no = mergeRefusal(detail, checks, input.expectedHeadSha);
-  if (no && input.whenCiPasses && (no.code === 'CI_RUNNING' || no.code === 'MERGEABLE_UNKNOWN')) {
-    // Everything else a merge refuses still refuses the approval (a conflict, red CI, draft, a moved head).
-    const lapse = approvalRefusal(detail, checks, input.expectedHeadSha);
+  // "When CI passes" waits for CI: running, mergeable not known yet, or no check registered yet (none is not a pass).
+  const waitsForCi = no ? no.code === 'CI_RUNNING' || no.code === 'MERGEABLE_UNKNOWN' : ciResult(checks) === 'none';
+  if (input.whenCiPasses && waitsForCi) {
+    // Everything else a merge refuses still refuses the approval (a conflict, red CI, draft, a moved head),
+    // and so does no CI past the grace: the push time from the mirror; the fleet's "No CI" says the grace is over.
+    const headSince = phase?.label === 'No CI' ? new Date(0).toISOString() : snapshot?.number === number ? snapshot.headSince : undefined;
+    const lapse = approvalRefusal(detail, checks, input.expectedHeadSha, headSince);
     if (lapse) return refused(lapse);
+    // An archived map is on hold: nothing is set up there to merge by itself.
+    if (await isMapArchived(mapId)) {
+      return refused({ code: 'MAP_ARCHIVED', message: 'This map is archived (on hold) — nothing merges by itself there. Unarchive it, or merge by hand once CI passed.' });
+    }
     const approvedAt = new Date();
     const row = await approvalDb.upsertApproval({
       mapId,
@@ -305,6 +318,13 @@ export async function mergePr(userId: string, mapId: string, nodeId: string, inp
   }
 
   // The merge stands from here; the trail below is best effort.
+  // A standing "merge when CI passes" of this PR is done with: drop it, its DM says merged.
+  try {
+    const ended = await approvalDb.deleteApprovalsForPr(node.id, number);
+    if (ended.length > 0) await tellApprovalsMerged(ended, userId, detail.headSha);
+  } catch (err) {
+    console.warn(`[merge-pr] ${repo}#${number}: merged, but its standing approval was not closed:`, err instanceof Error ? err.message : err);
+  }
   const [user] = await db.select({ name: users.name }).from(users).where(eq(users.id, userId));
   const mergedBy = user?.name ?? null;
   const landedOnDefault = detail.base === settings.defaultBranch;

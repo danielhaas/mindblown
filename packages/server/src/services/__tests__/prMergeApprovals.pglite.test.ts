@@ -19,11 +19,28 @@ vi.mock('../../lib/githubContext.js', async (importOriginal) => ({
 const slack = vi.hoisted(() => ({ updateMessage: vi.fn(), forget: vi.fn() }));
 vi.mock('../../lib/slack.js', async (orig) => ({ ...(await orig<typeof import('../../lib/slack.js')>()), updateMessage: slack.updateMessage }));
 vi.mock('../slack.js', () => ({ forgetSlackPrReads: slack.forget }));
+// A run's list can be stale (a run in flight while someone approves a newer head): a test hands it an old row.
+const listed = vi.hoisted(() => ({ override: null as unknown[] | null }));
+vi.mock('../../db/prMergeApprovals.js', async (orig) => {
+  const real = await orig<typeof import('../../db/prMergeApprovals.js')>();
+  return {
+    ...real,
+    listApprovals: async (...args: Parameters<typeof real.listApprovals>) => {
+      if (listed.override) {
+        const rows = listed.override as Awaited<ReturnType<typeof real.listApprovals>>;
+        listed.override = null;
+        return rows;
+      }
+      return real.listApprovals(...args);
+    },
+  };
+});
 
 import { createForgeClient, type ForgeFetch } from '@mindblown/integrations';
 import { MERGE_APPROVAL_TTL_MS, type LinkedPrState } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { users, workspaces, maps, nodes, changeEvents, prMergeApprovals } from '../../db/schema.js';
+import { NO_CI_GRACE_MS } from '@mindblown/core';
 import { truncateAll } from '../../test/pgliteDb.js';
 import { getGitHubContextForMap } from '../../lib/githubContext.js';
 import { setSlackMessage } from '../../db/prMergeApprovals.js';
@@ -37,7 +54,7 @@ interface Call { method: string; path: string; body: unknown }
 
 /** A GitHub forge with PR #12 on o/r whose head, CI and mergeable the test moves. */
 function github() {
-  const pr = { headSha: SHA, ci: 'running' as 'running' | 'green' | 'red', mergeable: true as boolean | null, merged: false, state: 'open' };
+  const pr = { headSha: SHA, ci: 'running' as 'running' | 'green' | 'red' | 'none', mergeable: true as boolean | null, merged: false, state: 'open' };
   const calls: Call[] = [];
   const wire = () => ({
     number: 12, title: 'Dark mode', body: 'Closes #5', state: pr.state, merged: pr.merged, draft: false,
@@ -61,13 +78,19 @@ function github() {
     },
   };
   const apiBaseUrl = 'https://api.github.com';
+  const hooks = { beforePrRead: null as null | (() => Promise<void>) };
   const fetchImpl: ForgeFetch = async (url, init) => {
     const path = url.slice(apiBaseUrl.length).split('?')[0];
+    if (init.method === 'GET' && path === '/repos/o/r/pulls/12' && hooks.beforePrRead) {
+      const h = hooks.beforePrRead;
+      hooks.beforePrRead = null;
+      await h();
+    }
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ method: init.method, path, body });
     const h =
       routes[`${init.method} ${path}`] ??
-      (path === `/repos/o/r/commits/${pr.headSha}/check-runs` ? () => ({ status: 200, body: { check_runs: [run()] } }) : null) ??
+      (path === `/repos/o/r/commits/${pr.headSha}/check-runs` ? () => ({ status: 200, body: { check_runs: pr.ci === 'none' ? [] : [run()] } }) : null) ??
       (path === `/repos/o/r/commits/${pr.headSha}/status` ? () => ({ status: 200, body: { statuses: [] } }) : null);
     const res = h ? h(body) : { status: 404, body: { message: 'not found' } };
     const text = res.body === undefined ? '' : JSON.stringify(res.body);
@@ -75,7 +98,7 @@ function github() {
   };
   const forge = createForgeClient({ kind: 'github', token: 't' }, fetchImpl);
   vi.mocked(getGitHubContextForMap).mockResolvedValue({ owner: 'o', repo: 'r', token: 't', forge });
-  return { pr, calls, merges: () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/merge')) };
+  return { pr, calls, forge, hooks, merges: () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/merge')) };
 }
 
 const snapshot = (): LinkedPrState => ({
@@ -276,5 +299,158 @@ describe('merge when CI passes', () => {
     expect(outcomes.filter((o) => o === 'merged')).toHaveLength(1);
     expect(outcomes).not.toContain('lapsed');
     expect(forge.merges()).toHaveLength(1);
+  });
+
+  it('no CI registered yet, then mergeable true with still no checks: not merged — it waits for CI', async () => {
+    const s = await seed();
+    const forge = github();
+    // Right after a push: GitHub does not know mergeable yet, and no check is registered.
+    forge.pr.ci = 'none';
+    forge.pr.mergeable = null;
+    expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true })).toMatchObject({ approved: true });
+    forge.pr.mergeable = true;
+    expect(await runMergeApprovals()).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'waiting', reason: 'NO_CI' }]);
+    expect(forge.merges()).toHaveLength(0);
+    expect(await approvals()).toHaveLength(1);
+    // CI shows up and passes: now it merges.
+    forge.pr.ci = 'green';
+    expect(await runMergeApprovals()).toMatchObject([{ outcome: 'merged' }]);
+  });
+
+  it('24 h with no CI at all: lapsed "no CI ran", not merged', async () => {
+    const s = await seed();
+    const forge = github();
+    forge.pr.ci = 'none';
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true });
+    await setSlackMessage(s.node.id, SHA, { channel: 'D0DM', ts: '1.2', summary: 'Navy App: Dark mode' });
+    const later = new Date(Date.now() + MERGE_APPROVAL_TTL_MS + 60_000);
+    expect(await runMergeApprovals(undefined, later)).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'lapsed', reason: 'no CI ran on it within 24 h of the approval' }]);
+    expect(forge.merges()).toHaveLength(0);
+    expect(await approvals()).toHaveLength(0);
+    expect(slack.updateMessage.mock.calls[0][2].text).toContain('lapsed — no CI ran on it within 24 h');
+  });
+
+  it('no checks on a head pushed past the grace cannot be approved: that is "No CI, merge it by hand"', async () => {
+    const s = await seed();
+    const forge = github();
+    forge.pr.ci = 'none';
+    forge.pr.mergeable = null;
+    const pushed = new Date(Date.now() - NO_CI_GRACE_MS - 60_000).toISOString();
+    await db.update(nodes).set({ linkedPr: { ...snapshot(), headSince: pushed } }).where(eq(nodes.id, s.node.id));
+    expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true })).toMatchObject({ merged: false, code: 'NO_CI' });
+    expect(await approvals()).toHaveLength(0);
+  });
+
+  it("a stale run for head X that finds the head moved leaves the newer approval of head Y alone", async () => {
+    const s = await seed();
+    const forge = github();
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true });
+    await setSlackMessage(s.node.id, SHA, { channel: 'D0DM', ts: '1.2', summary: 'Navy App: Dark mode' });
+    const [staleX] = await approvals();
+    // X's run has claimed and is reading the PR when someone pushes Y and the person approves Y from a new DM
+    // (same row id, claim cleared).
+    forge.hooks.beforePrRead = async () => {
+      forge.pr.headSha = NEW_SHA;
+      expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: NEW_SHA, whenCiPasses: true })).toMatchObject({ approved: true, headSha: NEW_SHA });
+      await setSlackMessage(s.node.id, NEW_SHA, { channel: 'D0DM', ts: '3.4', summary: 'Navy App: Dark mode' });
+    };
+    // X's run gets HEAD_MOVED.
+    expect(await runMergeApprovals()).toMatchObject([{ outcome: 'lapsed', reason: 'someone pushed to the PR since you approved it' }]);
+    // A run that listed X before Y was approved cannot even take Y's row.
+    listed.override = [staleX];
+    expect(await runMergeApprovals()).toMatchObject([{ outcome: 'busy' }]);
+    const [y] = await approvals();
+    expect(y).toMatchObject({ id: staleX.id, headSha: NEW_SHA, claimedAt: null, slackTs: '3.4' });
+    // No DM of Y's was rewritten as lapsed.
+    expect(slack.updateMessage).not.toHaveBeenCalled();
+    // Y still merges once its CI passes.
+    forge.pr.ci = 'green';
+    expect(await runMergeApprovals()).toMatchObject([{ outcome: 'merged' }]);
+    expect(forge.merges()).toEqual([expect.objectContaining({ body: expect.objectContaining({ sha: NEW_SHA }) })]);
+  });
+
+  it('found merged at the approved head (a run died after its merge): the DM says merged, not "not merged"', async () => {
+    const s = await seed();
+    const forge = github();
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true });
+    await setSlackMessage(s.node.id, SHA, { channel: 'D0DM', ts: '1.2', summary: 'Navy App: Dark mode' });
+    forge.pr.merged = true;
+    forge.pr.state = 'closed';
+    expect(await runMergeApprovals()).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'merged' }]);
+    expect(await approvals()).toHaveLength(0);
+    const text: string = slack.updateMessage.mock.calls[0][2].text;
+    expect(text).toMatch(/^Merged — PR #12 is in \(approved \d\d:\d\d UTC\)/);
+    expect(text).not.toContain('Not merged');
+  });
+
+  it('found merged at another head: "merged elsewhere", without "Not merged"', async () => {
+    const s = await seed();
+    const forge = github();
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true });
+    await setSlackMessage(s.node.id, SHA, { channel: 'D0DM', ts: '1.2', summary: 'Navy App: Dark mode' });
+    forge.pr.headSha = NEW_SHA;
+    forge.pr.merged = true;
+    forge.pr.state = 'closed';
+    expect(await runMergeApprovals()).toMatchObject([{ outcome: 'lapsed', reason: 'it was merged elsewhere' }]);
+    const text: string = slack.updateMessage.mock.calls[0][2].text;
+    expect(text).toContain('PR #12 was merged elsewhere');
+    expect(text).not.toContain('Not merged');
+  });
+
+  it('a person merging the PR by hand ends the standing approval; its DM says who merged', async () => {
+    const s = await seed();
+    const forge = github();
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true });
+    await setSlackMessage(s.node.id, SHA, { channel: 'D0DM', ts: '1.2', summary: 'Navy App: Dark mode' });
+    forge.pr.ci = 'green';
+    expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA })).toMatchObject({ merged: true });
+    expect(await approvals()).toHaveLength(0);
+    expect(slack.updateMessage.mock.calls[0][2].text).toMatch(/^Dan merged PR #12/);
+    expect(await runMergeApprovals()).toEqual([]);
+  });
+
+  it('no forge token for a moment (installation token not minted): claim released, approval kept', async () => {
+    const s = await seed();
+    const forge = github();
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true });
+    // The map is bound to an App installation; minting its token fails and there is no PAT to fall back to.
+    await db.update(maps).set({ githubInstallationId: '42', githubRepoOwner: 'o', githubRepoName: 'r' }).where(eq(maps.id, s.map.id));
+    vi.mocked(getGitHubContextForMap).mockResolvedValue(null);
+    expect(await runMergeApprovals()).toMatchObject([{ outcome: 'retry' }]);
+    const [row] = await approvals();
+    expect(row).toMatchObject({ headSha: SHA, claimedAt: null });
+    // Back: it merges.
+    vi.mocked(getGitHubContextForMap).mockResolvedValue({ owner: 'o', repo: 'r', token: 't', forge: forge.forge });
+    forge.pr.ci = 'green';
+    expect(await runMergeApprovals()).toMatchObject([{ outcome: 'merged' }]);
+  });
+
+  it('no forge connection bound at all: lapsed', async () => {
+    const s = await seed();
+    github();
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true });
+    vi.mocked(getGitHubContextForMap).mockResolvedValue(null);
+    expect(await runMergeApprovals()).toMatchObject([{ outcome: 'lapsed', reason: 'the map has no forge connection any more' }]);
+    expect(await approvals()).toHaveLength(0);
+  });
+
+  it('an archived map: approvals are not carried out, lapse at expiry; approving there is refused', async () => {
+    const s = await seed();
+    const forge = github();
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true });
+    await setSlackMessage(s.node.id, SHA, { channel: 'D0DM', ts: '1.2', summary: 'Navy App: Dark mode' });
+    await db.update(maps).set({ archivedAt: new Date() }).where(eq(maps.id, s.map.id));
+    forge.pr.ci = 'green';
+    // Sweep and webhook alike.
+    expect(await runMergeApprovals()).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'waiting', reason: 'MAP_ARCHIVED' }]);
+    expect(await runMergeApprovals({ repo: 'o/r', prNumbers: [12], headSha: SHA })).toMatchObject([{ outcome: 'waiting', reason: 'MAP_ARCHIVED' }]);
+    expect(forge.merges()).toHaveLength(0);
+    expect(await approvals()).toHaveLength(1);
+    const later = new Date(Date.now() + MERGE_APPROVAL_TTL_MS + 60_000);
+    expect(await runMergeApprovals(undefined, later)).toMatchObject([{ outcome: 'lapsed', reason: 'the map is archived' }]);
+    expect(slack.updateMessage.mock.calls[0][2].text).toContain('lapsed — the map is archived');
+    forge.pr.ci = 'running';
+    expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true })).toMatchObject({ merged: false, code: 'MAP_ARCHIVED' });
+    expect(await approvals()).toHaveLength(0);
   });
 });

@@ -6,10 +6,14 @@
  *       webhook names): read the PR from the map's forge. Still running →
  *       keep waiting. Green → merge through mergePr as the approver, pinned
  *       to the approved head — every refusal of a merge still applies, never
- *       forced. The approval lapses (row dropped, reason logged, the DM it
- *       came from says why) when the head moved, CI turned red, the PR
- *       conflicts, went draft, closed or merged elsewhere, the approver may no
- *       longer merge, or MERGE_APPROVAL_TTL_MS passed. With the row gone the
+ *       forced, and never without CI: no check at all keeps it waiting. The
+ *       approval lapses (row dropped, reason logged, the DM it came from says
+ *       why) when the head moved, CI turned red, the PR conflicts, went
+ *       draft, closed or merged elsewhere, the approver may no longer merge,
+ *       or MERGE_APPROVAL_TTL_MS passed (no CI ran, or it never passed). On
+ *       an archived map (on hold) it is not carried out and lapses at expiry.
+ *       Found merged at the approved head (a run that died after its merge),
+ *       the DM says it is in. With the row gone the
  *       PR waits on a person again: prs_waiting and the Slack round offer it
  *       afresh, for its new state.
  *
@@ -21,13 +25,12 @@
  * post-merge flow (afterMerge — ticket done, claim and the worker's wait note
  * released) runs as on any person's merge.
  */
-import { approvalRefusal, mergeRefusal, slackDoneMessage, slackEscape, slackTime, type MergeRefusal } from '@mindblown/core';
+import { approvalRefusal, ciResult, mergeRefusal, slackTime, type MergeRefusal } from '@mindblown/core';
 import * as approvalDb from '../db/prMergeApprovals.js';
-import { userAnswerer } from '../db/answerer.js';
-import { getGitHubContextForMap } from '../lib/githubContext.js';
-import { updateMessage } from '../lib/slack.js';
+import { isMapArchived } from '../db/archived.js';
+import { getGitHubContextForMap, getMapForgeKind } from '../lib/githubContext.js';
 import { mergePr } from './prMerge.js';
-import { forgetSlackPrReads } from './slack.js';
+import { editApprovalDm, tellApprovalsMerged } from './prMergeApprovalDm.js';
 
 /** How often the sweep looks at standing approvals. */
 export const MERGE_APPROVAL_SWEEP_MS = 2 * 60 * 1000;
@@ -66,33 +69,53 @@ export async function runMergeApprovals(
   return out;
 }
 
+const EXPIRED = 'CI did not pass within 24 h of the approval';
+const ARCHIVED = 'the map is archived';
+
 async function carryOut(a: approvalDb.ApprovalRow, now: Date): Promise<ApprovalOutcome> {
   const base = { nodeId: a.nodeId, number: a.prNumber };
-  if (!(await approvalDb.claim(a.id, now))) return { ...base, outcome: 'busy' };
+  const expired = a.expiresAt.getTime() <= now.getTime();
+  // An archived map is on hold: its approvals are not carried out; they stay until they expire.
+  const archived = await isMapArchived(a.mapId);
+  if (archived && !expired) return { ...base, outcome: 'waiting', reason: 'MAP_ARCHIVED' };
+  if (!(await approvalDb.claim(a, now))) return { ...base, outcome: 'busy' };
   const retry = async (reason: string): Promise<ApprovalOutcome> => {
-    await approvalDb.release(a.id);
+    await approvalDb.release(a);
     return { ...base, outcome: 'retry', reason };
   };
+  const wait = async (reason: string): Promise<ApprovalOutcome> => {
+    await approvalDb.release(a);
+    return { ...base, outcome: 'waiting', reason };
+  };
   try {
-    if (a.expiresAt.getTime() <= now.getTime()) return await lapse(a, 'CI did not pass within 24 h of the approval');
+    if (archived) return await lapse(a, ARCHIVED);
 
     const ctx = await getGitHubContextForMap(a.mapId);
-    if (!ctx) return await lapse(a, 'the map has no forge connection any more');
+    if (!ctx) {
+      if (expired) return await lapse(a, EXPIRED);
+      // No token right now (an installation token that could not be minted) is not "no connection": next sweep.
+      if (await getMapForgeKind(a.mapId)) return await retry("could not get a token for the map's forge");
+      return await lapse(a, 'the map has no forge connection any more');
+    }
     if (`${ctx.owner}/${ctx.repo}`.toLowerCase() !== a.repo.toLowerCase()) return await lapse(a, `the map's forge connection is no longer for ${a.repo}`);
     let detail, checks;
     try {
       detail = await ctx.forge.getPullRequestDetail(ctx.owner, ctx.repo, a.prNumber);
       checks = await ctx.forge.listCommitChecks(ctx.owner, ctx.repo, detail.headSha);
     } catch (err) {
+      if (expired) return await lapse(a, EXPIRED);
       return await retry(err instanceof Error ? err.message : String(err));
     }
+    if (detail.merged) return await foundMerged(a, detail);
+    if (expired) return await lapse(a, checks.length === 0 ? 'no CI ran on it within 24 h of the approval' : EXPIRED);
     const stop = approvalRefusal(detail, checks, a.headSha);
     if (stop) return await lapse(a, lapseReason(stop, a.prNumber));
     const pending = mergeRefusal(detail, checks, a.headSha);
-    if (pending) {
-      await approvalDb.release(a.id);
-      return { ...base, outcome: 'waiting', reason: pending.code };
-    }
+    if (pending) return await wait(pending.code);
+    // The approval was for CI passing: no check at all is not a pass — CI may not have started. Wait (until expiry).
+    if (ciResult(checks) !== 'success') return await wait('NO_CI');
+    // Archived since this run began: on hold, the approval ends.
+    if (await isMapArchived(a.mapId)) return await lapse(a, ARCHIVED);
 
     const res = await mergePr(a.userId, a.mapId, a.nodeId, {
       expectedHeadSha: a.headSha,
@@ -103,15 +126,18 @@ async function carryOut(a: approvalDb.ApprovalRow, now: Date): Promise<ApprovalO
       return res.status === 502 ? await retry(res.message) : await lapse(a, res.message);
     }
     if (res.merged) {
-      await approvalDb.deleteApproval(a.id);
-      await tellMerged(a).catch((err) => console.warn(`[merge-when-ci] ${a.repo}#${a.prNumber}: merged, but the DM edit failed:`, err));
+      // mergePr ended the approval and told its DM; this only catches a row its best-effort cleanup left.
+      const left = await approvalDb.deleteApproval(a);
+      if (left) await tellApprovalsMerged([left], a.userId, a.headSha);
       console.info(`[merge-when-ci] ${a.repo}#${a.prNumber} merged as ${a.userId} at ${a.headSha.slice(0, 10)} (approved ${a.approvedAt.toISOString()})`);
       return { ...base, outcome: 'merged' };
     }
     if (res.approved) return { ...base, outcome: 'waiting' }; // not asked for; unreachable
-    if (res.code === 'CI_RUNNING' || res.code === 'MERGEABLE_UNKNOWN') {
-      await approvalDb.release(a.id);
-      return { ...base, outcome: 'waiting', reason: res.code };
+    if (res.code === 'CI_RUNNING' || res.code === 'MERGEABLE_UNKNOWN') return await wait(res.code);
+    if (res.code === 'NOT_OPEN') {
+      // Merged between the read above and mergePr's own: say how, not "not merged".
+      const now2 = await ctx.forge.getPullRequestDetail(ctx.owner, ctx.repo, a.prNumber).catch(() => null);
+      if (now2?.merged) return await foundMerged(a, now2);
     }
     return await lapse(a, lapseReason(res, a.prNumber));
   } catch (err) {
@@ -120,34 +146,41 @@ async function carryOut(a: approvalDb.ApprovalRow, now: Date): Promise<ApprovalO
   }
 }
 
-/** Drop the approval, log why, and say so in the DM it came from. The PR then waits on a person again. */
-async function lapse(a: approvalDb.ApprovalRow, reason: string): Promise<ApprovalOutcome> {
-  await approvalDb.deleteApproval(a.id);
-  console.info(`[merge-when-ci] approval of ${a.repo}#${a.prNumber} at ${a.headSha.slice(0, 10)} by ${a.userId} lapsed: ${reason}`);
-  forgetSlackPrReads(a.userId);
-  if (a.slackChannel && a.slackTs) {
-    const line = `Approval of PR #${a.prNumber} lapsed — ${reason}. Not merged; if it still waits on you, a new message follows.`;
-    const res = await updateMessage(a.slackChannel, a.slackTs, slackDoneMessage(a.slackSummary ?? `PR #${a.prNumber}`, line)).catch((err) => ({
-      ok: false as const,
-      error: err instanceof Error ? err.message : String(err),
-    }));
-    if (!res.ok) console.warn(`[merge-when-ci] ${a.repo}#${a.prNumber}: lapse DM edit failed: ${res.error}`);
+/**
+ * The PR is merged already — by this service in a run that died before it
+ * dropped the row, or on the forge directly. Merged at the approved head: the
+ * DM says it is in. At another head: merged elsewhere — never "not merged".
+ */
+async function foundMerged(a: approvalDb.ApprovalRow, detail: { headSha: string }): Promise<ApprovalOutcome> {
+  const base = { nodeId: a.nodeId, number: a.prNumber };
+  const atApproved = detail.headSha.toLowerCase().startsWith(a.headSha.toLowerCase());
+  const row = await approvalDb.deleteApproval(a);
+  if (atApproved) {
+    console.info(`[merge-when-ci] ${a.repo}#${a.prNumber} found merged at the approved head ${a.headSha.slice(0, 10)}; approval closed`);
+    if (row) {
+      const at = slackTime(a.approvedAt.toISOString());
+      await editApprovalDm(row, { text: `Merged — PR #${a.prNumber} is in (approved ${at.plain})`, mrkdwn: `Merged — PR #${a.prNumber} is in (approved ${at.mrkdwn})` });
+    }
+    return { ...base, outcome: 'merged' };
   }
-  return { nodeId: a.nodeId, number: a.prNumber, outcome: 'lapsed', reason };
+  const reason = 'it was merged elsewhere';
+  console.info(`[merge-when-ci] approval of ${a.repo}#${a.prNumber} at ${a.headSha.slice(0, 10)} closed: merged elsewhere at ${detail.headSha.slice(0, 10)}`);
+  if (row) await editApprovalDm(row, `PR #${a.prNumber} was merged elsewhere (not at the head you approved) — your approval is closed`);
+  return { ...base, outcome: 'lapsed', reason };
 }
 
-/** "Dan merged PR #N (approved HH:MM, merged when CI passed)" in the DM the approval came from. */
-async function tellMerged(a: approvalDb.ApprovalRow): Promise<void> {
-  forgetSlackPrReads(a.userId);
-  if (!a.slackChannel || !a.slackTs) return;
-  const by = await userAnswerer(a.userId);
-  const at = slackTime(a.approvedAt.toISOString());
-  const head = `${by} merged PR #${a.prNumber}`;
-  const tail = ', merged when CI passed)';
-  const res = await updateMessage(
-    a.slackChannel,
-    a.slackTs,
-    slackDoneMessage(a.slackSummary ?? `PR #${a.prNumber}`, { text: `${head} (approved ${at.plain}${tail}`, mrkdwn: `${slackEscape(head)} (approved ${at.mrkdwn}${tail}` }),
-  );
-  if (!res.ok) console.warn(`[merge-when-ci] ${a.repo}#${a.prNumber}: merged, but the DM edit failed: ${res.error}`);
+/**
+ * Drop the approval, log why, and say so in the DM it came from. The PR then
+ * waits on a person again. Only this approval — this id at this head: a run
+ * for an older head never drops (or rewrites the DM of) a newer approval.
+ */
+async function lapse(a: approvalDb.ApprovalRow, reason: string): Promise<ApprovalOutcome> {
+  const row = await approvalDb.deleteApproval(a);
+  if (row) {
+    console.info(`[merge-when-ci] approval of ${a.repo}#${a.prNumber} at ${a.headSha.slice(0, 10)} by ${a.userId} lapsed: ${reason}`);
+    await editApprovalDm(row, `Approval of PR #${a.prNumber} lapsed — ${reason}. Not merged; if it still waits on you, a new message follows.`);
+  } else {
+    console.info(`[merge-when-ci] approval of ${a.repo}#${a.prNumber} at ${a.headSha.slice(0, 10)} was replaced or gone before it lapsed (${reason}); left alone`);
+  }
+  return { nodeId: a.nodeId, number: a.prNumber, outcome: 'lapsed', reason };
 }

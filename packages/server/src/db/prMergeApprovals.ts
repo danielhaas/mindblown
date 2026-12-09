@@ -31,12 +31,18 @@ export async function upsertApproval(a: NewApproval): Promise<ApprovalRow> {
   return row;
 }
 
-/** The DM the ticket's approval (of `headSha`) came from — rewritten when it merges or lapses. */
-export async function setSlackMessage(nodeId: string, headSha: string, slack: { channel: string; ts: string; summary: string }): Promise<void> {
-  await db
+/**
+ * The DM the ticket's approval (of `headSha`) came from — rewritten when it
+ * merges or lapses. false = no such approval any more (carried out or lapsed
+ * before the DM was recorded): the caller tells the DM itself.
+ */
+export async function setSlackMessage(nodeId: string, headSha: string, slack: { channel: string; ts: string; summary: string }): Promise<boolean> {
+  const rows = await db
     .update(prMergeApprovals)
     .set({ slackChannel: slack.channel, slackTs: slack.ts, slackSummary: slack.summary })
-    .where(and(eq(prMergeApprovals.nodeId, nodeId), eq(prMergeApprovals.headSha, headSha)));
+    .where(and(eq(prMergeApprovals.nodeId, nodeId), eq(prMergeApprovals.headSha, headSha.toLowerCase())))
+    .returning({ id: prMergeApprovals.id });
+  return rows.length > 0;
 }
 
 /** Every approval, or those for some PRs of one repo (a check_suite webhook). */
@@ -53,16 +59,23 @@ export async function listApprovals(filter?: { repo: string; prNumbers: number[]
 }
 
 /**
+ * The row of this approval — the id AND the head it approved. An upsert keeps
+ * the id when someone approves a newer head; a run still busy with the old
+ * head must not release or drop the new approval.
+ */
+const thisApproval = (a: { id: string; headSha: string }) => and(eq(prMergeApprovals.id, a.id), eq(prMergeApprovals.headSha, a.headSha));
+
+/**
  * Take an approval for one merge attempt: true for exactly one caller (the
  * webhook and the sweep, or two API processes, never both merge).
  */
-export async function claim(id: string, now: Date = new Date()): Promise<boolean> {
+export async function claim(a: { id: string; headSha: string }, now: Date = new Date()): Promise<boolean> {
   const rows = await db
     .update(prMergeApprovals)
     .set({ claimedAt: now })
     .where(
       and(
-        eq(prMergeApprovals.id, id),
+        thisApproval(a),
         or(isNull(prMergeApprovals.claimedAt), lt(prMergeApprovals.claimedAt, new Date(now.getTime() - CLAIM_STALE_MS))),
       ),
     )
@@ -71,12 +84,26 @@ export async function claim(id: string, now: Date = new Date()): Promise<boolean
 }
 
 /** The attempt ended without a decision (forge unreachable): the next sweep tries again. */
-export async function release(id: string): Promise<void> {
-  await db.update(prMergeApprovals).set({ claimedAt: null }).where(eq(prMergeApprovals.id, id));
+export async function release(a: { id: string; headSha: string }): Promise<void> {
+  await db.update(prMergeApprovals).set({ claimedAt: null }).where(thisApproval(a));
 }
 
-export async function deleteApproval(id: string): Promise<void> {
-  await db.delete(prMergeApprovals).where(eq(prMergeApprovals.id, id));
+/**
+ * Drop this approval; returns the row as it was dropped (its DM reference
+ * included, even one recorded after the caller read it), or null when it was
+ * already gone or replaced by an approval of another head.
+ */
+export async function deleteApproval(a: { id: string; headSha: string }): Promise<ApprovalRow | null> {
+  const [row] = await db.delete(prMergeApprovals).where(thisApproval(a)).returning();
+  return row ?? null;
+}
+
+/** A merge of the ticket's PR ends any standing approval of it (whoever merged, at whatever head). */
+export async function deleteApprovalsForPr(nodeId: string, prNumber: number): Promise<ApprovalRow[]> {
+  return db
+    .delete(prMergeApprovals)
+    .where(and(eq(prMergeApprovals.nodeId, nodeId), eq(prMergeApprovals.prNumber, prNumber)))
+    .returning();
 }
 
 /** The standing approvals of these tickets, as surfaces show them (who, when, which head). */

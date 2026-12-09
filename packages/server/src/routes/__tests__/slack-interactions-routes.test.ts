@@ -41,6 +41,7 @@ const m = vi.hoisted(() => ({
   getPermission: vi.fn(),
   broadcast: vi.fn(),
   setApprovalSlack: vi.fn(),
+  endedLine: vi.fn(),
 }));
 
 vi.mock('../../services/asks.js', () => {
@@ -63,6 +64,7 @@ vi.mock('../../lib/slack.js', async (orig) => ({
 vi.mock('../../services/prMerge.js', () => ({ mergePr: m.mergePr, mergerRefusal: m.mergerRefusal, prSummary: m.prSummary }));
 vi.mock('../../services/slack.js', () => ({ forgetSlackPrReads: m.forgetSlackPrReads }));
 vi.mock('../../db/prMergeApprovals.js', () => ({ setSlackMessage: m.setApprovalSlack }));
+vi.mock('../../services/prMergeApprovalDm.js', () => ({ endedBeforeRecordedLine: m.endedLine }));
 // Every Mark deployed goes through the one landed check (#731).
 vi.mock('../../services/landedCheck.js', () => ({ markDeployedLanded: m.markDeployed }));
 vi.mock('../../db/permissions.js', () => ({ getPermission: m.getPermission, hasPermission: (p: string | null, need: string) => !!p && (need !== 'edit' || p !== 'view') }));
@@ -527,7 +529,7 @@ describe('merging a PR from a DM (#711)', () => {
   it('"Merge when CI passes" submitted: approved, the dialog says so, the DM says who approved when — no buttons — and the approval knows the DM', async () => {
     const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def', whenCiPasses: true });
     m.updateView.mockResolvedValue({ ok: true });
-    m.setApprovalSlack.mockResolvedValue(undefined);
+    m.setApprovalSlack.mockResolvedValue(true);
     m.mergePr.mockResolvedValueOnce({
       merged: false, approved: true, repo: 'o/r', number: 12, url: 'u', headSha: 'abc1234def',
       approvedAt: '2026-12-09T08:30:00.000Z', expiresAt: '2026-12-10T08:30:00.000Z',
@@ -542,9 +544,31 @@ describe('merging a PR from a DM (#711)', () => {
     expect(dm.text).toBe('Dan approved PR #12 at 08:30 UTC — merges when CI passes — MindBlown: Payments');
     expect(dm.blocks[0].text?.text).toContain(`<!date^${Date.parse('2026-12-09T08:30:00.000Z') / 1000}^{time}|08:30 UTC>`);
     expect(dm.blocks.some((b) => b.type === 'actions')).toBe(false);
-    expect(m.setApprovalSlack).toHaveBeenCalledWith('n1', 'abc1234def', { channel: 'D0DM', ts: '111.222', summary: 'MindBlown: Payments' });
+    await vi.waitFor(() => expect(m.setApprovalSlack).toHaveBeenCalledWith('n1', 'abc1234def', { channel: 'D0DM', ts: '111.222', summary: 'MindBlown: Payments' }));
+    // Recorded: the run that carries it out rewrites the DM from here; nothing more now.
+    expect(m.endedLine).not.toHaveBeenCalled();
+    expect(m.updateMessage).toHaveBeenCalledTimes(1);
     expect(m.reopenItem).not.toHaveBeenCalled();
     expect(m.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('"Merge when CI passes" carried out by a webhook before the DM was recorded: the DM ends on the merged line, not "approved"', async () => {
+    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def', whenCiPasses: true });
+    m.updateView.mockResolvedValue({ ok: true });
+    // The approval row is gone by the time the DM is recorded: the check_suite run merged it with no DM to edit.
+    m.setApprovalSlack.mockResolvedValue(false);
+    m.endedLine.mockResolvedValue('Dan merged PR #12 (approved 08:30 UTC, merged when CI passed)');
+    m.mergePr.mockResolvedValueOnce({
+      merged: false, approved: true, repo: 'o/r', number: 12, url: 'u', headSha: 'abc1234def',
+      approvedAt: '2026-12-09T08:30:00.000Z', expiresAt: '2026-12-10T08:30:00.000Z',
+    });
+    const app = await buildApp();
+    await app.inject(signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_MERGE_VIEW, private_metadata: ctx } }));
+    await vi.waitFor(() => expect(m.updateMessage).toHaveBeenCalledTimes(2));
+    expect(m.endedLine).toHaveBeenCalledWith({ mapId: 'm1', prNumber: 12, headSha: 'abc1234def', userId: 'u1', approvedAt: new Date('2026-12-09T08:30:00.000Z') });
+    // "approved" first, then — as the last word — merged.
+    expect((m.updateMessage.mock.calls[0][2] as { text: string }).text).toMatch(/^Dan approved PR #12/);
+    expect((m.updateMessage.mock.calls[1][2] as { text: string }).text).toBe('Dan merged PR #12 (approved 08:30 UTC, merged when CI passed) — MindBlown: Payments');
   });
 
   it('an early exit (already handled) shows in the dialog too', async () => {

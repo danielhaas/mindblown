@@ -46,6 +46,7 @@ import * as permDb from '../db/permissions.js';
 import type { DeployedResult } from '@mindblown/core';
 import { forgetSlackPrReads } from './slack.js';
 import * as approvalDb from '../db/prMergeApprovals.js';
+import { endedBeforeRecordedLine } from './prMergeApprovalDm.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -257,16 +258,25 @@ async function performMerge(
     if ('merged' in out && out.approved) {
       claimed = false;
       forgetSlackPrReads(userId);
-      await approvalDb
-        .setSlackMessage(nodeId, out.headSha, { channel, ts, summary })
-        .catch((err) => console.warn(`[slack] ${value.key}: approved, but the DM was not recorded on it:`, err));
       const by = await userAnswerer(userId);
       const at = slackTime(out.approvedAt);
       const head = `${by} approved PR #${out.number} at `;
       const tail = ' — merges when CI passes';
       await tell(`✅ Approved — PR #${out.number} merges when CI passes`, false);
+      // The DM says "approved" first, then is recorded on the approval: a run that carries it out (or lets
+      // it lapse) from then on rewrites it after us. Not recorded = the approval already ended in between
+      // (a check_suite webhook was quicker) with no DM to tell — so this says how it ended, not "approved".
       const res = await updateMessage(channel, ts, slackDoneMessage(summary, { text: `${head}${at.plain}${tail}`, mrkdwn: `${slackEscape(head)}${at.mrkdwn}${tail}` }));
       if (!res.ok) console.warn(`[slack] ${value.key}: approved, but the DM edit failed: ${res.error}`);
+      const recorded = await approvalDb.setSlackMessage(nodeId, out.headSha, { channel, ts, summary }).catch((err) => {
+        console.warn(`[slack] ${value.key}: approved, but the DM was not recorded on it:`, err);
+        return true; // unknown: leave the DM as it is
+      });
+      if (!recorded) {
+        const line = await endedBeforeRecordedLine({ mapId, prNumber: out.number, headSha: out.headSha, userId, approvedAt: new Date(out.approvedAt) });
+        const again = await updateMessage(channel, ts, slackDoneMessage(summary, line));
+        if (!again.ok) console.warn(`[slack] ${value.key}: the approval ended before its DM was recorded, and the DM edit failed: ${again.error}`);
+      }
       return;
     }
     if (!('merged' in out) || !out.merged) {

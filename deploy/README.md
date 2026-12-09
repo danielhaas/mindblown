@@ -80,7 +80,7 @@ cd /opt
 git clone <your-repo-url> mindblown
 chown -R mindblown:mindblown /opt/mindblown
 
-sudo -u mindblown bash <<'EOF'
+runuser -u mindblown -- bash -euo pipefail <<'EOF'
 cd /opt/mindblown
 pnpm install --frozen-lockfile
 deploy/build.sh
@@ -345,7 +345,7 @@ No Fail, no follow-up tickets.
 ## Updates / redeploys
 
 ```bash
-sudo -u mindblown bash -euo pipefail <<'EOF' && systemctl restart mindblown-api
+runuser -u mindblown -- bash -euo pipefail <<'EOF' && systemctl restart mindblown-api
 cd /opt/mindblown
 git pull --ff-only
 pnpm install --frozen-lockfile
@@ -355,7 +355,12 @@ systemctl reload caddy   # only if you changed the Caddyfile
 ```
 
 The `&&` on the first line is the point: the API restarts only when the pull,
-the install and every package build succeeded. A failure prints the error, exits
+the install and every package build succeeded.
+
+`runuser`, not `sudo`: the prod LXC has no `sudo` ("sudo: command not found"),
+and `runuser` (util-linux, always there; run it as root) needs no password and
+runs the command directly, so the `mindblown` user's `nologin` shell does not
+get in the way. It sets `HOME` to `mindblown`'s (`/opt/mindblown`) as `sudo -u` did. A failure prints the error, exits
 non-zero and leaves the running API and site as they were — fix the cause and
 re-run the block.
 
@@ -384,7 +389,7 @@ cp /opt/mindblown/deploy/mindblown-backup.service /etc/systemd/system/   # which
 systemctl daemon-reload
 ```
 
-**The `sudo -u mindblown` covers the pull, not just the build — keep it that way.**
+**The `runuser -u mindblown` covers the pull, not just the build — keep it that way.**
 Pulling as root and building as `mindblown` works for a long time and then doesn't:
 root-owned files pile up in the tree, and nothing complains until a build has to
 *delete* one. Vite's `emptyDir` on `packages/mindmap/dist` (now `dist.next`, or the
