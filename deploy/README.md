@@ -292,6 +292,41 @@ ls -lh /var/backups/mindblown/
 diff -r /var/lib/mindblown/media /var/backups/mindblown/media   # empty after the first nightly run
 ```
 
+## 11. Smoke test after a host move
+
+Sanity checks prove the API runs. After moving MindBlown (or the Gitea it syncs with) to another host, also prove that every integration still reaches it and that its outgoing pushes still arrive: a changed IP, DNS name, proxy or env file breaks these silently. Copy the results table at the end into the migration ticket.
+
+**From anywhere, no login** (replace the host):
+
+```bash
+H=https://mindblown.example.com
+dig +short ${H#https://}                       # the new host's address
+curl -s $H/api/health                          # {"status":"ok",…}
+curl -s $H/api/version                         # "commit" = the commit you deployed
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $H/api/slack/interactions   # 401: buttons on. 404: SLACK_BOT_TOKEN or SLACK_SIGNING_SECRET missing
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $H/api/slack/events         # 401 as above
+curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'content-type: application/json' -d '{}' $H/api/webhooks/github   # 400: the forge webhook route answers
+```
+
+**By a person**, one pass through each:
+
+1. **Slack.** Flag a blocker question on a ticket of a map with a fleet: the DM (and the team channel's message, if one is connected) arrives within a minute. Click an answer: the DM is edited to say who answered, and the ticket's description gets the decision line — the click reached the new host. An Approve / Reject on a ticket waiting for approval checks the same path. `@MindBlown what is blocked?` in a connected channel checks the events URL. Slack's app settings keep the old Request URLs if the hostname changed: update *Interactivity* and *Event Subscriptions* first. More in `docs/self-hosting.md` → *Slack DMs* → *Trying it out*.
+2. **Pushover.** Put a ticket into *waiting for approval* (a ticket from someone outside the trusted list) — the approval push arrives within the hour. For the alarm chain, run the canary once (section *Pushover canary* → *4. Verify on first deploy*) and remove `CANARY_INTERVAL_MS` afterwards. Check that the Gatus/Kuma push URLs in `api.env` still reach the monitor host from the new one: the heartbeat monitors stay green for an hour.
+3. **Mobile app.** Open the app: it loads the server set as `MINDBLOWN_URL` when the APK was synced. A new hostname needs a new APK (`MINDBLOWN_URL=https://<new host> pnpm sync` in `packages/mobile`). Open a map, change a ticket's status, and see the change in the web app. The home-screen widget shows the same data after its next refresh.
+4. **Gitea (forge).** In the map's forge settings the webhook shows the new MindBlown URL (a moved MindBlown needs the hook updated: *Set up webhook* / *Repair webhook* there rewrites it). Open and merge a test PR that says `Closes #N` for a synced issue: the PR mirror appears on the ticket while open, the ticket goes done on merge and the issue closes in Gitea. A moved Gitea needs `GITEA_URL` (and OAuth redirect) updated and the connection's *Test connection* green; any token stored against the old host keeps working only if the hostname stayed.
+5. **Deploy probe.** The deploy probe of the map bound to the MindBlown repo (`update_map deployProbe`) points at the new host's `/api/version`; its Fleet tab shows no merges stuck as "not live".
+
+| # | Check | Pass / Fail | Notes / follow-up ticket |
+|---|---|---|---|
+| 0 | DNS, `/api/health`, `/api/version` commit | | |
+| 1 | Slack: DM arrives, button click lands, ask in channel | | |
+| 2 | Pushover: approval push, canary | | |
+| 3 | Mobile: app loads, map opens, status change saved | | |
+| 4 | Gitea: webhook delivers, PR mirror, issue closes on merge | | |
+| 5 | Deploy probe on the new host | | |
+
+File a ticket for every Fail; fixing it is not part of the smoke test.
+
 ---
 
 ## Updates / redeploys
