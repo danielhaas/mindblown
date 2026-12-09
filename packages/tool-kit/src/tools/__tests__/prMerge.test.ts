@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { approvalRefusal, mergeRefusal } from '@mindblown/core';
+import { approvalRefusal, mergeRefusal, NO_CI_GRACE_MS } from '@mindblown/core';
 import type { MergePrResult, MergeRefusalCode, PrCheck, PrSummary } from '@mindblown/core';
 import { mergePrTool, prSummaryTool, prsWaitingTool, renderMergeResult, renderPrSummary, renderPrsWaiting } from '../prMerge.js';
 import type { ToolBackend } from '../../backend.js';
@@ -139,7 +139,7 @@ describe('merge_pr — refusals (core mergeRefusal)', () => {
 });
 
 describe('merge_pr — rendering every refusal the server sends', () => {
-  const codes: MergeRefusalCode[] = ['NOT_A_PERSON', 'FORBIDDEN', 'NO_PR', 'NO_FORGE', 'NOT_OPEN', 'DRAFT', 'HEAD_MOVED', 'CONFLICTS', 'MERGEABLE_UNKNOWN', 'CI_FAILED', 'CI_RUNNING', 'PROTECTED'];
+  const codes: MergeRefusalCode[] = ['NOT_A_PERSON', 'FORBIDDEN', 'NO_PR', 'NO_FORGE', 'NOT_OPEN', 'DRAFT', 'HEAD_MOVED', 'CONFLICTS', 'MERGEABLE_UNKNOWN', 'CI_FAILED', 'CI_RUNNING', 'PROTECTED', 'NO_CI', 'MAP_ARCHIVED'];
   it.each(codes)('%s comes back as "Not merged" with the reason', async (c) => {
     const result: MergePrResult = { merged: false, code: c, message: `because ${c}` };
     const backend = { mergePr: vi.fn(async () => result) } as unknown as ToolBackend;
@@ -268,5 +268,17 @@ describe('core approvalRefusal — what may be approved while CI runs', () => {
     expect(code({ draft: true })).toBe('DRAFT');
     expect(code({ state: 'closed' })).toBe('NOT_OPEN');
     expect(code({}, running, 'ffff0000')).toBe('HEAD_MOVED');
+  });
+  it('no checks on a head older than the no-CI grace refuses: that is "No CI, merge it by hand"', () => {
+    const now = new Date('2026-12-09T12:00:00Z');
+    const old = new Date(now.getTime() - NO_CI_GRACE_MS - 1000).toISOString();
+    const fresh = new Date(now.getTime() - 60_000).toISOString();
+    expect(approvalRefusal(pr, [], SHA, old, now)?.code).toBe('NO_CI');
+    expect(approvalRefusal({ ...pr, mergeable: null }, [], SHA, old, now)?.code).toBe('NO_CI');
+    // Just pushed (CI may not have started) or push time unknown: approvable; the approval waits for CI.
+    expect(approvalRefusal(pr, [], SHA, fresh, now)).toBeNull();
+    expect(approvalRefusal(pr, [], SHA, null, now)).toBeNull();
+    // Checks there (running): not this case.
+    expect(approvalRefusal(pr, running, SHA, old, now)).toBeNull();
   });
 });
