@@ -291,4 +291,19 @@ describe('pushKumaHeartbeat', () => {
       expect(headers.Authorization).toBeUndefined();
     });
   });
+
+  it('#823: a Kuma push carries status and msg, and no ping outside 0–1e11 (Kuma 2 answers 404 to an epoch)', async () => {
+    const fetchMock = vi.fn(async (_input: unknown, _init?: unknown) => new Response('{"ok":true}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await pushKumaHeartbeat('https://kuma.example/api/push/abc', 'up', 'ok tick', '[kuma-push] test');
+    const sent = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(sent.searchParams.get('status')).toBe('up');
+    expect(sent.searchParams.get('msg')).toBe('ok tick');
+    const ping = sent.searchParams.get('ping');
+    if (ping !== null) {
+      expect(Number(ping)).toBeGreaterThanOrEqual(0);
+      expect(Number(ping)).toBeLessThanOrEqual(1e11);
+    }
+    expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe('GET');
+  });
 });
