@@ -839,6 +839,21 @@ export const askObsoleteChecks = pgTable(
   (t) => [primaryKey({ columns: [t.mapId, t.askId] })],
 );
 
+// AI check reads that failed, per ask (services/askObsoleteCheck.ts): after
+// OBSOLETE_FAILURE_LIMIT failures in a row the ask is skipped for
+// OBSOLETE_FAILURE_BACKOFF_MS, so the daily cap moves on to younger asks.
+// Gone after a read that works.
+export const askObsoleteFailures = pgTable(
+  'ask_obsolete_failures',
+  {
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    askId: text('ask_id').notNull(),
+    failures: integer('failures').notNull(),
+    lastFailedAt: timestamp('last_failed_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.askId] })],
+);
+
 // Who an ask is routed to (Onboarding 3/6): one map member (view access
 // included) or anyone on the map. Apart from `asks` because a push rewrites
 // those rows and an open derived ask (services/derivedAsks.ts) has none.

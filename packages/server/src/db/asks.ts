@@ -17,7 +17,7 @@ import { and, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { db } from './connection.js';
 import { asks, asksPushes } from './schema.js';
-import { REPLACED_BY_NAME, replacedAnswer, replacedAsks } from '@mindblown/core';
+import { isReplacedAnswer, REPLACED_BY_NAME, replacedAnswer, replacedAsks } from '@mindblown/core';
 import type { Ask, AskAnswerInput, AskDocumentMeta, AskRow, AskStatus, AskWrite } from '@mindblown/core';
 
 /** Answered rows outlive the question this long — long enough for a weekly digest. */
@@ -54,7 +54,7 @@ export interface AskPushResult {
   removed: number;
   /** Rows that keep an answer state from an earlier round. */
   kept: number;
-  /** Asks this push opened — new, or a fleet worker's next question (reopensOnNewText). */
+  /** Asks this push opened — new, a fleet worker's next question (reopensOnNewText), or a replaced one whose newer question vanished. */
   opened: Array<{ mapId: string | null; ask: Ask }>;
   /** Older open asks a newly opened one replaced (core askObsolete.ts): closed as obsolete by MindBlown. */
   replaced: Array<{ mapId: string | null; askId: string; row: AskRow }>;
@@ -127,6 +127,10 @@ export function pusherOf(meta: AskDocumentMeta): string | null {
  * Obsolete answer by MindBlown, «Replaced by a newer question — date»
  * (core replacedAsks). Only the ledger is written: the ticket's blocker is
  * the newer question's now, so nothing on the node or the forge changes.
+ * A push without a name (no `meta.sources_read`) replaces nothing: it could
+ * not tell its own rows from another host's. When the newer question
+ * disappears from the collector's push while the replaced one is still
+ * sent, the replaced one opens again (its first_seen_at kept).
  */
 export async function replaceAsks(
   fleetId: string,
@@ -191,10 +195,35 @@ export async function replaceAsks(
       // first_seen_at is `now` exactly when the row was inserted or reopened by this push.
       else if (row && new Date(row.firstSeenAt).getTime() === now.getTime()) opened.push({ mapId: itemMap, ask: a });
     }
+    // Fresh = opened by this push itself; a row reopened below is not newer than anything.
+    const fresh = new Set(opened.map((o) => keyOf(o.ask.id, o.mapId)));
+    if (by) {
+      // A row a newer question replaced opens again once that question is no longer sent.
+      const sent = new Set(keys);
+      const closed = (
+        await tx
+          .select()
+          .from(asks)
+          .where(and(covered, eq(asks.pushedBy, by), eq(asks.status, 'answered'), eq(asks.answeredBy, REPLACED_BY_NAME)))
+      ).map(toRow);
+      for (const r of closed) {
+        if (!isReplacedAnswer(r.answer)) continue;
+        const m = r.mapId ?? null;
+        if (!sent.has(keyOf(r.ask.id, m)) || sent.has(keyOf(r.answer!.replacedBy!, m))) continue;
+        const [back] = await tx
+          .update(asks)
+          .set({ status: 'open', answer: null, answeredBy: null, answeredAt: null, writes: [], workerPending: false })
+          .where(and(keyWhere({ fleetId, mapId: m, askId: r.ask.id }), eq(asks.status, 'answered'), eq(asks.answeredBy, REPLACED_BY_NAME)))
+          .returning();
+        if (!back) continue;
+        kept--;
+        opened.push({ mapId: m, ask: back.payload as Ask });
+      }
+    }
     const replaced: AskPushResult['replaced'] = [];
-    if (opened.length > 0) {
-      const fresh = new Set(opened.map((o) => keyOf(o.ask.id, o.mapId)));
-      const sameCollector = by ? sql`(${asks.pushedBy} IS NULL OR ${asks.pushedBy} = ${by})` : sql`true`;
+    // An unnamed push replaces nothing: it cannot tell its own rows from another host's.
+    if (fresh.size > 0 && by) {
+      const sameCollector = sql`(${asks.pushedBy} IS NULL OR ${asks.pushedBy} = ${by})`;
       const open = (await tx.select().from(asks).where(and(covered, sameCollector, eq(asks.status, 'open')))).map(toRow);
       const date = now.toISOString().slice(0, 10);
       for (const { older, newer } of replacedAsks(open, (r) => fresh.has(keyOf(r.ask.id, r.mapId ?? null)))) {
@@ -209,11 +238,14 @@ export async function replaceAsks(
         if (row) replaced.push({ mapId: k.mapId, askId: k.askId, row: toRow(row) });
       }
     }
+    // Reopened and replaced again by a question of this same push: only replaced.
+    const closedAgain = new Set(replaced.map((r) => keyOf(r.askId, r.mapId)));
+    const openedNow = opened.filter((o) => !closedAgain.has(keyOf(o.ask.id, o.mapId)));
     await tx
       .insert(asksPushes)
       .values({ fleetId, mapId, pushedAt: now, meta })
       .onConflictDoUpdate({ target: [asksPushes.fleetId, asksPushes.mapId], set: { pushedAt: now, meta } });
-    return { pushedAt: now.toISOString(), received: items.length, removed, kept, opened, replaced };
+    return { pushedAt: now.toISOString(), received: items.length, removed, kept, opened: openedNow, replaced };
   });
 }
 
@@ -331,6 +363,11 @@ export async function clearWorkerPending(fleetId: string, mapId: string | null, 
     .where(and(scope, inArray(asks.askId, askIds)))
     .returning({ askId: asks.askId });
   return rows.length;
+}
+
+/** A stored row as core's AskRow. */
+export function toAskRow(r: typeof asks.$inferSelect): AskRow {
+  return toRow(r);
 }
 
 function toRow(r: typeof asks.$inferSelect): AskRow {

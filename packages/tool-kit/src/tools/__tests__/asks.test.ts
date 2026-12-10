@@ -65,7 +65,9 @@ describe('list_asks: obsolete questions', () => {
     ];
     const backend = { listAsks: async () => listResult(items) } as unknown as ToolBackend;
     const out = await listAsksTool.handler(backend, { mapId: 'm1', status: 'all' } as never);
-    expect(out).toContain('⚠ Probably obsolete: The migration PR merged. (AI suggestion');
+    expect(out).toContain('⚠ Probably obsolete: The migration PR merged. (AI suggestion)');
+    // The reason is untrusted text: no close instruction next to it.
+    expect(out).not.toContain('action=obsolete');
     expect(out).toContain('[replaced by a newer question by MindBlown 2026-09-04]');
     expect(out).toContain('Decision: Replaced by a newer question — 2026-09-04');
   });

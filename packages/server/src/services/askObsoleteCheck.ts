@@ -17,13 +17,20 @@
  * until either changes. At most OBSOLETE_CHECKS_PER_RUN asks per run, the
  * oldest first. The map's AI policy applies (`none` = never read, and no
  * badge shown). AI off or failing: no verdict, no badge, nothing else
- * changes. The provider that answered is stored as it is — a local answer
- * is never labelled Claude.
+ * changes. A read that failed OBSOLETE_FAILURE_LIMIT times in a row skips
+ * that ask for OBSOLETE_FAILURE_BACKOFF_MS, so the same failing oldest asks
+ * do not take the daily cap from younger ones. The provider that answered
+ * is stored as it is — a local answer is never labelled Claude.
+ *
+ * A badge stops applying when the ticket or the question changes. The web
+ * and list_asks drop it at once; the Slack messages are re-rendered without
+ * it on the next Slack round (clearStaleObsoleteBadges).
  */
 import { buildIsDonePredicate, isNoQuestion, OBSOLETE_CHECK_AFTER_MS, proseMirrorToPlainText, sanitizeObsoleteVerdict } from '@mindblown/core';
 import type { AskObsoleteHint, AskObsoleteVerdict, AskRow, Node as CoreNode } from '@mindblown/core';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../db/connection.js';
-import { fleets } from '../db/schema.js';
+import { asks, fleets, maps } from '../db/schema.js';
 import * as asksDb from '../db/asks.js';
 import * as checksDb from '../db/askObsoleteChecks.js';
 import * as eventsDb from '../db/events.js';
@@ -38,6 +45,10 @@ import { openDerivedAsks } from './derivedAsks.js';
 
 /** Asks read per run — the local backend has one slot, shared with the fleet. */
 export const OBSOLETE_CHECKS_PER_RUN = 10;
+/** Failed reads of one ask in a row before it is skipped for a while. */
+export const OBSOLETE_FAILURE_LIMIT = 2;
+/** How long an ask that keeps failing is skipped. */
+export const OBSOLETE_FAILURE_BACKOFF_MS = 3 * 24 * 60 * 60 * 1000;
 /** One read may hold the shared slot this long. */
 const CHECK_TIMEOUT_MS = 3 * 60 * 1000;
 /** Change events shown to the model. */
@@ -140,6 +151,8 @@ export interface ObsoleteCheckResult {
   flagged: number;
   /** Asks skipped because the ticket has not changed since their last check. */
   cached: number;
+  /** Asks skipped because their reads kept failing (OBSOLETE_FAILURE_LIMIT, OBSOLETE_FAILURE_BACKOFF_MS). */
+  backedOff: number;
   errors: string[];
 }
 
@@ -151,7 +164,7 @@ interface Candidate {
 
 /** One run: up to `limit` asks open over a day whose ticket changed since their last check (or never checked), oldest first. */
 export async function runAskObsoleteChecks(now: Date = new Date(), deps: ObsoleteCheckDeps = defaultDeps, limit = OBSOLETE_CHECKS_PER_RUN): Promise<ObsoleteCheckResult> {
-  const out: ObsoleteCheckResult = { asked: 0, flagged: 0, cached: 0, errors: [] };
+  const out: ObsoleteCheckResult = { asked: 0, flagged: 0, cached: 0, backedOff: 0, errors: [] };
   const due = now.getTime() - OBSOLETE_CHECK_AFTER_MS;
   const candidates: Candidate[] = [];
   for (const fleet of await db.select({ id: fleets.id, name: fleets.name }).from(fleets)) {
@@ -180,7 +193,9 @@ export async function runAskObsoleteChecks(now: Date = new Date(), deps: Obsolet
   if (candidates.length === 0) return out;
   candidates.sort((a, b) => Date.parse(a.row.firstSeenAt) - Date.parse(b.row.firstSeenAt));
 
-  const prev = new Map((await checksDb.listChecks([...new Set(candidates.map((c) => c.row.mapId!))])).map((c) => [`${c.mapId}|${c.askId}`, c]));
+  const candidateMaps = [...new Set(candidates.map((c) => c.row.mapId!))];
+  const prev = new Map((await checksDb.listChecks(candidateMaps)).map((c) => [`${c.mapId}|${c.askId}`, c]));
+  const failed = new Map((await checksDb.listFailures(candidateMaps)).map((f) => [`${f.mapId}|${f.askId}`, f]));
   const aiOn = new Map<string, boolean>();
   const workflows = new Map<string, (s: string | null) => boolean>();
   for (const { fleet, mapName, row } of candidates) {
@@ -199,6 +214,11 @@ export async function runAskObsoleteChecks(now: Date = new Date(), deps: Obsolet
         out.cached++;
         continue;
       }
+      const fails = failed.get(`${mapId}|${row.ask.id}`);
+      if (fails && fails.failures >= OBSOLETE_FAILURE_LIMIT && now.getTime() - fails.lastFailedAt.getTime() < OBSOLETE_FAILURE_BACKOFF_MS) {
+        out.backedOff++;
+        continue;
+      }
       if (!workflows.has(mapId)) workflows.set(mapId, buildIsDonePredicate((await mapDb.getStatusWorkflow(mapId)) ?? []));
       const history = (await eventsDb.listEvents({ mapId, nodeId, limit: HISTORY_EVENTS })).map(
         (e) => `${e.createdAt.slice(0, 16).replace('T', ' ')} ${e.eventType}${e.fieldName ? ` ${e.fieldName}: ${short(e.oldValue)} → ${short(e.newValue)}` : ''}`,
@@ -214,7 +234,14 @@ export async function runAskObsoleteChecks(now: Date = new Date(), deps: Obsolet
         pr: prLine(node, row),
       });
       out.asked++;
-      const j = await deps.judge(mapId, prompt);
+      let j: ObsoleteJudgement;
+      try {
+        j = await deps.judge(mapId, prompt);
+      } catch (err) {
+        await checksDb.recordFailure(mapId, row.ask.id, now).catch(() => {});
+        throw err;
+      }
+      if (fails) await checksDb.clearFailures(mapId, row.ask.id);
       await checksDb.saveCheck({ mapId, askId: row.ask.id, nodeId, nodeUpdatedAt: nodeAt, questionHash: qHash, verdict: j.verdict, reason: j.reason, provider: j.provider, checkedAt: now });
       const flagged = j.verdict === 'probably_obsolete';
       if (flagged) out.flagged++;
@@ -229,6 +256,60 @@ export async function runAskObsoleteChecks(now: Date = new Date(), deps: Obsolet
     }
   }
   return out;
+}
+
+/**
+ * Take a badge that no longer applies off Slack — on the Slack round, not
+ * only on the next AI check. A `probably_obsolete` verdict is stale once
+ * the node changed since the check read it, or the stored question's text
+ * did. Its ask's open DMs and channel posts are re-rendered without it
+ * (buttons stay), then the verdict is deleted: it can never apply again,
+ * and the AI reads the ticket afresh on its next run either way. Returns
+ * the verdicts cleared.
+ */
+export async function clearStaleObsoleteBadges(
+  refreshSlack: ObsoleteCheckDeps['refreshSlack'] = defaultDeps.refreshSlack,
+  now: Date = new Date(),
+): Promise<number> {
+  const flags = await checksDb.listFlags();
+  if (flags.length === 0) return 0;
+  const mapIds = [...new Set(flags.map((f) => f.mapId))];
+  const current = await checksDb.currentFlags(mapIds);
+  const stored = await db
+    .select({ fleetId: asks.fleetId, fleetName: fleets.name, row: asks })
+    .from(asks)
+    .innerJoin(fleets, eq(fleets.id, asks.fleetId))
+    .where(and(inArray(asks.mapId, mapIds), inArray(asks.askId, [...new Set(flags.map((f) => f.askId))]), eq(asks.status, 'open')));
+  const mapRows = await db.select({ id: maps.id, name: maps.name, fleetId: maps.fleetId }).from(maps).where(inArray(maps.id, mapIds));
+  const mapOf = new Map(mapRows.map((m) => [m.id, m]));
+  const derivedByMap = new Map<string, AskRow[]>();
+  let cleared = 0;
+  for (const f of flags) {
+    const key = `${f.mapId}|${f.askId}`;
+    const open = stored
+      .filter((r) => r.row.mapId === f.mapId && r.row.askId === f.askId)
+      .map((r) => ({ fleet: { id: r.fleetId, name: r.fleetName }, row: asksDb.toAskRow(r.row) }));
+    const nodeChanged = !current.has(key);
+    if (!nodeChanged && !open.some((o) => checksDb.questionHash(o.row.ask.question) !== f.questionHash)) continue;
+    const map = mapOf.get(f.mapId);
+    try {
+      if (open.length === 0 && map?.fleetId) {
+        // A derived ask (services/derivedAsks.ts): not stored while open.
+        if (!derivedByMap.has(f.mapId)) {
+          derivedByMap.set(f.mapId, await openDerivedAsks({ fleetId: map.fleetId, mapId: f.mapId }, [f.mapId], now));
+        }
+        const [fleet] = await db.select({ id: fleets.id, name: fleets.name }).from(fleets).where(eq(fleets.id, map.fleetId));
+        for (const row of derivedByMap.get(f.mapId)!) if (fleet && row.ask.id === f.askId) open.push({ fleet, row });
+      }
+      for (const o of open) await refreshSlack(o.fleet, { ...o.row, obsoleteHint: null }, map?.name ?? '');
+      await checksDb.deleteCheck(f.mapId, f.askId);
+      cleared++;
+      if (open.length > 0) broadcast(f.mapId, { type: 'asks:updated', kind: 'obsolete-check', askId: f.askId });
+    } catch (err) {
+      console.warn(`[ask-obsolete] stale badge of ${f.askId} on ${f.mapId}: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+  return cleared;
 }
 
 /**

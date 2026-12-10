@@ -2269,6 +2269,16 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
       PRIMARY KEY (map_id, ask_id)
     )
   `);
+  // Failed AI reads per ask: a backoff so the daily cap moves on.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ask_obsolete_failures (
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      ask_id TEXT NOT NULL,
+      failures INTEGER NOT NULL,
+      last_failed_at TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY (map_id, ask_id)
+    )
+  `);
 
   console.log('[db] Migrations complete.');
 }

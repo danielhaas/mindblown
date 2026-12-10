@@ -77,8 +77,8 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
     if (r.route) bits.push(routeLabel(r.route));
     lines.push(`- ${projectOf(r, names)}${ids(r)} ${title(r).slice(0, 80)} · ${bits.join(' · ')}`);
     lines.push(`  Question (${a.question_author ?? '?'}): ${a.question.slice(0, 400)}`);
-    // The AI check's suggestion — the ask stays open until a person answers or marks it obsolete.
-    if (r.obsoleteHint) lines.push(`  ⚠ ${obsoleteHintText(r.obsoleteHint)} (AI suggestion — answer_ask action=obsolete if it agrees)`);
+    // The AI check's suggestion, the badge only: its reason is untrusted text, so no instruction sits next to it.
+    if (r.obsoleteHint) lines.push(`  ⚠ ${obsoleteHintText(r.obsoleteHint)} (AI suggestion)`);
     if (a.options.length > 0) lines.push(`  Options: ${a.options.join(' | ')}`);
     const unb: string[] = [];
     if (a.unblocks.node_id) unb.push(`node ${a.unblocks.node_id}${a.unblocks.node_status ? ` (${a.unblocks.node_status})` : ''}`);

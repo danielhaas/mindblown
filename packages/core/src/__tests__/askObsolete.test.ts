@@ -33,15 +33,37 @@ describe('replacedAsks', () => {
     expect(replacedAsks([old, now])).toEqual([{ older: old, newer: now }]);
   });
 
-  it('the same forge ticket counts as the same ticket', () => {
+  it('the same forge ticket counts as the same ticket when one side names no node', () => {
     const noNode = { node_id: null, node_title: null, node_status: null, claimed_by: null, worker: null, pr: null, pr_state: null };
-    const old = row('t-1', { sources: ['pending-notes'], ticket: 12, unblocks: noNode });
+    const old = row('t-1', { sources: ['github'], ticket: 12, unblocks: noNode });
     const now = row('t-2', { sources: ['github'], ticket: 12 }, LATER);
     expect(replacedAsks([old, now]).map((x) => x.older.ask.id)).toEqual(['t-1']);
   });
 
+  it('same forge ticket on two different nodes: both stay open (a split-off, an epic issue)', () => {
+    const other = { ...row('x').ask.unblocks, node_id: 'node-b' };
+    const old = row('fleet-a', { ticket: 12, unblocks: other });
+    const now = row('fleet-b', { ticket: 12 }, LATER);
+    expect(sameQuestionSlot(old, now)).toBe(false);
+    expect(replacedAsks([old, now])).toEqual([]);
+    const c1 = row('node:1111', { sources: ['github'], ticket: 12, unblocks: other });
+    const c2 = row('node:2222', { sources: ['github'], ticket: 12 }, LATER);
+    expect(replacedAsks([c1, c2])).toEqual([]);
+  });
+
   it('a different source on the same ticket stays: worker vs collector', () => {
     expect(replacedAsks([row('fleet-a'), row('collector-b', { sources: ['pending-notes'] }, LATER)])).toEqual([]);
+  });
+
+  it('different collector sources on one node both stay open: a node blocker item and a rollup worker item', () => {
+    const blocker = row('node:11111111', { sources: ['github', 'pending-notes'], ticket: 12 });
+    const worker = row('q:Which build?', { sources: ['rollup:host-a'], ticket: 12 }, LATER);
+    expect(sameQuestionSlot(blocker, worker)).toBe(false);
+    expect(replacedAsks([blocker, worker])).toEqual([]);
+    expect(replacedAsks([row('a', { sources: ['pending-notes'] }), row('b', { sources: ['github'] }, LATER)])).toEqual([]);
+    // The same sources, in any order, are one source.
+    const again = row('node:22222222', { sources: ['pending-notes', 'github'], ticket: 12 }, LATER);
+    expect(replacedAsks([blocker, again])).toEqual([{ older: blocker, newer: again }]);
   });
 
   it('derived rows: a blocker question and a step on the same ticket are different questions; the same kind replaces', () => {

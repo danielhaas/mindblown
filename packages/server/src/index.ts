@@ -89,7 +89,7 @@ import { runAutoCheck } from './services/asksInbox.js';
 import { runApprovalNotifications } from './services/approvalNotifications.js';
 import { MERGE_APPROVAL_SWEEP_MS, runMergeApprovals } from './services/prMergeApprovals.js';
 import { runApprovalReviews } from './services/approvalReview.js';
-import { runAskObsoleteChecks } from './services/askObsoleteCheck.js';
+import { clearStaleObsoleteBadges, runAskObsoleteChecks } from './services/askObsoleteCheck.js';
 import { runReporterChecks } from './services/reporterCheck.js';
 import { pinnedGit, setRunningGit, signalSelfDeploy } from './services/selfDeploy.js';
 import { digestConfig, runDigestMails } from './services/digestMail.js';
@@ -592,6 +592,12 @@ async function main(): Promise<void> {
         const r = await runSlackRound();
         const closed = await sweepChannelPosts();
         if (closed > 0) console.log(`[slack] closed ${closed} channel question(s) that no longer wait`);
+        // A "Probably obsolete" badge whose ticket or question changed comes off the DMs and channel posts.
+        const unbadged = await clearStaleObsoleteBadges().catch((e) => {
+          console.warn(`[slack] stale obsolete badges: ${e instanceof Error ? e.message : e}`);
+          return 0;
+        });
+        if (unbadged > 0) console.log(`[slack] took ${unbadged} stale "probably obsolete" badge(s) off`);
         // Conversations with the bot (#707) nobody followed up for a week.
         await pruneSlackThreads(new Date(Date.now() - 7 * 86_400_000)).catch(() => 0);
         if (r.posted > 0 || r.resolved > 0) console.log(`[slack] posted=${r.posted} resolved=${r.resolved} deferred=${r.deferred}`);
@@ -906,7 +912,7 @@ async function main(): Promise<void> {
     try {
       const r = await runAskObsoleteChecks(now);
       obsoleteCheckDay = day;
-      if (r.asked > 0 || r.errors.length > 0) console.log(`[ask-obsolete] asked=${r.asked} flagged=${r.flagged} cached=${r.cached} errors=${r.errors.length}`);
+      if (r.asked > 0 || r.errors.length > 0) console.log(`[ask-obsolete] asked=${r.asked} flagged=${r.flagged} cached=${r.cached} backedOff=${r.backedOff} errors=${r.errors.length}`);
       for (const err of r.errors.slice(0, 5)) console.warn(`[ask-obsolete] ${err}`);
     } catch (err) {
       console.error('[ask-obsolete] tick caught unexpected error:', err);
