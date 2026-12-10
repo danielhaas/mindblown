@@ -25,7 +25,7 @@ import { users, workspaces, maps, nodes, fleets, changeEvents, mapPermissions } 
 import { truncateAll } from '../../test/pgliteDb.js';
 import { upsertRollup } from '../../db/fleet.js';
 import { getGitHubContextForMap } from '../../lib/githubContext.js';
-import { mergePr, prSummary, prsWaiting } from '../prMerge.js';
+import { fleetGaveUpOnConflict, mergePr, prSummary, prsWaiting } from '../prMerge.js';
 
 const SHA = '0cd8f910799de3b216d420a490c541cf575b18f6';
 
@@ -261,5 +261,38 @@ describe('merge_pr on PGlite', () => {
       const [after] = await db.select().from(nodes).where(eq(nodes.id, n.id));
       expect(after.status).toBe('in_progress');
     });
+  });
+});
+
+describe('fleetGaveUpOnConflict (Slack "Send back to the fleet")', () => {
+  beforeEach(async () => {
+    await truncateAll(db);
+  });
+
+  const CONFLICT = 'Fleet worker claudia:slot1: PR #12 has merge conflicts with its base main — resolve them, or answer "Fleet can fix it".';
+
+  it('the worker\'s conflict blocker for this PR, no fix asked, no agent running: gave up (with the map\'s fleet)', async () => {
+    const s = await seed();
+    const n = await leaf(s, { status: 'blocked', blockedReason: CONFLICT, tags: ['blocked'] });
+    expect(await fleetGaveUpOnConflict(s.map.id, n.id, 12)).toEqual({ fleetId: s.fleet.id });
+    // Another PR number, another map: no.
+    expect(await fleetGaveUpOnConflict(s.map.id, n.id, 1)).toBeNull();
+    expect(await fleetGaveUpOnConflict('00000000-0000-0000-0000-000000000000', n.id, 12)).toBeNull();
+  });
+
+  it('still on it: no blocker, another blocker, a fix already asked for, or an agent fixing now', async () => {
+    const s = await seed();
+    const none = await leaf(s);
+    expect(await fleetGaveUpOnConflict(s.map.id, none.id, 12)).toBeNull();
+    const ci = await leaf(s, { blockedReason: 'Fleet worker claudia:slot1: CI failed on PR #12 (test).' });
+    expect(await fleetGaveUpOnConflict(s.map.id, ci.id, 12)).toBeNull();
+    const asked = await leaf(s, { blockedReason: CONFLICT, tags: ['fleet-fix'] });
+    expect(await fleetGaveUpOnConflict(s.map.id, asked.id, 12)).toBeNull();
+    const fixing = await leaf(s, { blockedReason: CONFLICT });
+    await upsertRollup(s.fleet.id, {
+      v: 2, host: 'claudia', generated_at: new Date().toISOString(), maps: [s.map.id], workers: [],
+      claims: [{ nodeId: fixing.id, mapId: s.map.id, phase: 'fixing', phase_since: new Date().toISOString(), pr_number: 12, fix_attempt: 1 }],
+    }, s.map.id);
+    expect(await fleetGaveUpOnConflict(s.map.id, fixing.id, 12)).toBeNull();
   });
 });

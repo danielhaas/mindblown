@@ -272,7 +272,7 @@ describe('validation', () => {
   });
 });
 
-import { foldBlockerAsksIntoPrs, slackDmWorthyAsk, askSlackItems as askItems2, prSlackItems as prItems, slackItemMessage as itemMessage, decodeSlackAction as decodeAction, encodeSlackAction as encodeAction, slackMergeView, slackOffersWhenCiPasses, slackTime, parseSlackMergeContext, SLACK_ACTION as ACTION } from '../slack.js';
+import { foldBlockerAsksIntoPrs, slackDmWorthyAsk, askSlackItems as askItems2, prSlackItems as prItems, slackItemMessage as itemMessage, decodeSlackAction as decodeAction, encodeSlackAction as encodeAction, slackMergeView, slackOffersWhenCiPasses, slackTime, parseSlackMergeContext, slackSendBackView, SLACK_SEND_BACK_VIEW, SLACK_ACTION as ACTION } from '../slack.js';
 import type { PrWaiting, PrSummary } from '../prMerge.js';
 
 describe('PRs waiting on a person (#711)', () => {
@@ -295,13 +295,29 @@ describe('PRs waiting on a person (#711)', () => {
     expect(decodeAction(encodeAction({ key: ok.key, ref: ok.ref }))).toEqual({ key: 'pr:n1:12:merge', ref: ok.ref });
   });
 
-  it('a PR waiting on a conflict fix: a plain line, no Review & merge', () => {
-    const [conflict] = prItems([waiting({ waits: 'Merge conflict' })], maps, 'https://mb');
-    expect(conflict).toMatchObject({ key: 'pr:n1:12:fix', mergeable: false, question: 'PR o/r#12 — Merge conflict · CI green' });
+  it('a PR with a merge conflict: no Review & merge, but Review… — the dialog says who resolves it, or offers "Send back to the fleet"', () => {
+    const [conflict, red] = prItems([waiting({ waits: 'Merge conflict' }), waiting({ nodeId: 'n2', number: 13, waits: 'CI red', ci: 'failure' })], maps, 'https://mb');
+    expect(conflict).toMatchObject({ key: 'pr:n1:12:fix', mergeable: false, conflict: true, question: 'PR o/r#12 — Merge conflict · CI green' });
+    const actions = (m: { blocks: unknown[] }) => (m.blocks.find((b) => (b as { type: string }).type === 'actions') as { elements: Array<{ action_id: string; text: { text: string }; style?: string }> }).elements;
     const msg = itemMessage(conflict, { interactive: true });
-    expect(JSON.stringify(msg.blocks)).not.toContain(ACTION.merge);
     expect(JSON.stringify(msg.blocks)).not.toContain('Review & merge');
     expect(JSON.stringify(msg.blocks)).toContain('Merge conflict');
+    const review = actions(msg).find((e) => e.action_id === ACTION.merge)!;
+    expect(review.text.text).toBe('Review…');
+    expect(review.style).toBeUndefined();
+    // CI red has no such button: the blocker's own answer carries it.
+    expect(red.conflict).toBeUndefined();
+    expect(JSON.stringify(actions(itemMessage(red, { interactive: true })))).not.toContain(ACTION.merge);
+  });
+
+  it('the send-back dialog: the fleet gave up, submit "Send back to the fleet", the merge dialog\'s context', () => {
+    const ctx = { value: { key: 'pr:n1:12:fix', ref: { kind: 'pr' as const, mapId: 'm1', nodeId: 'n1', number: 12 } }, channel: 'D1', ts: '1.2', headSha: 'abc' };
+    const view = slackSendBackView(ctx, { number: 12, base: 'main' }) as { callback_id: string; submit: { text: string }; private_metadata: string };
+    expect(view.callback_id).toBe(SLACK_SEND_BACK_VIEW);
+    expect(view.submit.text).toBe('Send back to the fleet');
+    expect(JSON.stringify(view)).toContain('The fleet gave up on resolving the conflicts');
+    expect(JSON.stringify(view)).toContain('PR #12 has merge conflicts with its base `main`');
+    expect(parseSlackMergeContext(view.private_metadata)).toEqual(ctx);
   });
 
   it('a PR closing several tickets is one DM listing them; one not mergeable holds the button (#752)', () => {
@@ -446,5 +462,18 @@ describe('only urgent asks are DMs; a blocker rides in its PR DM (#752)', () => 
     const w = (nodeId: string): PrWaiting => ({ mapId: 'm1', mapName: 'Navy', nodeId, ticket: nodeId, repo: 'o/r', number: 12, url: null, title: null, ci: 'success', waits: 'Needs a human merge', since: null });
     const out = foldBlockerAsksIntoPrs([...asks, ...prItems([w('n1'), w('n2'), w('n3')], maps, 'https://mb')]);
     expect(out.map((i) => i.key)).toEqual(['ask:m1:blocker-n2', 'ask:m1:blocker-n3', 'ask:m1:fleet-n1', 'pr:o/r#12:merge']);
+  });
+
+  it('the worker\'s conflict blocker: on its own a DM with the "Fleet can fix it" button; with the PR DM, folded into it — which has Review… (send back from the dialog)', () => {
+    const node = { node_id: 'n1', node_title: null, node_status: null, claimed_by: null, worker: null, pr: null, pr_state: null };
+    const question = 'Blocked: Fleet worker claudia:slot1: PR #12 has merge conflicts with its base main';
+    const [blocker] = askItems2([row('blocker-n1', { unblocks: node, question, options: ['Fleet can fix it', 'Unblocked', 'Done'] })], maps, fleet, 'Dan', 'https://mb');
+    const buttons = (i: Parameters<typeof itemMessage>[0]) =>
+      (itemMessage(i, { interactive: true }).blocks.find((b) => (b as { type: string }).type === 'actions') as { elements: Array<{ action_id: string; text: { text: string } }> }).elements;
+    expect(buttons(blocker).map((e) => e.text.text)).toContain('Fleet can fix it');
+    const pr = prItems([{ mapId: 'm1', mapName: 'Navy', nodeId: 'n1', ticket: 'n1', repo: 'o/r', number: 12, url: null, title: null, ci: 'success', waits: 'Merge conflict', since: null }], maps, 'https://mb');
+    const out = foldBlockerAsksIntoPrs([blocker, ...pr]);
+    expect(out.map((i) => i.key)).toEqual(['pr:n1:12:fix']);
+    expect(buttons(out[0]).map((e) => [e.action_id, e.text.text])).toEqual([[ACTION.merge, 'Review…']]);
   });
 });

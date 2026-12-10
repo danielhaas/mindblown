@@ -32,6 +32,9 @@ import { eq } from 'drizzle-orm';
 import {
   approvalRefusal,
   ciResult,
+  FLEET_CHECK_TAG,
+  FLEET_FIX_TAG,
+  fleetCanFix,
   MERGE_APPROVAL_TTL_MS,
   mergeRefusal,
   PR_SUMMARY_FILES,
@@ -98,6 +101,26 @@ export interface Located {
 async function fleetPhases(fleetId: string | null): Promise<Map<string, TicketPhase>> {
   if (!fleetId) return new Map();
   return ticketPhases(await fleetDb.listRollups(fleetId), new Date());
+}
+
+/**
+ * Whether the fleet gave up on the merge conflict of PR #`number`: the
+ * ticket carries the worker's conflict blocker for that PR, no fix was asked
+ * for since (fleet-fix / fleet-check) and no agent runs on it now. Then the
+ * fleet's own conflict fix runs are spent and a person has to send it back
+ * ("Fleet can fix it"). Null while the fleet is still on it, or for any
+ * other blocker. `fleetId` = the map's fleet, where the blocker ask lives.
+ */
+export async function fleetGaveUpOnConflict(mapId: string, nodeId: string, number: number): Promise<{ fleetId: string } | null> {
+  const node = await nodeDb.getNode(nodeId);
+  if (!node || node.mapId !== mapId) return null;
+  const reason = (node.blockedReason ?? '').trim();
+  if (!fleetCanFix(reason) || !new RegExp(`PR #${number} has merge conflicts`).test(reason)) return null;
+  if (node.tags.includes(FLEET_FIX_TAG) || node.tags.includes(FLEET_CHECK_TAG)) return null;
+  const fleetId = await fleetEntityDb.getMapFleetId(mapId);
+  if (!fleetId) return null;
+  if ((await fleetPhases(fleetId)).get(nodeId)?.agentRunning) return null;
+  return { fleetId };
 }
 
 /** The ticket's PR and the map's forge — shared with services/mergeRisk.ts. */

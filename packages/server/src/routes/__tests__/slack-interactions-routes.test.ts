@@ -7,7 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createHmac } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { encodeSlackAction, SLACK_ACTION, SLACK_ANSWER_VIEW, SLACK_MERGE_VIEW, type SlackActionValue } from '@mindblown/core';
+import { encodeSlackAction, SLACK_ACTION, SLACK_ANSWER_VIEW, SLACK_MERGE_VIEW, SLACK_SEND_BACK_VIEW, type SlackActionValue } from '@mindblown/core';
 
 const SECRET = 'test-signing-secret';
 
@@ -36,6 +36,7 @@ const m = vi.hoisted(() => ({
   mergePr: vi.fn(),
   mergerRefusal: vi.fn(),
   prSummary: vi.fn(),
+  fleetGaveUpOnConflict: vi.fn(),
   forgetSlackPrReads: vi.fn(),
   markDeployed: vi.fn(),
   getPermission: vi.fn(),
@@ -61,7 +62,7 @@ vi.mock('../../lib/slack.js', async (orig) => ({
   openView: m.openView,
   updateView: m.updateView,
 }));
-vi.mock('../../services/prMerge.js', () => ({ mergePr: m.mergePr, mergerRefusal: m.mergerRefusal, prSummary: m.prSummary }));
+vi.mock('../../services/prMerge.js', () => ({ mergePr: m.mergePr, mergerRefusal: m.mergerRefusal, prSummary: m.prSummary, fleetGaveUpOnConflict: m.fleetGaveUpOnConflict }));
 vi.mock('../../services/slack.js', () => ({ forgetSlackPrReads: m.forgetSlackPrReads }));
 vi.mock('../../db/prMergeApprovals.js', () => ({ setSlackMessage: m.setApprovalSlack }));
 vi.mock('../../services/prMergeApprovalDm.js', () => ({ endedBeforeRecordedLine: m.endedLine }));
@@ -433,12 +434,17 @@ describe('merging a PR from a DM (#711)', () => {
       await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
       return m.updateView.mock.calls[0][1] as { callback_id?: string; submit?: unknown; private_metadata?: string };
     };
+    // The fleet is still on it (fleetGaveUpOnConflict: null — no conflict blocker, or a fix run going): today's note, no submit.
+    m.fleetGaveUpOnConflict.mockResolvedValue(null);
     const fleet = await shown({ worker: 'w-1' });
+    expect(m.fleetGaveUpOnConflict).toHaveBeenCalledWith('m1', 'n1', 12);
     expect(fleet.submit).toBeUndefined();
     expect(fleet.callback_id).toBeUndefined();
     expect(fleet.private_metadata).toBeUndefined();
     expect(JSON.stringify(fleet)).toContain('PR #12 has merge conflicts with its base');
     expect(JSON.stringify(fleet)).toContain('The fleet resolves them by itself');
+    // Outside the fleet the gave-up check does not count: the fleet does not push to other people's branches.
+    m.fleetGaveUpOnConflict.mockResolvedValue({ fleetId: 'f1' });
     const outside = await shown({ worker: null });
     expect(outside.submit).toBeUndefined();
     expect(JSON.stringify(outside)).toContain('Resolve the conflicts on the branch, or close the PR.');
@@ -446,6 +452,93 @@ describe('merging a PR from a DM (#711)', () => {
     // Still computing (null): the dialog opens as before; a submit may say "try again".
     const computing = await shown({ mergeable: null });
     expect(computing.callback_id).toBe(SLACK_MERGE_VIEW);
+  });
+
+  describe('Send back to the fleet: a conflicted fleet PR the fleet gave up on', () => {
+    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def' });
+    const submit = () => signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_SEND_BACK_VIEW, private_metadata: ctx } });
+    const BLOCKER = { fleetId: 'f1', mapId: 'm1', askId: 'blocker-n1' };
+
+    beforeEach(() => {
+      m.updateView.mockResolvedValue({ ok: true });
+      m.fleetGaveUpOnConflict.mockResolvedValue({ fleetId: 'f1' });
+      m.resolveFleetAnswer.mockResolvedValue(BLOCKER);
+      m.fleetInbox.mockResolvedValue({ items: [{ ask: { id: 'blocker-n1' }, mapId: 'm1', status: 'open' }] });
+    });
+
+    it('the dialog says the fleet gave up and offers "Send back to the fleet" instead of Merge', async () => {
+      m.openView.mockResolvedValue({ ok: true, data: { view: { id: 'V1' } } });
+      m.mergerRefusal.mockResolvedValue(null);
+      m.prSummary.mockResolvedValue({ ...summary, worker: 'w-1', mergeable: false, waits: 'Merge conflict' });
+      const app = await buildApp();
+      await app.inject(signed(clicked(SLACK_ACTION.merge, PR)));
+      await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+      const view = m.updateView.mock.calls[0][1] as { callback_id: string; submit: { text: string }; private_metadata: string };
+      expect(view.callback_id).toBe(SLACK_SEND_BACK_VIEW);
+      expect(view.submit.text).toBe('Send back to the fleet');
+      expect(JSON.stringify(view)).toContain('The fleet gave up on resolving the conflicts');
+      expect(JSON.parse(view.private_metadata)).toMatchObject({ channel: 'D0DM', ts: '111.222', value: { key: 'pr:n1:12' } });
+    });
+
+    it('the submit answers the blocker "Fleet can fix it" as the person, the dialog says sent back, the DM is edited without buttons', async () => {
+      const app = await buildApp();
+      const res = await app.inject(submit());
+      const ack = res.json() as { response_action: string; view: unknown };
+      expect(ack.response_action).toBe('update');
+      expect(JSON.stringify(ack.view)).toContain('Sending PR #12 back to the fleet');
+      await vi.waitFor(() => expect(m.updateMessage).toHaveBeenCalled());
+      // The same answer as the blocker's own button: the same service, the same person checks.
+      expect(m.resolveFleetAnswer).toHaveBeenCalledWith('u1', 'f1', 'blocker-n1', 'm1');
+      expect(m.answerAsk).toHaveBeenCalledWith(BLOCKER, { action: 'answered', decision: 'Fleet can fix it', by: 'Dan' }, 'u1');
+      expect(m.announceAnswer).toHaveBeenCalledWith(BLOCKER, expect.anything());
+      expect(m.markResolved).toHaveBeenCalledWith('u1', 'pr:n1:12');
+      expect(m.updateView.mock.calls[0][0]).toBe('V9');
+      expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('✅ Sent back to the fleet — a new message comes once the fixed PR can be merged');
+      const dm = m.updateMessage.mock.calls[0][2] as { text: string; blocks: Array<{ type: string }> };
+      expect(dm.text).toBe('Dan sent PR #12 back to the fleet (merge conflict) — MindBlown: Payments');
+      expect(dm.blocks.some((b) => b.type === 'actions')).toBe(false);
+      expect(m.postEphemeral).not.toHaveBeenCalled();
+    });
+
+    it('someone not allowed is refused with the reason, nothing written, the row not taken', async () => {
+      m.resolveFleetAnswer.mockResolvedValue({ status: 403, code: 'FORBIDDEN', message: "Edit access to the ask's map required" });
+      const app = await buildApp();
+      await app.inject(submit());
+      await vi.waitFor(() => expect(m.updateView).toHaveBeenCalledTimes(1));
+      expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain("Nothing sent: Edit access to the ask's map required");
+      expect(m.answerAsk).not.toHaveBeenCalled();
+      expect(m.markResolved).not.toHaveBeenCalled();
+      expect(m.updateMessage).not.toHaveBeenCalled();
+    });
+
+    it('an unlinked Slack account is told so; nothing is checked or written', async () => {
+      m.linkedPerson.mockResolvedValue(null);
+      const app = await buildApp();
+      await app.inject(submit());
+      await vi.waitFor(() => expect(m.updateView).toHaveBeenCalledTimes(1));
+      expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain("isn't linked");
+      expect(m.answerAsk).not.toHaveBeenCalled();
+    });
+
+    it('the fleet took it up again since the dialog opened: nothing sent', async () => {
+      m.fleetGaveUpOnConflict.mockResolvedValue(null);
+      const app = await buildApp();
+      await app.inject(submit());
+      await vi.waitFor(() => expect(m.updateView).toHaveBeenCalledTimes(1));
+      expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('Nothing sent: the fleet is on PR #12 again');
+      expect(m.answerAsk).not.toHaveBeenCalled();
+      expect(m.markResolved).not.toHaveBeenCalled();
+    });
+
+    it('a blocker answered elsewhere in the meantime: refused, the row opened again, the DM as it was', async () => {
+      m.fleetInbox.mockResolvedValue({ items: [] });
+      const app = await buildApp();
+      await app.inject(submit());
+      await vi.waitFor(() => expect(m.updateView).toHaveBeenCalledTimes(1));
+      expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('Nothing sent: This question is no longer open');
+      expect(m.reopenItem).toHaveBeenCalledWith('u1', 'pr:n1:12');
+      expect(m.updateMessage).not.toHaveBeenCalled();
+    });
   });
 
   it('someone not allowed to merge sees why in the dialog, and the PR is not read', async () => {
