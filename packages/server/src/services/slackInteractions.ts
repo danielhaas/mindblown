@@ -682,7 +682,8 @@ async function checkAsk(slackUser: string, channel: string, ts: string, value: S
     }
     const answerer = String(row.ask.answerer ?? '');
     const [item] = askSlackItems([{ ...row, obsoleteHint: hint }], new Map(mapId ? [[mapId, mapName]] : []), fleetRef, answerer, FRONTEND_URL);
-    const line = `Checked ${checkedAt(now)} — still open${slackEscape(why)}`;
+    // `why` is fixed text plus `checkedAt` date tokens — no user text, and escaping would break the tokens.
+    const line = `Checked ${checkedAt(now)} — still open${why}`;
     if (!item) {
       await postEphemeral(channel, slackUser, line.replace(/<!date\^\d+\^\{time\}\|([^>]+)>/g, '$1'));
       return;

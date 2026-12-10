@@ -1028,7 +1028,8 @@ describe('Check again on a question', () => {
     await settled();
     expect(m.fleetInbox).toHaveBeenCalledTimes(2);
     expect(m.checkAskObsoleteNow).toHaveBeenCalledTimes(1);
-    expect(contextText(lastMessage())).toMatch(/still open \(the AI checked it at .* — again after .*\)/);
+    expect(contextText(lastMessage())).toMatch(/still open \(the AI checked it at <!date\^\d+\^\{time\}\|\d\d:\d\d UTC> — again after <!date\^\d+\^\{time\}\|\d\d:\d\d UTC>\)/);
+    expect(contextText(lastMessage())).not.toContain('&lt;');
     // Past the 15 minutes: read again.
     clock.mockReturnValue(now + 16 * 60 * 1000);
     m.updateMessage.mockClear();
