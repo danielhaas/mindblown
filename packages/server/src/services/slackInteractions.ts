@@ -15,6 +15,7 @@
  */
 import {
   approvalSlackItems,
+  askSlackItems,
   BLOCKER_ASK_OPTIONS,
   blockerAskId,
   decodeSlackAction,
@@ -28,7 +29,11 @@ import {
   slackMergeView,
   slackSendBackView,
   slackWithdrawNoteView,
+  slackCheckAgainBlocks,
+  slackAnsweredLine,
   slackOffersWhenCiPasses,
+  slackResolvedMessage,
+  isDerivedAsk,
   slackTime,
   slackEscape,
   slackAnswerView,
@@ -36,13 +41,17 @@ import {
   slackItemMessage,
   type AskAnswerInput,
   type SlackActionValue,
+  type SlackAnswerContext,
   type SlackMessage,
 } from '@mindblown/core';
-import type * as asksDb from '../db/asks.js';
+import * as asksDb from '../db/asks.js';
+import * as fleetEntityDb from '../db/fleets.js';
+import { getMapAiPolicy } from '../ai/policy.js';
+import { checkAskObsoleteNow } from './askObsoleteCheck.js';
 import * as slackDb from '../db/slack.js';
 import * as channelDb from '../db/slackChannel.js';
 import { userAnswerer } from '../db/answerer.js';
-import { openView, postEphemeral, updateMessage, updateView } from '../lib/slack.js';
+import { openView, postEphemeral, SLACK_GONE_ERRORS, updateMessage, updateView } from '../lib/slack.js';
 import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from './asks.js';
 import { fleetInbox, resolveFleetAnswer } from './asksInbox.js';
 import { approverRefusal, approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
@@ -93,6 +102,13 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
   if (p.type === 'block_actions') {
     const action = obj(Array.isArray(p.actions) ? p.actions[0] : null);
     const actionId = s(action.action_id) ?? '';
+    if (actionId === SLACK_ACTION.mergeCheck) {
+      // Inside the merge dialog: no channel or message, the view's id; the button carries the dialog's DM.
+      const viewId = s(obj(p.view).id) ?? s(obj(p.container).view_id);
+      const ctx = parseSlackAnswerContext(action.value);
+      if (!viewId || !ctx || ctx.value.ref.kind !== 'pr') return NOTHING;
+      return { ack: '', after: () => checkMergeAgain(slackUser, viewId, ctx) };
+    }
     const value = decodeSlackAction(action.value);
     const channel = s(obj(p.channel).id) ?? s(obj(p.container).channel_id);
     const ts = s(obj(p.message).ts) ?? s(obj(p.container).message_ts);
@@ -105,6 +121,7 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
       const triggerId = s(p.trigger_id);
       return triggerId ? { ack: '', after: () => openMerge(slackUser, triggerId, value, channel, ts) } : NOTHING;
     }
+    if (actionId === SLACK_ACTION.check) return { ack: '', after: () => checkAsk(slackUser, channel, ts, value) };
     const act: Act | null = actionId.startsWith(SLACK_ACTION.option)
       ? 'option'
       : actionId === SLACK_ACTION.later
@@ -188,6 +205,41 @@ function noteView(text: string): Record<string, unknown> {
   };
 }
 
+/** A dialog with a "Check again" under it (slackCheckAgainBlocks); `checked` = the context line after a check. */
+function withCheckAgain(view: Record<string, unknown>, ctx: SlackAnswerContext, checked: string | null): Record<string, unknown> {
+  return { ...view, blocks: [...(view.blocks as unknown[]), ...slackCheckAgainBlocks(ctx, checked)] };
+}
+
+/** A click on Check again this soon after the dialog's last read answers "Just checked", without asking the forge. */
+export const MERGE_CHECK_DEBOUNCE_MS = 10_000;
+
+/**
+ * Per merge dialog (view id): when it was last read from the forge, and how
+ * to show what it shows now with another context line (a note with Check
+ * again). In memory: a restart only lets one more click through.
+ */
+const dialogChecks = new Map<string, { at: number; render?: (checked: string | null) => Record<string, unknown> }>();
+
+function rememberDialog(viewId: string, at: number, render?: (checked: string | null) => Record<string, unknown>): void {
+  const now = Date.now();
+  for (const [id, d] of dialogChecks) if (now - d.at > 60 * 60 * 1000 && id !== viewId) dialogChecks.delete(id);
+  dialogChecks.set(viewId, { at, ...(render ? { render } : {}) });
+}
+
+/** When each ask's last AI read from a "Check again" was (mapId|askId → ms). */
+const askAiReads = new Map<string, number>();
+
+/** A "Check again" reads the AI for one ask at most this often; a sooner click checks only the open state. */
+export const ASK_AI_CHECK_EVERY_MS = 15 * 60 * 1000;
+
+/** Forget the debounce and the AI-read times (tests). */
+export function resetSlackChecksForTests(): void {
+  dialogChecks.clear();
+  askAiReads.clear();
+}
+
+const checkedAt = (ms: number) => slackTime(new Date(ms).toISOString()).mrkdwn;
+
 /**
  * "Review & merge…" (#711): opened at once (Slack's trigger lasts three
  * seconds; the forge may take longer), then filled with the PR as it is now
@@ -206,6 +258,52 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
     await postEphemeral(channel, slackUser, `Couldn't open the merge dialog (${opened.error}). Merge in MindBlown instead.`);
     return;
   }
+  await fillMerge(userId, viewId, { value: { key: value.key, ref: value.ref }, channel, ts }, null);
+}
+
+/**
+ * "Check again" in a merge dialog that shows a note instead of Merge: the
+ * same person checks and the same read as opening it (fillMerge), into the
+ * same dialog — Merge if the PR can be merged now, else the note again with
+ * when it was checked. A click within MERGE_CHECK_DEBOUNCE_MS of the
+ * dialog's last read says "Just checked" and asks the forge nothing.
+ */
+async function checkMergeAgain(slackUser: string, viewId: string, ctx: SlackAnswerContext): Promise<void> {
+  try {
+    const now = Date.now();
+    const last = dialogChecks.get(viewId);
+    if (last && now - last.at < MERGE_CHECK_DEBOUNCE_MS) {
+      if (last.render) await updateView(viewId, last.render(`Just checked (${checkedAt(last.at)}) — nothing read again. Try again in a few seconds.`));
+      return;
+    }
+    // Taken before the read: a double click is debounced, not a second read.
+    rememberDialog(viewId, now, last?.render);
+    const userId = await slackDb.linkedPerson(slackUser);
+    if (!userId) {
+      await updateView(viewId, noteView(NOT_LINKED));
+      return;
+    }
+    await fillMerge(userId, viewId, ctx, now);
+  } catch (err) {
+    console.error(`[slack] check again of ${ctx.value.key} failed:`, err);
+    await updateView(viewId, withCheckAgain(noteView('Something went wrong reading the PR.'), ctx, null)).catch(() => {});
+  }
+}
+
+/**
+ * The merge dialog `viewId` filled with the PR as it is now, for this
+ * person: Merge, "Merge when CI passes", Send back to the fleet, Withdraw
+ * note — or a note why not, with Check again. `checked` = this is a Check
+ * again (ms): a note says when, and that it is still so.
+ */
+async function fillMerge(userId: string, viewId: string, ctx: SlackAnswerContext, checked: number | null): Promise<void> {
+  const { value, channel, ts } = ctx;
+  if (value.ref.kind !== 'pr') return;
+  const at = checked ?? Date.now();
+  const note = async (render: (checkedLine: string | null) => Record<string, unknown>, still: string) => {
+    rememberDialog(viewId, at, render);
+    await updateView(viewId, render(checked !== null ? `Checked ${checkedAt(checked)} — still ${still}.` : null));
+  };
   const { mapId, nodeId, number } = value.ref;
   // A person who may merge has edit — what a withdrawal needs too.
   const who = await mergerRefusal(userId, mapId);
@@ -215,17 +313,22 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
   }
   const pr = await prSummary(mapId, nodeId);
   if ('code' in pr) {
-    await updateView(viewId, noteView(`Can't read the PR: ${pr.message}`));
+    const text = `Can't read the PR: ${pr.message}`;
+    await note((c) => withCheckAgain(noteView(text), ctx, c), "can't be read");
     return;
   }
+  rememberDialog(viewId, at);
   if (pr.number !== number || pr.state !== 'open') {
-    await updateView(viewId, noteView(`PR #${number} is no longer the open PR of this ticket (now: #${pr.number}, ${pr.state}). Look in MindBlown.`));
+    const text = `PR #${number} is no longer the open PR of this ticket (now: #${pr.number}, ${pr.state}). Look in MindBlown.`;
+    await note((c) => withCheckAgain(noteView(text), ctx, c), `not the open PR of this ticket`);
     return;
   }
   // On hold for a note to the agent: the note and what ends the hold instead of Merge — the fleet's push, or
   // Withdraw note (any person with edit, as on the card). mergeRefusal stays the guard of every merge.
   if (pr.hold) {
-    await updateView(viewId, slackWithdrawNoteView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha, noteIds: pr.hold.noteIds ?? [] }, pr, pr.hold.message));
+    const hold = pr.hold;
+    const view = slackWithdrawNoteView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha, noteIds: hold.noteIds ?? [] }, pr, hold.message);
+    await note((c) => withCheckAgain(view, ctx, c), 'on hold for the note to the agent');
     return;
   }
   // A conflict refuses every submit: say so instead of offering Merge. mergeRefusal stays the guard (the head can move);
@@ -239,7 +342,8 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
     const next = pr.worker
       ? 'The fleet resolves them by itself (its conflict fix run); a new message comes once the PR can be merged again.'
       : 'Resolve the conflicts on the branch, or close the PR.';
-    await updateView(viewId, noteView(`PR #${number} has merge conflicts with its base \`${pr.base}\` — it can't be merged.\n${next}`));
+    const text = `PR #${number} has merge conflicts with its base \`${pr.base}\` — it can't be merged.\n${next}`;
+    await note((c) => withCheckAgain(noteView(text), ctx, c), 'in conflict with its base');
     return;
   }
   // CI still running: the submit approves this head ("Merge when CI passes") instead of being refused.
@@ -315,7 +419,7 @@ async function performMerge(
     if (!('merged' in out) || !out.merged) {
       await slackDb.reopenItem(userId, value.key);
       claimed = false;
-      await tell(`Not merged: ${out.message}`);
+      await tell(`Not merged: ${out.message}`, true, { value: { key: value.key, ref: value.ref }, channel, ts });
       return;
     }
     claimed = false;
@@ -338,9 +442,13 @@ async function performMerge(
  * and `fallback` is on.
  */
 function dialogTeller(slackUser: string, channel: string, value: SlackActionValue, viewId: string | null) {
-  return async (text: string, fallback = true): Promise<void> => {
+  /** `again` = the note gets Check again (a refused merge: the PR may be ready a moment later). */
+  return async (text: string, fallback = true, again?: SlackAnswerContext): Promise<void> => {
     if (viewId) {
-      const res = await updateView(viewId, noteView(text));
+      const render = (c: string | null) => (again ? withCheckAgain(noteView(text), again, c) : noteView(text));
+      // Not a read of the PR: a Check again right after it is not debounced.
+      if (again) rememberDialog(viewId, 0, render);
+      const res = await updateView(viewId, render(null));
       if (res.ok) return;
       if (res.error !== 'not_found') console.warn(`[slack] ${value.key}: merge dialog update failed: ${res.error}`);
     }
@@ -491,6 +599,101 @@ async function newerNotesLine(nodeId: string, ids: string[]): Promise<string> {
   const notes = ((await openNotesByNode([nodeId])).get(nodeId) ?? []).filter((n) => n.id && ids.includes(n.id));
   const by = [...new Set(notes.map((n) => n.by ?? 'someone'))].join(', ') || 'someone';
   return ids.length === 1 ? `a newer note by ${by} holds it now` : `${ids.length} newer notes (by ${by}) hold it now`;
+}
+
+/**
+ * "Check again" on a question (a DM or a channel post): the question against
+ * the current state, as the clicker (linked, may answer it). Writes nothing
+ * to the ticket or the ask.
+ * - No longer open (answered elsewhere, its blocker cleared, the ticket done,
+ *   replaced, moot): the message is closed as the Slack round would close it —
+ *   who answered, else "No longer waiting on you" — and its ledger row with it.
+ * - Still open: the AI's obsolete check of this ask now (askObsoleteCheck —
+ *   not held to the daily cap; the cache and the map's AI policy hold), at
+ *   most once per ASK_AI_CHECK_EVERY_MS per ask; the message re-rendered
+ *   with its badge (or none) and "Checked HH:MM — still open". Never closes it.
+ */
+async function checkAsk(slackUser: string, channel: string, ts: string, value: SlackActionValue): Promise<void> {
+  if (value.ref.kind !== 'ask') return;
+  try {
+    const userId = await slackDb.linkedPerson(slackUser);
+    if (!userId) {
+      await postEphemeral(channel, slackUser, NOT_LINKED);
+      return;
+    }
+    const ledger = ledgerFor(userId, value);
+    const summary = await ledger.summary();
+    if (summary === null) {
+      await postEphemeral(channel, slackUser, 'This message is out of date — look in MindBlown.');
+      return;
+    }
+    const { fleetId, mapId, askId } = value.ref;
+    const key = await resolveFleetAnswer(userId, fleetId, askId, mapId ?? '');
+    // Gone altogether (no row, no derived question): no longer open. Any other refusal: not this person's to check.
+    if ('status' in key && key.code !== 'ASK_NOT_FOUND') {
+      await postEphemeral(channel, slackUser, `Can't check: ${key.message}`);
+      return;
+    }
+    const inbox = await fleetInbox(userId, fleetId, { status: 'open' });
+    if ('status' in inbox) {
+      await postEphemeral(channel, slackUser, `Can't check: ${inbox.message}`);
+      return;
+    }
+    const row = inbox.items.find((r) => r.ask.id === askId && (r.mapId ?? null) === mapId && !r.ask.moot);
+    if (!row) {
+      // A derived question's stored answer may be from an earlier time it was open: not who closed it now.
+      const stored = isDerivedAsk({ id: askId }) ? null : await asksDb.getAsk({ fleetId, mapId, askId });
+      const line = stored && stored.status !== 'open' ? slackAnsweredLine(stored) : null;
+      // Closed first, as the round does: a click or a sweep that got there first keeps its own line.
+      if (!(await ledger.claim())) {
+        await postEphemeral(channel, slackUser, 'Already handled.');
+        return;
+      }
+      const msg = line ? slackDoneMessage(summary, line) : value.sub ? slackDoneMessage(summary, 'No longer open') : slackResolvedMessage(summary);
+      const res = await updateMessage(channel, ts, msg);
+      if (!res.ok && !SLACK_GONE_ERRORS.has(res.error ?? '')) {
+        await ledger.reopen();
+        await postEphemeral(channel, slackUser, `This question is no longer open — but the message could not be updated (${res.error}).`);
+      }
+      return;
+    }
+    const fleet = await fleetEntityDb.getFleet(fleetId);
+    const mapName = mapId ? ((await fleetEntityDb.listFleetMaps(fleetId)).find((m) => m.id === mapId)?.name ?? '') : '';
+    const fleetRef = { id: fleetId, name: fleet?.name ?? '' };
+    const now = Date.now();
+    let hint = row.obsoleteHint ?? null;
+    let why = '';
+    if (mapId && row.ask.unblocks?.node_id) {
+      const readKey = `${mapId}|${askId}`;
+      const lastRead = askAiReads.get(readKey);
+      if ((await getMapAiPolicy(mapId)) === 'none') {
+        hint = null;
+        why = ' (no AI check: this map does not use AI)';
+      } else if (lastRead !== undefined && now - lastRead < ASK_AI_CHECK_EVERY_MS) {
+        why = ` (the AI checked it at ${checkedAt(lastRead)} — again after ${checkedAt(lastRead + ASK_AI_CHECK_EVERY_MS)})`;
+      } else {
+        const out = await checkAskObsoleteNow(fleetRef, row, mapName, new Date(now));
+        if (out.read === 'asked' || out.read === 'failed') askAiReads.set(readKey, now);
+        hint = out.hint;
+        if (out.read === 'failed') why = ' (the AI check failed — try again later)';
+        else if (out.read === 'off') why = ' (no AI check: AI is off)';
+        else if (out.read === 'cached') why = ' (the ticket has not changed since the AI last checked it)';
+      }
+    }
+    const answerer = String(row.ask.answerer ?? '');
+    const [item] = askSlackItems([{ ...row, obsoleteHint: hint }], new Map(mapId ? [[mapId, mapName]] : []), fleetRef, answerer, FRONTEND_URL);
+    const line = `Checked ${checkedAt(now)} — still open${slackEscape(why)}`;
+    if (!item) {
+      await postEphemeral(channel, slackUser, line.replace(/<!date\^\d+\^\{time\}\|([^>]+)>/g, '$1'));
+      return;
+    }
+    const msg = slackItemMessage({ ...item, key: value.key }, { interactive: true, ...(value.sub ? { channel: { sub: value.sub, answerer: answerer || null } } : {}) });
+    const res = await updateMessage(channel, ts, { ...msg, blocks: [...msg.blocks, { type: 'context', elements: [{ type: 'mrkdwn', text: line }] }] });
+    if (!res.ok) await postEphemeral(channel, slackUser, `Still open — but the message could not be updated (${res.error}).`);
+  } catch (err) {
+    console.error(`[slack] check again of ${value.key} failed:`, err);
+    await postEphemeral(channel, slackUser, 'Something went wrong — check MindBlown.').catch(() => {});
+  }
 }
 
 /**

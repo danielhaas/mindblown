@@ -197,7 +197,6 @@ export async function runAskObsoleteChecks(now: Date = new Date(), deps: Obsolet
   const prev = new Map((await checksDb.listChecks(candidateMaps)).map((c) => [`${c.mapId}|${c.askId}`, c]));
   const failed = new Map((await checksDb.listFailures(candidateMaps)).map((f) => [`${f.mapId}|${f.askId}`, f]));
   const aiOn = new Map<string, boolean>();
-  const workflows = new Map<string, (s: string | null) => boolean>();
   for (const { fleet, mapName, row } of candidates) {
     if (out.asked >= limit) break;
     const mapId = row.mapId!;
@@ -219,30 +218,8 @@ export async function runAskObsoleteChecks(now: Date = new Date(), deps: Obsolet
         out.backedOff++;
         continue;
       }
-      if (!workflows.has(mapId)) workflows.set(mapId, buildIsDonePredicate((await mapDb.getStatusWorkflow(mapId)) ?? []));
-      const history = (await eventsDb.listEvents({ mapId, nodeId, limit: HISTORY_EVENTS })).map(
-        (e) => `${e.createdAt.slice(0, 16).replace('T', ' ')} ${e.eventType}${e.fieldName ? ` ${e.fieldName}: ${short(e.oldValue)} → ${short(e.newValue)}` : ''}`,
-      );
-      const prompt = obsoleteCheckPrompt({
-        question: row.ask.question,
-        options: row.ask.options ?? [],
-        title: node.text,
-        description: proseMirrorToPlainText(node.description) ?? '',
-        status: `${node.status ?? 'none'}${workflows.get(mapId)!(node.status) ? ' (done)' : ''}`,
-        blocker: node.blockedReason,
-        history,
-        pr: prLine(node, row),
-      });
       out.asked++;
-      let j: ObsoleteJudgement;
-      try {
-        j = await deps.judge(mapId, prompt);
-      } catch (err) {
-        await checksDb.recordFailure(mapId, row.ask.id, now).catch(() => {});
-        throw err;
-      }
-      if (fails) await checksDb.clearFailures(mapId, row.ask.id);
-      await checksDb.saveCheck({ mapId, askId: row.ask.id, nodeId, nodeUpdatedAt: nodeAt, questionHash: qHash, verdict: j.verdict, reason: j.reason, provider: j.provider, checkedAt: now });
+      const j = await readAsk(row, node, deps, now, !!fails);
       const flagged = j.verdict === 'probably_obsolete';
       if (flagged) out.flagged++;
       // The Slack messages show the badge now — or drop one an older check put there.
@@ -256,6 +233,98 @@ export async function runAskObsoleteChecks(now: Date = new Date(), deps: Obsolet
     }
   }
   return out;
+}
+
+/**
+ * The model's read of one ask about `node` (as the ticket is now), saved as
+ * its check. A failed read is recorded (OBSOLETE_FAILURE_LIMIT) and thrown.
+ */
+async function readAsk(row: AskRow, node: CoreNode, deps: ObsoleteCheckDeps, now: Date, hadFailures: boolean): Promise<ObsoleteJudgement> {
+  const mapId = row.mapId!;
+  const nodeId = node.id;
+  const isDone = buildIsDonePredicate((await mapDb.getStatusWorkflow(mapId)) ?? []);
+  const history = (await eventsDb.listEvents({ mapId, nodeId, limit: HISTORY_EVENTS })).map(
+    (e) => `${e.createdAt.slice(0, 16).replace('T', ' ')} ${e.eventType}${e.fieldName ? ` ${e.fieldName}: ${short(e.oldValue)} → ${short(e.newValue)}` : ''}`,
+  );
+  const prompt = obsoleteCheckPrompt({
+    question: row.ask.question,
+    options: row.ask.options ?? [],
+    title: node.text,
+    description: proseMirrorToPlainText(node.description) ?? '',
+    status: `${node.status ?? 'none'}${isDone(node.status) ? ' (done)' : ''}`,
+    blocker: node.blockedReason,
+    history,
+    pr: prLine(node, row),
+  });
+  let j: ObsoleteJudgement;
+  try {
+    j = await deps.judge(mapId, prompt);
+  } catch (err) {
+    await checksDb.recordFailure(mapId, row.ask.id, now).catch(() => {});
+    throw err;
+  }
+  if (hadFailures) await checksDb.clearFailures(mapId, row.ask.id);
+  await checksDb.saveCheck({
+    mapId, askId: row.ask.id, nodeId, nodeUpdatedAt: new Date(node.updatedAt), questionHash: checksDb.questionHash(row.ask.question),
+    verdict: j.verdict, reason: j.reason, provider: j.provider, checkedAt: now,
+  });
+  return j;
+}
+
+/** What a "Check again" in Slack got from the AI check (checkAskObsoleteNow). */
+export interface AskCheckNow {
+  /**
+   * off — AI off for the map (server or policy); none — no ticket to read it against;
+   * cached — ticket and question unchanged since the last read; asked — read now; failed — the read failed.
+   */
+  read: 'off' | 'none' | 'cached' | 'asked' | 'failed';
+  /** The badge to show now; null = none. */
+  hint: AskObsoleteHint | null;
+}
+
+/**
+ * The AI check of one open ask, now — a person clicked "Check again" in
+ * Slack. Not held to the day the ask must wait, nor the run's cap; the cache
+ * holds (an unchanged ticket and question are not read again), and so does
+ * the map's AI policy. A suggestion only, as in the daily run: the badge is
+ * shown (or dropped) on the ask's Slack messages, the ask stays open.
+ */
+export async function checkAskObsoleteNow(
+  fleet: { id: string; name: string },
+  row: AskRow,
+  mapName: string,
+  now: Date = new Date(),
+  deps: ObsoleteCheckDeps = defaultDeps,
+): Promise<AskCheckNow> {
+  const mapId = row.mapId;
+  const nodeId = row.ask.unblocks?.node_id;
+  const shown = row.obsoleteHint ?? null;
+  if (!mapId || !nodeId || row.status !== 'open' || row.ask.moot || isNoQuestion(row.ask)) return { read: 'none', hint: shown };
+  if (!(await deps.aiOn(mapId))) return { read: 'off', hint: null };
+  const node = await nodeDb.getNode(nodeId);
+  if (!node || node.mapId !== mapId) return { read: 'none', hint: shown };
+  const last = (await checksDb.listChecks([mapId])).find((c) => c.askId === row.ask.id);
+  const qHash = checksDb.questionHash(row.ask.question);
+  if (last && last.nodeId === nodeId && last.nodeUpdatedAt.getTime() === new Date(node.updatedAt).getTime() && last.questionHash === qHash) {
+    const hint = last.verdict === 'probably_obsolete' ? { reason: last.reason, provider: last.provider, checkedAt: last.checkedAt.toISOString() } : null;
+    return { read: 'cached', hint };
+  }
+  const fails = (await checksDb.listFailures([mapId])).find((f) => f.askId === row.ask.id);
+  let j: ObsoleteJudgement;
+  try {
+    j = await readAsk(row, node, deps, now, !!fails);
+  } catch (err) {
+    console.warn(`[ask-obsolete] check of ${row.ask.id} on ${mapId}: ${err instanceof Error ? err.message : err}`);
+    return { read: 'failed', hint: shown };
+  }
+  const flagged = j.verdict === 'probably_obsolete';
+  const hint: AskObsoleteHint | null = flagged ? { reason: j.reason, provider: j.provider, checkedAt: now.toISOString() } : null;
+  // The ask's other Slack messages show the badge now — or drop one an older check put there.
+  if (flagged || last?.verdict === 'probably_obsolete') {
+    await deps.refreshSlack(fleet, { ...row, obsoleteHint: hint }, mapName);
+    broadcast(mapId, { type: 'asks:updated', kind: 'obsolete-check', askId: row.ask.id });
+  }
+  return { read: 'asked', hint };
 }
 
 /**

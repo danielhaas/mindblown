@@ -32,7 +32,7 @@ import { replaceAsks } from '../../db/asks.js';
 import { slackDmsReplaced } from '../slack.js';
 import { slackChannelAnswered } from '../slackChannel.js';
 import { inbox } from '../asksInbox.js';
-import { clearStaleObsoleteBadges, OBSOLETE_FAILURE_BACKOFF_MS, runAskObsoleteChecks, type ObsoleteCheckDeps } from '../askObsoleteCheck.js';
+import { checkAskObsoleteNow, clearStaleObsoleteBadges, OBSOLETE_FAILURE_BACKOFF_MS, runAskObsoleteChecks, type ObsoleteCheckDeps } from '../askObsoleteCheck.js';
 
 function ask(id: string, nodeId: string, sources: string[], question = 'Which?'): Ask {
   return {
@@ -303,5 +303,25 @@ describe('the AI check (suggestion only)', () => {
     expect(await runAskObsoleteChecks(new Date(), d.deps)).toMatchObject({ asked: 0 });
     await ageAll(25 * 60 * 60_000);
     expect(await runAskObsoleteChecks(new Date(), d.deps, 0)).toMatchObject({ asked: 0 });
+  });
+
+  it('"Check again" in Slack (checkAskObsoleteNow): a question open under a day is read now; the cache holds; AI off reads nothing', async () => {
+    await db.update(asks).set({ firstSeenAt: new Date() });
+    const fleet = { id: s.fleet.id, name: 'F' };
+    const d = deps();
+    const [q] = await open();
+    const first = await checkAskObsoleteNow(fleet, q, 'Navy App', new Date(), d.deps);
+    expect(first).toMatchObject({ read: 'asked', hint: { reason: 'The PR that adds the export merged.', provider: 'ollama' } });
+    expect(d.judge).toHaveBeenCalledTimes(1);
+    expect(d.refreshSlack).toHaveBeenCalledTimes(1);
+    // Never closes it: a suggestion only.
+    expect((await row(s.fleet.id, 'fleet-q')).status).toBe('open');
+    // Ticket and question unchanged: the stored verdict, no second read.
+    const second = await checkAskObsoleteNow(fleet, q, 'Navy App', new Date(), d.deps);
+    expect(second).toMatchObject({ read: 'cached', hint: { reason: 'The PR that adds the export merged.' } });
+    expect(d.judge).toHaveBeenCalledTimes(1);
+    const off = deps({ aiOn: async () => false });
+    expect(await checkAskObsoleteNow(fleet, q, 'Navy App', new Date(), off.deps)).toEqual({ read: 'off', hint: null });
+    expect(off.judge).not.toHaveBeenCalled();
   });
 });

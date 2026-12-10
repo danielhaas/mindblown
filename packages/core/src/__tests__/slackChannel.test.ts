@@ -34,7 +34,7 @@ describe('slackChannelPost', () => {
     expect(section).toContain('Stripe or &lt;Adyen&gt;?');
     expect(section).toContain(`${FE}/?map=m1&node=n1`);
     const buttons = (p.message.blocks[1] as { elements: Array<{ action_id: string; value: string }> }).elements;
-    expect(buttons.map((b) => b.action_id)).toEqual(['mb_ask_option_0', 'mb_ask_option_1', SLACK_ACTION.answer, SLACK_ACTION.later, SLACK_ACTION.obsolete]);
+    expect(buttons.map((b) => b.action_id)).toEqual(['mb_ask_option_0', 'mb_ask_option_1', SLACK_ACTION.answer, SLACK_ACTION.later, SLACK_ACTION.obsolete, SLACK_ACTION.check]);
     expect(decodeSlackAction(buttons[0].value)).toEqual({
       key: 'ask:m1:q1', ref: { kind: 'ask', fleetId: 'f1', mapId: 'm1', askId: 'q1' }, decision: 'Stripe', sub: 'w1',
     });

@@ -10,6 +10,7 @@ import {
   SLACK_ACTION,
   SLACK_ANSWER_VIEW,
   slackAnswerView,
+  slackCheckAgainBlocks,
   slackDoneMessage,
   slackItemMessage,
   slackResolvedMessage,
@@ -183,10 +184,36 @@ describe('messages', () => {
   it('interactive ask: a button per option, then Answer… and Later; options not repeated as text', () => {
     const m = slackItemMessage(askItem, { interactive: true });
     const b = buttons(m);
-    expect(b.map((x) => x.action_id)).toEqual(['mb_ask_option_0', 'mb_ask_option_1', SLACK_ACTION.answer, SLACK_ACTION.later, SLACK_ACTION.obsolete]);
+    expect(b.map((x) => x.action_id)).toEqual(['mb_ask_option_0', 'mb_ask_option_1', SLACK_ACTION.answer, SLACK_ACTION.later, SLACK_ACTION.obsolete, SLACK_ACTION.check]);
     expect(decodeSlackAction(b[1].value)).toEqual({ key: 'ask:m1:q1', ref: ASK_REF, decision: 'Adyen' });
     expect(decodeSlackAction(b[2].value)).toEqual({ key: 'ask:m1:q1', ref: ASK_REF });
     expect((m.blocks[0] as { text: { text: string } }).text.text).not.toContain('Options:');
+  });
+
+  it('every question with buttons gets Check again, after Obsolete — in a DM and in a channel; it carries the item, no decision', () => {
+    const dm = buttons(slackItemMessage({ ...askItem, options: [] }, { interactive: true }));
+    expect(dm.map((x) => x.text.text)).toEqual(['Answer…', 'Later', 'Obsolete', 'Check again']);
+    expect(decodeSlackAction(dm[3].value)).toEqual({ key: 'ask:m1:q1', ref: ASK_REF });
+    const ch = buttons(slackItemMessage(askItem, { interactive: true, channel: { sub: 'sub-1', answerer: 'Dan' } }));
+    const check = ch.find((x) => x.action_id === SLACK_ACTION.check)!;
+    expect(check.text.text).toBe('Check again');
+    expect(check.confirm).toBeUndefined();
+    expect(decodeSlackAction(check.value)).toEqual({ key: 'ask:m1:q1', ref: ASK_REF, sub: 'sub-1' });
+    // Not on approvals, PRs or deploys: they have their own ways.
+    const approval = slackItemMessage(
+      { ...askItem, key: 'approval:n1', kind: 'approval', ref: { kind: 'approval', mapId: 'm1', nodeId: 'n1', revision: 1 }, options: [] },
+      { interactive: true },
+    );
+    expect(JSON.stringify(approval)).not.toContain(SLACK_ACTION.check);
+  });
+
+  it('the merge dialog\'s Check again carries the dialog\'s DM, and an optional "Checked" line', () => {
+    const ctx = { value: { key: 'pr:n1:12', ref: { kind: 'pr' as const, mapId: 'm1', nodeId: 'n1', number: 12 } }, channel: 'D1', ts: '1.2' };
+    const [actions, line] = slackCheckAgainBlocks(ctx, 'Checked 12:00 — still in conflict.') as Array<{ type: string; elements: Array<{ action_id?: string; value?: string; text: string | { text: string } }> }>;
+    expect(actions.elements[0].action_id).toBe(SLACK_ACTION.mergeCheck);
+    expect(parseSlackAnswerContext(actions.elements[0].value)).toEqual(ctx);
+    expect(line.type).toBe('context');
+    expect(slackCheckAgainBlocks(ctx)).toHaveLength(1);
   });
 
   it('interactive approval: Approve / Reject with a confirm, carrying the revision shown; ticket text quoted', () => {

@@ -12,19 +12,19 @@
  * replacement.
  *
  * With a signing secret the DMs carry buttons (#691): an ask's options,
- * Answer…, Later and Obsolete; Approve / Reject on a ticket. A click acts as the
+ * Answer…, Later, Obsolete and Check again; Approve / Reject on a ticket. A click acts as the
  * MindBlown user the clicking Slack account is linked to.
  *
  * Server side: services/slack.ts (the sweep, linking), lib/slack.ts (the
  * Web API), routes/slack.ts (/api/me/slack).
  */
 import type { AskRow } from './asks.js';
-import { isNoQuestion } from './asks.js';
+import { isNoQuestion, isObsoleteAnswer } from './asks.js';
 import type { PendingApproval } from './approval.js';
 import type { PrSummary, PrWaiting } from './prMerge.js';
 import { BLOCKER_ASK_PREFIX, GATE_ASK_PREFIX, STEP_ASK_PREFIX } from './humanSteps.js';
 import { LINT_ASK_PREFIX } from './lint.js';
-import { obsoleteHintText } from './askObsolete.js';
+import { isReplacedAnswer, obsoleteHintText, REPLACED_OUTCOME } from './askObsolete.js';
 import { NOTE_HOLD_WAY_OUT } from './noteHold.js';
 
 /** A person's Slack link as the API returns it. */
@@ -413,6 +413,10 @@ export const SLACK_ACTION = {
   view: 'mb_pr_view',
   /** "Mark deployed" on a map's deploy DM (#713). */
   deployed: 'mb_deployed',
+  /** "Check again" on a question: re-checks it against the current state (and the AI's obsolete check). Writes nothing. */
+  check: 'mb_ask_check',
+  /** "Check again" in a merge dialog that shows a note instead of Merge: re-reads the PR, updates the dialog in place. */
+  mergeCheck: 'mb_pr_check_again',
 } as const;
 
 /** The dialog behind "Review & merge…" (#711). */
@@ -536,7 +540,13 @@ function itemActions(item: SlackItem, sub?: string): unknown[] {
     ];
   }
   const options = optionButtons(item, base).map((x) => button(`${SLACK_ACTION.option}${x.i}`, x.o, x.value));
-  return [...options, button(SLACK_ACTION.answer, 'Answer…', base), button(SLACK_ACTION.later, 'Later', base), button(SLACK_ACTION.obsolete, 'Obsolete', base)];
+  return [
+    ...options,
+    button(SLACK_ACTION.answer, 'Answer…', base),
+    button(SLACK_ACTION.later, 'Later', base),
+    button(SLACK_ACTION.obsolete, 'Obsolete', base),
+    button(SLACK_ACTION.check, 'Check again', base),
+  ];
 }
 
 /**
@@ -648,6 +658,34 @@ export function parseSlackAnswerContext(raw: unknown): SlackAnswerContext | null
   } catch {
     return null;
   }
+}
+
+/**
+ * The "Check again" button of a merge dialog that shows a note instead of
+ * Merge: it carries the dialog's DM (the button, channel and ts) — the
+ * dialog is re-filled from it (parseSlackAnswerContext reads it back).
+ * `checked` = a context line under it ("Checked 12:30 — still …"), mrkdwn.
+ */
+export function slackCheckAgainBlocks(ctx: SlackAnswerContext, checked?: string | null): unknown[] {
+  const value = JSON.stringify({ value: { key: ctx.value.key, ref: ctx.value.ref, ...(ctx.value.sub ? { sub: ctx.value.sub } : {}) }, channel: ctx.channel, ts: ctx.ts });
+  return [
+    { type: 'actions', elements: [{ type: 'button', action_id: SLACK_ACTION.mergeCheck, text: { type: 'plain_text', text: 'Check again' }, value }] },
+    ...(checked ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: shorten(checked, SLACK_TEXT_MAX) }] }] : []),
+  ];
+}
+
+/**
+ * The line a question's message is rewritten to once it was answered
+ * (any surface) — "Dan answered: Yes", "Dan: later" …; null while open.
+ */
+export function slackAnsweredLine(row: Pick<AskRow, 'status' | 'answeredBy' | 'answer'>): string | null {
+  const by = row.answeredBy ?? 'Someone';
+  if (row.status === 'answered' && isReplacedAnswer(row.answer)) return REPLACED_OUTCOME;
+  if (row.status === 'answered' && isObsoleteAnswer(row.answer)) return `${by} marked this obsolete`;
+  if (row.status === 'answered') return `${by} answered: ${row.answer?.decision ?? ''}`.trim();
+  if (row.status === 'later') return `${by}: later`;
+  if (row.status === 'delegated') return `${by} handed it to ${row.answer?.delegateTo ?? 'someone else'}`;
+  return null;
 }
 
 /** Where the merge dialog's Merge writes back to (#711): the button's value, the DM, and the head the dialog showed. */
