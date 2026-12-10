@@ -7,7 +7,7 @@
 
 import type { LinkedPrState } from './types.js';
 import type { MergeDecision, MergeRiskTier } from './mergeRisk.js';
-import { noteHoldMessage, pendingNote, type PendingNote } from './noteHold.js';
+import { holdingNotes, noteHoldMessage, pendingNote, type PendingNote } from './noteHold.js';
 
 export type PrCheckState = 'success' | 'failure' | 'pending' | 'neutral';
 /** Roll-up of a PR head's checks; `none` = no CI reported at all. */
@@ -119,6 +119,8 @@ export type MergeRefusalCode =
 export interface MergeRefusal {
   code: MergeRefusalCode;
   message: string;
+  /** NOTE_PENDING: the notes (comment ids) that hold the PR — what a withdrawal from the hold names. */
+  noteIds?: string[];
 }
 
 export type MergePrResult =
@@ -222,19 +224,22 @@ export function waitLabel(
 }
 
 /**
- * The ticket's open notes to the agent and when the PR's head was made
- * (commit date or push time, the later one) — the server reads both
- * (services/noteHold.ts). Absent = no note on the ticket.
+ * The ticket's open notes to the agent and when the PR's head was pushed
+ * (the mirror's push time; the commit date where no push time is known) —
+ * the server reads both (services/noteHold.ts). Absent = no note on the
+ * ticket, or not the fleet's PR.
  */
 export interface NoteHoldInput {
   notes: PendingNote[];
   headAt: string | null;
 }
 
-/** NOTE_PENDING when a note is newer than the head (core noteHold.ts pendingNote), else null. */
+/** NOTE_PENDING when a note's pickup (or writing) is after the head's push (core noteHold.ts pendingNote), else null. */
 export function noteRefusal(hold: NoteHoldInput | null | undefined): MergeRefusal | null {
   const note = hold ? pendingNote(hold.notes, hold.headAt) : null;
-  return note ? { code: 'NOTE_PENDING', message: noteHoldMessage(note) } : null;
+  if (!note || !hold) return null;
+  const ids = holdingNotes(hold.notes, hold.headAt).flatMap((n) => (n.id ? [n.id] : []));
+  return { code: 'NOTE_PENDING', message: noteHoldMessage(note), ...(ids.length ? { noteIds: ids } : {}) };
 }
 
 /**

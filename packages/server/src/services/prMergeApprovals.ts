@@ -27,7 +27,7 @@
  * post-merge flow (afterMerge — ticket done, claim and the worker's wait note
  * released) runs as on any person's merge.
  */
-import { approvalRefusal, ciResult, mergeRefusal, noteTime, slackTime, type MergeRefusal } from '@mindblown/core';
+import { approvalRefusal, ciResult, mergeRefusal, NOTE_HOLD_WAY_OUT, noteTime, slackTime, type MergeRefusal } from '@mindblown/core';
 import { eq } from 'drizzle-orm';
 import * as approvalDb from '../db/prMergeApprovals.js';
 import { db } from '../db/connection.js';
@@ -61,7 +61,7 @@ function lapseReason(r: MergeRefusal, number: number): string {
     case 'NOT_OPEN':
       return r.message.includes('merged') ? 'it was merged elsewhere' : 'the PR was closed';
     case 'NOTE_PENDING':
-      return r.message.replace(/ — wait for its new commit$/, '').replace(/^Changes were requested/, 'changes were requested');
+      return r.message.replace(` — ${NOTE_HOLD_WAY_OUT}`, '').replace(/^Changes were requested/, 'changes were requested');
     default:
       return r.message;
   }
@@ -116,7 +116,8 @@ async function carryOut(a: approvalDb.ApprovalRow, now: Date): Promise<ApprovalO
     }
     if (detail.merged) return await foundMerged(a, detail);
     if (expired) return await lapse(a, checks.length === 0 ? 'no CI ran on it within 24 h of the approval' : EXPIRED);
-    const hold = await noteHoldInput(a.nodeId, { number: a.prNumber, headSha: detail.headSha }, ctx);
+    // The head's push time from the mirror, as mergePr reads it (noteHoldInput → headTime): both judge the hold alike.
+    const hold = await noteHoldInput(a.nodeId, { number: a.prNumber, headSha: detail.headSha, head: detail.head }, ctx);
     const stop = approvalRefusal(detail, checks, a.headSha, undefined, now, hold);
     if (stop) return await lapse(a, lapseReason(stop, a.prNumber));
     const pending = mergeRefusal(detail, checks, a.headSha);

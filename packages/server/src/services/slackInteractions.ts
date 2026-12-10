@@ -24,8 +24,10 @@ import {
   SLACK_ANSWER_VIEW,
   SLACK_MERGE_VIEW,
   SLACK_SEND_BACK_VIEW,
+  SLACK_WITHDRAW_NOTE_VIEW,
   slackMergeView,
   slackSendBackView,
+  slackWithdrawNoteView,
   slackOffersWhenCiPasses,
   slackTime,
   slackEscape,
@@ -51,6 +53,8 @@ import type { DeployedResult } from '@mindblown/core';
 import { forgetSlackPrReads } from './slack.js';
 import * as approvalDb from '../db/prMergeApprovals.js';
 import { endedBeforeRecordedLine } from './prMergeApprovalDm.js';
+import { isCommentError, withdrawFleetNote } from './comments.js';
+import { broadcast } from '../ws.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
 
@@ -139,6 +143,15 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
         after: () => performSendBack(hooks, slackUser, ctx.channel, ctx.ts, ctx.value, viewId),
       };
     }
+    if (view.callback_id === SLACK_WITHDRAW_NOTE_VIEW) {
+      const ctx = parseSlackMergeContext(view.private_metadata);
+      if (!ctx || ctx.value.ref.kind !== 'pr') return NOTHING;
+      const viewId = s(view.id);
+      return {
+        ack: { response_action: 'update', view: noteView(`⏳ Withdrawing the note on PR #${ctx.value.ref.number}…`) },
+        after: () => performWithdrawNote(slackUser, ctx.channel, ctx.ts, ctx.value, viewId),
+      };
+    }
     if (view.callback_id !== SLACK_ANSWER_VIEW) return NOTHING;
     const ctx = parseSlackAnswerContext(view.private_metadata);
     const text = s(obj(obj(obj(obj(view.state).values).answer).text).value)?.trim();
@@ -193,6 +206,7 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
     return;
   }
   const { mapId, nodeId, number } = value.ref;
+  // A person who may merge has edit — what a withdrawal needs too.
   const who = await mergerRefusal(userId, mapId);
   if (who) {
     await updateView(viewId, noteView(`Can't merge: ${who.message}`));
@@ -207,9 +221,10 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
     await updateView(viewId, noteView(`PR #${number} is no longer the open PR of this ticket (now: #${pr.number}, ${pr.state}). Look in MindBlown.`));
     return;
   }
-  // On hold for a note to the agent: the note instead of Merge, as for a conflict. mergeRefusal stays the guard.
+  // On hold for a note to the agent: the note and what ends the hold instead of Merge — the fleet's push, or
+  // Withdraw note (any person with edit, as on the card). mergeRefusal stays the guard of every merge.
   if (pr.hold) {
-    await updateView(viewId, noteView(`PR #${number} can't be merged now. ${pr.hold.message}.\nA new message comes once the fleet pushed its fixes and CI passed.`));
+    await updateView(viewId, slackWithdrawNoteView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha }, pr, pr.hold.message));
     return;
   }
   // A conflict refuses every submit: say so instead of offering Merge. mergeRefusal stays the guard (the head can move);
@@ -393,6 +408,66 @@ async function performSendBack(
   } catch (err) {
     console.error(`[slack] send-back of ${value.key} failed${claimed ? ' (row left closed)' : ''}:`, err);
     await tell('Something went wrong — check MindBlown before trying again.').catch(() => {});
+  }
+}
+
+/**
+ * "Withdraw note" on a PR on hold for a note to the agent: as the linked
+ * person, the same withdrawal as the card's Withdraw (withdrawFleetNote —
+ * edit on the map, recorded in the ticket's history), for every note that
+ * holds the PR now. The dialog and the DM say who withdrew it; the DM closes
+ * (it was about the hold) and a new one comes once the PR waits on a person.
+ */
+async function performWithdrawNote(slackUser: string, channel: string, ts: string, value: SlackActionValue, viewId: string | null): Promise<void> {
+  if (value.ref.kind !== 'pr') return;
+  const tell = dialogTeller(slackUser, channel, value, viewId);
+  try {
+    const userId = await slackDb.linkedPerson(slackUser);
+    if (!userId) {
+      await tell(NOT_LINKED);
+      return;
+    }
+    const { mapId, nodeId, number } = value.ref;
+    if (!permDb.hasPermission(await permDb.getPermission(mapId, userId), 'edit')) {
+      await tell('Nothing withdrawn: edit access to the map is required to withdraw a note to the agent.');
+      return;
+    }
+    // The hold as it is now: the notes that hold it may have changed since the dialog opened.
+    const pr = await prSummary(mapId, nodeId);
+    if ('code' in pr) {
+      await tell(`Nothing withdrawn: can't read the PR (${pr.message})`);
+      return;
+    }
+    if (pr.number !== number || pr.state !== 'open') {
+      await tell(`Nothing withdrawn: PR #${number} is no longer the open PR of this ticket. Look in MindBlown.`);
+      return;
+    }
+    const ids = pr.hold?.noteIds ?? [];
+    if (!pr.hold || ids.length === 0) {
+      await tell(`Nothing withdrawn: PR #${number} is no longer on hold for a note — the fleet pushed since, or the note was withdrawn.`);
+      return;
+    }
+    for (const id of ids) {
+      const out = await withdrawFleetNote(mapId, nodeId, id, userId);
+      if (isCommentError(out)) {
+        await tell(`Not withdrawn: ${out.message}`);
+        return;
+      }
+      broadcast(mapId, { type: 'comment:updated', nodeId, comment: out });
+    }
+    forgetSlackPrReads(userId);
+    const by = await userAnswerer(userId);
+    const notes = ids.length === 1 ? 'the note' : `${ids.length} notes`;
+    const line = `${by} withdrew ${notes} to the agent on PR #${number} — it can be merged again`;
+    await tell(`✅ ${line}. A new message comes once it waits on you.`, false);
+    const summary = await slackDb.sentSummary(userId, value.key);
+    if (summary !== null && (await slackDb.markResolved(userId, value.key))) {
+      const res = await updateMessage(channel, ts, slackDoneMessage(summary, line));
+      if (!res.ok) console.warn(`[slack] ${value.key}: note withdrawn, but the DM edit failed: ${res.error}`);
+    }
+  } catch (err) {
+    console.error(`[slack] note withdrawal on ${value.key} failed:`, err);
+    await tell('Something went wrong — check the ticket in MindBlown before trying again.').catch(() => {});
   }
 }
 

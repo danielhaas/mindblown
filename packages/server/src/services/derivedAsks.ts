@@ -31,6 +31,13 @@
  *                   note — check whether it still needs a follow-up", to
  *                   the note's author, no blocker. Answered once, gone
  *                   (core noteHold.ts)
+ *   stuck-note-<comment> a note the fleet picked up more than 6 h ago
+ *                   still holds its PR with no push since
+ *                   (services/stuckNotes.ts marks it): "The fleet took your
+ *                   note on PR #N but pushed nothing — withdraw it to
+ *                   merge, or send another note", to the note's author, no
+ *                   blocker. Answered once, gone; gone too once withdrawn
+ *                   or a push ends the hold
  *   lint-<rule>-<node> a finding the daily self-check (lint/daily.ts) left
  *                   for a person — read from the map's newest run, so it
  *                   stays the same row while the finding stays; a node
@@ -151,6 +158,8 @@ import {
   stepNotYetDue,
   buildMissedNoteAsk,
   missedNoteAskCommentId,
+  buildStuckNoteAsk,
+  stuckNoteAskCommentId,
 } from '@mindblown/core';
 import type { AskAnswerInput, AskRow, AskWrite, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, Version } from '@mindblown/core';
 import { commentOnGitHubIssue } from '@mindblown/integrations';
@@ -298,6 +307,19 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
       const to = await userAnswerer(m.userId).catch(() => answerer());
       out.push(openRow(buildMissedNoteAsk({ commentId: m.id, mapId, nodeId: m.nodeId, ticket: m.ticket, text: m.text, at, prNumber: m.prNumber }, to), mapId, now, at));
     }
+
+    // A note the fleet took without a push since: it holds the PR until its author withdraws it or sends another.
+    const stuck = await commentDb.listStuckNotes(mapId).catch(() => []);
+    for (const n of stuck) {
+      if (n.prNumber == null || !n.deliveredAt) continue;
+      const to = await userAnswerer(n.userId).catch(() => answerer());
+      const deliveredAt = n.deliveredAt.toISOString();
+      const ask = buildStuckNoteAsk(
+        { commentId: n.id, mapId, nodeId: n.nodeId, ticket: n.ticket, text: n.text, at: n.createdAt.toISOString(), deliveredAt, prNumber: n.prNumber },
+        to,
+      );
+      out.push(openRow(ask, mapId, now, deliveredAt));
+    }
   }
   return out;
 }
@@ -376,7 +398,7 @@ export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], 
       .filter(
         (r) =>
           (r.status !== 'open' && gateAskMapId(r.ask.id)) ||
-          (r.status === 'answered' && (showcaseQuestionAskMapId(r.ask.id) || missedNoteAskCommentId(r.ask.id))),
+          (r.status === 'answered' && (showcaseQuestionAskMapId(r.ask.id) || missedNoteAskCommentId(r.ask.id) || stuckNoteAskCommentId(r.ask.id))),
       )
       .map(rowKey),
   );
@@ -522,7 +544,7 @@ async function stepIssueWrites(
 export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput, userId: string | null): Promise<AnswerAskOutcome> {
   if (gateAskMapId(key.askId)) return answerGateAsk(key, input, userId);
   if (deployProbeAskMapId(key.askId)) return answerDeployProbeAsk(key, input, userId);
-  if (showcaseQuestionAskMapId(key.askId) || missedNoteAskCommentId(key.askId)) return answerShowcaseQuestion(key, input);
+  if (showcaseQuestionAskMapId(key.askId) || missedNoteAskCommentId(key.askId) || stuckNoteAskCommentId(key.askId)) return answerShowcaseQuestion(key, input);
   const nodeId = derivedAskNodeId(key.askId);
   if (!nodeId || !key.mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
@@ -720,7 +742,7 @@ async function answerDeployProbeAsk(key: asksDb.AskKey, input: AskAnswerInput, u
  * follow-up if one is needed. Later / Delegate snooze it like any row.
  */
 async function answerShowcaseQuestion(key: asksDb.AskKey, input: AskAnswerInput): Promise<AnswerAskOutcome> {
-  const mapId = missedNoteAskCommentId(key.askId) ? key.mapId : showcaseQuestionAskMapId(key.askId);
+  const mapId = missedNoteAskCommentId(key.askId) || stuckNoteAskCommentId(key.askId) ? key.mapId : showcaseQuestionAskMapId(key.askId);
   if (!mapId || mapId !== key.mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
   const [row] = (await derivedAskRows([mapId], now)).filter((r) => r.ask.id === key.askId);

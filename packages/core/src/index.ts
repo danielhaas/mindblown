@@ -558,7 +558,26 @@ export type { PendingApproval, PendingApprovalList, ApproveInput, RejectInput, A
 export { PR_SUMMARY_FILES, WAITS_ON_PERSON, waitsOnPerson, ciResult, snapshotCi, waitLabel, NO_CI_GRACE_MS, mergeRefusal, approvalRefusal, noteRefusal, MERGE_APPROVAL_TTL_MS } from './prMerge.js';
 export type { NoteHoldInput } from './prMerge.js';
 // A PR on hold for a note to the agent; a merge the note came too late for
-export { NOTE_HOLD_WAIT, pendingNote, noteTime, noteHoldMessage, MISSED_NOTE_ASK_PREFIX, missedNoteAskId, missedNoteAskCommentId, buildMissedNoteAsk } from './noteHold.js';
+export {
+  NOTE_HOLD_WAIT,
+  NOTE_HOLD_WAY_OUT,
+  pendingNote,
+  holdingNotes,
+  noteHoldsFrom,
+  fleetPushesTo,
+  nextHeadSince,
+  noteTime,
+  noteHoldMessage,
+  MISSED_NOTE_ASK_PREFIX,
+  missedNoteAskId,
+  missedNoteAskCommentId,
+  buildMissedNoteAsk,
+  STUCK_NOTE_AFTER_MS,
+  STUCK_NOTE_ASK_PREFIX,
+  stuckNoteAskId,
+  stuckNoteAskCommentId,
+  buildStuckNoteAsk,
+} from './noteHold.js';
 export type { PendingNote } from './noteHold.js';
 export type { PrSummary, PrCheck, PrCheckState, PrCiResult, PrFileStat, MergeRefusal, MergeRefusalCode, MergePrResult, PrWaiting, PrsWaitingList, PrRisk, PrMergeApproval } from './prMerge.js';
 export {
@@ -663,11 +682,13 @@ export {
   deploySlackItems,
   slackMergeView,
   slackSendBackView,
+  slackWithdrawNoteView,
   slackOffersWhenCiPasses,
   slackTime,
   parseSlackMergeContext,
   SLACK_MERGE_VIEW,
   SLACK_SEND_BACK_VIEW,
+  SLACK_WITHDRAW_NOTE_VIEW,
   planSlackRound,
   SLACK_POSTS_PER_ROUND,
   slackEscape,

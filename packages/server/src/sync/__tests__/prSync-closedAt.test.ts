@@ -67,19 +67,34 @@ describe('headSince — when the head was pushed (#750)', () => {
   const open = { ...pr, state: 'open' as const };
   const written = () => (updateNode.mock.calls.at(-1)![1] as { linkedPr: LinkedPrState }).linkedPr;
 
-  it('opened / synchronize / reopened stamp it; a later edit and a checks update keep it', async () => {
+  it('opened / synchronize stamp it on a mirror without a head sha; a reopen, a later edit and a checks update keep it', async () => {
     rows = [{ id: 'n1', externalLinks: [link], linkedPr: { ...mirror, headSince: '2026-10-01T00:00:00Z' } }];
-    for (const action of ['opened', 'synchronize', 'reopened']) {
+    for (const action of ['opened', 'synchronize']) {
       const before = Date.now();
       await handlePrSnapshot('o/r', open, [], action);
       expect(Date.parse(written().headSince!)).toBeGreaterThanOrEqual(before - 1000);
     }
+
+    await handlePrSnapshot('o/r', open, [], 'reopened');
+    expect(written().headSince).toBe('2026-10-01T00:00:00Z');
 
     await handlePrSnapshot('o/r', open, [], 'edited');
     expect(written().headSince).toBe('2026-10-01T00:00:00Z');
 
     await handleCheckSuiteCompleted('o/r', { status: 'completed', conclusion: 'success', head_sha: 's', head_branch: 'h', pull_requests: [{ number: 9 }] } as never, async () => 'Closes #5');
     expect(written()).toMatchObject({ headSince: '2026-10-01T00:00:00Z', checks: { state: 'success' } });
+  });
+
+  it('a mirror with a head sha moves it only for a new sha: a reopen or a redelivered synchronize is no push (#837 review)', async () => {
+    rows = [{ id: 'n1', externalLinks: [link], linkedPr: { ...mirror, headSince: '2026-10-01T00:00:00Z', headSha: open.head.sha } }];
+    for (const action of ['reopened', 'synchronize']) {
+      await handlePrSnapshot('o/r', open, [], action);
+      expect(written()).toMatchObject({ headSince: '2026-10-01T00:00:00Z', headSha: open.head.sha });
+    }
+    const before = Date.now();
+    await handlePrSnapshot('o/r', { ...open, head: { ...open.head, sha: 'f00dfeed' } }, [], 'synchronize');
+    expect(Date.parse(written().headSince!)).toBeGreaterThanOrEqual(before - 1000);
+    expect(written().headSha).toBe('f00dfeed');
   });
 
   it('a new mirror gets it even on an edit; an older mirror without it stays without on an edit', async () => {

@@ -310,6 +310,15 @@ describe('PRs waiting on a person (#711)', () => {
     expect(JSON.stringify(actions(itemMessage(red, { interactive: true })))).not.toContain(ACTION.merge);
   });
 
+  it('a PR on hold for a note to the agent: Review… — its dialog offers Withdraw note', () => {
+    const message = 'Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC) — wait for its new commit, or withdraw the note (on the ticket card, or here)';
+    const [held] = prItems([waiting({ waits: "Waiting on the fleet's fixes", hold: { code: 'NOTE_PENDING', message } })], maps, 'https://mb');
+    expect(held).toMatchObject({ mergeable: false, held: true });
+    const msg = itemMessage(held, { interactive: true });
+    expect(JSON.stringify(msg.blocks)).not.toContain('Review & merge');
+    expect(JSON.stringify(msg.blocks)).toContain('Review…');
+  });
+
   it('the send-back dialog: the fleet gave up, submit "Send back to the fleet", the merge dialog\'s context', () => {
     const ctx = { value: { key: 'pr:n1:12:fix', ref: { kind: 'pr' as const, mapId: 'm1', nodeId: 'n1', number: 12 } }, channel: 'D1', ts: '1.2', headSha: 'abc' };
     const view = slackSendBackView(ctx, { number: 12, base: 'main' }) as { callback_id: string; submit: { text: string }; private_metadata: string };

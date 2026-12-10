@@ -469,6 +469,8 @@ export const comments = pgTable('comments', {
   withdrawnBy: uuid('withdrawn_by').references(() => users.id, { onDelete: 'set null' }),
   // fleet-note: the PR that merged while no worker had picked the note up (the follow-up ask to its author).
   missedByPr: integer('missed_by_pr'),
+  // fleet-note: the PR it held, picked up STUCK_NOTE_AFTER_MS ago with no push since (the ask to its author).
+  stuckOnPr: integer('stuck_on_pr'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

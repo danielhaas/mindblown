@@ -11,10 +11,16 @@
  * the notes with "sent / picked up at HH:MM"; the Kanban card a Note button.
  *
  * A note holds the ticket's PR from a person's merge until the fleet pushes a
- * new commit after it (core noteHold.ts). Withdraw ends that hold — any
- * person with edit, recorded in the ticket's history.
+ * new commit after its pickup (core noteHold.ts). Withdraw ends that hold —
+ * any person with edit, recorded in the ticket's history. It shows with or
+ * without a claim: a fix run that pushed nothing, or a dropped claim, leaves
+ * the hold standing with no phase on the ticket. Without a claim the panel
+ * lists only the open notes (nothing to write to). A person's PR (not a
+ * `fleet/…` branch — one that superseded the fleet's, say) is never
+ * fixed by the fleet: a note does not hold it, and the box says so.
  */
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
+import { fleetPushesTo, type LinkedPrState } from '@mindblown/core';
 import * as api from './api.js';
 import type { Comment } from './api.js';
 import { useMindmapStore } from './store.js';
@@ -38,14 +44,21 @@ interface Props {
   nodeId: string;
   /** The ticket's fleet phase (useTicketPhases); a phase = a worker holds the claim. */
   phase: CardPhase | null | undefined;
+  /** The ticket's PR mirror — a person's PR is not held by a note. */
+  linkedPr?: Pick<LinkedPrState, 'number' | 'head' | 'state'> | null;
+  /** A done ticket: no claim, nothing held — nothing to show without a phase. */
+  done?: boolean;
 }
 
 export function NoteToAgentSection(props: Props) {
-  if (!props.phase) return null;
-  return <NoteBox mapId={props.mapId} nodeId={props.nodeId} />;
+  // No claim: the open notes only, so one that still holds the PR can be withdrawn.
+  if (!props.phase && props.done) return null;
+  const pr = props.linkedPr?.state === 'open' ? props.linkedPr : null;
+  const personsPr = pr && !fleetPushesTo(pr.head) ? pr.number : null;
+  return <NoteBox mapId={props.mapId} nodeId={props.nodeId} compose={!!props.phase} personsPr={personsPr} />;
 }
 
-function NoteBox({ mapId, nodeId }: { mapId: string; nodeId: string }) {
+function NoteBox({ mapId, nodeId, compose, personsPr }: { mapId: string; nodeId: string; compose: boolean; personsPr: number | null }) {
   const canEdit = useCanEditMap();
   const [notes, setNotes] = useState<Comment[]>([]);
   const [text, setText] = useState('');
@@ -104,12 +117,26 @@ function NoteBox({ mapId, nodeId }: { mapId: string; nodeId: string }) {
     }
   };
 
+  // Without a claim only the notes that are still open: what may hold the PR.
+  const shown = compose ? notes : notes.filter((n) => !n.withdrawnAt);
+  if (!compose && shown.length === 0) return null;
+
   return (
     <div data-testid="note-to-agent" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ fontSize: 11, fontWeight: 600, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
         Note to the agent
       </div>
-      {notes.map((n) => (
+      {personsPr != null && (
+        <div data-testid="note-to-agent-persons-pr" style={{ fontSize: 11, color: '#64748b' }}>
+          PR #{personsPr} is not the fleet's branch — the fleet never pushes to it, so a note doesn't hold it from a merge.
+        </div>
+      )}
+      {!compose && personsPr == null && (
+        <div data-testid="note-to-agent-no-claim" style={{ fontSize: 11, color: '#64748b' }}>
+          No fleet worker holds this ticket. An open note holds its PR from a merge until the fleet pushes after it — withdraw it to merge.
+        </div>
+      )}
+      {shown.map((n) => (
         <div key={n.id} data-testid="note-to-agent-item" style={noteStyle}>
           <div style={{ fontSize: 10, color: '#6d28d9', marginBottom: 2 }}>
             {n.userName ?? 'You'} · <span data-testid="note-to-agent-status">{noteStatus(n)}</span>
@@ -128,21 +155,27 @@ function NoteBox({ mapId, nodeId }: { mapId: string; nodeId: string }) {
           <div style={{ fontSize: 12, color: '#334155', whiteSpace: 'pre-wrap' }}>{n.text}</div>
         </div>
       ))}
-      <textarea
-        data-testid="note-to-agent-text"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => e.stopPropagation()}
-        rows={2}
-        placeholder="Tell the agent what to change — it continues on its branch with your note"
-        style={{ padding: '6px 8px', border: '1px solid #ddd6fe', borderRadius: 6, fontSize: 12, fontFamily: 'inherit', resize: 'vertical' }}
-      />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <button type="button" data-testid="note-to-agent-send" disabled={!text.trim() || sending} onClick={send} style={sendStyle}>
-          {sending ? 'Sending…' : 'Send to agent'}
-        </button>
-        {error && <span style={{ fontSize: 11, color: '#b91c1c' }}>{error}</span>}
-      </div>
+      {compose ? (
+        <>
+          <textarea
+            data-testid="note-to-agent-text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+            rows={2}
+            placeholder="Tell the agent what to change — it continues on its branch with your note"
+            style={{ padding: '6px 8px', border: '1px solid #ddd6fe', borderRadius: 6, fontSize: 12, fontFamily: 'inherit', resize: 'vertical' }}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button type="button" data-testid="note-to-agent-send" disabled={!text.trim() || sending} onClick={send} style={sendStyle}>
+              {sending ? 'Sending…' : 'Send to agent'}
+            </button>
+            {error && <span style={{ fontSize: 11, color: '#b91c1c' }}>{error}</span>}
+          </div>
+        </>
+      ) : (
+        error && <span style={{ fontSize: 11, color: '#b91c1c' }}>{error}</span>
+      )}
     </div>
   );
 }

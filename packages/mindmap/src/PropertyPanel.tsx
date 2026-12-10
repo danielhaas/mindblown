@@ -1062,8 +1062,8 @@ function PropertyPanelInner({
         {/* The running agent's last lines (#585) — the card clicked on the Kanban opens here. */}
         <AgentOutputSection mapId={node.mapId} nodeId={nodeId} phase={ticketPhases.get(nodeId)} />
 
-        {/* A note to the agent while the fleet holds the claim (claude-fleet#92). */}
-        <NoteToAgentSection mapId={node.mapId} nodeId={nodeId} phase={ticketPhases.get(nodeId)} />
+        {/* A note to the agent while the fleet holds the claim (claude-fleet#92); its open notes without one (a hold to withdraw). */}
+        <NoteToAgentSection mapId={node.mapId} nodeId={nodeId} phase={ticketPhases.get(nodeId)} linkedPr={node.linkedPr ?? null} done={node.status === 'done'} />
 
         {/* GitHub section */}
         <GitHubNodeSection mapId={node.mapId} node={node} />
