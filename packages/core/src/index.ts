@@ -684,6 +684,8 @@ export {
   slackMergeView,
   slackSendBackView,
   slackWithdrawNoteView,
+  slackCheckAgainBlocks,
+  slackAnsweredLine,
   slackOffersWhenCiPasses,
   slackTime,
   parseSlackMergeContext,

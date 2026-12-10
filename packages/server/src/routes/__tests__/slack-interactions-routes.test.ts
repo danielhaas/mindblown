@@ -45,6 +45,11 @@ const m = vi.hoisted(() => ({
   endedLine: vi.fn(),
   withdrawFleetNote: vi.fn(),
   openNotesByNode: vi.fn(),
+  getAsk: vi.fn(),
+  getFleet: vi.fn(),
+  listFleetMaps: vi.fn(),
+  getMapAiPolicy: vi.fn(),
+  checkAskObsoleteNow: vi.fn(),
 }));
 
 vi.mock('../../services/asks.js', () => {
@@ -77,10 +82,15 @@ vi.mock('../../services/comments.js', () => ({
   isCommentError: (v: unknown) => typeof v === 'object' && v !== null && 'status' in v && 'code' in v,
 }));
 vi.mock('../../services/noteHold.js', () => ({ openNotesByNode: m.openNotesByNode }));
+vi.mock('../../db/asks.js', () => ({ getAsk: m.getAsk }));
+vi.mock('../../db/fleets.js', () => ({ getFleet: m.getFleet, listFleetMaps: m.listFleetMaps }));
+vi.mock('../../ai/policy.js', () => ({ getMapAiPolicy: m.getMapAiPolicy }));
+vi.mock('../../services/askObsoleteCheck.js', () => ({ checkAskObsoleteNow: m.checkAskObsoleteNow }));
 vi.mock('../asks.js', () => ({ announceAnswer: m.announceAnswer }));
 vi.mock('../approvals.js', () => ({ announceApproval: m.announceApproval }));
 
 import { slackInteractionRoutes } from '../slackInteractions.js';
+import { resetSlackChecksForTests } from '../../services/slackInteractions.js';
 
 const ASK: SlackActionValue = { key: 'ask:m1:q1', ref: { kind: 'ask', fleetId: 'f1', mapId: 'm1', askId: 'q1' } };
 const APPROVAL: SlackActionValue = { key: 'approval:n1', ref: { kind: 'approval', mapId: 'm1', nodeId: 'n1', revision: 3 } };
@@ -122,6 +132,7 @@ beforeEach(() => {
   vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
   vi.stubEnv('SLACK_SIGNING_SECRET', SECRET);
   for (const f of Object.values(m)) f.mockReset();
+  resetSlackChecksForTests();
   m.linkedPerson.mockResolvedValue('u1');
   m.resolveFleetAnswer.mockResolvedValue(KEY);
   m.fleetInbox.mockResolvedValue({ items: [{ ask: { id: 'q1' }, mapId: 'm1', status: 'open' }] });
@@ -845,5 +856,208 @@ describe('Mark deployed from a DM (#713)', () => {
     expect(m.reopenItem).toHaveBeenCalled();
     expect(m.updateMessage).not.toHaveBeenCalled();
     expect(m.broadcast).not.toHaveBeenCalled();
+  });
+});
+
+describe('Check again in the merge dialog', () => {
+  const PR: SlackActionValue = { key: 'pr:n1:12', ref: { kind: 'pr', mapId: 'm1', nodeId: 'n1', number: 12 } };
+  const green = {
+    mapId: 'm1', nodeId: 'n1', ticket: 'Payments', forge: 'github', repo: 'o/r', number: 12, url: 'https://github.com/o/r/pull/12',
+    title: 'Retry expired cards', author: 'bot', worker: null, base: 'main', head: 'fix/x', headSha: 'abc1234def', state: 'open', draft: false,
+    mergeable: true, ci: 'success', checks: [{ name: 'check', state: 'success', url: null }], reviews: [], waits: 'Needs a human merge',
+    files: [{ path: 'src/a.ts', additions: 3, deletions: 1 }], filesTotal: 1, additions: 3, deletions: 1, readAt: '',
+  };
+  type View = { callback_id?: string; submit?: { text: string }; blocks: Array<{ type: string; elements?: Array<{ action_id?: string; value?: string; text?: unknown }> }> };
+  const checkButton = (view: View) => view.blocks.flatMap((b) => (b.type === 'actions' ? b.elements ?? [] : [])).find((e) => e.action_id === SLACK_ACTION.mergeCheck);
+  /** A click on the dialog's Check again: Slack sends the view, not a channel or message. */
+  const checkAgain = (value: string) =>
+    signed({ type: 'block_actions', user: { id: 'U0SLACK1' }, container: { type: 'view', view_id: 'V9' }, view: { id: 'V9' }, actions: [{ action_id: SLACK_ACTION.mergeCheck, value }] });
+
+  beforeEach(() => {
+    m.updateView.mockResolvedValue({ ok: true });
+    m.mergerRefusal.mockResolvedValue(null);
+  });
+
+  it('turns a CI-running note into the Merge dialog, in place, once CI is green', async () => {
+    // The refused merge: CI still ran, and the dialog said so — with Check again.
+    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def' });
+    m.mergePr.mockResolvedValueOnce({ merged: false, code: 'CI_PENDING', message: 'CI is still running on PR #12.' });
+    const app = await buildApp();
+    await app.inject(signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_MERGE_VIEW, private_metadata: ctx } }));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    const note = m.updateView.mock.calls[0][1] as View;
+    expect(JSON.stringify(note)).toContain('Not merged: CI is still running on PR #12.');
+    expect(note.submit).toBeUndefined();
+    const button = checkButton(note)!;
+    expect(button).toBeDefined();
+    // CI went green since: Check again re-reads the PR and offers Merge in the same dialog.
+    m.updateView.mockClear();
+    m.prSummary.mockResolvedValue(green);
+    const res = await app.inject(checkAgain(button.value!));
+    expect(res.statusCode).toBe(200);
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    expect(m.linkedPerson).toHaveBeenCalledWith('U0SLACK1');
+    expect(m.mergerRefusal).toHaveBeenCalledWith('u1', 'm1');
+    expect(m.prSummary).toHaveBeenCalledWith('m1', 'n1');
+    expect(m.updateView.mock.calls[0][0]).toBe('V9');
+    const view = m.updateView.mock.calls[0][1] as View & { private_metadata: string };
+    expect(view.callback_id).toBe(SLACK_MERGE_VIEW);
+    expect(view.submit?.text).toBe('Merge');
+    expect(JSON.parse(view.private_metadata)).toMatchObject({ headSha: 'abc1234def', channel: 'D0DM', ts: '111.222', value: { key: 'pr:n1:12' } });
+    expect(m.openView).not.toHaveBeenCalled();
+    expect(m.mergePr).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the note with "Checked … — still …" when nothing changed, and a click within 10 s answers "Just checked" without reading the PR', async () => {
+    m.openView.mockResolvedValue({ ok: true, data: { view: { id: 'V9' } } });
+    m.prSummary.mockResolvedValue({ ...green, mergeable: false, waits: 'Merge conflict' });
+    const app = await buildApp();
+    // Opened: the conflict note, with Check again.
+    await app.inject(signed(clicked(SLACK_ACTION.merge, PR)));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    const button = checkButton(m.updateView.mock.calls[0][1] as View)!;
+    expect(button).toBeDefined();
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).not.toContain('Checked');
+    // Right after opening: debounced — the opening was the last read.
+    m.updateView.mockClear();
+    await app.inject(checkAgain(button.value!));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('Just checked');
+    expect(m.prSummary).toHaveBeenCalledTimes(1);
+    // Past the debounce: read again — still conflicted, the note again with when it was checked.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 11_000);
+    m.updateView.mockClear();
+    await app.inject(checkAgain(button.value!));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    expect(m.prSummary).toHaveBeenCalledTimes(2);
+    const again = JSON.stringify(m.updateView.mock.calls[0][1]);
+    expect(m.updateView.mock.calls[0][0]).toBe('V9');
+    expect(again).toContain('PR #12 has merge conflicts');
+    expect(again).toMatch(/Checked <!date\^\d+\^\{time\}\|\d\d:\d\d UTC> — still in conflict with its base\./);
+    expect(checkButton(m.updateView.mock.calls[0][1] as View)).toBeDefined();
+    // And a second click at once: "Just checked", no forge call.
+    m.updateView.mockClear();
+    await app.inject(checkAgain(button.value!));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('Just checked');
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('PR #12 has merge conflicts');
+    expect(m.prSummary).toHaveBeenCalledTimes(2);
+    clock.mockRestore();
+  });
+
+  it('the same person checks as opening it: someone who may not merge sees why, the PR is not read', async () => {
+    m.mergerRefusal.mockResolvedValue({ code: 'FORBIDDEN', message: "Only people on the map's trusted list may merge its PRs." });
+    const app = await buildApp();
+    await app.inject(checkAgain(JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222' })));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('trusted list');
+    expect(m.prSummary).not.toHaveBeenCalled();
+  });
+});
+
+describe('Check again on a question', () => {
+  const row = (over: Record<string, unknown> = {}) => ({
+    ask: { id: 'q1', question: 'Stripe or Adyen?', answerer: 'Dan', options: ['Stripe', 'Adyen'], hint: 'decision', unblocks: { node_id: 'n1', node_title: 'Payments' } },
+    mapId: 'm1', status: 'open', firstSeenAt: '2026-12-08T08:00:00.000Z', ...over,
+  });
+  const HINT = { reason: 'The PR that settles it was merged.', provider: 'claude', checkedAt: '2026-12-10T08:00:00.000Z' };
+  type Msg = { text: string; blocks: Array<{ type: string; elements?: Array<{ action_id?: string; text?: string }> }> };
+  const lastMessage = () => m.updateMessage.mock.calls.at(-1)![2] as Msg;
+  const contextText = (msg: Msg) => msg.blocks.filter((b) => b.type === 'context').map((b) => b.elements?.map((e) => e.text).join(' ')).join('\n');
+
+  beforeEach(() => {
+    m.fleetInbox.mockResolvedValue({ items: [row()] });
+    m.getFleet.mockResolvedValue({ id: 'f1', name: 'Navy' });
+    m.listFleetMaps.mockResolvedValue([{ id: 'm1', name: 'MindBlown', archivedAt: null }]);
+    m.getMapAiPolicy.mockResolvedValue('any');
+  });
+
+  it('a question answered elsewhere: the message is closed with who answered, and its ledger row with it', async () => {
+    m.fleetInbox.mockResolvedValue({ items: [] });
+    m.getAsk.mockResolvedValue({ ...row(), status: 'answered', answeredBy: 'Ann', answer: { action: 'answered', decision: 'Stripe' } });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
+    await settled();
+    expect(m.resolveFleetAnswer).toHaveBeenCalledWith('u1', 'f1', 'q1', 'm1');
+    expect(m.markResolved).toHaveBeenCalledWith('u1', 'ask:m1:q1');
+    expect(m.updateMessage).toHaveBeenCalledWith('D0DM', '111.222', expect.objectContaining({ text: 'Ann answered: Stripe — MindBlown: Payments' }));
+    expect(m.checkAskObsoleteNow).not.toHaveBeenCalled();
+    expect(m.answerAsk).not.toHaveBeenCalled();
+  });
+
+  it('a question gone (its blocker cleared, no row): "No longer waiting on you", as the round says', async () => {
+    m.fleetInbox.mockResolvedValue({ items: [] });
+    m.getAsk.mockResolvedValue(null);
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
+    await settled();
+    expect(m.markResolved).toHaveBeenCalledWith('u1', 'ask:m1:q1');
+    expect(lastMessage().text).toBe('No longer waiting on you: MindBlown: Payments');
+    expect(JSON.stringify(lastMessage())).not.toContain('"actions"');
+  });
+
+  it('an open question gets the AI check now, and its message the badge and "Checked … — still open", buttons kept; nothing written', async () => {
+    m.checkAskObsoleteNow.mockResolvedValue({ read: 'asked', hint: HINT });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
+    await settled();
+    expect(m.checkAskObsoleteNow).toHaveBeenCalledWith({ id: 'f1', name: 'Navy' }, expect.objectContaining({ mapId: 'm1', ask: expect.objectContaining({ id: 'q1' }) }), 'MindBlown', expect.any(Date));
+    const msg = lastMessage();
+    expect(m.updateMessage.mock.calls.at(-1)!.slice(0, 2)).toEqual(['D0DM', '111.222']);
+    expect(contextText(msg)).toContain('⚠ Probably obsolete: The PR that settles it was merged.');
+    expect(contextText(msg)).toMatch(/Checked <!date\^\d+\^\{time\}\|\d\d:\d\d UTC> — still open/);
+    const ids = msg.blocks.find((b) => b.type === 'actions')!.elements!.map((e) => e.action_id);
+    expect(ids).toEqual(expect.arrayContaining([SLACK_ACTION.answer, SLACK_ACTION.later, SLACK_ACTION.obsolete, SLACK_ACTION.check]));
+    expect(m.markResolved).not.toHaveBeenCalled();
+    expect(m.answerAsk).not.toHaveBeenCalled();
+    expect(m.postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it('at most one AI read per ask per 15 minutes: a sooner click checks only the open state, and says so', async () => {
+    m.checkAskObsoleteNow.mockResolvedValue({ read: 'asked', hint: null });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
+    await settled();
+    expect(m.checkAskObsoleteNow).toHaveBeenCalledTimes(1);
+    expect(contextText(lastMessage())).not.toContain('Probably obsolete');
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 10 * 60 * 1000);
+    m.updateMessage.mockClear();
+    await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
+    await settled();
+    expect(m.fleetInbox).toHaveBeenCalledTimes(2);
+    expect(m.checkAskObsoleteNow).toHaveBeenCalledTimes(1);
+    expect(contextText(lastMessage())).toMatch(/still open \(the AI checked it at .* — again after .*\)/);
+    // Past the 15 minutes: read again.
+    clock.mockReturnValue(now + 16 * 60 * 1000);
+    m.updateMessage.mockClear();
+    await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
+    await settled();
+    expect(m.checkAskObsoleteNow).toHaveBeenCalledTimes(2);
+    clock.mockRestore();
+  });
+
+  it("the map's AI policy none: only the state check — no AI read, no badge", async () => {
+    m.getMapAiPolicy.mockResolvedValue('none');
+    m.fleetInbox.mockResolvedValue({ items: [row({ obsoleteHint: HINT })] });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
+    await settled();
+    expect(m.getMapAiPolicy).toHaveBeenCalledWith('m1');
+    expect(m.checkAskObsoleteNow).not.toHaveBeenCalled();
+    const ctx = contextText(lastMessage());
+    expect(ctx).toContain('still open');
+    expect(ctx).not.toContain('Probably obsolete');
+  });
+
+  it('someone who may not answer it: told why, nothing checked or edited', async () => {
+    m.resolveFleetAnswer.mockResolvedValue({ status: 403, code: 'FORBIDDEN', message: "Edit access to the ask's map required" });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
+    await settled();
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/Edit access/));
+    expect(m.fleetInbox).not.toHaveBeenCalled();
+    expect(m.updateMessage).not.toHaveBeenCalled();
   });
 });
