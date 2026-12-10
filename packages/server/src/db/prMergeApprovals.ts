@@ -58,6 +58,11 @@ export async function listApprovals(filter?: { repo: string; prNumbers: number[]
     .where(and(sql`lower(${prMergeApprovals.repo}) = ${filter.repo.toLowerCase()}`, which));
 }
 
+/** The ticket's standing approval (at most one), as a list. */
+export async function approvalsOfNode(nodeId: string): Promise<ApprovalRow[]> {
+  return db.select().from(prMergeApprovals).where(eq(prMergeApprovals.nodeId, nodeId));
+}
+
 /**
  * The row of this approval — the id AND the head it approved. An upsert keeps
  * the id when someone approves a newer head; a run still busy with the old

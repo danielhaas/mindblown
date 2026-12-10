@@ -7,10 +7,11 @@
 import { isCommentKind, type CommentKind, type NodeComment } from '@mindblown/core';
 import * as commentDb from '../db/comments.js';
 import * as permDb from '../db/permissions.js';
+import { recordEvent } from '../db/events.js';
 
 export interface CommentError {
   status: 400 | 404 | 409;
-  code: 'VALIDATION_ERROR' | 'COMMENT_NOT_FOUND' | 'NOT_A_FLEET_NOTE';
+  code: 'VALIDATION_ERROR' | 'COMMENT_NOT_FOUND' | 'NOT_A_FLEET_NOTE' | 'ALREADY_WITHDRAWN';
   message: string;
 }
 
@@ -73,6 +74,33 @@ export async function ackFleetNote(
   return (await commentDb.markCommentDelivered(commentId, at)) ?? existing;
 }
 
+/**
+ * Withdraw a note to the agent (a person with edit — the route's guard): it
+ * no longer holds the ticket's PR from a merge (core noteHold.ts) and is not
+ * handed to the agent. Recorded in the ticket's history. Withdrawing a
+ * withdrawn note again keeps the first withdrawal.
+ */
+export async function withdrawFleetNote(
+  mapId: string,
+  nodeId: string,
+  commentId: string,
+  userId: string,
+): Promise<NonNullable<Awaited<ReturnType<typeof commentDb.getComment>>> | CommentError> {
+  const existing = await commentDb.getComment(commentId);
+  if (!existing || existing.nodeId !== nodeId) {
+    return { status: 404, code: 'COMMENT_NOT_FOUND', message: `Comment ${commentId} not found on this node` };
+  }
+  if (existing.kind !== 'fleet-note') {
+    return { status: 409, code: 'NOT_A_FLEET_NOTE', message: 'Only a note to the agent can be withdrawn' };
+  }
+  if (existing.withdrawnAt) return existing;
+  const row = await commentDb.withdrawComment(commentId, userId);
+  if (!row) return (await commentDb.getComment(commentId)) ?? existing;
+  const text = existing.text.length > 200 ? `${existing.text.slice(0, 200)}…` : existing.text;
+  await recordEvent({ mapId, nodeId, userId, eventType: 'node.field_changed', fieldName: 'noteToAgent', oldValue: text, newValue: 'withdrawn' });
+  return row;
+}
+
 type CommentRow = {
   id: string;
   nodeId: string;
@@ -81,6 +109,8 @@ type CommentRow = {
   text: string;
   kind: string;
   deliveredAt: Date | null;
+  withdrawnAt?: Date | null;
+  withdrawnBy?: string | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -95,6 +125,8 @@ export function toNodeComment(row: CommentRow): NodeComment {
     text: row.text,
     kind: isCommentKind(row.kind) ? row.kind : 'comment',
     deliveredAt: row.deliveredAt ? row.deliveredAt.toISOString() : null,
+    ...(row.withdrawnAt !== undefined ? { withdrawnAt: row.withdrawnAt ? row.withdrawnAt.toISOString() : null } : {}),
+    ...(row.withdrawnBy !== undefined ? { withdrawnBy: row.withdrawnBy ?? null } : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -126,7 +158,8 @@ export async function listCommentsForAgent(
   nodeId: string,
   filter: commentDb.ListCommentsFilter = {},
 ): Promise<ListedRow[]> {
-  const rows = await commentDb.listComments(nodeId, filter);
+  // A withdrawn note to the agent is not for the agent any more.
+  const rows = (await commentDb.listComments(nodeId, filter)).filter((r) => !(r.kind === 'fleet-note' && r.withdrawnAt));
   const trusted = new Map<string, boolean>();
   for (const userId of new Set(rows.map((r) => r.userId))) {
     trusted.set(userId, permDb.hasPermission(await permDb.getPermission(mapId, userId), 'edit'));
@@ -144,6 +177,8 @@ export async function listCommentsForAgent(
       text: readersHiddenLine(hidden),
       kind: 'comment',
       deliveredAt: null,
+      withdrawnAt: null,
+      withdrawnBy: null,
       createdAt: at,
       updatedAt: at,
       userName: 'MindBlown',

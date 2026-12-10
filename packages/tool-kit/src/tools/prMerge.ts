@@ -35,6 +35,7 @@ export function renderPrSummary(s: PrSummary): string {
     `State: ${s.state}${s.draft ? ' (draft)' : ''} · ${s.mergeable === true ? 'merges cleanly' : s.mergeable === false ? 'HAS CONFLICTS' : 'mergeable not known yet'}`,
   ];
   if (s.waits) lines.push(`Waits: ${s.waits}`);
+  if (s.hold) lines.push(`ON HOLD (${s.hold.code}): ${s.hold.message}. Withdraw the note (withdraw_note_to_agent) only if it no longer applies.`);
   if (s.approval) lines.push(approvalLine(s.approval));
   lines.push(`CI: ${CI_TEXT[s.ci] ?? s.ci}${s.checks.length ? ` (${s.checks.length} check${s.checks.length === 1 ? '' : 's'})` : ''}`);
   for (const c of s.checks) lines.push(`  ${CHECK_MARK[c.state] ?? '?'} ${c.name}${c.state === 'failure' && c.url ? ` — ${c.url}` : ''}`);
@@ -53,7 +54,7 @@ export function renderPrSummary(s: PrSummary): string {
   lines.push(`Files: ${s.filesTotal} changed, +${s.additions} −${s.deletions}`);
   for (const f of s.files) lines.push(`  +${f.additions} −${f.deletions}  ${f.path}`);
   if (s.filesTotal > s.files.length) lines.push(`  … ${s.filesTotal - s.files.length} more`);
-  if (s.state === 'open') {
+  if (s.state === 'open' && !s.hold) {
     lines.push('', `Only after the person said yes: merge_pr mapId=${s.mapId} nodeId=${s.nodeId} expectedHeadSha=${s.headSha}`);
     if (s.ci === 'pending' && !s.approval) lines.push('CI is still running: add whenCiPasses=true to approve this head now — MindBlown merges it once CI is green.');
   }
@@ -85,6 +86,7 @@ export function renderPrsWaiting(res: PrsWaitingList): string {
       `- [${p.mapName}]${p.mapArchived ? ' [ARCHIVED]' : ''} ${ref} · ${p.title ?? p.ticket}`,
       `  ${p.waits} · CI ${CI_TEXT[p.ci] ?? p.ci}${p.since ? ` · since ${p.since.slice(0, 16).replace('T', ' ')}` : ''} · node ${p.nodeId}${p.url ? ` · ${p.url}` : ''}`,
     );
+    if (p.hold) lines.push(`  On hold: ${p.hold.message}`);
     if (p.approval) lines.push(`  ${approvalLine(p.approval)}`);
     if (p.risk) lines.push(`  Merge risk ${p.risk.tier}${p.risk.reasons.length ? `: ${oneLine(p.risk.reasons.join('; '), 240)}` : ''} (head ${p.risk.headSha.slice(0, 10)})`);
   }

@@ -9,6 +9,10 @@
  * Shown only while the fleet reports a phase for the ticket (= a claim is
  * held) and the viewer may edit the map. The detail panel gets the box and
  * the notes with "sent / picked up at HH:MM"; the Kanban card a Note button.
+ *
+ * A note holds the ticket's PR from a person's merge until the fleet pushes a
+ * new commit after it (core noteHold.ts). Withdraw ends that hold — any
+ * person with edit, recorded in the ticket's history.
  */
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 import * as api from './api.js';
@@ -23,8 +27,9 @@ export function noteTime(iso: string): string {
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
-/** "sent 10:02" / "picked up at 10:03" — the note's delivery state. */
-export function noteStatus(c: Pick<Comment, 'createdAt' | 'deliveredAt'>): string {
+/** "sent 10:02" / "picked up at 10:03" / "withdrawn 10:05" — the note's state. */
+export function noteStatus(c: Pick<Comment, 'createdAt' | 'deliveredAt' | 'withdrawnAt'>): string {
+  if (c.withdrawnAt) return `withdrawn ${noteTime(c.withdrawnAt)}`;
   return c.deliveredAt ? `picked up at ${noteTime(c.deliveredAt)}` : `sent ${noteTime(c.createdAt)}`;
 }
 
@@ -74,6 +79,16 @@ function NoteBox({ mapId, nodeId }: { mapId: string; nodeId: string }) {
 
   if (!canEdit) return null;
 
+  const withdraw = async (n: Comment) => {
+    if (!window.confirm("Withdraw this note? The fleet won't get it, and the PR can be merged again without its fixes.")) return;
+    setError(null);
+    try {
+      upsert(await api.withdrawFleetNote(mapId, nodeId, n.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not withdraw the note');
+    }
+  };
+
   const send = async () => {
     const t = text.trim();
     if (!t || sending) return;
@@ -98,6 +113,17 @@ function NoteBox({ mapId, nodeId }: { mapId: string; nodeId: string }) {
         <div key={n.id} data-testid="note-to-agent-item" style={noteStyle}>
           <div style={{ fontSize: 10, color: '#6d28d9', marginBottom: 2 }}>
             {n.userName ?? 'You'} · <span data-testid="note-to-agent-status">{noteStatus(n)}</span>
+            {!n.withdrawnAt && (
+              <button
+                type="button"
+                data-testid="note-to-agent-withdraw"
+                title="Withdraw the note — it no longer holds the PR from a merge, and the agent won't get it"
+                onClick={() => withdraw(n)}
+                style={{ ...buttonStyle, marginLeft: 6 }}
+              >
+                Withdraw
+              </button>
+            )}
           </div>
           <div style={{ fontSize: 12, color: '#334155', whiteSpace: 'pre-wrap' }}>{n.text}</div>
         </div>

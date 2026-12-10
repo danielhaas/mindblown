@@ -724,6 +724,11 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if (!input.text?.trim()) throw new Error('text is required');
       const row = await commentDb.createComment({ nodeId, userId, text: input.text, kind });
       broadcast(mapId, { type: 'comment:created', nodeId, comment: row });
+      // A note to the agent lapses a standing "merge when CI passes" (as the REST route).
+      if (kind === 'fleet-note') {
+        const { lapseForNote } = await import('../services/prMergeApprovals.js');
+        await lapseForNote(nodeId, { userId, at: row.createdAt.toISOString() });
+      }
       return commentService.toNodeComment(row);
     },
     async listComments(mapId, nodeId, opts) {
@@ -738,6 +743,11 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if (commentService.isCommentError(row)) throw new Error(row.message);
       broadcast(mapId, { type: 'comment:updated', nodeId, comment: row });
       return commentService.toNodeComment(row);
+    },
+
+    // Ending a merge hold is a person's explicit decision, like the merge itself: not the chat model's.
+    async withdrawFleetNote() {
+      throw new Error('withdraw_note_to_agent is not available in the in-app chat — withdraw the note on the card, or through MCP on your own explicit decision.');
     },
 
     // ── A person merges a fleet PR ────────────────────────────────

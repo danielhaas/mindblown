@@ -576,6 +576,13 @@ export class GiteaForge implements ForgeClient {
     return (combined?.statuses ?? []).map(commitStatusCheck);
   }
 
+  async getCommitDate(owner: string, repo: string, sha: string): Promise<string | null> {
+    const raw = await this.requestJson<{ commit?: { committer?: { date?: string | null } | null; author?: { date?: string | null } | null } | null } | null>(
+      `/repos/${owner}/${repo}/git/commits/${sha}`,
+    );
+    return raw?.commit?.committer?.date ?? raw?.commit?.author?.date ?? null;
+  }
+
   async getRepoMergeSettings(owner: string, repo: string): Promise<RepoMergeSettings> {
     const raw = await this.requestJson<{ default_branch: string; default_merge_style?: string | null }>(`/repos/${owner}/${repo}`);
     return { defaultBranch: raw.default_branch, defaultMethod: giteaMergeMethod(raw.default_merge_style) };

@@ -1,6 +1,7 @@
 import { eq, and, desc, gte, inArray, sql } from 'drizzle-orm';
 import { db } from './connection.js';
 import { changeEvents, maps } from './schema.js';
+import { markNotesMissedByMerge } from './comments.js';
 import { buildClaimedEvent, buildReleasedEvent } from '@mindblown/core';
 import type {
   Node as CoreNode,
@@ -250,13 +251,21 @@ export async function recordReleased(
   });
 }
 
-export function recordPrMerged(
+/**
+ * The ticket's PR merged — every path that ties a merge to a ticket comes
+ * here (the forge webhook, merge_pr, the catch-up). Its notes to the agent no
+ * worker picked up are marked missed by this PR: their authors are asked
+ * whether they still need a follow-up (services/derivedAsks.ts, core
+ * noteHold.ts) — the safety net for a merge done on the forge directly,
+ * which the merge hold can't stop.
+ */
+export async function recordPrMerged(
   mapId: string,
   nodeId: string,
   userId: string | null,
   payload: PrMergedEvent,
 ): Promise<void> {
-  return recordEvent({
+  await recordEvent({
     mapId,
     nodeId,
     userId,
@@ -265,6 +274,12 @@ export function recordPrMerged(
     oldValue: null,
     newValue: payload,
   });
+  try {
+    const missed = await markNotesMissedByMerge(nodeId, payload.prNumber);
+    if (missed.length > 0) console.info(`[note-hold] PR #${payload.prNumber} merged before the fleet saw ${missed.length} note(s) on ${nodeId}`);
+  } catch (err) {
+    console.error('[note-hold] notes missed by the merge not marked:', err);
+  }
 }
 
 /**

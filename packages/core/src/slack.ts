@@ -265,7 +265,7 @@ export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, front
       groupName: maps.get(p.mapId)!,
       question: `PR ${p.repo ? `${p.repo}` : ''}#${p.number} — ${p.waits} · ${CI_WORDS[p.ci] ?? p.ci}`,
       title: p.title ?? (ps.length > 1 ? `${ps.length} tickets` : p.ticket),
-      detail: [tickets, risk ? riskLine(risk) : null].filter(Boolean).join('\n') || null,
+      detail: [tickets, p.hold ? p.hold.message : null, risk ? riskLine(risk) : null].filter(Boolean).join('\n') || null,
       options: [],
       since: ps.map((x) => x.since).filter((x): x is string => !!x).sort()[0] ?? p.since,
       url: `${frontendUrl}/?map=${p.mapId}&node=${p.nodeId}`,

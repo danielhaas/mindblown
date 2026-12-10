@@ -315,6 +315,13 @@ export class GitHubForge implements ForgeClient {
     return [...(runs.check_runs ?? []).map(checkRunCheck), ...(combined.statuses ?? []).map(commitStatusCheck)];
   }
 
+  async getCommitDate(owner: string, repo: string, sha: string): Promise<string | null> {
+    const raw = await this.requestJson<{ commit?: { committer?: { date?: string | null } | null; author?: { date?: string | null } | null } | null } | null>(
+      `/repos/${owner}/${repo}/commits/${sha}`,
+    );
+    return raw?.commit?.committer?.date ?? raw?.commit?.author?.date ?? null;
+  }
+
   async getRepoMergeSettings(owner: string, repo: string): Promise<RepoMergeSettings> {
     const raw = await this.requestJson<{ default_branch: string; allow_squash_merge?: boolean; allow_merge_commit?: boolean; allow_rebase_merge?: boolean }>(`/repos/${owner}/${repo}`);
     return { defaultBranch: raw.default_branch, defaultMethod: githubMergeMethod(raw) };

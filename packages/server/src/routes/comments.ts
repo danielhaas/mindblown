@@ -4,7 +4,7 @@ import * as nodeDb from '../db/nodes.js';
 import * as permDb from '../db/permissions.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { broadcast } from '../ws.js';
-import { ackFleetNote, isCommentError, listCommentsForAgent, parseCommentFilter, parseCommentKind, type CommentError } from '../services/comments.js';
+import { ackFleetNote, isCommentError, listCommentsForAgent, parseCommentFilter, parseCommentKind, withdrawFleetNote, type CommentError } from '../services/comments.js';
 
 const sendError = (reply: import('fastify').FastifyReply, e: CommentError) =>
   reply.status(e.status).send({ error: { code: e.code, message: e.message } });
@@ -48,6 +48,13 @@ export async function commentRoutes(app: FastifyInstance): Promise<void> {
         comment,
       });
 
+      // A note to the agent asks for changes: a standing "merge when CI passes" of the ticket's PR lapses now
+      // (the PR is on hold until the fleet's new commit — core noteHold.ts).
+      if (kind === 'fleet-note') {
+        const { lapseForNote } = await import('../services/prMergeApprovals.js');
+        await lapseForNote(req.params.nodeId, { userId, at: comment.createdAt.toISOString() });
+      }
+
       return reply.status(201).send(comment);
     },
   );
@@ -78,6 +85,24 @@ export async function commentRoutes(app: FastifyInstance): Promise<void> {
     async (req, reply) => {
       const body = (req.body ?? {}) as { deliveredAt?: unknown };
       const comment = await ackFleetNote(req.params.nodeId, req.params.commentId, body.deliveredAt);
+      if (isCommentError(comment)) return sendError(reply, comment);
+      broadcast(req.params.mapId, {
+        type: 'comment:updated',
+        nodeId: req.params.nodeId,
+        comment,
+      });
+      return reply.send(comment);
+    },
+  );
+
+  // ── POST /api/maps/:mapId/nodes/:nodeId/comments/:commentId/withdraw — Withdraw a note to the agent ─
+  // Edit on the map (any person with edit, not only the author): the note no longer holds the
+  // ticket's PR from a merge and is not handed to the agent. Recorded in the ticket's history.
+  app.post<{ Params: { mapId: string; nodeId: string; commentId: string } }>(
+    '/api/maps/:mapId/nodes/:nodeId/comments/:commentId/withdraw',
+    async (req, reply) => {
+      if (!req.userId) return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+      const comment = await withdrawFleetNote(req.params.mapId, req.params.nodeId, req.params.commentId, req.userId);
       if (isCommentError(comment)) return sendError(reply, comment);
       broadcast(req.params.mapId, {
         type: 'comment:updated',

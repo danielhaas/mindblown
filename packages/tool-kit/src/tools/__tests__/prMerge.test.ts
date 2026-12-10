@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { approvalRefusal, mergeRefusal, NO_CI_GRACE_MS } from '@mindblown/core';
-import type { MergePrResult, MergeRefusalCode, PrCheck, PrSummary } from '@mindblown/core';
+import type { MergePrResult, MergeRefusalCode, NodeComment, PrCheck, PrSummary } from '@mindblown/core';
 import { mergePrTool, prSummaryTool, prsWaitingTool, renderMergeResult, renderPrSummary, renderPrsWaiting } from '../prMerge.js';
+import { addNoteToAgentTool, withdrawNoteToAgentTool } from '../comments.js';
 import type { ToolBackend } from '../../backend.js';
 
 const SHA = 'abc1234def5678abc1234def5678abc1234def56';
@@ -33,6 +34,7 @@ const summary = (over: Partial<PrSummary> = {}): PrSummary => ({
   deletions: 30,
   risk: null,
   approval: null,
+  hold: null,
   readAt: '2026-11-18T09:00:00Z',
   ...over,
 });
@@ -139,7 +141,7 @@ describe('merge_pr — refusals (core mergeRefusal)', () => {
 });
 
 describe('merge_pr — rendering every refusal the server sends', () => {
-  const codes: MergeRefusalCode[] = ['NOT_A_PERSON', 'FORBIDDEN', 'NO_PR', 'NO_FORGE', 'NOT_OPEN', 'DRAFT', 'HEAD_MOVED', 'CONFLICTS', 'MERGEABLE_UNKNOWN', 'CI_FAILED', 'CI_RUNNING', 'PROTECTED', 'NO_CI', 'MAP_ARCHIVED'];
+  const codes: MergeRefusalCode[] = ['NOT_A_PERSON', 'FORBIDDEN', 'NO_PR', 'NO_FORGE', 'NOT_OPEN', 'DRAFT', 'HEAD_MOVED', 'CONFLICTS', 'MERGEABLE_UNKNOWN', 'CI_FAILED', 'CI_RUNNING', 'PROTECTED', 'NO_CI', 'MAP_ARCHIVED', 'NOTE_PENDING'];
   it.each(codes)('%s comes back as "Not merged" with the reason', async (c) => {
     const result: MergePrResult = { merged: false, code: c, message: `because ${c}` };
     const backend = { mergePr: vi.fn(async () => result) } as unknown as ToolBackend;
@@ -164,6 +166,71 @@ describe('merge_pr — rendering every refusal the server sends', () => {
     expect(schema.safeParse('abc').success).toBe(false);
     expect(schema.safeParse(SHA).success).toBe(true);
     expect(mergePrTool.schema.method.safeParse('force').success).toBe(false);
+  });
+});
+
+/**
+ * A note to the agent newer than the head holds the PR (core noteHold.ts):
+ * a round trip over a backend that decides like the server — the notes the
+ * comment tools wrote, the head's time, core mergeRefusal.
+ */
+describe('merge_pr — on hold for a note to the agent (NOTE_PENDING)', () => {
+  function heldBackend() {
+    const notes: NodeComment[] = [];
+    let headAt = '2026-12-10T10:50:00Z';
+    const open = () => notes.filter((n) => n.kind === 'fleet-note' && !n.withdrawnAt).map((n) => ({ by: n.userName ?? null, at: n.createdAt }));
+    const backend = {
+      async addComment(_m: string, nodeId: string, input: { text: string; kind?: 'comment' | 'fleet-note' }) {
+        const c: NodeComment = { id: `c${notes.length + 1}`, nodeId, userId: 'u1', userName: 'Dan', text: input.text, kind: input.kind ?? 'comment', deliveredAt: null, createdAt: '2026-12-10T11:11:00Z', updatedAt: '2026-12-10T11:11:00Z' };
+        notes.push(c);
+        return c;
+      },
+      async withdrawFleetNote(_m: string, _n: string, commentId: string) {
+        const c = notes.find((n) => n.id === commentId)!;
+        c.withdrawnAt ??= '2026-12-10T11:20:00Z';
+        return c;
+      },
+      async mergePr(_m: string, _n: string, input: { expectedHeadSha: string }): Promise<MergePrResult> {
+        const pr = { state: 'open' as const, merged: false, draft: false, headSha: SHA, mergeable: true, number: 835 };
+        const no = mergeRefusal(pr, [{ name: 'test', state: 'success', url: null }], input.expectedHeadSha, { notes: open(), headAt });
+        if (no) return { merged: false, ...no };
+        return { merged: true, repo: 'o/r', number: 835, url: 'u', method: 'squash', mergeCommitSha: 'm1', nodeStatus: 'done', landedOnDefault: true };
+      },
+      push(at: string) {
+        headAt = at;
+      },
+    };
+    return { backend: backend as unknown as ToolBackend, push: backend.push };
+  }
+
+  it('a note → merge_pr refuses with the NOTE_PENDING reason; withdrawing it ends the hold', async () => {
+    const { backend } = heldBackend();
+    await addNoteToAgentTool.handler(backend, { mapId: 'm1', nodeId: 'n1', text: 'Fix the review findings' });
+    const held = await mergePrTool.handler(backend, { mapId: 'm1', nodeId: 'n1', expectedHeadSha: SHA } as never);
+    expect(held).toBe('Not merged (NOTE_PENDING): Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC) — wait for its new commit');
+
+    const out = await withdrawNoteToAgentTool.handler(backend, { mapId: 'm1', nodeId: 'n1', commentId: 'c1' });
+    expect(out).toContain('Note withdrawn');
+    expect(out).toContain('withdrawn 11:20 UTC');
+    expect(await mergePrTool.handler(backend, { mapId: 'm1', nodeId: 'n1', expectedHeadSha: SHA } as never)).toContain('Merged PR #835');
+  });
+
+  it("the fleet's new commit after the note ends the hold", async () => {
+    const { backend, push } = heldBackend();
+    await addNoteToAgentTool.handler(backend, { mapId: 'm1', nodeId: 'n1', text: 'Fix it' });
+    push('2026-12-10T11:40:00Z');
+    expect(await mergePrTool.handler(backend, { mapId: 'm1', nodeId: 'n1', expectedHeadSha: SHA } as never)).toContain('Merged PR #835');
+  });
+
+  it('pr_summary says ON HOLD and offers no merge_pr line; prs_waiting says why', () => {
+    const hold = { code: 'NOTE_PENDING' as const, message: 'Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC) — wait for its new commit' };
+    const out = renderPrSummary(summary({ hold, waits: "Waiting on the fleet's fixes" }));
+    expect(out).toContain("Waits: Waiting on the fleet's fixes");
+    expect(out).toContain(`ON HOLD (NOTE_PENDING): ${hold.message}`);
+    expect(out).not.toContain('merge_pr mapId=');
+    const list = renderPrsWaiting({ now: 'x', items: [{ mapId: 'm1', mapName: 'M', nodeId: 'n1', ticket: 'T', repo: 'o/r', number: 835, url: null, title: null, ci: 'success', waits: "Waiting on the fleet's fixes", hold, since: null }] });
+    expect(list).toContain("Waiting on the fleet's fixes · CI green");
+    expect(list).toContain(`  On hold: ${hold.message}`);
   });
 });
 

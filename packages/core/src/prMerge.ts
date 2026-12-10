@@ -7,6 +7,7 @@
 
 import type { LinkedPrState } from './types.js';
 import type { MergeDecision, MergeRiskTier } from './mergeRisk.js';
+import { noteHoldMessage, pendingNote, type PendingNote } from './noteHold.js';
 
 export type PrCheckState = 'success' | 'failure' | 'pending' | 'neutral';
 /** Roll-up of a PR head's checks; `none` = no CI reported at all. */
@@ -59,6 +60,8 @@ export interface PrSummary {
   risk: PrRisk | null;
   /** A person's standing "merge when CI passes" for this PR; null = none. */
   approval: PrMergeApproval | null;
+  /** A note to the agent newer than the head: no merge until the fleet's new commit (NOTE_PENDING); null = none. */
+  hold: MergeRefusal | null;
   readAt: string;
 }
 
@@ -109,7 +112,9 @@ export type MergeRefusalCode =
   /** No CI ran on the head (past NO_CI_GRACE_MS): nothing to wait for — a person merges it by hand or not. */
   | 'NO_CI'
   /** The map is archived (on hold): nothing is approved to merge by itself there. */
-  | 'MAP_ARCHIVED';
+  | 'MAP_ARCHIVED'
+  /** A note to the agent asks for changes the head can't contain yet: wait for the fleet's new commit (or withdraw the note). */
+  | 'NOTE_PENDING';
 
 export interface MergeRefusal {
   code: MergeRefusalCode;
@@ -160,6 +165,8 @@ export interface PrWaiting {
   risk?: Pick<PrRisk, 'tier' | 'reasons' | 'headSha'> | null;
   /** A standing "merge when CI passes" (who, when, which head): it waits on CI, not on a person. */
   approval?: PrMergeApproval | null;
+  /** On hold for a note to the agent (waits = NOTE_HOLD_WAIT): no merge until the fleet's new commit. */
+  hold?: MergeRefusal | null;
   /** Since when it waits: the fleet's phase start, else the PR's last activity MindBlown saw. */
   since: string | null;
 }
@@ -215,14 +222,33 @@ export function waitLabel(
 }
 
 /**
+ * The ticket's open notes to the agent and when the PR's head was made
+ * (commit date or push time, the later one) — the server reads both
+ * (services/noteHold.ts). Absent = no note on the ticket.
+ */
+export interface NoteHoldInput {
+  notes: PendingNote[];
+  headAt: string | null;
+}
+
+/** NOTE_PENDING when a note is newer than the head (core noteHold.ts pendingNote), else null. */
+export function noteRefusal(hold: NoteHoldInput | null | undefined): MergeRefusal | null {
+  const note = hold ? pendingNote(hold.notes, hold.headAt) : null;
+  return note ? { code: 'NOTE_PENDING', message: noteHoldMessage(note) } : null;
+}
+
+/**
  * Why this PR must not merge now, or null. No force: every refusal names
  * what has to change first. No CI at all is not a refusal — that is the
- * "No CI, merge it by hand" case a person is asked to decide.
+ * "No CI, merge it by hand" case a person is asked to decide. A note to the
+ * agent newer than the head holds it (NOTE_PENDING) until a commit is
+ * pushed after the note.
  */
 export function mergeRefusal(
   pr: { state: 'open' | 'closed'; merged: boolean; draft: boolean; headSha: string; mergeable: boolean | null; number: number },
   checks: PrCheck[],
   expectedHeadSha: string,
+  hold?: NoteHoldInput | null,
 ): MergeRefusal | null {
   if (pr.merged) return { code: 'NOT_OPEN', message: `PR #${pr.number} is already merged.` };
   if (pr.state !== 'open') return { code: 'NOT_OPEN', message: `PR #${pr.number} is closed.` };
@@ -233,6 +259,8 @@ export function mergeRefusal(
       message: `PR #${pr.number}'s head is now ${pr.headSha.slice(0, 10)}, not ${expectedHeadSha.slice(0, 10) || '(none given)'} — someone pushed since you read it. Read pr_summary again and decide on what is there now.`,
     };
   }
+  const held = noteRefusal(hold);
+  if (held) return held;
   if (pr.mergeable === false) return { code: 'CONFLICTS', message: `PR #${pr.number} has merge conflicts with its base — they must be resolved first.` };
   if (pr.mergeable === null) return { code: 'MERGEABLE_UNKNOWN', message: `The forge is still working out whether PR #${pr.number} merges cleanly — try again in a minute.` };
   const failed = checks.filter((c) => c.state === 'failure');
@@ -258,8 +286,9 @@ export function approvalRefusal(
   expectedHeadSha: string,
   headSince?: string | null,
   now: Date = new Date(),
+  hold?: NoteHoldInput | null,
 ): MergeRefusal | null {
-  const no = mergeRefusal({ ...pr, mergeable: pr.mergeable ?? true }, checks.filter((c) => c.state !== 'pending'), expectedHeadSha);
+  const no = mergeRefusal({ ...pr, mergeable: pr.mergeable ?? true }, checks.filter((c) => c.state !== 'pending'), expectedHeadSha, hold);
   if (no) return no;
   const pushed = headSince ? Date.parse(headSince) : NaN;
   if (checks.length === 0 && !Number.isNaN(pushed) && now.getTime() - pushed >= NO_CI_GRACE_MS) {

@@ -18,6 +18,7 @@ import { isForgeLink, type ExternalLink } from './types.js';
 import { stalledAnswerAction, stalledAnswerNote, stalledAskNodeId } from './stalled.js';
 import { DEPLOY_PROBE_NONE, deployProbeAskMapId, deployProbeFromAnswer } from './deployProbe.js';
 import { showcaseQuestionAskMapId } from './showcaseDraft.js';
+import { missedNoteAskCommentId } from './noteHold.js';
 import { externalAnswerAction, externalAskNodeId, questionAskNodeId } from './blockerKinds.js';
 import { lintAskNodeId } from './lint.js';
 import { computeProgress } from './compute.js';
@@ -112,7 +113,13 @@ export function derivedAskNodeId(askId: string): string | null {
 
 /** Rows MindBlown derives itself (stalled work, a person's steps, blockers, briefs, gated-out work) — not the collector's. */
 export function isDerivedAsk(a: Pick<Ask, 'id'>): boolean {
-  return derivedAskNodeId(a.id) !== null || gateAskMapId(a.id) !== null || deployProbeAskMapId(a.id) !== null || showcaseQuestionAskMapId(a.id) !== null;
+  return (
+    derivedAskNodeId(a.id) !== null ||
+    gateAskMapId(a.id) !== null ||
+    deployProbeAskMapId(a.id) !== null ||
+    showcaseQuestionAskMapId(a.id) !== null ||
+    missedNoteAskCommentId(a.id) !== null
+  );
 }
 
 /** Rows for the "Your steps" card: steps, blockers and missing briefs. */
@@ -564,6 +571,7 @@ export function derivedAnswerPreview(
         : [`Node: "${d || '…'}" becomes the description — the fleet takes it on its next pull`];
   }
   if (showcaseQuestionAskMapId(a.id)) return ['Recorded with the showcase draft — nothing else is written'];
+  if (missedNoteAskCommentId(a.id)) return ['Recorded — nothing else is written; file a follow-up ticket if the note still applies'];
   if (deployProbeAskMapId(a.id)) {
     const probe = deployProbeFromAnswer(d);
     if (probe === DEPLOY_PROBE_NONE) return ['Map: deploy probe "none" — not deployed, never asked again'];

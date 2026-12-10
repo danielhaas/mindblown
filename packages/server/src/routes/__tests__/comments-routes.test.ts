@@ -7,6 +7,9 @@
  *     explicit time, first time kept), refuses a plain comment and one on
  *     another node, and broadcasts the update.
  *   - Writing needs edit on the map, reading view (the map guard).
+ *   - A new fleet note lapses the ticket's "merge when CI passes"; POST
+ *     …/comments/:id/withdraw withdraws a note (any person with edit),
+ *     records it in the ticket's history and broadcasts it.
  *
  * Mounts the real commentRoutes and mocks db/comments below it.
  */
@@ -19,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   listComments: vi.fn(),
   getComment: vi.fn(),
   markCommentDelivered: vi.fn(),
+  withdrawComment: vi.fn(),
+  recordEvent: vi.fn(),
+  lapseForNote: vi.fn(),
   broadcast: vi.fn(),
 }));
 
@@ -33,10 +39,13 @@ vi.mock('../../db/comments.js', () => ({
   listComments: mocks.listComments,
   getComment: mocks.getComment,
   markCommentDelivered: mocks.markCommentDelivered,
+  withdrawComment: mocks.withdrawComment,
   updateComment: vi.fn(),
   deleteComment: vi.fn(),
 }));
 vi.mock('../../ws.js', () => ({ broadcast: mocks.broadcast }));
+vi.mock('../../db/events.js', () => ({ recordEvent: mocks.recordEvent }));
+vi.mock('../../services/prMergeApprovals.js', () => ({ lapseForNote: mocks.lapseForNote }));
 
 import { commentRoutes } from '../comments.js';
 
@@ -87,6 +96,14 @@ describe('POST comments — kind', () => {
     expect(res.json()).toMatchObject({ kind: 'fleet-note', deliveredAt: null, text: 'Use v2' });
     expect(mocks.createComment).toHaveBeenCalledWith(expect.objectContaining({ kind: 'fleet-note' }));
     expect(mocks.broadcast).toHaveBeenCalledWith('map-1', expect.objectContaining({ type: 'comment:created', nodeId: 'n-1' }));
+    // The note asks for changes: a standing "merge when CI passes" of the ticket's PR lapses.
+    expect(mocks.lapseForNote).toHaveBeenCalledWith('n-1', { userId: 'user-1', at: '2026-11-19T10:00:00.000Z' });
+  });
+
+  it('a plain comment lapses nothing', async () => {
+    const app = await buildApp();
+    await app.inject({ method: 'POST', url: BASE, payload: { text: 'hi' } });
+    expect(mocks.lapseForNote).not.toHaveBeenCalled();
   });
 
   it('refuses any other kind', async () => {
@@ -208,5 +225,49 @@ describe('PATCH comments/:id — the worker picked the note up', () => {
     mocks.getComment.mockResolvedValue(row());
     const app = await buildApp();
     expect((await app.inject({ method: 'PATCH', url: `${BASE}/c-1`, payload: {} })).statusCode).toBe(403);
+  });
+});
+
+describe('POST comments/:id/withdraw — withdraw a note to the agent (ends the merge hold)', () => {
+  const withdrawn = new Date('2026-11-19T10:05:00Z');
+
+  it('withdraws it, records it in the ticket history and broadcasts it', async () => {
+    mocks.getComment.mockResolvedValue(row());
+    mocks.withdrawComment.mockResolvedValue(row({ withdrawnAt: withdrawn, withdrawnBy: 'user-1' }));
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `${BASE}/c-1/withdraw` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: 'c-1', withdrawnBy: 'user-1', withdrawnAt: '2026-11-19T10:05:00.000Z' });
+    expect(mocks.withdrawComment).toHaveBeenCalledWith('c-1', 'user-1');
+    expect(mocks.recordEvent).toHaveBeenCalledWith({ mapId: 'map-1', nodeId: 'n-1', userId: 'user-1', eventType: 'node.field_changed', fieldName: 'noteToAgent', oldValue: 'Use v2', newValue: 'withdrawn' });
+    expect(mocks.broadcast).toHaveBeenCalledWith('map-1', expect.objectContaining({ type: 'comment:updated', nodeId: 'n-1' }));
+  });
+
+  it('anyone with edit may withdraw, not only the author', async () => {
+    mocks.getComment.mockResolvedValue(row({ userId: 'someone-else' }));
+    mocks.withdrawComment.mockResolvedValue(row({ userId: 'someone-else', withdrawnAt: withdrawn, withdrawnBy: 'user-1' }));
+    const app = await buildApp();
+    expect((await app.inject({ method: 'POST', url: `${BASE}/c-1/withdraw` })).statusCode).toBe(200);
+  });
+
+  it('a withdrawn note stays as first withdrawn; nothing recorded again', async () => {
+    mocks.getComment.mockResolvedValue(row({ withdrawnAt: withdrawn, withdrawnBy: 'user-2' }));
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `${BASE}/c-1/withdraw` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ withdrawnBy: 'user-2' });
+    expect(mocks.withdrawComment).not.toHaveBeenCalled();
+    expect(mocks.recordEvent).not.toHaveBeenCalled();
+  });
+
+  it('refuses a plain comment, one on another node, and a reader', async () => {
+    const app = await buildApp();
+    mocks.getComment.mockResolvedValue(row({ kind: 'comment' }));
+    expect((await app.inject({ method: 'POST', url: `${BASE}/c-1/withdraw` })).json().error.code).toBe('NOT_A_FLEET_NOTE');
+    mocks.getComment.mockResolvedValue(row({ nodeId: 'n-9' }));
+    expect((await app.inject({ method: 'POST', url: `${BASE}/c-1/withdraw` })).statusCode).toBe(404);
+    mocks.permission = 'view';
+    expect((await app.inject({ method: 'POST', url: `${BASE}/c-1/withdraw` })).statusCode).toBe(403);
+    expect(mocks.withdrawComment).not.toHaveBeenCalled();
   });
 });

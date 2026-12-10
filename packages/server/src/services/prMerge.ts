@@ -21,8 +21,12 @@
  *                 out by services/prMergeApprovals.ts once CI is green.
  *                 Not on an archived map, and not when no CI ran on the
  *                 head past NO_CI_GRACE_MS (merge that by hand). A merge
- *                 ends any standing approval of the PR.
- *   prsWaiting  — the open PRs waiting on a person.
+ *                 ends any standing approval of the PR. A note to the
+ *                 agent newer than the head holds it (NOTE_PENDING, core
+ *                 noteHold.ts) — no merge, no approval — until the fleet
+ *                 pushes after it or a person withdraws the note.
+ *   prsWaiting  — the open PRs waiting on a person; one on hold for a note
+ *                 to the agent is listed as waiting on the fleet's fixes.
  *
  * Which PR: the node's `linked_pr` mirror when it is open, else the PR the
  * fleet reports for the ticket (rollup claims). Fleet PRs say `Refs #N`
@@ -37,6 +41,8 @@ import {
   fleetCanFix,
   MERGE_APPROVAL_TTL_MS,
   mergeRefusal,
+  NOTE_HOLD_WAIT,
+  noteRefusal,
   PR_SUMMARY_FILES,
   snapshotCi,
   ticketPhases,
@@ -74,6 +80,7 @@ import { broadcast } from '../ws.js';
 import { loadTrustContext } from './trustPolicy.js';
 import { mapsInScope } from './approvals.js';
 import { tellApprovalsMerged } from './prMergeApprovalDm.js';
+import { noteHoldInput, openNotesByNode } from './noteHold.js';
 
 /** A webhook snapshot older than this is refreshed by a pr_summary read. */
 export const SNAPSHOT_STALE_MS = 5 * 60 * 1000;
@@ -168,7 +175,7 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
   const ci = ciResult(checks);
   const state = detail.merged ? 'merged' : detail.state;
   const headSince = snapshot?.number === number ? snapshot.headSince : undefined;
-  const waits = state !== 'open' ? null : phase && waitsOnPerson(phase.label) ? phase.label : waitLabel({ ...detail, headSince }, ci);
+  const waited = state !== 'open' ? null : phase && waitsOnPerson(phase.label) ? phase.label : waitLabel({ ...detail, headSince }, ci);
 
   // Refresh a stale mirror from what was just read; reviews stay (webhook-fed).
   const now = new Date();
@@ -192,6 +199,7 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
   const sorted = [...files].sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions));
   const review = await reviewDb.latestReview(node.id, { number, headSha: detail.headSha });
   const approval = state === 'open' ? (await approvalDb.approvalsForNodes([node.id])).get(node.id) : undefined;
+  const hold = state === 'open' ? noteRefusal(await noteHoldInput(node.id, { number, headSha: detail.headSha, headSince }, ctx)) : null;
   return {
     mapId,
     nodeId: node.id,
@@ -212,7 +220,8 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
     ci,
     checks,
     reviews: snapshot?.number === number ? snapshot.reviews : [],
-    waits,
+    // On hold for a note: it waits on the fleet's new commit, not on a person.
+    waits: hold ? NOTE_HOLD_WAIT : waited,
     files: sorted.slice(0, PR_SUMMARY_FILES),
     filesTotal: detail.changedFiles ?? files.length,
     additions: detail.additions ?? files.reduce((n, f) => n + f.additions, 0),
@@ -221,6 +230,7 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
       ? { tier: review.tier, reasons: review.reasons, summary: review.summary, decision: review.decision, headSha: review.headSha, reviewedAt: review.reviewedAt }
       : null,
     approval: approval && approval.prNumber === number ? withoutNumber(approval) : null,
+    hold,
     readAt: now.toISOString(),
   };
 }
@@ -293,14 +303,17 @@ export async function mergePr(userId: string, mapId: string, nodeId: string, inp
   } catch (err) {
     return forgeError(err, `read PR #${number} before merging`);
   }
-  const no = mergeRefusal(detail, checks, input.expectedHeadSha);
+  // A note to the agent newer than the head holds every merge and approval (NOTE_PENDING).
+  const pushedAt = snapshot?.number === number ? snapshot.headSince : undefined;
+  const hold = detail.state === 'open' && !detail.merged ? await noteHoldInput(node.id, { number, headSha: detail.headSha, headSince: pushedAt }, ctx) : null;
+  const no = mergeRefusal(detail, checks, input.expectedHeadSha, hold);
   // "When CI passes" waits for CI: running, mergeable not known yet, or no check registered yet (none is not a pass).
   const waitsForCi = no ? no.code === 'CI_RUNNING' || no.code === 'MERGEABLE_UNKNOWN' : ciResult(checks) === 'none';
   if (input.whenCiPasses && waitsForCi) {
     // Everything else a merge refuses still refuses the approval (a conflict, red CI, draft, a moved head),
     // and so does no CI past the grace: the push time from the mirror; the fleet's "No CI" says the grace is over.
-    const headSince = phase?.label === 'No CI' ? new Date(0).toISOString() : snapshot?.number === number ? snapshot.headSince : undefined;
-    const lapse = approvalRefusal(detail, checks, input.expectedHeadSha, headSince);
+    const headSince = phase?.label === 'No CI' ? new Date(0).toISOString() : pushedAt;
+    const lapse = approvalRefusal(detail, checks, input.expectedHeadSha, headSince, new Date(), hold);
     if (lapse) return refused(lapse);
     // An archived map is on hold: nothing is set up there to merge by itself.
     if (await isMapArchived(mapId)) {
@@ -457,6 +470,8 @@ export async function prsWaiting(userId: string, scope: { mapId?: string; fleetI
   if ('status' in inScope) return fail(inScope.status === 403 ? 403 : 404, inScope.code, inScope.message);
   const items: PrWaiting[] = [];
   const phasesByFleet = new Map<string, Map<string, TicketPhase>>();
+  // What the note hold needs of a row (mirror push time, a head already read from the forge).
+  const heads = new Map<PrWaiting, { headSha: string | null; headSince?: string | null }>();
 
   for (const map of inScope) {
     const fleetId = await fleetEntityDb.getMapFleetId(map.id);
@@ -472,10 +487,12 @@ export async function prsWaiting(userId: string, scope: { mapId?: string; fleetI
       const waits = phase ? (waitsOnPerson(phase.label) ? phase.label : null) : waitLabel(pr, ci);
       seen.add(n.id);
       if (!waits) continue;
-      items.push({
+      const row: PrWaiting = {
         mapId: map.id, mapName: map.name, ...(map.archived ? { mapArchived: true } : {}), nodeId: n.id, ticket: n.text, repo: pr.repo, number: pr.number,
         url: pr.url, title: null, ci, waits, since: phase?.since ?? pr.lastSyncedAt,
-      });
+      };
+      items.push(row);
+      heads.set(row, { headSha: null, headSince: pr.headSince ?? null });
     }
 
     // Fleet tickets without a mirror.
@@ -496,6 +513,7 @@ export async function prsWaiting(userId: string, scope: { mapId?: string; fleetI
           if (d.merged || d.state !== 'open') continue;
           row.url = d.url;
           row.title = d.title;
+          heads.set(row, { headSha: d.headSha });
           row.ci = ciResult(await ctx.forge.listCommitChecks(ctx.owner, ctx.repo, d.headSha));
         } catch {
           /* the row stays, with what the fleet said */
@@ -503,6 +521,19 @@ export async function prsWaiting(userId: string, scope: { mapId?: string; fleetI
       }
       items.push(row);
     }
+  }
+  // On hold for a note to the agent: it waits on the fleet's fixes, not on a person — no merge offered.
+  const notes = await openNotesByNode(items.map((i) => i.nodeId));
+  const ctxs = new Map<string, Promise<ForgeMapContext | null>>();
+  for (const item of items) {
+    const open = notes.get(item.nodeId);
+    if (!open) continue;
+    if (!ctxs.has(item.mapId)) ctxs.set(item.mapId, getGitHubContextForMap(item.mapId).catch(() => null));
+    const head = heads.get(item) ?? { headSha: null };
+    const hold = noteRefusal(await noteHoldInput(item.nodeId, { number: item.number, ...head }, await ctxs.get(item.mapId)!, open));
+    if (!hold) continue;
+    item.hold = hold;
+    item.waits = NOTE_HOLD_WAIT;
   }
   // The newest merge-risk review of each PR (#740), whichever head it was for.
   const reviews = await reviewDb.latestReviewsForNodes(items.map((i) => i.nodeId));

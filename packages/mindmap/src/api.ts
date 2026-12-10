@@ -216,6 +216,8 @@ export interface Comment {
   kind?: CommentKind;
   /** fleet-note: when the worker picked it up; null until then. */
   deliveredAt?: string | null;
+  /** fleet-note: withdrawn by a person with edit — it no longer holds the PR. Absent from older servers. */
+  withdrawnAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -511,6 +513,11 @@ export function createComment(mapId: string, nodeId: string, text: string, kind?
     method: 'POST',
     body: JSON.stringify(kind ? { text, kind } : { text }),
   });
+}
+
+/** Withdraw a note to the agent (edit on the map): ends its hold on the ticket's PR. */
+export function withdrawFleetNote(mapId: string, nodeId: string, commentId: string): Promise<Comment> {
+  return request<Comment>(`/api/maps/${mapId}/nodes/${nodeId}/comments/${commentId}/withdraw`, { method: 'POST' });
 }
 
 export function updateComment(commentId: string, text: string): Promise<Comment> {

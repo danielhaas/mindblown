@@ -207,6 +207,11 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
     await updateView(viewId, noteView(`PR #${number} is no longer the open PR of this ticket (now: #${pr.number}, ${pr.state}). Look in MindBlown.`));
     return;
   }
+  // On hold for a note to the agent: the note instead of Merge, as for a conflict. mergeRefusal stays the guard.
+  if (pr.hold) {
+    await updateView(viewId, noteView(`PR #${number} can't be merged now. ${pr.hold.message}.\nA new message comes once the fleet pushed its fixes and CI passed.`));
+    return;
+  }
   // A conflict refuses every submit: say so instead of offering Merge. mergeRefusal stays the guard (the head can move);
   // null (the forge is still computing) opens the dialog as before.
   if (pr.mergeable === false) {
