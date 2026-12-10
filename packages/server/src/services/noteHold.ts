@@ -5,7 +5,7 @@
  * every person's merge path (mergePr, the Slack dialog, merge when CI
  * passes and its sweep, prs_waiting) refuses on the same rule.
  *
- * The head's time is the mirror's push time (`headSince`, this PR only —
+ * The head's time is the mirror's push time (`headSince`, this PR and head only —
  * headTime is the one helper every path reads it through). Only where no
  * push time is known is the forge asked for the head commit's date: a
  * commit made before the note can be pushed after it, so a commit date
@@ -14,7 +14,7 @@
  * Only the fleet's own PR (a `fleet/…` branch) is held: the fleet
  * never pushes to a person's PR, so nothing would end the hold there.
  */
-import { fleetPushesTo, holdingNotes, STUCK_NOTE_AFTER_MS, type LinkedPrState, type NoteHoldInput, type PendingNote } from '@mindblown/core';
+import { fleetPushesTo, holdingNotes, mirrorPushTime, STUCK_NOTE_AFTER_MS, type LinkedPrState, type NoteHoldInput, type PendingNote } from '@mindblown/core';
 import * as commentDb from '../db/comments.js';
 import * as nodeDb from '../db/nodes.js';
 import type { ForgeMapContext } from '../lib/githubContext.js';
@@ -31,12 +31,13 @@ export async function openNotesByNode(nodeIds: string[]): Promise<Map<string, Pe
 
 /**
  * When PR #`number`'s head was pushed, from the ticket's mirror: its
- * `headSince` when the mirror is of this PR, else null (not known). Pass
- * the mirror when it was read already.
+ * `headSince` when the mirror is of this PR — and, `headSha` given (the
+ * PR's head on the forge), of this very commit — else null (not known).
+ * Pass the mirror when it was read already.
  */
-export async function headTime(nodeId: string, number: number, mirror?: LinkedPrState | null): Promise<string | null> {
+export async function headTime(nodeId: string, number: number, mirror?: LinkedPrState | null, headSha?: string | null): Promise<string | null> {
   const pr = mirror === undefined ? ((await nodeDb.getNode(nodeId))?.linkedPr ?? null) : mirror;
-  return pr && pr.number === number ? (pr.headSince ?? null) : null;
+  return mirrorPushTime(pr, number, headSha);
 }
 
 /**
@@ -55,7 +56,7 @@ export async function noteHoldInput(
   const open = notes ?? (await openNotesByNode([nodeId])).get(nodeId) ?? [];
   if (open.length === 0) return null;
   if (!fleetPushesTo(pr.head)) return null;
-  let headAt = pr.headSince === undefined ? await headTime(nodeId, pr.number) : pr.headSince;
+  let headAt = pr.headSince === undefined ? await headTime(nodeId, pr.number, undefined, pr.headSha) : pr.headSince;
   if (!headAt && ctx?.forge.getCommitDate) {
     try {
       const sha = pr.headSha ?? (await ctx.forge.getPullRequestDetail(ctx.owner, ctx.repo, pr.number)).headSha;

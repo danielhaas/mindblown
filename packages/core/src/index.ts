@@ -566,6 +566,7 @@ export {
   noteHoldsFrom,
   fleetPushesTo,
   nextHeadSince,
+  mirrorPushTime,
   noteTime,
   noteHoldMessage,
   MISSED_NOTE_ASK_PREFIX,

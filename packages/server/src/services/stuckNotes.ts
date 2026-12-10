@@ -10,7 +10,8 @@
  * the derived ask `stuck-note-<comment>` (services/derivedAsks.ts): "The
  * fleet took your note on PR #N but pushed nothing — withdraw it to merge,
  * or send another note". One per note: the ask id is the note's, and an
- * answered one stays answered. A push since (or a closed PR) clears the mark.
+ * answered one stays answered. A push since (or a closed PR) clears the mark
+ * — a marked note is looked at on every sweep, however old its pickup.
  */
 import * as commentDb from '../db/comments.js';
 import { STUCK_NOTE_AFTER_MS } from '@mindblown/core';
@@ -18,7 +19,7 @@ import { locate } from './prMerge.js';
 import { noteHoldInput, stuckNotes } from './noteHold.js';
 
 export const STUCK_NOTE_SWEEP_MS = 15 * 60 * 1000;
-/** Older pickups are not looked at again — the ask was had, or the ticket moved on. */
+/** Older pickups are not looked at again, unless marked stuck — the ask was had, or the ticket moved on. */
 const LOOK_BACK_MS = 14 * 24 * 60 * 60 * 1000;
 
 export interface StuckNoteOutcome {

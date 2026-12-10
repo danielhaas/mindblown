@@ -48,9 +48,11 @@ export function isCommentError(v: unknown): v is CommentError {
 }
 
 /**
- * The worker picked a fleet note up. `deliveredAt` defaults to now. Marking
- * an already delivered note again keeps the first time — the card says when
- * the agent got it, and a retried request must not move that.
+ * The worker picked a fleet note up. `deliveredAt` defaults to now, and is
+ * kept between the note's writing and now: it is the acking worker's clock,
+ * and the merge hold runs from it (core noteHoldsFrom). Marking an already
+ * delivered note again keeps the first time — the card says when the agent
+ * got it, and a retried request must not move that.
  */
 export async function ackFleetNote(
   nodeId: string,
@@ -71,7 +73,9 @@ export async function ackFleetNote(
     return { status: 409, code: 'NOT_A_FLEET_NOTE', message: 'Only a fleet note can be marked delivered' };
   }
   if (existing.deliveredAt) return existing;
-  return (await commentDb.markCommentDelivered(commentId, at)) ?? existing;
+  const now = Date.now();
+  const clamped = new Date(Math.min(Math.max(at.getTime(), existing.createdAt.getTime()), Math.max(now, existing.createdAt.getTime())));
+  return (await commentDb.markCommentDelivered(commentId, clamped)) ?? existing;
 }
 
 /**

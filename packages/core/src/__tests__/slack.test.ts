@@ -272,7 +272,7 @@ describe('validation', () => {
   });
 });
 
-import { foldBlockerAsksIntoPrs, slackDmWorthyAsk, askSlackItems as askItems2, prSlackItems as prItems, slackItemMessage as itemMessage, decodeSlackAction as decodeAction, encodeSlackAction as encodeAction, slackMergeView, slackOffersWhenCiPasses, slackTime, parseSlackMergeContext, slackSendBackView, SLACK_SEND_BACK_VIEW, SLACK_ACTION as ACTION } from '../slack.js';
+import { foldBlockerAsksIntoPrs, slackDmWorthyAsk, askSlackItems as askItems2, prSlackItems as prItems, slackItemMessage as itemMessage, decodeSlackAction as decodeAction, encodeSlackAction as encodeAction, slackMergeView, slackOffersWhenCiPasses, slackTime, parseSlackMergeContext, slackSendBackView, slackWithdrawNoteView, SLACK_SEND_BACK_VIEW, SLACK_ACTION as ACTION } from '../slack.js';
 import type { PrWaiting, PrSummary } from '../prMerge.js';
 
 describe('PRs waiting on a person (#711)', () => {
@@ -379,6 +379,12 @@ describe('"Merge when CI passes" in Slack', () => {
     expect(JSON.stringify(view)).toContain('MindBlown merges it as you once CI is green');
     expect(parseSlackMergeContext(view.private_metadata)).toEqual({ ...ctx, whenCiPasses: true });
     expect((slackMergeView(ctx, pr) as { submit: { text: string } }).submit.text).toBe('Merge');
+  });
+
+  it('Withdraw note: the shown notes survive the round trip through private_metadata, and older ones are named', () => {
+    const view = slackWithdrawNoteView({ ...ctx, noteIds: ['c-1', 'c-2'] }, pr, 'Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC)') as { private_metadata: string };
+    expect(parseSlackMergeContext(view.private_metadata)).toEqual({ ...ctx, noteIds: ['c-1', 'c-2'] });
+    expect(JSON.stringify(view)).toContain('and 1 older note, withdrawn with it');
   });
 
   it('a PR with a standing approval gets no DM (it waits on CI, not a person)', () => {

@@ -1,6 +1,6 @@
 import { db } from './connection.js';
 import { changeEvents, comments, nodes, users } from './schema.js';
-import { eq, and, gt, lt, ne, or, inArray, isNull, isNotNull, sql, type SQL } from 'drizzle-orm';
+import { eq, and, gt, lt, or, inArray, isNull, isNotNull, sql, type SQL } from 'drizzle-orm';
 import type { CommentKind } from '@mindblown/core';
 
 export interface CreateCommentInput {
@@ -121,19 +121,35 @@ export async function withdrawComment(commentId: string, userId: string, at: Dat
 /**
  * PR #`prNumber` of this ticket merged: its notes no worker picked up (open,
  * not delivered) are marked missed — their authors get the follow-up ask.
- * Only notes written after the ticket's latest claim: a worker reads notes
- * only since its claim (`since=<claim time>`), so an older one was never
- * going to be picked up — it predates the claim and so the merged head's
- * work, which may well cover it. A ticket never claimed: every undelivered
- * note. Idempotent: a note marked once keeps its PR.
+ * Only notes written since this PR's work began: the ticket's first claim
+ * after its previous merge (a re-claim's worker may never read a note from
+ * the claim before — it is missed all the same). An older note predates the
+ * merged head's work, which may well cover it. No claim since the previous
+ * merge: notes since that merge; a ticket never claimed nor merged: every
+ * undelivered note. Idempotent: a note marked once keeps its PR.
  */
 export async function markNotesMissedByMerge(nodeId: string, prNumber: number) {
-  const [claim] = await db
+  const instant = (v: Date | string | null | undefined): Date | null => {
+    const d = v ? new Date(v) : null;
+    return d && !Number.isNaN(d.getTime()) ? d : null;
+  };
+  // The previous merge: another PR's (this one's event is written just before).
+  const [merge] = await db
     .select({ at: sql<Date | string | null>`max(${changeEvents.createdAt})` })
     .from(changeEvents)
-    .where(and(eq(changeEvents.nodeId, nodeId), eq(changeEvents.eventType, 'node.claimed')));
-  const claimedAt = claim?.at ? new Date(claim.at) : null;
-  const after = claimedAt && !Number.isNaN(claimedAt.getTime()) ? claimedAt : null;
+    .where(
+      and(
+        eq(changeEvents.nodeId, nodeId),
+        eq(changeEvents.eventType, 'node.pr_merged'),
+        sql`(${changeEvents.newValue}->>'prNumber') is distinct from ${String(prNumber)}`,
+      ),
+    );
+  const mergedAt = instant(merge?.at);
+  const [claim] = await db
+    .select({ at: sql<Date | string | null>`min(${changeEvents.createdAt})` })
+    .from(changeEvents)
+    .where(and(eq(changeEvents.nodeId, nodeId), eq(changeEvents.eventType, 'node.claimed'), mergedAt ? gt(changeEvents.createdAt, mergedAt) : undefined));
+  const after = instant(claim?.at) ?? mergedAt;
   return db
     .update(comments)
     .set({ missedByPr: prNumber })
@@ -170,10 +186,12 @@ export async function listMissedNotes(mapId: string) {
 
 // ── A hold the fleet does not end (services/stuckNotes.ts) ─────────
 
-/** A ticket not done (no status counts as not done). A function: built per query, not at import. */
-const notDone = () => or(isNull(nodes.status), ne(nodes.status, 'done'));
-
-/** Open notes a worker picked up between `from` and `to` — what the stuck-hold check looks at. */
+/**
+ * What the stuck-hold check looks at: open notes a worker picked up between
+ * `from` and `to`, and every open note marked stuck however old (its mark
+ * clears only here, once the PR got a push or closed). A done ticket's too:
+ * the hold doesn't ask the ticket's status.
+ */
 export async function pickedUpOpenNotes(from: Date, to: Date) {
   return db
     .select({ id: comments.id, nodeId: comments.nodeId, mapId: nodes.mapId, stuckOnPr: comments.stuckOnPr })
@@ -184,10 +202,8 @@ export async function pickedUpOpenNotes(from: Date, to: Date) {
         eq(comments.kind, 'fleet-note'),
         isNull(comments.withdrawnAt),
         isNotNull(comments.deliveredAt),
-        gt(comments.deliveredAt, from),
-        lt(comments.deliveredAt, to),
+        or(and(gt(comments.deliveredAt, from), lt(comments.deliveredAt, to)), isNotNull(comments.stuckOnPr)),
         isNull(nodes.deletedAt),
-        notDone(),
       ),
     );
 }
@@ -197,7 +213,7 @@ export async function setNoteStuck(commentId: string, prNumber: number | null) {
   await db.update(comments).set({ stuckOnPr: prNumber }).where(eq(comments.id, commentId));
 }
 
-/** The notes on this map the fleet took without a push since, still holding their PR (not withdrawn). */
+/** The notes on this map the fleet took without a push since, still holding their PR (not withdrawn) — a done ticket's too. */
 export async function listStuckNotes(mapId: string) {
   return db
     .select({
@@ -212,6 +228,6 @@ export async function listStuckNotes(mapId: string) {
     })
     .from(comments)
     .innerJoin(nodes, eq(comments.nodeId, nodes.id))
-    .where(and(eq(nodes.mapId, mapId), isNull(nodes.deletedAt), notDone(), isNotNull(comments.stuckOnPr), isNull(comments.withdrawnAt)))
+    .where(and(eq(nodes.mapId, mapId), isNull(nodes.deletedAt), isNotNull(comments.stuckOnPr), isNull(comments.withdrawnAt)))
     .orderBy(comments.createdAt);
 }

@@ -85,7 +85,7 @@ export const ackNoteToAgentTool = defineTool({
     mapId: z.string().describe('The map ID'),
     nodeId: z.string().describe('The node ID'),
     commentId: z.string().describe('The note id (list_notes_to_agent)'),
-    deliveredAt: z.string().optional().describe('When it was handed over, ISO 8601 (default now)'),
+    deliveredAt: z.string().optional().describe('When it was handed over, ISO 8601 (default now; kept between the note\'s writing and now)'),
   },
   handler: async (backend, { mapId, nodeId, commentId, deliveredAt }) => {
     const c = await backend.ackFleetNote(mapId, nodeId, commentId, deliveredAt);

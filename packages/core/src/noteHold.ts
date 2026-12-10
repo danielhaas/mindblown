@@ -36,9 +36,15 @@ export const NOTE_HOLD_WAIT = "Waiting on the fleet's fixes";
  * From when a note holds: its pickup (`deliveredAt`), else when it was
  * written. A push that was already under way when the worker took the note
  * can't contain its fixes — a picked-up note holds until a push after pickup.
+ * Never before the writing: the pickup time is the acking worker's clock,
+ * and one running behind must not open the hold early.
  */
 export function noteHoldsFrom(note: Pick<PendingNote, 'at' | 'deliveredAt'>): string {
-  return note.deliveredAt ?? note.at;
+  if (!note.deliveredAt) return note.at;
+  const picked = Date.parse(note.deliveredAt);
+  const written = Date.parse(note.at);
+  if (Number.isNaN(picked)) return note.at;
+  return Number.isNaN(written) || picked > written ? note.deliveredAt : note.at;
 }
 
 /**
@@ -111,6 +117,23 @@ export function nextHeadSince(
   if (!prev || prev.number !== next.number) return now;
   if (prev.headSha && next.headSha) return prev.headSha.toLowerCase() === next.headSha.toLowerCase() ? prev.headSince : now;
   return action === 'opened' || action === 'synchronize' ? now : prev.headSince;
+}
+
+/**
+ * The head's push time from the ticket's mirror (`headSince`), or null when
+ * it is not known: the mirror is of another PR, or — `headSha` given, the
+ * PR's current head on the forge — the mirror points at another commit (a
+ * late webhook for an older push) or at none (an older mirror). A push time
+ * of some other commit must not end a hold.
+ */
+export function mirrorPushTime(
+  mirror: { number: number; headSha?: string; headSince?: string } | null | undefined,
+  number: number,
+  headSha?: string | null,
+): string | null {
+  if (!mirror || mirror.number !== number) return null;
+  if (headSha && (!mirror.headSha || mirror.headSha.toLowerCase() !== headSha.toLowerCase())) return null;
+  return mirror.headSince ?? null;
 }
 
 // ── The safety net: a merge the note came too late for ─────────────

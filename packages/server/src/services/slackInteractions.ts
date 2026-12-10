@@ -54,6 +54,7 @@ import { forgetSlackPrReads } from './slack.js';
 import * as approvalDb from '../db/prMergeApprovals.js';
 import { endedBeforeRecordedLine } from './prMergeApprovalDm.js';
 import { isCommentError, withdrawFleetNote } from './comments.js';
+import { openNotesByNode } from './noteHold.js';
 import { broadcast } from '../ws.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
@@ -149,7 +150,7 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
       const viewId = s(view.id);
       return {
         ack: { response_action: 'update', view: noteView(`⏳ Withdrawing the note on PR #${ctx.value.ref.number}…`) },
-        after: () => performWithdrawNote(slackUser, ctx.channel, ctx.ts, ctx.value, viewId),
+        after: () => performWithdrawNote(slackUser, ctx.channel, ctx.ts, ctx.value, ctx.noteIds ?? [], viewId),
       };
     }
     if (view.callback_id !== SLACK_ANSWER_VIEW) return NOTHING;
@@ -224,7 +225,7 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
   // On hold for a note to the agent: the note and what ends the hold instead of Merge — the fleet's push, or
   // Withdraw note (any person with edit, as on the card). mergeRefusal stays the guard of every merge.
   if (pr.hold) {
-    await updateView(viewId, slackWithdrawNoteView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha }, pr, pr.hold.message));
+    await updateView(viewId, slackWithdrawNoteView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha, noteIds: pr.hold.noteIds ?? [] }, pr, pr.hold.message));
     return;
   }
   // A conflict refuses every submit: say so instead of offering Merge. mergeRefusal stays the guard (the head can move);
@@ -414,11 +415,13 @@ async function performSendBack(
 /**
  * "Withdraw note" on a PR on hold for a note to the agent: as the linked
  * person, the same withdrawal as the card's Withdraw (withdrawFleetNote —
- * edit on the map, recorded in the ticket's history), for every note that
- * holds the PR now. The dialog and the DM say who withdrew it; the DM closes
- * (it was about the hold) and a new one comes once the PR waits on a person.
+ * edit on the map, recorded in the ticket's history), for the notes the
+ * dialog showed (`shown`) that still hold the PR. A note written since the
+ * dialog opened is kept: nobody saw it — the dialog says it holds the PR now.
+ * The dialog and the DM say who withdrew it; the DM closes once the hold is
+ * over (it was about the hold) and a new one comes once the PR waits on a person.
  */
-async function performWithdrawNote(slackUser: string, channel: string, ts: string, value: SlackActionValue, viewId: string | null): Promise<void> {
+async function performWithdrawNote(slackUser: string, channel: string, ts: string, value: SlackActionValue, shown: string[], viewId: string | null): Promise<void> {
   if (value.ref.kind !== 'pr') return;
   const tell = dialogTeller(slackUser, channel, value, viewId);
   try {
@@ -442,9 +445,16 @@ async function performWithdrawNote(slackUser: string, channel: string, ts: strin
       await tell(`Nothing withdrawn: PR #${number} is no longer the open PR of this ticket. Look in MindBlown.`);
       return;
     }
-    const ids = pr.hold?.noteIds ?? [];
-    if (!pr.hold || ids.length === 0) {
-      await tell(`Nothing withdrawn: PR #${number} is no longer on hold for a note — the fleet pushed since, or the note was withdrawn.`);
+    const holding = pr.hold?.noteIds ?? [];
+    const ids = holding.filter((id) => shown.includes(id));
+    const unseen = holding.filter((id) => !shown.includes(id));
+    const newer = unseen.length > 0 ? await newerNotesLine(nodeId, unseen) : null;
+    if (ids.length === 0) {
+      await tell(
+        newer
+          ? `Nothing withdrawn: the note you saw no longer holds PR #${number} — ${newer}. Open Review… again to see it.`
+          : `Nothing withdrawn: PR #${number} is no longer on hold for a note — the fleet pushed since, or the note was withdrawn.`,
+      );
       return;
     }
     for (const id of ids) {
@@ -458,6 +468,11 @@ async function performWithdrawNote(slackUser: string, channel: string, ts: strin
     forgetSlackPrReads(userId);
     const by = await userAnswerer(userId);
     const notes = ids.length === 1 ? 'the note' : `${ids.length} notes`;
+    if (newer) {
+      // Still on hold: the DM stays open — it is about the hold.
+      await tell(`✅ ${by} withdrew ${notes} to the agent on PR #${number}. But ${newer} — it was kept; withdraw it on the ticket card, or open Review… again.`, false);
+      return;
+    }
     const line = `${by} withdrew ${notes} to the agent on PR #${number} — it can be merged again`;
     await tell(`✅ ${line}. A new message comes once it waits on you.`, false);
     const summary = await slackDb.sentSummary(userId, value.key);
@@ -469,6 +484,13 @@ async function performWithdrawNote(slackUser: string, channel: string, ts: strin
     console.error(`[slack] note withdrawal on ${value.key} failed:`, err);
     await tell('Something went wrong — check the ticket in MindBlown before trying again.').catch(() => {});
   }
+}
+
+/** "a newer note by Ann holds it now" — the notes the Withdraw note dialog did not show. */
+async function newerNotesLine(nodeId: string, ids: string[]): Promise<string> {
+  const notes = ((await openNotesByNode([nodeId])).get(nodeId) ?? []).filter((n) => n.id && ids.includes(n.id));
+  const by = [...new Set(notes.map((n) => n.by ?? 'someone'))].join(', ') || 'someone';
+  return ids.length === 1 ? `a newer note by ${by} holds it now` : `${ids.length} newer notes (by ${by}) hold it now`;
 }
 
 /**

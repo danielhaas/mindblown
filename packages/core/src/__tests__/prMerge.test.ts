@@ -6,6 +6,8 @@ import {
   buildMissedNoteAsk,
   fleetPushesTo,
   nextHeadSince,
+  noteHoldsFrom,
+  mirrorPushTime,
   buildStuckNoteAsk,
   stuckNoteAskCommentId,
 } from '../noteHold.js';
@@ -71,6 +73,37 @@ describe('mergeRefusal — a note to the agent newer than the head (NOTE_PENDING
   it('refuses an approval to merge when CI passes too', () => {
     const r = approvalRefusal(pr, [{ name: 'ci', state: 'pending', url: null }], 'abcdef1', null, new Date(), { notes: [note], headAt: '2026-12-10T10:00:00Z' });
     expect(r?.code).toBe('NOTE_PENDING');
+  });
+});
+
+describe('noteHoldsFrom — a reported pickup never moves the hold before the writing (#838 review)', () => {
+  it('a deliveredAt before the note was written holds from the writing', () => {
+    const note = { by: 'Dan', at: '2026-12-10T10:00:00Z', deliveredAt: '2026-12-10T09:50:00Z' };
+    expect(noteHoldsFrom(note)).toBe(note.at);
+    // The head was pushed at 09:55: before the note, so it holds.
+    expect(noteRefusal({ notes: [note], headAt: '2026-12-10T09:55:00Z' })?.code).toBe('NOTE_PENDING');
+  });
+
+  it('a later pickup holds from the pickup; none (or an unreadable one) from the writing', () => {
+    expect(noteHoldsFrom({ at: '2026-12-10T10:00:00Z', deliveredAt: '2026-12-10T10:03:00Z' })).toBe('2026-12-10T10:03:00Z');
+    expect(noteHoldsFrom({ at: '2026-12-10T10:00:00Z', deliveredAt: null })).toBe('2026-12-10T10:00:00Z');
+    expect(noteHoldsFrom({ at: '2026-12-10T10:00:00Z', deliveredAt: 'x' })).toBe('2026-12-10T10:00:00Z');
+  });
+});
+
+describe("mirrorPushTime — the mirror's push time only for the PR's current head (#838 review)", () => {
+  const mirror = { number: 9, headSha: 'aaa111', headSince: '2026-12-10T10:00:00Z' };
+
+  it('the same PR and head: its push time', () => {
+    expect(mirrorPushTime(mirror, 9, 'AAA111')).toBe(mirror.headSince);
+    expect(mirrorPushTime(mirror, 9)).toBe(mirror.headSince); // no forge head to compare: the mirror's own
+  });
+
+  it('a mirror sha other than the head (a late webhook), none, or another PR: not known', () => {
+    expect(mirrorPushTime(mirror, 9, 'bbb222')).toBeNull();
+    expect(mirrorPushTime({ number: 9, headSince: mirror.headSince }, 9, 'aaa111')).toBeNull();
+    expect(mirrorPushTime(mirror, 8, 'aaa111')).toBeNull();
+    expect(mirrorPushTime(null, 9, 'aaa111')).toBeNull();
   });
 });
 
