@@ -183,7 +183,7 @@ describe('messages', () => {
   it('interactive ask: a button per option, then Answer… and Later; options not repeated as text', () => {
     const m = slackItemMessage(askItem, { interactive: true });
     const b = buttons(m);
-    expect(b.map((x) => x.action_id)).toEqual(['mb_ask_option_0', 'mb_ask_option_1', SLACK_ACTION.answer, SLACK_ACTION.later]);
+    expect(b.map((x) => x.action_id)).toEqual(['mb_ask_option_0', 'mb_ask_option_1', SLACK_ACTION.answer, SLACK_ACTION.later, SLACK_ACTION.obsolete]);
     expect(decodeSlackAction(b[1].value)).toEqual({ key: 'ask:m1:q1', ref: ASK_REF, decision: 'Adyen' });
     expect(decodeSlackAction(b[2].value)).toEqual({ key: 'ask:m1:q1', ref: ASK_REF });
     expect((m.blocks[0] as { text: { text: string } }).text.text).not.toContain('Options:');

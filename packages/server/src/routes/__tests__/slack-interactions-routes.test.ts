@@ -252,6 +252,28 @@ describe('POST /api/slack/interactions', () => {
     expect(m.updateMessage).toHaveBeenCalledWith('D0DM', '111.222', expect.objectContaining({ text: expect.stringMatching(/^Dan: later/) }));
   });
 
+  it('Obsolete marks the ask obsolete as the clicker; the DM reads "<name> marked this obsolete", no buttons', async () => {
+    m.answerAsk.mockResolvedValue({ row: { status: 'answered', answer: { action: 'obsolete' } }, ok: true, node: null, changedFields: [], plan: {} });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.obsolete, ASK)));
+    await settled();
+    expect(m.markResolved).toHaveBeenCalledWith('u1', 'ask:m1:q1');
+    expect(m.answerAsk).toHaveBeenCalledWith(KEY, { action: 'obsolete', by: 'Dan' }, 'u1');
+    const [, , msg] = m.updateMessage.mock.calls[0] as [string, string, { text: string; blocks: Array<{ type: string }> }];
+    expect(msg.text).toMatch(/^Dan marked this obsolete/);
+    expect(msg.blocks.some((b) => b.type === 'actions')).toBe(false);
+  });
+
+  it('Obsolete without edit on the map at click time: refused like any answer, nothing written', async () => {
+    m.resolveFleetAnswer.mockResolvedValue({ status: 403, code: 'FORBIDDEN', message: "Edit access to the ask's map required" });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.obsolete, ASK)));
+    await settled();
+    expect(m.postEphemeral).toHaveBeenCalledWith('D0DM', 'U0SLACK1', expect.stringMatching(/Edit access/));
+    expect(m.answerAsk).not.toHaveBeenCalled();
+    expect(m.markResolved).not.toHaveBeenCalled();
+  });
+
   it('Answer… opens the modal; its submit answers with the typed text', async () => {
     const app = await buildApp();
     await app.inject(signed(clicked(SLACK_ACTION.answer, ASK)));

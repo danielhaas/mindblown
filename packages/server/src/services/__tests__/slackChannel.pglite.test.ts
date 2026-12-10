@@ -168,6 +168,25 @@ describe('Slack channel targets', () => {
     expect(calls.filter((c) => c.method === 'chat.update')).toHaveLength(1);
   });
 
+  it('a channel question carries an Obsolete button; marked obsolete anywhere, the post reads "<name> marked this obsolete"', async () => {
+    const { owner, fleet, map } = await seed();
+    await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const pushed = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }], {} as never);
+    await emitOpenedAsks(pushed.opened);
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    const ids = posts()[0].body.blocks!.find((b) => b.type === 'actions')!.elements!.map((e) => (e as { action_id?: string }).action_id);
+    expect(ids).toContain('mb_ask_obsolete');
+    await vi.waitFor(async () => {
+      const [row] = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.itemKey, `ask:${map.id}:q1`));
+      expect(row?.ts).toBeTruthy();
+    });
+    await slackChannelAnswered(map.id, 'q1', { status: 'answered', answeredBy: 'Rita', answer: { action: 'obsolete', by: 'Rita' } });
+    const edits = calls.filter((c) => c.method === 'chat.update');
+    expect(edits).toHaveLength(1);
+    expect(edits[0].body).toMatchObject({ text: 'Rita marked this obsolete — Navy App: Payments' });
+    expect((edits[0].body.blocks ?? []).some((b) => b.type === 'actions')).toBe(false);
+  });
+
   it('a burst of plain events in one channel goes out as one digest; the first goes alone', async () => {
     const { owner, map, leaf } = await seed();
     await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.done'] }, owner.id);

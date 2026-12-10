@@ -12,7 +12,7 @@
  * replacement.
  *
  * With a signing secret the DMs carry buttons (#691): an ask's options,
- * Answer… and Later; Approve / Reject on a ticket. A click acts as the
+ * Answer…, Later and Obsolete; Approve / Reject on a ticket. A click acts as the
  * MindBlown user the clicking Slack account is linked to.
  *
  * Server side: services/slack.ts (the sweep, linking), lib/slack.ts (the
@@ -395,6 +395,8 @@ export const SLACK_ACTION = {
   option: 'mb_ask_option_',
   answer: 'mb_ask_answer',
   later: 'mb_ask_later',
+  /** "Obsolete": the question no longer applies — cleared, the ticket is not requeued. */
+  obsolete: 'mb_ask_obsolete',
   approve: 'mb_approve',
   reject: 'mb_reject',
   /** Opens the merge dialog with the PR as it is now (#711). */
@@ -523,7 +525,7 @@ function itemActions(item: SlackItem, sub?: string): unknown[] {
     ];
   }
   const options = optionButtons(item, base).map((x) => button(`${SLACK_ACTION.option}${x.i}`, x.o, x.value));
-  return [...options, button(SLACK_ACTION.answer, 'Answer…', base), button(SLACK_ACTION.later, 'Later', base)];
+  return [...options, button(SLACK_ACTION.answer, 'Answer…', base), button(SLACK_ACTION.later, 'Later', base), button(SLACK_ACTION.obsolete, 'Obsolete', base)];
 }
 
 /**

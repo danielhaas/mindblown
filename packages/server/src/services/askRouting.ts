@@ -178,7 +178,8 @@ export async function answerAccess(userId: string, mapId: string, askId: string,
   if (permDb.hasPermission(perm, 'edit')) return { ok: true, owner };
   const route = await routesDb.getRoute(mapId, askId);
   if (!mayAnswerRouted(route, userId)) return err(403, 'FORBIDDEN', 'This ask is not routed to you — edit access required to answer it');
-  if (action !== 'answered') return err(403, 'FORBIDDEN', 'You can answer this ask; later and delegate are for the map\'s editors');
+  // Obsolete is an answer too: the person asked may say the question no longer applies.
+  if (action !== 'answered' && action !== 'obsolete') return err(403, 'FORBIDDEN', 'You can answer this ask (or mark it obsolete); later and delegate are for the map\'s editors');
   return { ok: true, owner: false };
 }
 

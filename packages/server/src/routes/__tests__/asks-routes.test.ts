@@ -277,6 +277,38 @@ describe('POST /api/maps/:id/asks/:askId/answer', () => {
   });
 });
 
+describe('POST /api/maps/:id/asks/:askId/answer — obsolete', () => {
+  it('hands action obsolete to the service with the answerer\'s name and fans out like any answer', async () => {
+    const node = { id: 'n1', mapId: MAP_ID, status: 'blocked' };
+    answerAskMock.mockResolvedValueOnce({
+      row: { ask: doc.items[0], status: 'answered', answer: { action: 'obsolete', by: 'Dan' }, answeredBy: 'Dan', writes: [] },
+      plan: { github: null, node: { nodeId: 'n1', requeue: false, why: 'obsolete' }, worker: null, skip: null },
+      ok: true,
+      node,
+      changedFields: ['blockedReason', 'description', 'tags'],
+    });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/${encodeURIComponent('#6823')}/answer`, payload: { action: 'obsolete', by: 'Dan' } });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    expect(answerAskMock).toHaveBeenCalledWith({ fleetId: FLEET, mapId: MAP_ID, askId: '#6823' }, { action: 'obsolete', by: 'Dan' }, 'u1');
+    expect(syncMock).toHaveBeenCalledWith(node, ['blockedReason', 'description', 'tags'], 'ask #6823');
+    expect(broadcastMock).toHaveBeenCalledWith(MAP_ID, expect.objectContaining({ type: 'asks:updated', kind: 'answer', askId: '#6823', status: 'answered' }));
+    // The node keeps its status: nothing requeued.
+    expect(JSON.parse(res.body)).toMatchObject({ ok: true, node: { id: 'n1', status: 'blocked' } });
+  });
+
+  it('an unknown action is a 400 from the real validation', async () => {
+    const { validateAnswer } = await vi.importActual<typeof import('../../services/asks.js')>('../../services/asks.js');
+    answerAskMock.mockImplementationOnce(async (_k: unknown, input: never) => validateAnswer(input));
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/x/answer`, payload: { action: 'stale' } });
+    await app.close();
+    expect(res.statusCode).toBe(400);
+    expect(JSON.parse(res.body).error.message).toContain('obsolete');
+  });
+});
+
 describe('POST /api/maps/:id/asks/worker-ack', () => {
   it('clears the worker flag for the given ids on this map of the fleet', async () => {
     const app = await buildApp();
@@ -507,6 +539,19 @@ describe('Where we need you (Onboarding 3/6)', () => {
     expect(answerAskMock).toHaveBeenCalledWith({ fleetId: FLEET, mapId: MAP_ID, askId: 'q2' }, { action: 'answered', decision: 'B', by: 'Vera Viewer' }, 'v1');
     expect(answerAskMock).toHaveBeenCalledTimes(2);
     expect([theirs.statusCode, later.statusCode, unrouted.statusCode]).toEqual([403, 403, 403]);
+  });
+
+  it('a reader may mark an ask routed to them obsolete — it is an answer, not a deferral', async () => {
+    const app = await buildApp();
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q1/route`, payload: { userId: 'v1' } });
+    state.perm[MAP_ID] = 'view';
+    userId = 'v1';
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/q1/answer`, payload: { action: 'obsolete' } });
+    const theirs = await app.inject({ method: 'POST', url: `/api/maps/${MAP_ID}/asks/q3/answer`, payload: { action: 'obsolete' } });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    expect(theirs.statusCode).toBe(403);
+    expect(answerAskMock).toHaveBeenCalledWith({ fleetId: FLEET, mapId: MAP_ID, askId: 'q1' }, { action: 'obsolete', by: 'Vera Viewer' }, 'v1');
   });
 
   it('the owner\'s answer keeps its `by`; a non-owner editor\'s carries their name; the fleet route applies the same rule', async () => {

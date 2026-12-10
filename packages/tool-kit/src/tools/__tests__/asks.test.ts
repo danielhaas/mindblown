@@ -87,6 +87,30 @@ describe('answer_ask', () => {
     expect(answerAskTool.schema.next.safeParse('later').success).toBe(false);
   });
 
+  it('obsolete round-trips: the schema takes it, the backend gets it, the reply shows what it wrote and that the status stayed', async () => {
+    expect(answerAskTool.schema.action.safeParse('obsolete').success).toBe(true);
+    const calls: unknown[][] = [];
+    const result: AskAnswerResult = {
+      ask: row(ask(), {
+        status: 'answered', answeredBy: 'Rita', answer: { action: 'obsolete', by: 'Rita' },
+        writes: [
+          { kind: 'gh-comment', target: '#6823', detail: 'Obsolete — Rita, 2026-12-10', done: true },
+          { kind: 'mb-put', target: 'n1n1n1n1', detail: 'blockedReason=null, tag blocked removed, decision in description; obsolete: blocker cleared, status stays', done: true },
+        ],
+      }),
+      plan: { github: null, node: { nodeId: 'n1n1n1n1-0000', requeue: false, why: 'obsolete' }, worker: null, skip: null },
+      ok: true,
+      node: { id: 'n1n1n1n1-0000', status: 'in_progress' },
+    };
+    const backend = { answerAsk: async (...a: unknown[]) => { calls.push(a); return result; } } as unknown as ToolBackend;
+    const out = await answerAskTool.handler(backend, { mapId: 'm1', askId: '#6823', action: 'obsolete', by: 'Rita' } as never);
+    expect(calls).toEqual([['m1', '#6823', { action: 'obsolete', decision: undefined, by: 'Rita', milestone: undefined, noRequeue: undefined, delegateTo: undefined }]]);
+    expect(out).toContain('#6823: answered by Rita');
+    expect(out).toContain('wrote: gh-comment #6823 — Obsolete — Rita, 2026-12-10');
+    expect(out).toContain('status now in_progress');
+    expect(answerAskTool.description).toContain('`obsolete`');
+  });
+
   it('with fleetId answers through the fleet, passing askMapId (#479)', async () => {
     const calls: unknown[][] = [];
     const result: AskAnswerResult = { ask: row(ask(), { status: 'later' }), plan: { github: null, node: null, worker: null, skip: null }, ok: true, node: null };

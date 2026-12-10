@@ -7,8 +7,9 @@
  * blocked nodes: the collector is the truth, this is the inbox. Answering
  * writes exactly what `leidang-asks-apply` writes (server side): the
  * «Decision (Dan, date): …» comment on the ticket, the decision at the
- * top of the node, blocked → todo. "Later" and "delegate" (to a person on
- * the ask's map, or a name typed in) only record. No answer is written without a click.
+ * top of the node, blocked → todo. "Obsolete" clears a question that no
+ * longer applies («Obsolete — Dan, date»), status untouched. "Later" and
+ * "delegate" (to a person on the ask's map, or a name typed in) only record. No answer is written without a click.
  *
  * The comment line on the ticket is the fleet's contract: the collector
  * recognises «Decision (…)» (and the older German «Entscheid (…)») as a
@@ -419,9 +420,9 @@ function DoneRow({ row, scope }: { row: AskRow; scope: FleetScope | null }) {
   return (
     <div style={{ fontSize: 13, padding: '6px 0', borderBottom: '1px solid #f1f5f9', color: '#475569' }}>
       <ProjectTag scope={scope} mapId={row.mapId} />
-      <b>{ref(a)}</b> {title(a)} · {STATUS_LABEL[row.status] ?? row.status}
+      <b>{ref(a)}</b> {title(a)} · {row.answer?.action === 'obsolete' ? 'obsolete' : (STATUS_LABEL[row.status] ?? row.status)}
       {row.answeredBy ? ` (${row.answeredBy}, ${fmtTime(row.answeredAt)})` : ''}
-      {row.answer?.decision ? <div style={{ color: '#0f172a' }}>Decision: {row.answer.decision}</div> : null}
+      {row.answer?.decision && row.answer.action !== 'obsolete' ? <div style={{ color: '#0f172a' }}>Decision: {row.answer.decision}</div> : null}
       {row.answer?.delegateTo ? <div>→ {row.answer.delegateTo}</div> : null}
       {row.workerPending ? <div style={{ color: '#b45309' }}>Worker note pending (next tick)</div> : null}
       {failed.length > 0 && (
@@ -725,6 +726,15 @@ export function AskCard({
             )}
             <button disabled={busy} style={btn('plain', busy)} onClick={() => submit({ action: 'later', by })}>
               Later
+            </button>
+            <button
+              data-testid="ask-obsolete"
+              disabled={busy}
+              style={btn('plain', busy)}
+              title="The question no longer applies: cleared without an answer, the ticket is not requeued"
+              onClick={() => submit({ action: 'obsolete', by })}
+            >
+              Obsolete
             </button>
             <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
               <DelegatePicker mapId={askMapId} value={delegateTo} onChange={setDelegateTo} other={delegateOther} onOther={setDelegateOther} />

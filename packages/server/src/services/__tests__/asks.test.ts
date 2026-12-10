@@ -192,3 +192,44 @@ describe('answerAsk — later / delegate / validation', () => {
     expect(setAnswerMock).not.toHaveBeenCalled();
   });
 });
+
+describe('answerAsk — obsolete', () => {
+  it('ticket + node: «Obsolete — by, date» comment and atop the node, blocker and tag off, status untouched', async () => {
+    const out = await answerAsk(key('#6823'), { action: 'obsolete', by: 'Rita' }, 'u1');
+    expect(commentMock).toHaveBeenCalledWith('FulcrumCRM', 'crm', 6823, `**Obsolete — Rita, ${today}**\n\n_via /leidang-asks_`, FORGE);
+    expect(updateNodeMock).toHaveBeenCalledWith(NODE, {
+      blockedReason: null,
+      description: `**Obsolete — Rita, ${today}**\n\nold body`,
+      tagsRemove: ['blocked'],
+    });
+    expect(out.changedFields).toEqual(['blockedReason', 'description', 'tags']);
+    const patch = setAnswerMock.mock.calls[0][1] as { status: string; answer: { action: string }; writes: { kind: string; done: boolean }[] };
+    expect(patch.status).toBe('answered');
+    expect(patch.answer.action).toBe('obsolete');
+    expect(patch.writes.map((w) => [w.kind, w.done])).toEqual([['gh-comment', true], ['mb-put', true]]);
+  });
+
+  it('a claimed ticket keeps its claim and status', async () => {
+    getNodeMock.mockResolvedValue(node({ status: 'in_progress', claimedBySession: 'sat3:worker-2' }));
+    await answerAsk(key('#6823'), { action: 'obsolete' }, 'u1');
+    const p = updateNodeMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(p).not.toHaveProperty('status');
+    expect(p).not.toHaveProperty('claimedBySession');
+  });
+
+  it('worker dialog: the note says to carry on without an answer, through the usual worker path', async () => {
+    getAskMock.mockResolvedValue(askRow({ ticket: null, id: 'q:x' }, { node_id: null, worker: 'sat3:worker-2' }));
+    await answerAsk(key('q:x'), { action: 'obsolete', decision: 'ignored' }, 'u1');
+    const patch = setAnswerMock.mock.calls[0][1] as { workerPending: boolean; answer: { decision: string } };
+    expect(patch.workerPending).toBe(true);
+    expect(patch.answer.decision).toMatch(/obsolete.*without an answer/i);
+  });
+
+  it('moot: the dismiss — nothing written', async () => {
+    getAskMock.mockResolvedValue(askRow({ moot: true }, { worker: 'sat3:worker-1', pr: 6869, pr_state: 'MERGED' }));
+    await answerAsk(key('#6823'), { action: 'obsolete' }, 'u1');
+    expect(commentMock).not.toHaveBeenCalled();
+    expect(updateNodeMock).not.toHaveBeenCalled();
+    expect(setAnswerMock.mock.calls[0][1]).toMatchObject({ status: 'answered', workerPending: false, writes: [expect.objectContaining({ kind: 'moot-skip' })] });
+  });
+});

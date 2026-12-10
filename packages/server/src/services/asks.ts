@@ -12,11 +12,15 @@
  *             claudia (tmux is not reachable from the server); the row is
  *             flagged workerPending and the next orchestrator tick delivers.
  *
+ * `obsolete` (the question no longer applies) writes «Obsolete — by, date»
+ * where a decision goes and clears the blocker, but never touches the status;
+ * the worker's note says to carry on without an answer.
+ *
  * `later` and `delegate` only record. A moot ask (the PR behind the
  * worker's dialog is merged/closed) writes nothing, exactly like apply.
  * Every write is recorded on the row (`writes`) — the ledger.
  */
-import { decisionLine, isDerivedAsk, planAskWrites, planUnblock, prependDecision } from '@mindblown/core';
+import { decisionLine, isDerivedAsk, OBSOLETE_WORKER_NOTE, obsoleteLine, planAskWrites, planUnblock, prependDecision } from '@mindblown/core';
 import type { AskAnswerInput, AskNodeState, AskRow, AskWrite, AskWritePlan, Node as CoreNode } from '@mindblown/core';
 import { commentOnGitHubIssue, setGitHubIssueMilestone } from '@mindblown/integrations';
 import * as asksDb from '../db/asks.js';
@@ -53,8 +57,8 @@ export interface AnswerAskOutcome {
 const NEEDS_VERSION_LABEL = 'NEEDS-VERSION';
 
 export function validateAnswer(input: AskAnswerInput): void {
-  if (!['answered', 'later', 'delegate'].includes(input.action)) {
-    throw new AskValidationError('action must be answered | later | delegate');
+  if (!['answered', 'later', 'delegate', 'obsolete'].includes(input.action)) {
+    throw new AskValidationError('action must be answered | later | delegate | obsolete');
   }
   if (input.action === 'answered' && !(input.decision ?? '').trim()) {
     throw new AskValidationError('answered needs a decision — never write an empty decision');
@@ -94,10 +98,12 @@ export async function answerAsk(key: asksDb.AskKey, input: AskAnswerInput, userI
   const by = input.by?.trim() || 'Dan';
   const date = todayIso();
   const answeredAt = new Date();
-  const answer: AskAnswerInput = { ...input, by };
+  const obsolete = input.action === 'obsolete';
+  // An obsolete answer's decision is the worker's note: the fleet delivers it as any answer.
+  const answer: AskAnswerInput = obsolete ? { action: 'obsolete', by, decision: OBSOLETE_WORKER_NOTE } : { ...input, by };
   const writes: AskWrite[] = [];
 
-  if (input.action !== 'answered') {
+  if (input.action !== 'answered' && !obsolete) {
     writes.push({ kind: 'ledger-only', target: ask.id, detail: input.action + (input.delegateTo ? ` → ${input.delegateTo}` : ''), done: true });
     const saved = await asksDb.setAnswer(key, {
       status: input.action === 'later' ? 'later' : 'delegated',
@@ -112,7 +118,7 @@ export async function answerAsk(key: asksDb.AskKey, input: AskAnswerInput, userI
 
   const { node, state } = await nodeState(mapId, ask.unblocks.node_id);
   const plan = planAskWrites(ask, answer, state, date);
-  const decision = (input.decision ?? '').trim();
+  const line = obsolete ? obsoleteLine(by, date) : decisionLine(by, (input.decision ?? '').trim(), date);
   let updated: CoreNode | null = null;
   const changedFields: string[] = [];
 
@@ -122,7 +128,7 @@ export async function answerAsk(key: asksDb.AskKey, input: AskAnswerInput, userI
 
   if (plan.github) {
     const target = `#${plan.github.ticket}`;
-    const w: AskWrite = { kind: 'gh-comment', target, detail: decisionLine(by, decision, date), done: false };
+    const w: AskWrite = { kind: 'gh-comment', target, detail: line, done: false };
     writes.push(w);
     const ctx = mapId ? await getGitHubContextForMap(mapId) : null;
     if (!ctx) {
@@ -167,7 +173,7 @@ export async function answerAsk(key: asksDb.AskKey, input: AskAnswerInput, userI
         const unblock = planUnblock(node, workflow);
         const patch: nodeDb.UpdateNodeInput = {
           blockedReason: null,
-          description: prependDecision(node.description, decisionLine(by, decision, date)),
+          description: prependDecision(node.description, line),
         };
         changedFields.push('blockedReason', 'description');
         if (unblock.tagsRemove.length > 0) {

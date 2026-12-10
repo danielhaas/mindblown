@@ -4,7 +4,7 @@
  *
  *   PUT  /api/maps/:id/asks                 — the collector's push for one map (orchestrator, every tick)
  *   GET  /api/maps/:id/asks                 — the map's inbox (?status=&hint=&answerer=&since=&limit=)
- *   POST /api/maps/:id/asks/:askId/answer   — answered | later | delegate (writes like apply)
+ *   POST /api/maps/:id/asks/:askId/answer   — answered | later | delegate | obsolete (writes like apply)
  *   POST /api/maps/:id/asks/worker-ack      — the fleet delivered the worker notes
  *   GET  /api/maps/:id/asks/for-me          — "Can you help?": open asks routed to me or open to anyone (view)
  *   GET  /api/maps/:id/asks/:askId/suggest  — members who might know, from attribution (edit)
@@ -24,7 +24,7 @@
  * the reader can't view are left out; fleet-level asks need a reader of
  * every map). Push and ack need the fleet owner or edit on every map of the
  * fleet; an answer needs edit on the ask's map, or that for a fleet-level ask.
- * Onboarding 3/6: a reader may answer (action `answered` only) an ask routed
+ * Onboarding 3/6: a reader may answer (action `answered` or `obsolete`) an ask routed
  * to them or open to anyone; a non-owner person's answer carries their name.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';

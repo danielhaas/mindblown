@@ -46,6 +46,11 @@
  * delegated) so the answered fold and the digest show the round, and so
  * Later and Delegate snooze it: an open derived row is hidden while its
  * node has a later/delegated row younger than ANSWER_RETENTION_DAYS.
+ * Obsolete (the question no longer applies) closes the row in its current
+ * state: hidden while the row's state time (firstSeenAt — the node's last
+ * change, the finding's first sighting) is not later than the answer. A
+ * blocker, question or external row is a blocker on the node: obsolete
+ * clears it with «Obsolete — by, date» on top, status untouched.
  *
  * The answers are lint fixes (lint/fix.ts). Stalled: Done = mark-done,
  * Back to the queue = requeue, For a person / free text = needs-human.
@@ -113,6 +118,10 @@ import {
   BLOCKED_TAG,
   decisionCommentBody,
   decisionLine,
+  isObsoleteAnswer,
+  OBSOLETE_WORKER_NOTE,
+  obsoleteCommentBody,
+  obsoleteLine,
   derivedAskNodeId,
   DISPATCH_SKIP_TAGS,
   dispatchSkipTag,
@@ -328,7 +337,7 @@ export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], 
   const derived = await derivedAskRows(mapIds, now);
   if (derived.length === 0) return derived;
   const stored = await asksDb.listAsks(scope, { status: 'all' });
-  const { snoozed, asked } = storedFilters(stored, now);
+  const { snoozed, asked, obsolete } = storedFilters(stored, now);
   // A daily-check finding answered once stays answered while it reads the
   // same — "Leave it" must not bring it back with tomorrow's run.
   const settled = new Set(
@@ -355,6 +364,7 @@ export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], 
   return derived.filter(
     (r) =>
       !snoozed.has(rowKey(r)) &&
+      !obsolete(r) &&
       !asked(r) &&
       !answered.has(rowKey(r)) &&
       !settled.has(`${rowKey(r)}|${r.ask.question}`) &&
@@ -362,8 +372,12 @@ export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], 
   );
 }
 
-/** Rows snoozed by Later / Delegate, and whether a collector's open question already covers a derived row's node. */
-function storedFilters(stored: AskRow[], now: Date): { snoozed: Set<string>; asked: (r: AskRow) => boolean } {
+/**
+ * Rows snoozed by Later / Delegate, whether a collector's open question
+ * already covers a derived row's node, and whether an Obsolete answer
+ * still closes a row (its state has not changed since: firstSeenAt).
+ */
+function storedFilters(stored: AskRow[], now: Date): { snoozed: Set<string>; asked: (r: AskRow) => boolean; obsolete: (r: AskRow) => boolean } {
   const cutoff = now.getTime() - asksDb.ANSWER_RETENTION_DAYS * 86_400_000;
   const snoozed = new Set(
     stored
@@ -373,7 +387,14 @@ function storedFilters(stored: AskRow[], now: Date): { snoozed: Set<string>; ask
   const open = new Set(stored.filter((r) => r.status === 'open' && r.ask.unblocks?.node_id).map((r) => `${r.mapId ?? ''}|${r.ask.unblocks.node_id}`));
   const asked = (r: AskRow) =>
     !!derivedAskNodeId(r.ask.id) && open.has(`${r.mapId ?? ''}|${r.ask.unblocks.node_id}`);
-  return { snoozed, asked };
+  const obsoleteAt = new Map(
+    stored.filter((r) => r.status === 'answered' && isObsoleteAnswer(r.answer) && r.answeredAt).map((r) => [rowKey(r), Date.parse(r.answeredAt!)]),
+  );
+  const obsolete = (r: AskRow) => {
+    const at = obsoleteAt.get(rowKey(r));
+    return at !== undefined && Date.parse(r.firstSeenAt) <= at;
+  };
+  return { snoozed, asked, obsolete };
 }
 
 /**
@@ -413,6 +434,11 @@ function plannedFix(
   }
   const text = blockerAnswerText(decision);
   return { action, note: undefined, decided: !!text, text };
+}
+
+/** The stored status of a derived row's answer: obsolete is an answer (isObsoleteAnswer tells it apart). */
+function answeredStatus(input: AskAnswerInput): 'answered' | 'later' | 'delegated' {
+  return input.action === 'answered' || input.action === 'obsolete' ? 'answered' : input.action === 'later' ? 'later' : 'delegated';
 }
 
 /** Labels a hand-back takes off the linked issue: the hold the node just left. */
@@ -470,13 +496,21 @@ export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput
   if (!row) throw new AskNotFoundError(key.askId);
 
   const by = input.by?.trim() || 'Dan';
-  const answer: AskAnswerInput = { ...input, by };
+  const answer: AskAnswerInput = input.action === 'obsolete' ? { action: 'obsolete', by, decision: OBSOLETE_WORKER_NOTE } : { ...input, by };
   const date = now.toISOString().slice(0, 10);
   const writes: AskWrite[] = [];
   let node: AnswerAskOutcome['node'] = null;
   let changedFields: string[] = [];
 
-  if (input.action === 'answered' && (questionAskNodeId(key.askId) || externalAskNodeId(key.askId))) {
+  if (input.action === 'obsolete' && (questionAskNodeId(key.askId) || externalAskNodeId(key.askId) || blockerAskNodeId(key.askId))) {
+    // A blocker on the node: cleared, the status stays.
+    const out = await answerBlockerQuestion(key.mapId, nodeId, key.askId, { by, decision: '', date, now, obsolete: true }, userId, writes);
+    node = out.node;
+    changedFields = out.changedFields;
+  } else if (input.action === 'obsolete') {
+    // Closed in its current state (storedFilters): nothing written to the node.
+    writes.push({ kind: 'ledger-only', target: row.ask.id, detail: 'obsolete — closed until its state changes', done: true });
+  } else if (input.action === 'answered' && (questionAskNodeId(key.askId) || externalAskNodeId(key.askId))) {
     const decision = (input.decision ?? '').trim();
     const out = await answerBlockerQuestion(key.mapId, nodeId, key.askId, { by, decision, date, now }, userId, writes);
     node = out.node;
@@ -512,7 +546,7 @@ export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput
     writes.push({ kind: 'ledger-only', target: row.ask.id, detail: input.action + (input.delegateTo ? ` → ${input.delegateTo}` : ''), done: true });
   }
 
-  const status = input.action === 'answered' ? 'answered' : input.action === 'later' ? 'later' : 'delegated';
+  const status = answeredStatus(input);
   const saved = await asksDb.recordAnswer(key, row.ask, { status, answer, answeredBy: by, answeredAt: now, writes, workerPending: false });
   return { row: saved, plan: planAskWrites(row.ask, answer, null, date), ok: writes.every((w) => w.done), node, changedFields };
 }
@@ -548,7 +582,7 @@ async function answerGateAsk(key: asksDb.AskKey, input: AskAnswerInput, userId: 
     writes.push({ kind: 'ledger-only', target: row.ask.id, detail: (action ?? input.action) + (input.delegateTo ? ` → ${input.delegateTo}` : ''), done: true });
   }
 
-  const status = input.action === 'answered' ? 'answered' : input.action === 'later' ? 'later' : 'delegated';
+  const status = answeredStatus(input);
   const saved = await asksDb.recordAnswer(key, row.ask, { status, answer, answeredBy: by, answeredAt: now, writes, workerPending: false });
   return { row: saved, plan: planAskWrites(row.ask, answer, null, date), ok: writes.every((w) => w.done), node: null, changedFields: [] };
 }
@@ -640,7 +674,7 @@ async function answerDeployProbeAsk(key: asksDb.AskKey, input: AskAnswerInput, u
   } else {
     writes.push({ kind: 'ledger-only', target: row.ask.id, detail: input.action + (input.delegateTo ? ` → ${input.delegateTo}` : ''), done: true });
   }
-  const status = input.action === 'answered' ? 'answered' : input.action === 'later' ? 'later' : 'delegated';
+  const status = answeredStatus(input);
   const saved = await asksDb.recordAnswer(key, row.ask, { status, answer, answeredBy: by, answeredAt: now, writes, workerPending: false });
   return { row: saved, plan: planAskWrites(row.ask, answer, null, now.toISOString().slice(0, 10)), ok: writes.every((w) => w.done), node: null, changedFields: [] };
 }
@@ -660,7 +694,7 @@ async function answerShowcaseQuestion(key: asksDb.AskKey, input: AskAnswerInput)
   const answer: AskAnswerInput = { ...input, by };
   const detail = input.action === 'answered' ? (input.decision ?? '').trim() : input.action + (input.delegateTo ? ` → ${input.delegateTo}` : '');
   const writes: AskWrite[] = [{ kind: 'ledger-only', target: row.ask.id, detail, done: true }];
-  const status = input.action === 'answered' ? 'answered' : input.action === 'later' ? 'later' : 'delegated';
+  const status = answeredStatus(input);
   const saved = await asksDb.recordAnswer(key, row.ask, { status, answer, answeredBy: by, answeredAt: now, writes, workerPending: false });
   return { row: saved, plan: planAskWrites(row.ask, answer, null, now.toISOString().slice(0, 10)), ok: true, node: null, changedFields: [] };
 }
@@ -677,13 +711,18 @@ async function answerBlockerQuestion(
   mapId: string,
   nodeId: string,
   askId: string,
-  a: { by: string; decision: string; date: string; now: Date },
+  a: { by: string; decision: string; date: string; now: Date; obsolete?: boolean },
   userId: string | null,
   writes: AskWrite[],
 ): Promise<{ node: CoreNode | null; changedFields: string[] }> {
-  const action = externalAskNodeId(askId) ? externalAnswerAction(a.decision) : 'decision';
-  const line = decisionLine(a.by, a.decision, a.date);
-  const w: AskWrite = { kind: 'mb-put', target: nodeId.slice(0, 8), detail: action === 'decision' ? `clear-blocker — ${line}` : action, done: false };
+  const action = a.obsolete ? 'obsolete' : externalAskNodeId(askId) ? externalAnswerAction(a.decision) : 'decision';
+  const line = a.obsolete ? obsoleteLine(a.by, a.date) : decisionLine(a.by, a.decision, a.date);
+  const w: AskWrite = {
+    kind: 'mb-put',
+    target: nodeId.slice(0, 8),
+    detail: action === 'decision' ? `clear-blocker — ${line}` : action === 'obsolete' ? `clear-blocker, status stays — ${line}` : action,
+    done: false,
+  };
   writes.push(w);
   try {
     if (action === 'clear-blocker') {
@@ -710,15 +749,18 @@ async function answerBlockerQuestion(
       }
       // A reader's question (services/showcaseQuestion) is answered, not worked on: done, never back to the queue.
       const done = before.tags.includes(READER_QUESTION_TAG) ? workflow.find((s) => s.category === 'done')?.id : undefined;
-      if (done !== undefined) {
-        patch.status = done;
-        changedFields.push('status');
-      } else if (before.tags.includes(READER_QUESTION_TAG)) {
-        patch.percentComplete = 100;
-        changedFields.push('percentComplete');
-      } else if (unblock.status !== undefined) {
-        patch.status = unblock.status;
-        changedFields.push('status');
+      // Obsolete: the question went away, the work did not — status and progress stay, no requeue.
+      if (action !== 'obsolete') {
+        if (done !== undefined) {
+          patch.status = done;
+          changedFields.push('status');
+        } else if (before.tags.includes(READER_QUESTION_TAG)) {
+          patch.percentComplete = 100;
+          changedFields.push('percentComplete');
+        } else if (unblock.status !== undefined) {
+          patch.status = unblock.status;
+          changedFields.push('status');
+        }
       }
     }
     const updated = await nodeDb.updateNode(nodeId, patch);
@@ -727,8 +769,9 @@ async function answerBlockerQuestion(
     broadcast(mapId, { type: 'node:updated', nodeId, fields: changedFields, node: updated });
     syncNodeToGitHub(updated, changedFields).catch(() => {});
     w.done = true;
-    if (action === 'decision') {
-      await stepIssueWrites(mapId, updated, { comment: decisionCommentBody(a.by, a.decision, a.date), line, dropLabels: changedFields.includes('tags') }, writes);
+    if (action === 'decision' || action === 'obsolete') {
+      const comment = action === 'obsolete' ? obsoleteCommentBody(a.by, a.date) : decisionCommentBody(a.by, a.decision, a.date);
+      await stepIssueWrites(mapId, updated, { comment, line, dropLabels: changedFields.includes('tags') }, writes);
     }
     return { node: updated, changedFields };
   } catch (err) {
@@ -780,7 +823,7 @@ export async function autoCheckBlockers(scope: asksDb.AskScope, mapIds: string[]
   const rows = (await derivedAskRows(mapIds, now)).filter((r) => blockerAskNodeId(r.ask.id) !== null && r.mapId && Date.parse(r.firstSeenAt) <= due);
   if (rows.length === 0) return { sent: [], failed: [] };
   const stored = await asksDb.listAsks(scope, { status: 'all' });
-  const { snoozed, asked } = storedFilters(stored, now);
+  const { snoozed, asked, obsolete } = storedFilters(stored, now);
   const lastOurs = new Map(
     stored
       .filter((r) => r.status === 'answered' && r.answeredBy === AUTO_CHECK_BY && r.answeredAt && blockerAskNodeId(r.ask.id) !== null && r.writes.every((w) => w.done))
@@ -789,7 +832,7 @@ export async function autoCheckBlockers(scope: asksDb.AskScope, mapIds: string[]
   const tickets = new Map<string, Promise<Map<number, TicketState>>>();
   const send: AskRow[] = [];
   for (const r of rows) {
-    if (snoozed.has(rowKey(r))) continue;
+    if (snoozed.has(rowKey(r)) || obsolete(r)) continue;
     const ours = lastOurs.get(rowKey(r));
     if (ours === undefined && autoCheckable(r.ask) && !asked(r)) {
       send.push(r);
@@ -837,10 +880,10 @@ export async function requeueOrphans(scope: asksDb.AskScope, mapIds: string[], u
     }
   }
   if (rows.length === 0) return out;
-  const { snoozed, asked } = storedFilters(await asksDb.listAsks(scope, { status: 'all' }), now);
+  const { snoozed, asked, obsolete } = storedFilters(await asksDb.listAsks(scope, { status: 'all' }), now);
   const decision = 'Back to the queue';
   for (const r of rows) {
-    if (snoozed.has(rowKey(r)) || asked(r)) continue;
+    if (snoozed.has(rowKey(r)) || asked(r) || obsolete(r)) continue;
     const mapId = r.mapId!;
     const nodeId = r.ask.unblocks.node_id!;
     const w: AskWrite = { kind: 'mb-put', target: nodeId.slice(0, 8), detail: `requeue — status → todo (orphaned in progress)`, done: false };
