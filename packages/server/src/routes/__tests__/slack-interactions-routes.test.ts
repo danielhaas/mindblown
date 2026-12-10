@@ -44,6 +44,7 @@ const m = vi.hoisted(() => ({
   setApprovalSlack: vi.fn(),
   endedLine: vi.fn(),
   withdrawFleetNote: vi.fn(),
+  openNotesByNode: vi.fn(),
 }));
 
 vi.mock('../../services/asks.js', () => {
@@ -75,6 +76,7 @@ vi.mock('../../services/comments.js', () => ({
   withdrawFleetNote: m.withdrawFleetNote,
   isCommentError: (v: unknown) => typeof v === 'object' && v !== null && 'status' in v && 'code' in v,
 }));
+vi.mock('../../services/noteHold.js', () => ({ openNotesByNode: m.openNotesByNode }));
 vi.mock('../asks.js', () => ({ announceAnswer: m.announceAnswer }));
 vi.mock('../approvals.js', () => ({ announceApproval: m.announceApproval }));
 
@@ -484,12 +486,16 @@ describe('merging a PR from a DM (#711)', () => {
   describe('Withdraw note: a PR on hold for a note to the agent', () => {
     const message = 'Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC) — wait for its new commit, or withdraw the note (on the ticket card, or here)';
     const hold = { code: 'NOTE_PENDING', message, noteIds: ['c-1'] };
-    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def' });
+    const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def', noteIds: ['c-1'] });
     const submit = () => signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_WITHDRAW_NOTE_VIEW, private_metadata: ctx } });
 
     beforeEach(() => {
       m.updateView.mockResolvedValue({ ok: true });
       m.getPermission.mockResolvedValue('edit');
+      m.openNotesByNode.mockResolvedValue(new Map([['n1', [
+        { id: 'c-1', by: 'Dan', at: '2026-12-10T11:11:00.000Z' },
+        { id: 'c-2', by: 'Ann', at: '2026-12-10T11:20:00.000Z' },
+      ]]]));
     });
 
     it('the dialog shows the note, how the hold ends, and offers Withdraw note instead of Merge to an editor', async () => {
@@ -505,7 +511,8 @@ describe('merging a PR from a DM (#711)', () => {
       const text = JSON.stringify(view);
       expect(text).toContain("PR #12 can't be merged now. Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC).");
       expect(text).toContain('Or withdraw the note (on the ticket card, or here)');
-      expect(JSON.parse(view.private_metadata)).toMatchObject({ channel: 'D0DM', ts: '111.222', value: { key: 'pr:n1:12' } });
+      // The notes it showed travel with the dialog: the submit withdraws only these.
+      expect(JSON.parse(view.private_metadata)).toMatchObject({ channel: 'D0DM', ts: '111.222', value: { key: 'pr:n1:12' }, noteIds: ['c-1'] });
       expect(m.mergePr).not.toHaveBeenCalled();
     });
 
@@ -535,6 +542,31 @@ describe('merging a PR from a DM (#711)', () => {
       await app.inject(signed(clicked(SLACK_ACTION.merge, PR)));
       await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
       expect((m.updateView.mock.calls[0][1] as { callback_id: string }).callback_id).toBe(SLACK_MERGE_VIEW);
+    });
+
+    it('a note added after the dialog opened is kept: only the shown note is withdrawn, and the dialog says who holds it now', async () => {
+      m.prSummary.mockResolvedValue({ ...summary, worker: 'w-1', waits: "Waiting on the fleet's fixes", hold: { ...hold, noteIds: ['c-1', 'c-2'] } });
+      m.withdrawFleetNote.mockResolvedValue({ id: 'c-1', nodeId: 'n1', withdrawnAt: new Date(), withdrawnBy: 'u1' });
+      const app = await buildApp();
+      await app.inject(submit());
+      await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+      expect(m.withdrawFleetNote).toHaveBeenCalledTimes(1);
+      expect(m.withdrawFleetNote).toHaveBeenCalledWith('m1', 'n1', 'c-1', 'u1');
+      const said = JSON.stringify(m.updateView.mock.calls[0][1]);
+      expect(said).toContain('Dan withdrew the note to the agent on PR #12');
+      expect(said).toContain('a newer note by Ann holds it now');
+      // Still on hold: the DM stays open.
+      expect(m.markResolved).not.toHaveBeenCalled();
+      expect(m.updateMessage).not.toHaveBeenCalled();
+    });
+
+    it('the shown note no longer holds, a newer one does: nothing withdrawn', async () => {
+      m.prSummary.mockResolvedValue({ ...summary, worker: 'w-1', waits: "Waiting on the fleet's fixes", hold: { ...hold, noteIds: ['c-2'] } });
+      const app = await buildApp();
+      await app.inject(submit());
+      await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+      expect(JSON.stringify(m.updateView.mock.calls[0][1])).toContain('Nothing withdrawn: the note you saw no longer holds PR #12 — a newer note by Ann holds it now');
+      expect(m.withdrawFleetNote).not.toHaveBeenCalled();
     });
 
     it('a person without edit: nothing withdrawn', async () => {

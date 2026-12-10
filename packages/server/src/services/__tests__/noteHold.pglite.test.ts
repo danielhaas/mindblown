@@ -36,7 +36,7 @@ import { recordPrMerged } from '../../db/events.js';
 import { getGitHubContextForMap } from '../../lib/githubContext.js';
 import { mergePr, prSummary, prsWaiting } from '../prMerge.js';
 import { lapseForNote, runMergeApprovals } from '../prMergeApprovals.js';
-import { listCommentsForAgent, withdrawFleetNote } from '../comments.js';
+import { ackFleetNote, listCommentsForAgent, withdrawFleetNote } from '../comments.js';
 import { derivedAskRows, answerDerivedAsk } from '../derivedAsks.js';
 import { runStuckNoteChecks } from '../stuckNotes.js';
 
@@ -90,7 +90,7 @@ function github(opts: { commitAt: string; ci?: 'success' | 'pending'; branch?: s
 const snapshot = (over: Partial<LinkedPrState> = {}): LinkedPrState => ({
   number: 12, repo: 'o/r', url: 'https://github.com/o/r/pull/12', head: 'fleet/dark', base: 'main', author: 'fleet-bot',
   draft: false, state: 'open', mergeable: true, changedFiles: ['a.ts'], reviews: [],
-  checks: { state: 'success', failures: [] }, lastSyncedAt: new Date().toISOString(), ...over,
+  checks: { state: 'success', failures: [] }, headSha: SHA, lastSyncedAt: new Date().toISOString(), ...over,
 });
 
 async function seed() {
@@ -341,5 +341,78 @@ describe('the merge hold for a note to the agent (PGlite)', () => {
     const rows = new Map((await db.select().from(comments).where(eq(comments.nodeId, s.node.id))).map((r) => [r.id, r.missedByPr]));
     expect(rows.get(before.id)).toBeNull();
     expect(rows.get(after.id)).toBe(12);
+  });
+
+  it("a late webhook's push time of another commit doesn't end the hold: the forge head's commit date decides", async () => {
+    const s = await seed();
+    await note(s, new Date(Date.now() - 30 * 60_000));
+    // The mirror's push time is after the note, but it is of an older commit, not the PR's head now.
+    await db.update(nodes).set({ linkedPr: snapshot({ headSince: ago(5), headSha: '1111111111111111111111111111111111111111' }) }).where(eq(nodes.id, s.node.id));
+    const calls = github({ commitAt: ago(60) });
+    expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA })).toMatchObject({ code: 'NOTE_PENDING' });
+    expect(calls).toContain(`GET /repos/o/r/commits/${SHA}`);
+    expect(calls).not.toContain('PUT /repos/o/r/pulls/12/merge');
+  });
+
+  it('a pickup time reported before the note was written is kept at the writing: the hold does not open early', async () => {
+    const s = await seed();
+    const c = await note(s, new Date(Date.now() - 30 * 60_000));
+    await db.update(nodes).set({ linkedPr: snapshot({ headSince: ago(35) }) }).where(eq(nodes.id, s.node.id)); // pushed before the note
+    const acked = await ackFleetNote(s.node.id, c.id, ago(40)); // a worker clock running behind
+    expect((acked as { deliveredAt: Date }).deliveredAt.getTime()).toBe(c.createdAt.getTime());
+    github({ commitAt: ago(35) });
+    expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA })).toMatchObject({ code: 'NOTE_PENDING' });
+  });
+
+  it('a pickup time reported in the future is kept at now', async () => {
+    const s = await seed();
+    const c = await note(s, new Date(Date.now() - 30 * 60_000));
+    const acked = await ackFleetNote(s.node.id, c.id, new Date(Date.now() + 3600_000).toISOString());
+    expect((acked as { deliveredAt: Date }).deliveredAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('a stuck ask whose pickup is older than the look-back still clears once the PR gets a push', async () => {
+    const s = await seed();
+    const c = await note(s, new Date(Date.now() - 16 * 24 * 3600_000));
+    await commentDb.markCommentDelivered(c.id, new Date(Date.now() - 15 * 24 * 3600_000));
+    await commentDb.setNoteStuck(c.id, 12);
+    await db.update(nodes).set({ linkedPr: snapshot({ headSince: ago(1) }) }).where(eq(nodes.id, s.node.id));
+    github({ commitAt: ago(1) });
+    expect(await runStuckNoteChecks()).toEqual({ checked: 1, stuck: 0 });
+    const [row] = await db.select().from(comments).where(eq(comments.id, c.id));
+    expect(row.stuckOnPr).toBeNull();
+    expect((await derivedAskRows([s.map.id])).some((r) => r.ask.id === stuckNoteAskId(c.id))).toBe(false);
+  });
+
+  it("a done ticket's held PR: the sweep still asks the note's author", async () => {
+    const s = await seed();
+    await db.update(nodes).set({ status: 'done' }).where(eq(nodes.id, s.node.id));
+    const c = await note(s, new Date(Date.now() - 8 * 3600_000));
+    await commentDb.markCommentDelivered(c.id, new Date(Date.now() - 7 * 3600_000));
+    await db.update(nodes).set({ linkedPr: snapshot({ headSince: ago(9 * 60) }) }).where(eq(nodes.id, s.node.id));
+    github({ commitAt: ago(9 * 60) });
+    expect(await runStuckNoteChecks()).toEqual({ checked: 1, stuck: 1 });
+    expect((await derivedAskRows([s.map.id])).some((r) => r.ask.id === stuckNoteAskId(c.id))).toBe(true);
+  });
+
+  it("the safety net catches a note from an earlier claim the re-claimed worker never read", async () => {
+    const s = await seed();
+    await db.insert(changeEvents).values({ mapId: s.map.id, nodeId: s.node.id, eventType: 'node.claimed', createdAt: new Date(Date.now() - 120 * 60_000) });
+    const claim1 = await note(s, new Date(Date.now() - 90 * 60_000)); // the worker died before it took it
+    await db.insert(changeEvents).values({ mapId: s.map.id, nodeId: s.node.id, eventType: 'node.claimed', createdAt: new Date(Date.now() - 60 * 60_000) });
+    await recordPrMerged(s.map.id, s.node.id, null, { prNumber: 12, repo: 'o/r', url: null, mergeCommitSha: 'm1', externalId: 'o/r#5', alreadyDone: false });
+    const [row] = await db.select().from(comments).where(eq(comments.id, claim1.id));
+    expect(row.missedByPr).toBe(12);
+  });
+
+  it("the safety net ignores a note from before the ticket's previous merge", async () => {
+    const s = await seed();
+    const old = await note(s, new Date(Date.now() - 200 * 60_000));
+    await db.insert(changeEvents).values({ mapId: s.map.id, nodeId: s.node.id, eventType: 'node.pr_merged', newValue: { prNumber: 7 }, createdAt: new Date(Date.now() - 150 * 60_000) });
+    const fresh = await note(s, new Date(Date.now() - 100 * 60_000)); // no claim since the previous merge: notes since that merge
+    await recordPrMerged(s.map.id, s.node.id, null, { prNumber: 12, repo: 'o/r', url: null, mergeCommitSha: 'm1', externalId: 'o/r#5', alreadyDone: false });
+    const rows = new Map((await db.select().from(comments).where(eq(comments.nodeId, s.node.id))).map((r) => [r.id, r.missedByPr]));
+    expect(rows.get(old.id)).toBeNull();
+    expect(rows.get(fresh.id)).toBe(12);
   });
 });

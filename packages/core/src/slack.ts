@@ -658,6 +658,8 @@ export interface SlackMergeContext {
   headSha: string;
   /** The dialog offered "Merge when CI passes" (CI ran when it opened): the submit approves instead of being refused. */
   whenCiPasses?: boolean;
+  /** Withdraw note: the notes (comment ids) that held the PR when the dialog opened — the submit withdraws only these. */
+  noteIds?: string[];
 }
 
 /** CI still runs and nothing else stands in the way: the merge dialog offers "Merge when CI passes". */
@@ -735,12 +737,14 @@ export function slackSendBackView(ctx: SlackMergeContext, pr: Pick<PrSummary, 'n
  * The merge dialog of a PR on hold for a note to the agent: no Merge, the
  * note and what ends the hold — the fleet's push, or *Withdraw note* (a
  * person with edit; the same withdrawal as the card's). The context is the
- * merge dialog's.
+ * merge dialog's, with the notes that hold the PR now (`noteIds`): the
+ * submit withdraws those, never a note written after the dialog opened.
  */
 export function slackWithdrawNoteView(ctx: SlackMergeContext, pr: Pick<PrSummary, 'number'>, holdMessage: string): Record<string, unknown> {
   const note = holdMessage.replace(` — ${NOTE_HOLD_WAY_OUT}`, '');
+  const older = (ctx.noteIds?.length ?? 0) - 1;
   const text = [
-    `PR #${pr.number} can't be merged now. ${slackEscape(note)}.`,
+    `PR #${pr.number} can't be merged now. ${slackEscape(note)}${older > 0 ? ` — and ${older} older note${older === 1 ? '' : 's'}, withdrawn with it` : ''}.`,
     'The hold ends with the fleet\'s new commit — a new message comes once it pushed its fixes and CI passed.',
     'Or withdraw the note (on the ticket card, or here): *Withdraw note* ends the hold now — the fleet won\'t get the note, and the PR can be merged without its fixes.',
   ].join('\n');
@@ -760,8 +764,9 @@ export function parseSlackMergeContext(raw: unknown): SlackMergeContext | null {
   try {
     const c = JSON.parse(raw) as Record<string, unknown>;
     const value = decodeSlackAction(JSON.stringify(c.value));
+    const noteIds = Array.isArray(c.noteIds) ? c.noteIds.filter((id): id is string => typeof id === 'string') : null;
     return value && value.ref.kind === 'pr' && str(c.channel) && str(c.ts) && str(c.headSha)
-      ? { value, channel: c.channel, ts: c.ts, headSha: c.headSha, ...(c.whenCiPasses === true ? { whenCiPasses: true } : {}) }
+      ? { value, channel: c.channel, ts: c.ts, headSha: c.headSha, ...(c.whenCiPasses === true ? { whenCiPasses: true } : {}), ...(noteIds ? { noteIds } : {}) }
       : null;
   } catch {
     return null;

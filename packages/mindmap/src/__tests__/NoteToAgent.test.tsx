@@ -56,7 +56,23 @@ describe('NoteToAgentSection', () => {
     expect(mocks.fetchComments).not.toHaveBeenCalled();
   });
 
-  it('Withdraw shows without a claim — a fix run that pushed nothing, or a dropped claim, leaves the hold standing', async () => {
+  it('a done ticket with an open fleet PR: Withdraw shows — the hold does not ask the ticket status', async () => {
+    mocks.fetchComments.mockResolvedValue([note({ deliveredAt: '2026-11-19T10:03:00.000Z' })]);
+    mocks.withdrawFleetNote.mockResolvedValue(note({ deliveredAt: '2026-11-19T10:03:00.000Z', withdrawnAt: '2026-11-19T16:00:00.000Z' }));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<NoteToAgentSection mapId="m1" nodeId="n1" phase={undefined} done linkedPr={{ number: 12, head: 'fleet/n1-x', state: 'open' }} />);
+    await waitFor(() => expect(screen.getByTestId('note-to-agent-withdraw')).toBeTruthy());
+    fireEvent.click(screen.getByTestId('note-to-agent-withdraw'));
+    await waitFor(() => expect(mocks.withdrawFleetNote).toHaveBeenCalledWith('m1', 'n1', 'c1'));
+  });
+
+  it("a done ticket whose open PR is a person's: nothing held, nothing shown", () => {
+    render(<NoteToAgentSection mapId="m1" nodeId="n1" phase={undefined} done linkedPr={{ number: 14, head: 'dan/by-hand', state: 'open' }} />);
+    expect(screen.queryByTestId('note-to-agent')).toBeNull();
+    expect(mocks.fetchComments).not.toHaveBeenCalled();
+  });
+
+  it('Withdraw shows without a claim —a fix run that pushed nothing, or a dropped claim, leaves the hold standing', async () => {
     mocks.fetchComments.mockResolvedValue([note({ deliveredAt: '2026-11-19T10:03:00.000Z' })]);
     mocks.withdrawFleetNote.mockResolvedValue(note({ deliveredAt: '2026-11-19T10:03:00.000Z', withdrawnAt: '2026-11-19T16:00:00.000Z' }));
     vi.spyOn(window, 'confirm').mockReturnValue(true);

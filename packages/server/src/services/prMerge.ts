@@ -199,7 +199,7 @@ export async function prSummary(mapId: string, nodeId: string): Promise<PrSummar
   const sorted = [...files].sort((a, b) => b.additions + b.deletions - (a.additions + a.deletions));
   const review = await reviewDb.latestReview(node.id, { number, headSha: detail.headSha });
   const approval = state === 'open' ? (await approvalDb.approvalsForNodes([node.id])).get(node.id) : undefined;
-  const hold = state === 'open' ? noteRefusal(await noteHoldInput(node.id, { number, headSha: detail.headSha, head: detail.head, headSince }, ctx)) : null;
+  const hold = state === 'open' ? noteRefusal(await noteHoldInput(node.id, { number, headSha: detail.headSha, head: detail.head, headSince: await headTime(node.id, number, node.linkedPr ?? null, detail.headSha) }, ctx)) : null;
   return {
     mapId,
     nodeId: node.id,
@@ -305,7 +305,9 @@ export async function mergePr(userId: string, mapId: string, nodeId: string, inp
   }
   // A note to the agent newer than the head holds every merge and approval (NOTE_PENDING).
   const pushedAt = await headTime(node.id, number, node.linkedPr ?? null);
-  const hold = detail.state === 'open' && !detail.merged ? await noteHoldInput(node.id, { number, headSha: detail.headSha, head: detail.head, headSince: pushedAt }, ctx) : null;
+  // The hold takes the push time only of this very head (a late webhook's is of another commit).
+  const headPushedAt = await headTime(node.id, number, node.linkedPr ?? null, detail.headSha);
+  const hold = detail.state === 'open' && !detail.merged ? await noteHoldInput(node.id, { number, headSha: detail.headSha, head: detail.head, headSince: headPushedAt }, ctx) : null;
   const no = mergeRefusal(detail, checks, input.expectedHeadSha, hold);
   // "When CI passes" waits for CI: running, mergeable not known yet, or no check registered yet (none is not a pass).
   const waitsForCi = no ? no.code === 'CI_RUNNING' || no.code === 'MERGEABLE_UNKNOWN' : ciResult(checks) === 'none';

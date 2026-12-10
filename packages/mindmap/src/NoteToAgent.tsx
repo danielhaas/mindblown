@@ -46,15 +46,16 @@ interface Props {
   phase: CardPhase | null | undefined;
   /** The ticket's PR mirror — a person's PR is not held by a note. */
   linkedPr?: Pick<LinkedPrState, 'number' | 'head' | 'state'> | null;
-  /** A done ticket: no claim, nothing held — nothing to show without a phase. */
+  /** A done ticket: nothing to show without a phase — unless an open fleet PR may still be held by a note. */
   done?: boolean;
 }
 
 export function NoteToAgentSection(props: Props) {
   // No claim: the open notes only, so one that still holds the PR can be withdrawn.
-  if (!props.phase && props.done) return null;
   const pr = props.linkedPr?.state === 'open' ? props.linkedPr : null;
   const personsPr = pr && !fleetPushesTo(pr.head) ? pr.number : null;
+  // A done ticket: only while its open fleet PR may be held (the hold doesn't ask the ticket's status).
+  if (!props.phase && props.done && !(pr && personsPr == null)) return null;
   return <NoteBox mapId={props.mapId} nodeId={props.nodeId} compose={!!props.phase} personsPr={personsPr} />;
 }
 
