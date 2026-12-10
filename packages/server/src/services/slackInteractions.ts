@@ -69,7 +69,7 @@ export interface SlackInteractionResult {
   after: (() => Promise<void>) | null;
 }
 
-type Act = 'option' | 'text' | 'later' | 'approve' | 'reject' | 'deployed';
+type Act = 'option' | 'text' | 'later' | 'obsolete' | 'approve' | 'reject' | 'deployed';
 
 export const NOT_LINKED =
   "This Slack account isn't linked to a MindBlown account, so nothing was written. Link it under MindBlown → Settings → Slack.";
@@ -104,6 +104,8 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
       ? 'option'
       : actionId === SLACK_ACTION.later
         ? 'later'
+        : actionId === SLACK_ACTION.obsolete
+          ? 'obsolete'
         : actionId === SLACK_ACTION.approve
           ? 'approve'
           : actionId === SLACK_ACTION.reject
@@ -444,7 +446,8 @@ async function writeAsk(
     return { refused: 'This question is no longer open — it was answered elsewhere or went away.' };
   }
   const by = await userAnswerer(userId);
-  const input: AskAnswerInput = act === 'later' ? { action: 'later', by } : { action: 'answered', decision: decision ?? '', by };
+  const input: AskAnswerInput =
+    act === 'later' ? { action: 'later', by } : act === 'obsolete' ? { action: 'obsolete', by } : { action: 'answered', decision: decision ?? '', by };
   let out: AnswerAskOutcome;
   try {
     out = await answerAsk(key, input, userId);
@@ -453,7 +456,7 @@ async function writeAsk(
     throw err;
   }
   await hooks.announceAnswer(key, out);
-  const line = said ? said(by) : act === 'later' ? `${by}: later` : `${by} answered: ${decision}`;
+  const line = said ? said(by) : act === 'later' ? `${by}: later` : act === 'obsolete' ? `${by} marked this obsolete` : `${by} answered: ${decision}`;
   return { line: out.ok ? line : `${line} (not every write landed — check MindBlown)` };
 }
 

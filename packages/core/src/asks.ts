@@ -21,7 +21,12 @@ export type AskAnswerer = (typeof ASK_ANSWERERS)[number];
 export const ASK_HINTS = ['decision', 'ops-task', 'waiting-external', 'already-decided', 'parked-plan'] as const;
 export type AskHint = (typeof ASK_HINTS)[number];
 
-export const ASK_ACTIONS = ['answered', 'later', 'delegate'] as const;
+/**
+ * `obsolete`: the question no longer applies (the fleet found the answer,
+ * the plan changed, a newer question replaced it). Stored as status
+ * `answered` with this action; it clears the question, never requeues.
+ */
+export const ASK_ACTIONS = ['answered', 'later', 'delegate', 'obsolete'] as const;
 export type AskAction = (typeof ASK_ACTIONS)[number];
 
 export const ASK_STATUSES = ['open', 'answered', 'later', 'delegated'] as const;
@@ -267,9 +272,27 @@ export function splitOptionAnswer(decision: string, options: readonly string[]):
   return null;
 }
 
+/** `Obsolete — Dan, 2026-12-10` — what an obsolete answer writes where a decision would go. */
+export function obsoleteLine(by: string, date: string): string {
+  return `Obsolete — ${by}, ${date}`;
+}
+
+/** The note a PROMPT-BLOCKED worker gets for an obsolete question — the stored answer's decision. */
+export const OBSOLETE_WORKER_NOTE = 'This question is obsolete — it no longer applies. Carry on without an answer.';
+
+/** Whether a stored answer marked its ask obsolete. */
+export function isObsoleteAnswer(answer: Pick<AskAnswerInput, 'action'> | null | undefined): boolean {
+  return answer?.action === 'obsolete';
+}
+
 /** `Decision (Dan, 2026-09-03): …` — the same line on the issue and in the node. */
 export function decisionLine(by: string, decision: string, date: string): string {
   return `Decision (${by}, ${date}): ${decision}`;
+}
+
+/** Body of the forge comment an obsolete answer posts, as a decision is posted. */
+export function obsoleteCommentBody(by: string, date: string): string {
+  return `**${obsoleteLine(by, date)}**\n\n_via /leidang-asks_`;
 }
 
 /** Body of the GitHub comment `leidang-asks-apply` posts. */
@@ -355,12 +378,14 @@ export interface AskWritePlan {
  *   node        → decision into description, blockedReason null, tag off; status → todo
  *                 unless done, claimed, or --no-requeue
  *   worker      → note for the fleet, delivered claudia-side
- * `later` and `delegate` are ledger-only.
+ * `later` and `delegate` are ledger-only. `obsolete` writes like an answer
+ * with «Obsolete — by, date» as the line, but never requeues (status stays,
+ * a claim stays); on a moot ask it is the dismiss.
  * Pure so the panel can show "this answer writes" before the click.
  */
 export function planAskWrites(ask: Ask, input: AskAnswerInput, node: AskNodeState | null, date: string): AskWritePlan {
   const none: AskWritePlan = { github: null, node: null, worker: null, skip: null };
-  if (input.action !== 'answered') {
+  if (input.action !== 'answered' && input.action !== 'obsolete') {
     return { ...none, skip: input.action === 'delegate' ? `delegated to ${input.delegateTo ?? '?'}` : 'deferred — nothing written' };
   }
   if (ask.moot) {
@@ -369,15 +394,21 @@ export function planAskWrites(ask: Ask, input: AskAnswerInput, node: AskNodeStat
   const by = input.by?.trim() || 'Dan';
   const decision = (input.decision ?? '').trim();
   const plan: AskWritePlan = { ...none };
+  const obsolete = input.action === 'obsolete';
   if (ask.ticket != null) {
     plan.github = {
       ticket: ask.ticket,
-      body: decisionCommentBody(by, decision, date),
-      milestone: ask.needs_version && input.milestone ? input.milestone : null,
+      body: obsolete ? obsoleteCommentBody(by, date) : decisionCommentBody(by, decision, date),
+      milestone: !obsolete && ask.needs_version && input.milestone ? input.milestone : null,
     };
   }
   const nid = ask.unblocks.node_id;
-  if (nid) {
+  if (nid && obsolete) {
+    const st = node?.status ?? ask.unblocks.node_status;
+    plan.node = node?.isDone || st === 'done' || st === 'cancelled'
+      ? { nodeId: nid, requeue: false, why: `node is ${st} — finished work is never reopened` }
+      : { nodeId: nid, requeue: false, why: 'obsolete: blocker cleared, status stays (nothing handed to the fleet)' };
+  } else if (nid) {
     const st = node?.status ?? ask.unblocks.node_status;
     const claimed = node ? node.claimedBySession : ask.unblocks.claimed_by;
     if (node?.isDone || st === 'done' || st === 'cancelled') {

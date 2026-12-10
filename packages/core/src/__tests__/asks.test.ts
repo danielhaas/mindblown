@@ -12,6 +12,8 @@ import {
   replaceNextStep,
   decisionLine,
   decisionCommentBody,
+  obsoleteCommentBody,
+  obsoleteLine,
   sortAsks,
   isNoQuestion,
   isVersionOnly,
@@ -157,6 +159,38 @@ describe('planAskWrites — apply\'s decision table', () => {
     expect(p.worker).toEqual({ worker: 'sat3:worker-2' });
     expect(planAskWrites(ask(), { action: 'later' }, null, DATE)).toMatchObject({ github: null, node: null, worker: null, skip: expect.stringContaining('deferred') });
     expect(planAskWrites(ask(), { action: 'delegate', delegateTo: 'Rita' }, null, DATE).skip).toContain('Rita');
+  });
+});
+
+describe('planAskWrites — obsolete', () => {
+  const obsolete = { action: 'obsolete' as const, by: 'Rita' };
+
+  it('node: the blocker is cleared, the status never changes — not even an unclaimed one', () => {
+    const p = planAskWrites(ask({ ticket: null }), obsolete, { status: 'blocked', claimedBySession: null, isDone: false }, DATE);
+    expect(p.node).toEqual({ nodeId: 'n1n1n1n1-0000', requeue: false, why: expect.stringContaining('status stays') });
+    expect(p.github).toBeNull();
+    expect(p.skip).toBeNull();
+    const claimed = planAskWrites(ask({ ticket: null }), obsolete, { status: 'in_progress', claimedBySession: 'sat3:worker-2', isDone: false }, DATE);
+    expect(claimed.node!.requeue).toBe(false);
+    expect(planAskWrites(ask(), obsolete, { status: 'done', claimedBySession: null, isDone: true }, DATE).node!.requeue).toBe(false);
+  });
+
+  it('ticket: «Obsolete — by, date» as the comment, never a milestone', () => {
+    const p = planAskWrites(ask({ needs_version: true }), { ...obsolete, milestone: 'V1.5' }, null, DATE);
+    expect(p.github).toEqual({ ticket: 6823, body: obsoleteCommentBody('Rita', DATE), milestone: null });
+    expect(p.github!.body).toContain(obsoleteLine('Rita', DATE));
+    expect(obsoleteLine('Rita', DATE)).toBe(`Obsolete — Rita, ${DATE}`);
+  });
+
+  it('worker: flagged for the note, like any worker answer', () => {
+    const p = planAskWrites(ask({ unblocks: { ...ask().unblocks, worker: 'sat3:worker-2' } }), obsolete, null, DATE);
+    expect(p.worker).toEqual({ worker: 'sat3:worker-2' });
+    expect(p.node!.requeue).toBe(false);
+  });
+
+  it('moot: the same as the dismiss — nothing written', () => {
+    const p = planAskWrites(ask({ moot: true, unblocks: { ...ask().unblocks, worker: 'sat3:worker-1', pr: 6869, pr_state: 'MERGED' } }), obsolete, null, DATE);
+    expect(p).toMatchObject({ github: null, node: null, worker: null, skip: expect.stringContaining('moot') });
   });
 });
 

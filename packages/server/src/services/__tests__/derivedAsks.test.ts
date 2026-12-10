@@ -67,6 +67,7 @@ vi.mock('../../db/maps.js', () => ({
         }
       : null,
   ),
+  getStatusWorkflow: vi.fn(async () => [{ id: 'todo', name: 'Todo', category: 'todo' }, { id: 'wip', name: 'In progress', category: 'in_progress' }, { id: 'done', name: 'Done', category: 'done' }]),
   updateMap,
 }));
 vi.mock('../../db/versions.js', () => ({ listVersions: vi.fn(async () => state.versions) }));
@@ -728,5 +729,65 @@ describe('daily-check asks are re-checked against the live ticket', () => {
     expect((await openDerivedAsks(scope, ['m1'])).map((r) => r.ask.id)).toContain(lintId);
     state.stored = [{ ask: { id: 'fleet-x', unblocks: { node_id: N } }, mapId: 'm1', status: 'answered', answeredAt: hoursAgo(1) }];
     expect((await openDerivedAsks(scope, ['m1'])).map((r) => r.ask.id)).not.toContain(lintId);
+  });
+});
+
+describe('Obsolete on a derived row', () => {
+  const obsoleteRow = (askId: string, answeredAt: string) => ({
+    ask: { id: askId, unblocks: {} },
+    mapId: 'm1',
+    status: 'answered',
+    answer: { action: 'obsolete', by: 'Dan' },
+    answeredAt,
+  });
+  const openIds = async (prefix: string) => (await openDerivedAsks(scope, ['m1'])).map((r) => r.ask.id).filter((id) => id.startsWith(prefix));
+
+  it('records the answer, writes nothing to the node', async () => {
+    const out = await answerDerivedAsk(key, { action: 'obsolete' }, 'u1');
+    expect(applyLintFix).not.toHaveBeenCalled();
+    expect(updateNode).not.toHaveBeenCalled();
+    expect(out.ok).toBe(true);
+    expect(recordAnswer).toHaveBeenLastCalledWith(key, expect.objectContaining({ id: 'stalled-old' }), expect.objectContaining({
+      status: 'answered',
+      answer: expect.objectContaining({ action: 'obsolete', by: 'Dan' }),
+      writes: [expect.objectContaining({ kind: 'ledger-only' })],
+    }));
+  });
+
+  it('a stalled row stays closed until the ticket changes', async () => {
+    state.stored = [obsoleteRow('stalled-old', hoursAgo(2))];
+    expect(await openIds('stalled-')).toEqual([]);
+    // Older than anything: the ticket changed after the answer (last change 30 h ago) — asked again.
+    state.stored = [obsoleteRow('stalled-old', hoursAgo(40))];
+    expect(await openIds('stalled-')).toEqual(['stalled-old']);
+  });
+
+  it('a step row stays closed until the ticket changes', async () => {
+    state.stored = [obsoleteRow('step-phone', hoursAgo(2))];
+    expect(await openIds('step-')).toEqual([]);
+    state.nodes = state.nodes.map((n) => ((n as { id: string }).id === 'phone' ? { ...(n as object), updatedAt: hoursAgo(1) } : n));
+    expect(await openIds('step-')).toEqual(['step-phone']);
+  });
+
+  it('an orphan the person marked obsolete is not requeued — nothing is handed to the fleet', async () => {
+    const fleetScope = { fleetId: 'f1', visibleMapIds: ['m1'], fleetLevel: false };
+    state.stalled = [{ nodeId: 'orphan', percentComplete: 25, lastChangeAt: hoursAgo(3), lastRelease: { session: 'host/w-3/claude', releasedAt: hoursAgo(5), reason: 'stale_sweep' } }];
+    state.nodes = [node('orphan', { percentComplete: 25 })];
+    state.stored = [obsoleteRow('stalled-orphan', hoursAgo(1))];
+    expect((await requeueOrphans(fleetScope, ['m1'], 'owner', new Date(NOW))).requeued).toEqual([]);
+    expect(applyLintFix).not.toHaveBeenCalled();
+    // Changed since the answer: it is an orphan again.
+    state.stored = [obsoleteRow('stalled-orphan', hoursAgo(4))];
+    expect((await requeueOrphans(fleetScope, ['m1'], 'owner', new Date(NOW))).requeued).toEqual([{ askId: 'stalled-orphan', mapId: 'm1' }]);
+  });
+
+  it('a blocker row: the blocker and tag come off with «Obsolete — by, date» on top; the status stays', async () => {
+    state.nodes.push(node('vendor', { mapId: 'm1', blockedReason: 'Waiting for the vendor', tags: ['blocked'], description: 'body' }));
+    const out = await answerDerivedAsk({ ...key, askId: 'blocker-vendor' }, { action: 'obsolete', by: 'Rita' }, 'u1');
+    const today = new Date().toISOString().slice(0, 10);
+    expect(applyLintFix).not.toHaveBeenCalled();
+    expect(updateNode).toHaveBeenCalledWith('vendor', { blockedReason: null, description: `**Obsolete — Rita, ${today}**\n\nbody`, tagsRemove: ['blocked'] });
+    expect(out.changedFields).toEqual(['blockedReason', 'description', 'tags']);
+    expect(recordAnswer).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ status: 'answered', answer: expect.objectContaining({ action: 'obsolete' }) }));
   });
 });
