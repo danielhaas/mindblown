@@ -32,7 +32,7 @@ import { replaceAsks } from '../../db/asks.js';
 import { slackDmsReplaced } from '../slack.js';
 import { slackChannelAnswered } from '../slackChannel.js';
 import { inbox } from '../asksInbox.js';
-import { runAskObsoleteChecks, type ObsoleteCheckDeps } from '../askObsoleteCheck.js';
+import { clearStaleObsoleteBadges, OBSOLETE_FAILURE_BACKOFF_MS, runAskObsoleteChecks, type ObsoleteCheckDeps } from '../askObsoleteCheck.js';
 
 function ask(id: string, nodeId: string, sources: string[], question = 'Which?'): Ask {
   return {
@@ -111,17 +111,77 @@ describe('a newer question replaces the older one', () => {
   });
 
   it('a different source on the same ticket stays open; so does a question of another ticket', async () => {
+    const meta = { sources_read: ['leidang-asks-collect@host-a'] };
     const item = (a: Ask) => ({ ask: a, mapId: s.map.id });
-    await replaceAsks(s.fleet.id, s.map.id, [item(ask('collector-q', s.node.id, ['pending-notes'])), item({ ...ask('fleet-other', s.other.id, ['fleet-worker']), ticket: 99 })], {});
+    await replaceAsks(s.fleet.id, s.map.id, [item(ask('collector-q', s.node.id, ['pending-notes'])), item({ ...ask('fleet-other', s.other.id, ['fleet-worker']), ticket: 99 })], meta);
     await ageAll(60 * 60_000);
     const res = await replaceAsks(
       s.fleet.id,
       s.map.id,
       [item(ask('collector-q', s.node.id, ['pending-notes'])), item({ ...ask('fleet-other', s.other.id, ['fleet-worker']), ticket: 99 }), item(ask('fleet-new', s.node.id, ['fleet-worker']))],
-      {},
+      meta,
     );
     expect(res.replaced).toEqual([]);
     for (const id of ['collector-q', 'fleet-other', 'fleet-new']) expect((await row(s.fleet.id, id)).status).toBe('open');
+  });
+
+  it('the same forge ticket on two different nodes: both stay open', async () => {
+    const meta = { sources_read: ['fleet-worker@host-a'] };
+    const item = (a: Ask) => ({ ask: a, mapId: s.map.id });
+    // Both ask() rows carry ticket 12 — a split-off node kept the original issue.
+    await replaceAsks(s.fleet.id, s.map.id, [item(ask('fleet-b', s.other.id, ['fleet-worker']))], meta);
+    await ageAll(60 * 60_000);
+    const res = await replaceAsks(s.fleet.id, s.map.id, [item(ask('fleet-b', s.other.id, ['fleet-worker'])), item(ask('fleet-a', s.node.id, ['fleet-worker']))], meta);
+    expect(res.replaced).toEqual([]);
+    for (const id of ['fleet-a', 'fleet-b']) expect((await row(s.fleet.id, id)).status).toBe('open');
+  });
+
+  it('collector items of different sources on one node both stay open, also when a rollup item comes back after a missed tick', async () => {
+    const meta = { sources_read: ['leidang-asks-collect@host-a'] };
+    const item = (a: Ask) => ({ ask: a, mapId: s.map.id });
+    const blocker = ask('node:11111111', s.node.id, ['github', 'pending-notes']);
+    const worker = ask('q:Which build?', s.node.id, ['rollup:host-a'], 'Which build?');
+    await replaceAsks(s.fleet.id, s.map.id, [item(blocker), item(worker)], meta);
+    await ageAll(60 * 60_000);
+    // The rollup fetch misses a tick: the worker item vanishes, then comes back with a fresh first_seen_at.
+    await replaceAsks(s.fleet.id, s.map.id, [item(blocker)], meta);
+    const back = await replaceAsks(s.fleet.id, s.map.id, [item(blocker), item(worker)], meta);
+    expect(back.opened.map((o) => o.ask.id)).toEqual(['q:Which build?']);
+    expect(back.replaced).toEqual([]);
+    for (const id of ['node:11111111', 'q:Which build?']) expect((await row(s.fleet.id, id)).status).toBe('open');
+  });
+
+  it('a replaced row opens again when the row that replaced it disappears from the push', async () => {
+    const meta = { sources_read: ['leidang-asks-collect@host-a'] };
+    const item = (a: Ask) => ({ ask: a, mapId: s.map.id });
+    const older = ask('node:aaaa', s.node.id, ['github']);
+    const newer = ask('node:bbbb', s.node.id, ['github'], 'And now?');
+    await replaceAsks(s.fleet.id, s.map.id, [item(older)], meta);
+    await ageAll(60 * 60_000);
+    const firstSeen = (await row(s.fleet.id, 'node:aaaa')).firstSeenAt.getTime();
+    const r1 = await replaceAsks(s.fleet.id, s.map.id, [item(older), item(newer)], meta);
+    expect(r1.replaced.map((r) => r.askId)).toEqual(['node:aaaa']);
+
+    const r2 = await replaceAsks(s.fleet.id, s.map.id, [item(older)], meta);
+    expect(r2.opened.map((o) => o.ask.id)).toEqual(['node:aaaa']);
+    expect(r2.kept).toBe(0);
+    const again = await row(s.fleet.id, 'node:aaaa');
+    expect(again).toMatchObject({ status: 'open', answer: null, answeredBy: null, answeredAt: null });
+    expect(again.firstSeenAt.getTime()).toBe(firstSeen);
+    // Sent again unchanged: it stays open, nothing is opened twice.
+    const r3 = await replaceAsks(s.fleet.id, s.map.id, [item(older)], meta);
+    expect(r3.opened).toEqual([]);
+    expect((await row(s.fleet.id, 'node:aaaa')).status).toBe('open');
+  });
+
+  it('an unnamed push replaces nothing (rows with no pushed_by included)', async () => {
+    const item = (a: Ask) => ({ ask: a, mapId: s.map.id });
+    await replaceAsks(s.fleet.id, s.map.id, [item(ask('fleet-old', s.node.id, ['fleet-worker']))], {});
+    await ageAll(60 * 60_000);
+    const res = await replaceAsks(s.fleet.id, s.map.id, [item(ask('fleet-old', s.node.id, ['fleet-worker'])), item(ask('fleet-new', s.node.id, ['fleet-worker'], 'And now?'))], {});
+    expect(res.opened.map((o) => o.ask.id)).toEqual(['fleet-new']);
+    expect(res.replaced).toEqual([]);
+    for (const id of ['fleet-old', 'fleet-new']) expect((await row(s.fleet.id, id)).status).toBe('open');
   });
 });
 
@@ -181,6 +241,60 @@ describe('the AI check (suggestion only)', () => {
     expect(r.errors).toHaveLength(1);
     expect((await open())[0].obsoleteHint ?? null).toBeNull();
     expect((await row(s.fleet.id, 'fleet-q')).status).toBe('open');
+  });
+
+  it('failing reads back off: after two failures the ask is skipped for three days, so the cap moves on to younger asks', async () => {
+    await replaceAsks(s.fleet.id, s.map.id, [{ ask: ask('fleet-q', s.node.id, ['fleet-worker']), mapId: s.map.id }, { ask: ask('fleet-young', s.other.id, ['fleet-worker']), mapId: s.map.id }], {});
+    await db.update(asks).set({ firstSeenAt: new Date(Date.now() - 30 * 60 * 60_000) }).where(eq(asks.askId, 'fleet-q'));
+    await db.update(asks).set({ firstSeenAt: new Date(Date.now() - 26 * 60 * 60_000) }).where(eq(asks.askId, 'fleet-young'));
+    const prompts: string[] = [];
+    const judge = vi.fn(async (_m: string, p: string) => {
+      prompts.push(p);
+      if (p.includes('Export to CSV')) throw new Error('backend down');
+      return { verdict: 'relevant' as const, reason: '', provider: 'ollama' };
+    });
+    const d = deps({ judge });
+    const now = new Date();
+    // Cap 1: the oldest (failing) ask takes it twice.
+    expect(await runAskObsoleteChecks(now, d.deps, 1)).toMatchObject({ asked: 1, backedOff: 0 });
+    expect(await runAskObsoleteChecks(now, d.deps, 1)).toMatchObject({ asked: 1, backedOff: 0 });
+    expect(prompts.every((p) => p.includes('Export to CSV'))).toBe(true);
+    // Then it is skipped, and the younger ask is read.
+    const third = await runAskObsoleteChecks(now, d.deps, 1);
+    expect(third).toMatchObject({ asked: 1, backedOff: 1, errors: [] });
+    expect(prompts[2]).toContain('Login page');
+    // Three days later it is tried again.
+    const later = new Date(now.getTime() + OBSOLETE_FAILURE_BACKOFF_MS + 60_000);
+    prompts.length = 0;
+    expect(await runAskObsoleteChecks(later, d.deps, 1)).toMatchObject({ asked: 1, backedOff: 0 });
+    expect(prompts[0]).toContain('Export to CSV');
+  });
+
+  it('a stale badge comes off Slack on the Slack round: the node changed, or the question did', async () => {
+    await runAskObsoleteChecks(new Date(), deps().deps);
+    const refresh = vi.fn(async () => 0);
+    // Still current: nothing to do.
+    expect(await clearStaleObsoleteBadges(refresh)).toBe(0);
+    expect(refresh).not.toHaveBeenCalled();
+
+    await db.update(nodes).set({ text: 'Export to CSV and XLSX', updatedAt: new Date(Date.now() + 1000) }).where(eq(nodes.id, s.node.id));
+    expect(await clearStaleObsoleteBadges(refresh)).toBe(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    const [fleet, r] = refresh.mock.calls[0] as unknown as [{ id: string }, AskRow];
+    expect(fleet.id).toBe(s.fleet.id);
+    expect(r.ask.id).toBe('fleet-q');
+    expect(r.status).toBe('open');
+    expect(r.obsoleteHint).toBeNull();
+    // Done once: the next round leaves it alone.
+    expect(await clearStaleObsoleteBadges(refresh)).toBe(0);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    // A new verdict, then the question's text changes under the same id.
+    await runAskObsoleteChecks(new Date(), deps().deps);
+    expect((await open())[0].obsoleteHint).toBeTruthy();
+    await db.update(asks).set({ payload: { ...ask('fleet-q', s.node.id, ['fleet-worker']), question: 'Which one now?' } }).where(eq(asks.askId, 'fleet-q'));
+    expect(await clearStaleObsoleteBadges(refresh)).toBe(1);
+    expect((refresh.mock.calls[1] as unknown as [unknown, AskRow])[1].obsoleteHint).toBeNull();
   });
 
   it('a question open less than a day is not read; the cap holds', async () => {

@@ -2,12 +2,14 @@
  * Obsolete questions found automatically — the pure half.
  *
  * 1. A newer question replaces the older one (deterministic). When a new
- *    open ask appears for a ticket (same node, or same forge ticket) from
- *    the same source, an older open ask of that ticket from that source is
- *    closed as replaced: an Obsolete answer by MindBlown whose decision is
- *    «Replaced by a newer question — date». Sources: the fleet worker, the
- *    collector, a derived row of the same kind. A blocker question and a
- *    step on the same ticket are different questions — both stay.
+ *    open ask appears for a ticket (same node; the same forge ticket only
+ *    when one side names no node) from the same source, an older open ask
+ *    of that ticket from that source is closed as replaced: an Obsolete
+ *    answer by MindBlown whose decision is «Replaced by a newer question —
+ *    date». Sources: the fleet worker, the same collector sources (an
+ *    item's `sources`, sorted), a derived row of the same kind. A blocker
+ *    question and a step on the same ticket are different questions — both
+ *    stay; so do a node's blocker item and a worker's rollup item.
  *
  * 2. An AI check of a question open more than a day (suggestion only): is
  *    it still relevant? A `probably_obsolete` verdict is a badge on the
@@ -46,11 +48,24 @@ export function replacedAnswer(newerAskId: string, date: string): AskAnswerInput
  * Where a question sits: its source and the ticket it is about. Null = it
  * names no ticket, so nothing can replace it.
  *   derived  — kind = the id without its node / map (`blocker-`, `lint-stale-`, `gate-<map>-`)
- *   pushed   — source = the fleet worker or the collector; ticket = node and/or forge number
+ *   pushed   — source = the fleet worker, or the collector item's sources (sorted); ticket = node and/or forge number
  */
 type Slot =
   | { derived: true; kind: string; target: string }
-  | { derived: false; source: 'worker' | 'collector'; node: string | null; ticket: number | null };
+  | { derived: false; source: string; node: string | null; ticket: number | null };
+
+/**
+ * A pushed ask's source. The fleet worker is one source whatever else it
+ * lists; a collector item is its own `sources` — the collector gives one
+ * node a blocker item (`github`, `pending-notes`) and a worker's
+ * PROMPT-BLOCKED item (`rollup:<host>`), different questions that must
+ * not replace each other.
+ */
+function pushedSource(a: Ask): string {
+  const sources = a.sources ?? [];
+  if (sources.includes('fleet-worker')) return 'worker';
+  return `collector:${[...new Set(sources)].sort().join(',')}`;
+}
 
 function slotOf(a: Ask): Slot | null {
   if (isDerivedAsk(a)) {
@@ -65,17 +80,23 @@ function slotOf(a: Ask): Slot | null {
   const node = a.unblocks?.node_id ?? null;
   const ticket = a.ticket ?? null;
   if (!node && ticket == null) return null;
-  return { derived: false, source: (a.sources ?? []).includes('fleet-worker') ? 'worker' : 'collector', node, ticket };
+  return { derived: false, source: pushedSource(a), node, ticket };
 }
 
-/** The same question slot: same map, same source (and kind), same ticket. */
+/**
+ * The same question slot: same map, same source (and kind), same ticket.
+ * Two asks that both name a node are about the same ticket only on the
+ * same node — two nodes may share a forge issue (a split-off, an epic).
+ */
 export function sameQuestionSlot(x: Pick<AskRow, 'ask' | 'mapId'>, y: Pick<AskRow, 'ask' | 'mapId'>): boolean {
   if ((x.mapId ?? null) !== (y.mapId ?? null) || x.ask.id === y.ask.id) return false;
   const a = slotOf(x.ask);
   const b = slotOf(y.ask);
   if (!a || !b) return false;
   if (a.derived || b.derived) return a.derived && b.derived && a.kind === b.kind && a.target === b.target;
-  return a.source === b.source && ((a.node !== null && a.node === b.node) || (a.ticket !== null && a.ticket === b.ticket));
+  if (a.source !== b.source) return false;
+  if (a.node !== null && b.node !== null) return a.node === b.node;
+  return a.ticket !== null && a.ticket === b.ticket;
 }
 
 type Replaceable = Pick<AskRow, 'ask' | 'mapId' | 'status' | 'firstSeenAt'>;

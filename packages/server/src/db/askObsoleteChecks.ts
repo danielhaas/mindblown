@@ -4,10 +4,10 @@
  * and the question's hash both unchanged.
  */
 import { createHash } from 'node:crypto';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { AskObsoleteVerdict } from '@mindblown/core';
 import { db } from './connection.js';
-import { askObsoleteChecks, nodes } from './schema.js';
+import { askObsoleteChecks, askObsoleteFailures, nodes } from './schema.js';
 
 export interface ObsoleteCheckRow {
   mapId: string;
@@ -56,4 +56,43 @@ export async function saveCheck(row: ObsoleteCheckRow): Promise<void> {
     .insert(askObsoleteChecks)
     .values(row)
     .onConflictDoUpdate({ target: [askObsoleteChecks.mapId, askObsoleteChecks.askId], set: rest });
+}
+
+/** Delete a verdict — a stale badge taken off Slack (services/askObsoleteCheck.ts clearStaleObsoleteBadges). */
+export async function deleteCheck(mapId: string, askId: string): Promise<void> {
+  await db.delete(askObsoleteChecks).where(and(eq(askObsoleteChecks.mapId, mapId), eq(askObsoleteChecks.askId, askId)));
+}
+
+/** Every `probably_obsolete` verdict, current or not. */
+export async function listFlags(): Promise<ObsoleteCheckRow[]> {
+  const rows = await db.select().from(askObsoleteChecks).where(eq(askObsoleteChecks.verdict, 'probably_obsolete'));
+  return rows.map((r) => ({ ...r, verdict: r.verdict as AskObsoleteVerdict }));
+}
+
+export interface ObsoleteFailureRow {
+  mapId: string;
+  askId: string;
+  failures: number;
+  lastFailedAt: Date;
+}
+
+export async function listFailures(mapIds: string[]): Promise<ObsoleteFailureRow[]> {
+  if (mapIds.length === 0) return [];
+  return db.select().from(askObsoleteFailures).where(inArray(askObsoleteFailures.mapId, mapIds));
+}
+
+/** One more failed read of this ask. */
+export async function recordFailure(mapId: string, askId: string, at: Date): Promise<void> {
+  await db
+    .insert(askObsoleteFailures)
+    .values({ mapId, askId, failures: 1, lastFailedAt: at })
+    .onConflictDoUpdate({
+      target: [askObsoleteFailures.mapId, askObsoleteFailures.askId],
+      set: { failures: sql`${askObsoleteFailures.failures} + 1`, lastFailedAt: at },
+    });
+}
+
+/** A read that worked: the failures are forgotten. */
+export async function clearFailures(mapId: string, askId: string): Promise<void> {
+  await db.delete(askObsoleteFailures).where(and(eq(askObsoleteFailures.mapId, mapId), eq(askObsoleteFailures.askId, askId)));
 }
