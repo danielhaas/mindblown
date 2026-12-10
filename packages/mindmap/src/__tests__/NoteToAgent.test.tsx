@@ -8,11 +8,12 @@ const mocks = vi.hoisted(() => ({
   mapId: 'm1' as string | null,
   fetchComments: vi.fn(),
   createComment: vi.fn(),
+  withdrawFleetNote: vi.fn(),
 }));
 
 vi.mock('../useCanEditMap.js', () => ({ useCanEditMap: () => mocks.canEdit }));
 vi.mock('../store.js', () => ({ useMindmapStore: (sel: (s: { currentMapId: string | null }) => unknown) => sel({ currentMapId: mocks.mapId }) }));
-vi.mock('../api.js', () => ({ fetchComments: mocks.fetchComments, createComment: mocks.createComment }));
+vi.mock('../api.js', () => ({ fetchComments: mocks.fetchComments, createComment: mocks.createComment, withdrawFleetNote: mocks.withdrawFleetNote }));
 
 import { NoteToAgentButton, NoteToAgentSection, noteTime } from '../NoteToAgent.js';
 import type { CardPhase } from '../useTicketPhases.js';
@@ -42,10 +43,36 @@ beforeEach(() => {
 });
 
 describe('NoteToAgentSection', () => {
-  it('is not shown without a fleet claim', () => {
+  it('without a fleet claim and no open note: nothing shown', async () => {
+    mocks.fetchComments.mockResolvedValue([note({ withdrawnAt: '2026-11-19T10:05:00.000Z' })]);
     render(<NoteToAgentSection mapId="m1" nodeId="n1" phase={undefined} />);
+    await waitFor(() => expect(mocks.fetchComments).toHaveBeenCalledWith('m1', 'n1', 'fleet-note'));
+    expect(screen.queryByTestId('note-to-agent')).toBeNull();
+  });
+
+  it('a done ticket without a claim: not even read', () => {
+    render(<NoteToAgentSection mapId="m1" nodeId="n1" phase={undefined} done />);
     expect(screen.queryByTestId('note-to-agent')).toBeNull();
     expect(mocks.fetchComments).not.toHaveBeenCalled();
+  });
+
+  it('Withdraw shows without a claim — a fix run that pushed nothing, or a dropped claim, leaves the hold standing', async () => {
+    mocks.fetchComments.mockResolvedValue([note({ deliveredAt: '2026-11-19T10:03:00.000Z' })]);
+    mocks.withdrawFleetNote.mockResolvedValue(note({ deliveredAt: '2026-11-19T10:03:00.000Z', withdrawnAt: '2026-11-19T16:00:00.000Z' }));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<NoteToAgentSection mapId="m1" nodeId="n1" phase={null} />);
+    await waitFor(() => expect(screen.getByTestId('note-to-agent-withdraw')).toBeTruthy());
+    expect(screen.getByTestId('note-to-agent-no-claim')).toBeTruthy();
+    expect(screen.queryByTestId('note-to-agent-text')).toBeNull(); // nobody to write to
+    fireEvent.click(screen.getByTestId('note-to-agent-withdraw'));
+    await waitFor(() => expect(mocks.withdrawFleetNote).toHaveBeenCalledWith('m1', 'n1', 'c1'));
+  });
+
+  it("a person's PR (not a fleet/ branch): says a note doesn't hold it", async () => {
+    render(<NoteToAgentSection mapId="m1" nodeId="n1" phase={prOpen} linkedPr={{ number: 14, head: 'dan/by-hand', state: 'open' }} />);
+    expect(screen.getByTestId('note-to-agent-persons-pr').textContent).toContain("PR #14 is not the fleet's branch");
+    render(<NoteToAgentSection mapId="m1" nodeId="n2" phase={prOpen} linkedPr={{ number: 12, head: 'fleet/n2-x', state: 'open' }} />);
+    expect(screen.getAllByTestId('note-to-agent-persons-pr')).toHaveLength(1);
   });
 
   it('is not shown to a viewer without edit', () => {

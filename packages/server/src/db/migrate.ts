@@ -1735,6 +1735,12 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`
     ALTER TABLE comments ADD COLUMN IF NOT EXISTS missed_by_pr INTEGER
   `);
+  // stuck_on_pr: the fleet picked the note up and pushed nothing for 6 h
+  // while it held the PR — its author is asked to withdraw it or send
+  // another (services/stuckNotes.ts).
+  await db.execute(sql`
+    ALTER TABLE comments ADD COLUMN IF NOT EXISTS stuck_on_pr INTEGER
+  `);
 
   // ── Blocker kinds (every blocker reaches a person) ─────────────
   // blocked_at: when the reason was set (an unkinded blocker is classified

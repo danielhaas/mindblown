@@ -207,7 +207,7 @@ describe('merge_pr — on hold for a note to the agent (NOTE_PENDING)', () => {
     const { backend } = heldBackend();
     await addNoteToAgentTool.handler(backend, { mapId: 'm1', nodeId: 'n1', text: 'Fix the review findings' });
     const held = await mergePrTool.handler(backend, { mapId: 'm1', nodeId: 'n1', expectedHeadSha: SHA } as never);
-    expect(held).toBe('Not merged (NOTE_PENDING): Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC) — wait for its new commit');
+    expect(held).toBe('Not merged (NOTE_PENDING): Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC) — wait for its new commit, or withdraw the note (on the ticket card, or here)');
 
     const out = await withdrawNoteToAgentTool.handler(backend, { mapId: 'm1', nodeId: 'n1', commentId: 'c1' });
     expect(out).toContain('Note withdrawn');
@@ -223,7 +223,7 @@ describe('merge_pr — on hold for a note to the agent (NOTE_PENDING)', () => {
   });
 
   it('pr_summary says ON HOLD and offers no merge_pr line; prs_waiting says why', () => {
-    const hold = { code: 'NOTE_PENDING' as const, message: 'Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC) — wait for its new commit' };
+    const hold = { code: 'NOTE_PENDING' as const, message: 'Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC) — wait for its new commit, or withdraw the note (on the ticket card, or here)' };
     const out = renderPrSummary(summary({ hold, waits: "Waiting on the fleet's fixes" }));
     expect(out).toContain("Waits: Waiting on the fleet's fixes");
     expect(out).toContain(`ON HOLD (NOTE_PENDING): ${hold.message}`);

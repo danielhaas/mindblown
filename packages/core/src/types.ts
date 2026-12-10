@@ -275,11 +275,15 @@ export interface LinkedPrState {
   };
   /**
    * ISO time the mirror's head was last pushed — set when the mirror is
-   * created and on `opened` / `synchronize` / `reopened`, kept otherwise.
-   * "No checks yet" within NO_CI_GRACE_MS of it means CI has not started,
-   * not that there is no CI (#750). Absent on older mirrors.
+   * created and when the head sha changes (core nextHeadSince), kept
+   * otherwise: a reopen is no push. "No checks yet" within NO_CI_GRACE_MS
+   * of it means CI has not started, not that there is no CI (#750); a note
+   * to the agent picked up after it holds the PR (core noteHold.ts).
+   * Absent on older mirrors.
    */
   headSince?: string;
+  /** The head commit `headSince` is about — a webhook with the same sha is no push. Absent on older mirrors. */
+  headSha?: string;
   /** ISO timestamp of the most recent webhook update. */
   lastSyncedAt: string;
 }

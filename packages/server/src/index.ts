@@ -88,6 +88,7 @@ import { runBlockerTriage } from './services/flagBlocker.js';
 import { runAutoCheck } from './services/asksInbox.js';
 import { runApprovalNotifications } from './services/approvalNotifications.js';
 import { MERGE_APPROVAL_SWEEP_MS, runMergeApprovals } from './services/prMergeApprovals.js';
+import { STUCK_NOTE_SWEEP_MS, runStuckNoteChecks } from './services/stuckNotes.js';
 import { runApprovalReviews } from './services/approvalReview.js';
 import { clearStaleObsoleteBadges, runAskObsoleteChecks } from './services/askObsoleteCheck.js';
 import { runReporterChecks } from './services/reporterCheck.js';
@@ -575,6 +576,18 @@ async function main(): Promise<void> {
     }
   };
   setInterval(mergeApprovalTick, MERGE_APPROVAL_SWEEP_MS);
+
+  // A note to the agent the fleet took but answered without a push holds its
+  // PR for good: after 6 h its author is asked to withdraw it or send another.
+  const stuckNoteTick = async (): Promise<void> => {
+    try {
+      const r = await runStuckNoteChecks();
+      if (r.stuck > 0) console.log(`[note-hold] stuck notes: ${r.stuck} newly asked about (${r.checked} checked)`);
+    } catch (err) {
+      console.error('[note-hold] stuck check caught unexpected error:', err);
+    }
+  };
+  setInterval(stuckNoteTick, STUCK_NOTE_SWEEP_MS);
 
   // ── Slack DMs (#690) ─────────────────────────────────────────
   // Every minute: each person with a verified Slack link gets a DM per

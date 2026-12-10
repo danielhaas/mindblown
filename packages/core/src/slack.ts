@@ -25,6 +25,7 @@ import type { PrSummary, PrWaiting } from './prMerge.js';
 import { BLOCKER_ASK_PREFIX, GATE_ASK_PREFIX, STEP_ASK_PREFIX } from './humanSteps.js';
 import { LINT_ASK_PREFIX } from './lint.js';
 import { obsoleteHintText } from './askObsolete.js';
+import { NOTE_HOLD_WAY_OUT } from './noteHold.js';
 
 /** A person's Slack link as the API returns it. */
 export interface SlackLinkView {
@@ -77,6 +78,8 @@ export interface SlackItem {
   mergeable?: boolean;
   /** A PR with merge conflicts — a Review… button: the dialog says who resolves them, and offers "Send back to the fleet" once the fleet gave up. */
   conflict?: boolean;
+  /** A PR on hold for a note to the agent — a Review… button: the dialog shows the note and offers "Withdraw note". */
+  held?: boolean;
   /** A deploy item with a "Mark deployed" button (#713). */
   markable?: boolean;
   /**
@@ -272,6 +275,7 @@ export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, front
       prUrl: slackSafeUrl(p.url),
       mergeable,
       ...(p.waits === 'Merge conflict' ? { conflict: true } : {}),
+      ...(p.hold ? { held: true } : {}),
       nodeIds: ps.map((x) => x.nodeId),
     };
   });
@@ -417,6 +421,9 @@ export const SLACK_MERGE_VIEW = 'mb_pr_merge_view';
 /** The dialog behind "Review…" on a conflicted fleet PR the fleet gave up on: its submit sends the PR back to the fleet. */
 export const SLACK_SEND_BACK_VIEW = 'mb_pr_send_back_view';
 
+/** The dialog behind "Review…" on a PR on hold for a note to the agent: its submit withdraws the note. */
+export const SLACK_WITHDRAW_NOTE_VIEW = 'mb_pr_withdraw_note_view';
+
 /** The modal behind "Answer…". */
 export const SLACK_ANSWER_VIEW = 'mb_ask_answer_view';
 
@@ -509,7 +516,7 @@ function itemActions(item: SlackItem, sub?: string): unknown[] {
   if (item.ref.kind === 'pr') {
     const out: unknown[] = [];
     if (item.mergeable) out.push(button(SLACK_ACTION.merge, 'Review & merge…', base, { style: 'primary' }));
-    else if (item.conflict) out.push(button(SLACK_ACTION.merge, 'Review…', base));
+    else if (item.conflict || item.held) out.push(button(SLACK_ACTION.merge, 'Review…', base));
     if (item.prUrl) out.push({ type: 'button', action_id: SLACK_ACTION.view, text: { type: 'plain_text', text: 'View PR' }, url: item.prUrl });
     return out;
   }
@@ -719,6 +726,30 @@ export function slackSendBackView(ctx: SlackMergeContext, pr: Pick<PrSummary, 'n
     private_metadata: JSON.stringify(ctx),
     title: { type: 'plain_text', text: 'Merge PR' },
     submit: { type: 'plain_text', text: 'Send back to the fleet' },
+    close: { type: 'plain_text', text: 'Cancel' },
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],
+  };
+}
+
+/**
+ * The merge dialog of a PR on hold for a note to the agent: no Merge, the
+ * note and what ends the hold — the fleet's push, or *Withdraw note* (a
+ * person with edit; the same withdrawal as the card's). The context is the
+ * merge dialog's.
+ */
+export function slackWithdrawNoteView(ctx: SlackMergeContext, pr: Pick<PrSummary, 'number'>, holdMessage: string): Record<string, unknown> {
+  const note = holdMessage.replace(` — ${NOTE_HOLD_WAY_OUT}`, '');
+  const text = [
+    `PR #${pr.number} can't be merged now. ${slackEscape(note)}.`,
+    'The hold ends with the fleet\'s new commit — a new message comes once it pushed its fixes and CI passed.',
+    'Or withdraw the note (on the ticket card, or here): *Withdraw note* ends the hold now — the fleet won\'t get the note, and the PR can be merged without its fixes.',
+  ].join('\n');
+  return {
+    type: 'modal',
+    callback_id: SLACK_WITHDRAW_NOTE_VIEW,
+    private_metadata: JSON.stringify(ctx),
+    title: { type: 'plain_text', text: 'Merge PR' },
+    submit: { type: 'plain_text', text: 'Withdraw note' },
     close: { type: 'plain_text', text: 'Cancel' },
     blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],
   };
