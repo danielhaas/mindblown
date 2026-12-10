@@ -119,6 +119,9 @@ vi.mock('../../services/webhooks.js', () => ({
   forgetAnswered: (...a: unknown[]) => forgetAnsweredMock(...a),
 }));
 vi.mock('../../ws.js', () => ({ broadcast: (...a: unknown[]) => broadcastMock(...a) }));
+const replacedMocks = vi.hoisted(() => ({ channel: vi.fn(async () => {}), dms: vi.fn(async () => 1) }));
+vi.mock('../../services/slackChannel.js', () => ({ slackChannelAnswered: replacedMocks.channel }));
+vi.mock('../../services/slack.js', () => ({ slackDmsReplaced: replacedMocks.dms }));
 
 import { asksRoutes } from '../asks.js';
 
@@ -156,15 +159,27 @@ beforeEach(() => {
   state.perm = { [MAP_ID]: 'edit', [OTHER]: 'edit', [LONE]: 'edit' };
   state.view = fullView;
   userId = 'u1';
-  replaceAsksMock.mockResolvedValue({ pushedAt: '2026-09-03T08:01:00.000Z', received: 1, removed: 0, kept: 0, opened: [] });
+  replaceAsksMock.mockResolvedValue({ pushedAt: '2026-09-03T08:01:00.000Z', received: 1, removed: 0, kept: 0, opened: [], replaced: [] });
 });
 
 describe('PUT /api/maps/:id/asks', () => {
+  it('an older ask a newer one replaced: its Slack channel post and DMs are told, the response names it', async () => {
+    const oldRow = { ask: { id: 'q-old', question: 'Old?' }, mapId: MAP_ID, status: 'answered', answeredBy: 'MindBlown', answer: { action: 'obsolete', by: 'MindBlown', decision: 'Replaced by a newer question — 2026-09-03', replacedBy: 'q1' } };
+    replaceAsksMock.mockResolvedValueOnce({ pushedAt: 'p', received: 2, removed: 0, kept: 0, opened: [], replaced: [{ mapId: MAP_ID, askId: 'q-old', row: oldRow }] });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks`, payload: doc });
+    await app.close();
+    expect(JSON.parse(res.body).replaced).toEqual(['q-old']);
+    await vi.waitFor(() => expect(replacedMocks.dms).toHaveBeenCalledWith(FLEET, MAP_ID, 'q-old'));
+    expect(replacedMocks.channel).toHaveBeenCalledWith(MAP_ID, 'q-old', oldRow);
+    expect(forgetAnsweredMock).toHaveBeenCalledWith(MAP_ID, 'q-old');
+  });
+
   it('stores the collector document on the map\'s fleet, every item on this map, and broadcasts', async () => {
     const app = await buildApp();
     const res = await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks`, payload: doc });
     expect(res.statusCode).toBe(200);
-    expect(JSON.parse(res.body)).toEqual({ pushedAt: '2026-09-03T08:01:00.000Z', received: 1, removed: 0, kept: 0, fleetId: FLEET });
+    expect(JSON.parse(res.body)).toEqual({ pushedAt: '2026-09-03T08:01:00.000Z', received: 1, removed: 0, kept: 0, replaced: [], fleetId: FLEET });
     expect(replaceAsksMock).toHaveBeenCalledWith(
       FLEET,
       MAP_ID,
@@ -573,7 +588,7 @@ describe('Where we need you (Onboarding 3/6)', () => {
 
   it('a push whose item names the person routes it once — a member\'s later routing stands — and an urgent one mails them right away', async () => {
     const item = { id: 'q1', question: 'Which bank account?', ask_to: 'vera@example.com', priority: 'P1', title: 'Billing' };
-    replaceAsksMock.mockResolvedValue({ pushedAt: 'p', received: 1, removed: 0, kept: 0, opened: [{ mapId: MAP_ID, ask: { ...openRow('q1').ask, ...item } }] });
+    replaceAsksMock.mockResolvedValue({ pushedAt: 'p', received: 1, removed: 0, kept: 0, opened: [{ mapId: MAP_ID, ask: { ...openRow('q1').ask, ...item } }], replaced: [] });
     const app = await buildApp();
     await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks`, payload: { meta: {}, items: [item] } });
     expect(routing.routes.get(`${MAP_ID}|q1`)).toMatchObject({ userId: 'v1', source: 'asker', urgent: true, notifiedAt: 'now' });
@@ -599,6 +614,7 @@ describe('Where we need you (Onboarding 3/6)', () => {
         { mapId: MAP_ID, ask: { ...openRow('q1').ask, who_knows: 'who set up the CDN' } },
         { mapId: MAP_ID, ask: { ...openRow('q2').ask, ask_to: 'Nobody Here' } },
       ],
+      replaced: [],
     });
     const app = await buildApp();
     await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks`, payload: { meta: {}, items: [{ id: 'q1', question: 'x' }] } });

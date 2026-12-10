@@ -40,6 +40,7 @@ import { syncNodeToGitHub } from './nodes.js';
 import { broadcast } from '../ws.js';
 import { emitOpenedAsks, forgetAnswered } from '../services/webhooks.js';
 import { slackChannelAnswered } from '../services/slackChannel.js';
+import { slackDmsReplaced } from '../services/slack.js';
 import { answerAccess, answerName, asksForMe, routeAsk, routeAskedPeople, suggestForAsk, unrouteAsk, type RouteInput } from '../services/askRouting.js';
 
 /** 135 items × ~2 kB today; room for the whole backlog, not for abuse. */
@@ -107,6 +108,18 @@ export async function announceAnswer(key: asksDb.AskKey, out: AnswerAskOutcome):
   else await broadcastFleetMaps(key.fleetId, event);
 }
 
+/**
+ * Older asks a push closed as replaced by a newer question (db replaceAsks):
+ * their DMs and channel posts say "Replaced by a newer question", no buttons.
+ */
+export async function announceReplaced(fleetId: string, replaced: asksDb.AskPushResult['replaced']): Promise<void> {
+  for (const r of replaced) {
+    void forgetAnswered(r.mapId, r.askId);
+    await slackChannelAnswered(r.mapId, r.askId, r.row);
+    await slackDmsReplaced(fleetId, r.mapId, r.askId);
+  }
+}
+
 async function sendAnswer(reply: FastifyReply, key: asksDb.AskKey, body: AskAnswerInput, userId: string | null) {
   try {
     const out = await answerAsk(key, body, userId);
@@ -138,11 +151,12 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
       return fail(reply, 409, 'NO_FLEET', `Map ${req.params.id} is not connected to a fleet. Connect it first (map Settings → Fleet, or update_map fleetId), then push again.`);
     }
     // Through a map route every item belongs to that map.
-    const { opened, ...result } = await asksDb.replaceAsks(fleetId, req.params.id, doc.items.map((ask) => ({ ask, mapId: req.params.id })), doc.meta);
+    const { opened, replaced, ...result } = await asksDb.replaceAsks(fleetId, req.params.id, doc.items.map((ask) => ({ ask, mapId: req.params.id })), doc.meta);
     void emitOpenedAsks(opened);
     await routeAskedPeople(opened);
+    void announceReplaced(fleetId, replaced);
     broadcast(req.params.id, { type: 'asks:updated', kind: 'push', pushedAt: result.pushedAt });
-    return reply.send({ ...result, fleetId });
+    return reply.send({ ...result, replaced: replaced.map((r) => r.askId), fleetId });
   });
 
   app.get<{ Params: { id: string }; Querystring: ListQuery }>('/api/maps/:id/asks', async (req, reply) => {
@@ -227,11 +241,12 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
     const connected = new Set((await fleetEntityDb.listFleetMaps(req.params.id)).map((m) => m.id));
     const stray = [...new Set(doc.items.map((a) => a.map_id).filter((m): m is string => !!m && !connected.has(m)))];
     if (stray.length > 0) return fail(reply, 400, 'VALIDATION_ERROR', `Items name maps not connected to this fleet: ${stray.join(', ')}`);
-    const { opened, ...result } = await asksDb.replaceAsks(req.params.id, null, doc.items.map((ask) => ({ ask, mapId: ask.map_id ?? null })), doc.meta);
+    const { opened, replaced, ...result } = await asksDb.replaceAsks(req.params.id, null, doc.items.map((ask) => ({ ask, mapId: ask.map_id ?? null })), doc.meta);
     void emitOpenedAsks(opened);
     await routeAskedPeople(opened);
+    void announceReplaced(req.params.id, replaced);
     await broadcastFleetMaps(req.params.id, { type: 'asks:updated', kind: 'push', pushedAt: result.pushedAt });
-    return reply.send({ ...result, fleetId: req.params.id });
+    return reply.send({ ...result, replaced: replaced.map((r) => r.askId), fleetId: req.params.id });
   });
 
   app.get<{ Params: { id: string }; Querystring: ListQuery }>('/api/fleets/:id/asks', async (req, reply) => {

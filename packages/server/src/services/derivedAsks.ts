@@ -119,6 +119,8 @@ import {
   decisionCommentBody,
   decisionLine,
   isObsoleteAnswer,
+  isReplacedAnswer,
+  replacedAsks,
   OBSOLETE_WORKER_NOTE,
   obsoleteCommentBody,
   obsoleteLine,
@@ -332,7 +334,12 @@ function activeVersionOf(versions: Version[]): Version | null {
   return defaultVersionForNewLeaf([`${GATE_VERSION_PREFIX}any`], versions);
 }
 
-/** The scope's open derived rows: minus snoozed ones, minus steps a collector's open question already covers. */
+/**
+ * The scope's open derived rows: minus snoozed ones, minus steps a
+ * collector's open question already covers, minus a row a newer one of the
+ * same kind on the same ticket replaces (derived rows of one kind are keyed
+ * per node or map, so this only guards the merge — two never stand at once).
+ */
 export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], now: Date = new Date()): Promise<AskRow[]> {
   const derived = await derivedAskRows(mapIds, now);
   if (derived.length === 0) return derived;
@@ -355,14 +362,18 @@ export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], 
   const nodeAnsweredAt = new Map<string, number>();
   for (const r of stored) {
     const nodeId = r.ask.unblocks?.node_id;
-    if (r.status !== 'answered' || !r.answeredAt || !nodeId || parseLintAskId(r.ask.id)) continue;
+    // MindBlown closing a replaced question is not a person looking at the node.
+    if (r.status !== 'answered' || !r.answeredAt || !nodeId || parseLintAskId(r.ask.id) || isReplacedAnswer(r.answer)) continue;
     const k = `${r.mapId ?? ''}|${nodeId}`;
     nodeAnsweredAt.set(k, Math.max(nodeAnsweredAt.get(k) ?? 0, Date.parse(r.answeredAt)));
   }
   const answeredSinceRun = (r: AskRow) =>
     !!parseLintAskId(r.ask.id) && (nodeAnsweredAt.get(`${r.mapId ?? ''}|${r.ask.unblocks.node_id}`) ?? 0) >= Date.parse(r.pushedAt);
+  // A newer row of the same kind on the same ticket replaces an older one (core replacedAsks).
+  const replaced = new Set(replacedAsks(derived).map((x) => x.older));
   return derived.filter(
     (r) =>
+      !replaced.has(r) &&
       !snoozed.has(rowKey(r)) &&
       !obsolete(r) &&
       !asked(r) &&

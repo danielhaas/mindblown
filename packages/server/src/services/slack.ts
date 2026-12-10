@@ -32,15 +32,19 @@ import {
   prSlackItems,
   deploySlackItems,
   type DeployState,
+  slackDoneMessage,
   slackItemMessage,
   slackItemSummary,
+  REPLACED_OUTCOME,
   slackLinkedMessage,
   slackResolvedMessage,
   validateSlackCode,
   validateSlackUserId,
+  type AskRow,
   type SlackItem,
   type SlackSettings,
 } from '@mindblown/core';
+import * as channelDb from '../db/slackChannel.js';
 import * as slackDb from '../db/slack.js';
 import * as mapDb from '../db/maps.js';
 import { userAnswerer } from '../db/answerer.js';
@@ -412,4 +416,62 @@ export async function runSlackRound(deps: SlackRoundDeps = defaultDeps): Promise
     }
   }
   return out;
+}
+
+/** The DM ledger's key of an ask (core askSlackItems). */
+export function askSlackKey(fleetId: string, mapId: string | null, askId: string): string {
+  return `ask:${mapId ?? `fleet:${fleetId}`}:${askId}`;
+}
+
+/**
+ * A newer question replaced this ask (core askObsolete.ts): its open DMs
+ * say so, without buttons. Closed first, as the sweep does, so a click or
+ * the sweep that got there first keeps its own line. Never throws.
+ */
+export async function slackDmsReplaced(fleetId: string, mapId: string | null, askId: string): Promise<number> {
+  if (!slackConfigured()) return 0;
+  const key = askSlackKey(fleetId, mapId, askId);
+  let edited = 0;
+  try {
+    for (const row of await slackDb.openSentByKey(key)) {
+      if (!(await slackDb.markResolved(row.userId, key))) continue;
+      if (!row.channel || !row.ts) continue;
+      const res = await updateMessage(row.channel, row.ts, slackDoneMessage(row.summary, REPLACED_OUTCOME));
+      if (res.ok) edited++;
+      else console.warn(`[slack] ${key}: replaced edit failed: ${res.error}`);
+    }
+  } catch (e) {
+    console.warn(`[slack] replaced ${key}: ${e instanceof Error ? e.message : e}`);
+  }
+  return edited;
+}
+
+/**
+ * Re-render the open DMs and channel posts of one open ask as it is now —
+ * the AI check's badge (row.obsoleteHint) added or changed. The buttons
+ * stay. A fleet-level ask (no map) is left as it is. Never throws.
+ */
+export async function slackAskRefresh(fleet: { id: string; name: string }, row: AskRow, mapName: string): Promise<number> {
+  if (!slackConfigured() || !row.mapId || row.status !== 'open') return 0;
+  const [item] = askSlackItems([row], new Map([[row.mapId, mapName]]), fleet, String(row.ask.answerer ?? ''), FRONTEND_URL);
+  if (!item) return 0;
+  const interactive = slackInteractive();
+  let edited = 0;
+  try {
+    for (const dm of await slackDb.openSentByKey(item.key)) {
+      if (!dm.channel || !dm.ts) continue;
+      const res = await updateMessage(dm.channel, dm.ts, slackItemMessage(item, { interactive }));
+      if (res.ok) edited++;
+      else console.warn(`[slack] ${item.key}: badge edit failed: ${res.error}`);
+    }
+    for (const p of await channelDb.openPosts(item.key)) {
+      const msg = slackItemMessage(item, { interactive, channel: { sub: p.subscriptionId, answerer: String(row.ask.answerer ?? '') || null } });
+      const res = await updateMessage(p.channel, p.ts, msg);
+      if (res.ok) edited++;
+      else console.warn(`[slack-channel] ${item.key}: badge edit in ${p.channel} failed: ${res.error}`);
+    }
+  } catch (e) {
+    console.warn(`[slack] refreshing ${item.key}: ${e instanceof Error ? e.message : e}`);
+  }
+  return edited;
 }

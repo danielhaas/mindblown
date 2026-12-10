@@ -14,6 +14,7 @@
  */
 
 import type { AskRouteView } from './askRouting.js';
+import type { AskObsoleteHint } from './askObsolete.js';
 
 export const ASK_ANSWERERS = ['Dan', 'Rita', 'Susi', 'Dana', 'Thomas', 'Kunde'] as const;
 export type AskAnswerer = (typeof ASK_ANSWERERS)[number];
@@ -117,6 +118,11 @@ export interface AskAnswerInput {
    * `done` closes it, `mine` keeps the step with the text as its next step.
    */
   next?: StepFollowUp;
+  /**
+   * Set by MindBlown only, on an `obsolete` answer: the newer question
+   * (its ask id) that replaced this one (core askObsolete.ts).
+   */
+  replacedBy?: string;
 }
 
 /** What a decision on a step row does to the ticket — see AskAnswerInput.next. */
@@ -154,6 +160,11 @@ export interface AskRow {
   writes: AskWrite[];
   /** Who the ask is routed to (Onboarding 3/6); absent = nobody named, the owner's. */
   route?: AskRouteView | null;
+  /**
+   * The AI check's badge (services/askObsoleteCheck.ts): this open question
+   * probably no longer applies. A suggestion only — the ask stays open.
+   */
+  obsoleteHint?: AskObsoleteHint | null;
   /**
    * True when a PROMPT-BLOCKED worker still has to get this answer: the
    * note into the ops pane stays claudia-side (tmux), the next tick reads

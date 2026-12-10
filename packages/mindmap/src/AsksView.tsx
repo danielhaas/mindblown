@@ -24,7 +24,9 @@ import {
   isDerivedAsk,
   isNoQuestion,
   isPersonStepAsk,
+  isReplacedAnswer,
   isStepOption,
+  obsoleteHintText,
   isVersionOnly,
   planAskWrites,
   proseMirrorToPlainText,
@@ -420,7 +422,7 @@ function DoneRow({ row, scope }: { row: AskRow; scope: FleetScope | null }) {
   return (
     <div style={{ fontSize: 13, padding: '6px 0', borderBottom: '1px solid #f1f5f9', color: '#475569' }}>
       <ProjectTag scope={scope} mapId={row.mapId} />
-      <b>{ref(a)}</b> {title(a)} · {row.answer?.action === 'obsolete' ? 'obsolete' : (STATUS_LABEL[row.status] ?? row.status)}
+      <b>{ref(a)}</b> {title(a)} · {isReplacedAnswer(row.answer) ? 'replaced by a newer question' : row.answer?.action === 'obsolete' ? 'obsolete' : (STATUS_LABEL[row.status] ?? row.status)}
       {row.answeredBy ? ` (${row.answeredBy}, ${fmtTime(row.answeredAt)})` : ''}
       {row.answer?.decision && row.answer.action !== 'obsolete' ? <div style={{ color: '#0f172a' }}>Decision: {row.answer.decision}</div> : null}
       {row.answer?.delegateTo ? <div>→ {row.answer.delegateTo}</div> : null}
@@ -610,6 +612,15 @@ export function AskCard({
         {askRoute && <Tag color="#7c3aed">{routeText(askRoute)}</Tag>}
       </div>
       <QuestionText ask={a} />
+      {row.obsoleteHint && (
+        <div
+          data-testid="ask-obsolete-hint"
+          title={`The AI check (${row.obsoleteHint.provider === 'anthropic' ? 'Claude' : row.obsoleteHint.provider}, ${fmtTime(row.obsoleteHint.checkedAt)}) — a suggestion: it never closes the question. Click Obsolete if it agrees.`}
+          style={{ marginTop: 4, fontSize: 12, color: '#92400e', background: '#fef3c7', borderRadius: 4, padding: '2px 8px', display: 'inline-block' }}
+        >
+          {obsoleteHintText(row.obsoleteHint)}
+        </div>
+      )}
       <div style={{ marginTop: 4, fontSize: 12, color: '#64748b', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
         {unb.length > 0 && <span>holds up:</span>}
         {unb}

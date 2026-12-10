@@ -272,6 +272,14 @@ export async function markResolved(userId: string, itemKey: string): Promise<boo
   return rows.length > 0;
 }
 
+/** Live DMs of one item, to everyone it went to — a replaced or re-badged question is edited in place. */
+export async function openSentByKey(itemKey: string): Promise<Array<{ userId: string; channel: string | null; ts: string | null; summary: string }>> {
+  return db
+    .select({ userId: slackMessages.userId, channel: slackMessages.channel, ts: slackMessages.ts, summary: slackMessages.summary })
+    .from(slackMessages)
+    .where(and(eq(slackMessages.itemKey, itemKey), isNull(slackMessages.resolvedAt)));
+}
+
 /** Undo a markResolved whose DM edit or write did not happen: the row is live again. */
 export async function reopenItem(userId: string, itemKey: string): Promise<void> {
   await db

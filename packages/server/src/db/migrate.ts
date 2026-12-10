@@ -2253,5 +2253,22 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS pr_merge_approvals_repo_idx ON pr_merge_approvals (repo, pr_number)`);
 
+  // ── Obsolete questions: the AI check (services/askObsoleteCheck.ts) ──
+  // The verdict per ask, keyed to the ticket state it read. A badge only.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ask_obsolete_checks (
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      ask_id TEXT NOT NULL,
+      node_id UUID NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+      node_updated_at TIMESTAMPTZ NOT NULL,
+      question_hash TEXT NOT NULL,
+      verdict TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      checked_at TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY (map_id, ask_id)
+    )
+  `);
+
   console.log('[db] Migrations complete.');
 }
