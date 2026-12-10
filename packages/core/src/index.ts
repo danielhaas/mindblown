@@ -294,6 +294,19 @@ export type {
   AskDigest,
   QuestionParts,
 } from './asks.js';
+export {
+  REPLACED_BY_NAME,
+  REPLACED_OUTCOME,
+  replacedLine,
+  isReplacedAnswer,
+  replacedAnswer,
+  sameQuestionSlot,
+  replacedAsks,
+  OBSOLETE_CHECK_AFTER_MS,
+  obsoleteHintText,
+  sanitizeObsoleteVerdict,
+} from './askObsolete.js';
+export type { AskObsoleteHint, AskObsoleteVerdict } from './askObsolete.js';
 export { mayAnswerRouted, isUrgentAsk, matchMember, suggestAnswerers } from './askRouting.js';
 export type { AskRouteView, RoutingMember, AttributionSignal, AnswererSuggestion, AskHelpItem, AskSuggestResult } from './askRouting.js';
 

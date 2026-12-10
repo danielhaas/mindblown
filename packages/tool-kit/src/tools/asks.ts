@@ -4,7 +4,7 @@
  * `leidang-asks-apply` writes it, and sum a round up.
  */
 import { z } from 'zod';
-import { digestAsks, formatAskDigest, isNoQuestion, isVersionOnly, planAskWrites, sortAsks } from '@mindblown/core';
+import { digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, obsoleteHintText, planAskWrites, sortAsks } from '@mindblown/core';
 import type { AskHelpItem, AskRouteView, AskRow } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListResult } from '../backend.js';
@@ -70,13 +70,15 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
     if (a.priority) bits.push(a.priority);
     if (a.idle_hours != null) bits.push(`idle ${a.idle_hours}h`);
     bits.push(`[${a.hint}]`);
-    if (r.status !== 'open') bits.push(`[${r.status}${r.answeredBy ? ` by ${r.answeredBy}` : ''}${r.answeredAt ? ` ${r.answeredAt.slice(0, 10)}` : ''}]`);
+    if (r.status !== 'open') bits.push(`[${isReplacedAnswer(r.answer) ? 'replaced by a newer question' : r.status}${r.answeredBy ? ` by ${r.answeredBy}` : ''}${r.answeredAt ? ` ${r.answeredAt.slice(0, 10)}` : ''}]`);
     if (a.moot) bits.push('MOOT');
     if (a.stale) bits.push('STALE (ticket closed)');
     if (r.workerPending) bits.push('worker note pending');
     if (r.route) bits.push(routeLabel(r.route));
     lines.push(`- ${projectOf(r, names)}${ids(r)} ${title(r).slice(0, 80)} · ${bits.join(' · ')}`);
     lines.push(`  Question (${a.question_author ?? '?'}): ${a.question.slice(0, 400)}`);
+    // The AI check's suggestion — the ask stays open until a person answers or marks it obsolete.
+    if (r.obsoleteHint) lines.push(`  ⚠ ${obsoleteHintText(r.obsoleteHint)} (AI suggestion — answer_ask action=obsolete if it agrees)`);
     if (a.options.length > 0) lines.push(`  Options: ${a.options.join(' | ')}`);
     const unb: string[] = [];
     if (a.unblocks.node_id) unb.push(`node ${a.unblocks.node_id}${a.unblocks.node_status ? ` (${a.unblocks.node_status})` : ''}`);

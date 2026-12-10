@@ -54,6 +54,23 @@ describe('list_asks', () => {
   });
 });
 
+describe('list_asks: obsolete questions', () => {
+  it('shows the AI check\'s badge on an open ask, and a replaced ask as replaced', async () => {
+    const items = [
+      row(ask(), { obsoleteHint: { reason: 'The migration PR merged.', provider: 'ollama', checkedAt: '2026-09-04T07:00:00Z' } }),
+      row(ask({ id: '#7', ticket: 7, title: '#7 Old' }), {
+        status: 'answered', answeredBy: 'MindBlown', answeredAt: '2026-09-04T08:00:00Z',
+        answer: { action: 'obsolete', by: 'MindBlown', decision: 'Replaced by a newer question — 2026-09-04', replacedBy: '#8' },
+      }),
+    ];
+    const backend = { listAsks: async () => listResult(items) } as unknown as ToolBackend;
+    const out = await listAsksTool.handler(backend, { mapId: 'm1', status: 'all' } as never);
+    expect(out).toContain('⚠ Probably obsolete: The migration PR merged. (AI suggestion');
+    expect(out).toContain('[replaced by a newer question by MindBlown 2026-09-04]');
+    expect(out).toContain('Decision: Replaced by a newer question — 2026-09-04');
+  });
+});
+
 describe('answer_ask', () => {
   it('forwards the answer and reports every write', async () => {
     const calls: unknown[][] = [];

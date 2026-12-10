@@ -24,6 +24,7 @@ import type { PendingApproval } from './approval.js';
 import type { PrSummary, PrWaiting } from './prMerge.js';
 import { BLOCKER_ASK_PREFIX, GATE_ASK_PREFIX, STEP_ASK_PREFIX } from './humanSteps.js';
 import { LINT_ASK_PREFIX } from './lint.js';
+import { obsoleteHintText } from './askObsolete.js';
 
 /** A person's Slack link as the API returns it. */
 export interface SlackLinkView {
@@ -103,6 +104,8 @@ export interface SlackItem {
   url: string;
   /** The tickets it is about: an ask's node, a PR's tickets (#752 — a PR DM takes in their blocker asks). */
   nodeIds?: string[];
+  /** The AI check's badge on an ask, "Probably obsolete: <reason>" — a context line next to the buttons. */
+  obsoleteHint?: string | null;
 }
 
 /**
@@ -184,6 +187,7 @@ export function askSlackItems(
     const nodeId = r.ask.unblocks?.node_id ?? null;
     out.push({
       ...(nodeId ? { nodeIds: [nodeId] } : {}),
+      ...(r.obsoleteHint ? { obsoleteHint: obsoleteHintText(r.obsoleteHint) } : {}),
       key: `ask:${mapId ?? `fleet:${fleet.id}`}:${r.ask.id}`,
       kind: 'ask',
       ref: { kind: 'ask', fleetId: fleet.id, mapId, askId: r.ask.id },
@@ -558,6 +562,8 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean;
   const blocks: unknown[] = [{ type: 'section', text: { type: 'mrkdwn', text: `${shorten(lines.join('\n'), SLACK_TEXT_MAX - link.length - 1)}\n${link}` } }];
   const actions = opts.interactive ? itemActions(item, opts.channel?.sub) : [];
   if (actions.length > 0) blocks.push({ type: 'actions', elements: actions });
+  // The AI check's suggestion (never a close): next to the buttons, Obsolete among them.
+  if (item.obsoleteHint) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: shorten(`⚠ ${slackEscape(item.obsoleteHint)}`, SLACK_TEXT_MAX) }] });
   return { text: `${head}: ${slackItemSummary(item)}`, blocks };
 }
 

@@ -52,6 +52,8 @@ import {
   slackTicketState,
   webhookNodeRef,
   isObsoleteAnswer,
+  isReplacedAnswer,
+  REPLACED_OUTCOME,
   withApproverRole,
 } from '@mindblown/core';
 import type { AskRow, Node as CoreNode, SlackChannelPost, SlackMessage, SlackTicketState, WebhookPayload } from '@mindblown/core';
@@ -448,6 +450,7 @@ export async function slackTicketRefresh(node: CoreNode): Promise<void> {
 /** The line an answered question's channel message is rewritten to. */
 export function answeredLine(row: Pick<AskRow, 'status' | 'answeredBy' | 'answer'>): string | null {
   const by = row.answeredBy ?? 'Someone';
+  if (row.status === 'answered' && isReplacedAnswer(row.answer)) return REPLACED_OUTCOME;
   if (row.status === 'answered' && isObsoleteAnswer(row.answer)) return `${by} marked this obsolete`;
   if (row.status === 'answered') return `${by} answered: ${row.answer?.decision ?? ''}`.trim();
   if (row.status === 'later') return `${by}: later`;

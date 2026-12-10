@@ -89,6 +89,7 @@ import { runAutoCheck } from './services/asksInbox.js';
 import { runApprovalNotifications } from './services/approvalNotifications.js';
 import { MERGE_APPROVAL_SWEEP_MS, runMergeApprovals } from './services/prMergeApprovals.js';
 import { runApprovalReviews } from './services/approvalReview.js';
+import { runAskObsoleteChecks } from './services/askObsoleteCheck.js';
 import { runReporterChecks } from './services/reporterCheck.js';
 import { pinnedGit, setRunningGit, signalSelfDeploy } from './services/selfDeploy.js';
 import { digestConfig, runDigestMails } from './services/digestMail.js';
@@ -886,6 +887,34 @@ async function main(): Promise<void> {
     }
   };
   setInterval(dailyLintTick, DIGEST_MAIL_INTERVAL_MS);
+
+  // ── Obsolete questions: the AI check (services/askObsoleteCheck.ts) ──
+  // Once a day from 07:00 (DIGEST_MAIL_TZ), after the self-check: asks open
+  // over a day whose ticket changed since their last check go to the map's
+  // model, at most OBSOLETE_CHECKS_PER_RUN, oldest first. A
+  // "probably obsolete" verdict is a badge only — it never closes an ask.
+  // No-op without an LLM. A restart may run it again that day; the cache
+  // keeps it from asking about an unchanged ticket twice.
+  const OBSOLETE_CHECK_HOUR = 7;
+  let obsoleteCheckDay: string | null = null;
+  let obsoleteCheckRunning = false;
+  const obsoleteCheckTick = async (): Promise<void> => {
+    const now = new Date();
+    const day = localDay(now, lintCfg.timeZone);
+    if (obsoleteCheckRunning || obsoleteCheckDay === day || localHour(now, lintCfg.timeZone) < OBSOLETE_CHECK_HOUR) return;
+    obsoleteCheckRunning = true;
+    try {
+      const r = await runAskObsoleteChecks(now);
+      obsoleteCheckDay = day;
+      if (r.asked > 0 || r.errors.length > 0) console.log(`[ask-obsolete] asked=${r.asked} flagged=${r.flagged} cached=${r.cached} errors=${r.errors.length}`);
+      for (const err of r.errors.slice(0, 5)) console.warn(`[ask-obsolete] ${err}`);
+    } catch (err) {
+      console.error('[ask-obsolete] tick caught unexpected error:', err);
+    } finally {
+      obsoleteCheckRunning = false;
+    }
+  };
+  setInterval(obsoleteCheckTick, DIGEST_MAIL_INTERVAL_MS);
 
   // ── Trash garbage collection (#107) ────────────────────────────
   // Soft-deleted nodes get hard-deleted after the retention window. Also

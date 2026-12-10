@@ -818,6 +818,27 @@ export const asks = pgTable(
   (t) => [unique('asks_fleet_ask_map_uq').on(t.fleetId, t.askId, t.mapId).nullsNotDistinct()],
 );
 
+// The AI check of a question open more than a day (services/askObsoleteCheck.ts):
+// is it still relevant? One row per (map, ask id) — pushed or derived ask —
+// keyed to the ticket's state it read (the node's updated_at and the
+// question's hash): until either changes the AI is not asked again. A
+// `probably_obsolete` verdict is a badge only; it never closes the ask.
+export const askObsoleteChecks = pgTable(
+  'ask_obsolete_checks',
+  {
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    askId: text('ask_id').notNull(),
+    nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
+    nodeUpdatedAt: timestamp('node_updated_at', { withTimezone: true }).notNull(),
+    questionHash: text('question_hash').notNull(),
+    verdict: text('verdict').notNull(), // relevant | probably_obsolete
+    reason: text('reason').notNull(),
+    provider: text('provider').notNull(),
+    checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.askId] })],
+);
+
 // Who an ask is routed to (Onboarding 3/6): one map member (view access
 // included) or anyone on the map. Apart from `asks` because a push rewrites
 // those rows and an open derived ask (services/derivedAsks.ts) has none.

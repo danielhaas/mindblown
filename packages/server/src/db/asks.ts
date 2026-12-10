@@ -17,6 +17,7 @@ import { and, eq, gte, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { SQL } from 'drizzle-orm';
 import { db } from './connection.js';
 import { asks, asksPushes } from './schema.js';
+import { REPLACED_BY_NAME, replacedAnswer, replacedAsks } from '@mindblown/core';
 import type { Ask, AskAnswerInput, AskDocumentMeta, AskRow, AskStatus, AskWrite } from '@mindblown/core';
 
 /** Answered rows outlive the question this long — long enough for a weekly digest. */
@@ -55,6 +56,8 @@ export interface AskPushResult {
   kept: number;
   /** Asks this push opened — new, or a fleet worker's next question (reopensOnNewText). */
   opened: Array<{ mapId: string | null; ask: Ask }>;
+  /** Older open asks a newly opened one replaced (core askObsolete.ts): closed as obsolete by MindBlown. */
+  replaced: Array<{ mapId: string | null; askId: string; row: AskRow }>;
 }
 
 export interface AskPushMeta {
@@ -117,6 +120,13 @@ export function pusherOf(meta: AskDocumentMeta): string | null {
  * ASK_ORPHAN_MS. A
  * fleet worker's new question under an answered id opens again
  * (reopensOnNewText); the same text pushed again stays answered.
+ *
+ * A newly opened ask replaces an older open ask of the same ticket (node or
+ * forge number) from the same source — the fleet worker or the collector,
+ * and the same collector (pushed_by): the older one is closed as an
+ * Obsolete answer by MindBlown, «Replaced by a newer question — date»
+ * (core replacedAsks). Only the ledger is written: the ticket's blocker is
+ * the newer question's now, so nothing on the node or the forge changes.
  */
 export async function replaceAsks(
   fleetId: string,
@@ -181,11 +191,29 @@ export async function replaceAsks(
       // first_seen_at is `now` exactly when the row was inserted or reopened by this push.
       else if (row && new Date(row.firstSeenAt).getTime() === now.getTime()) opened.push({ mapId: itemMap, ask: a });
     }
+    const replaced: AskPushResult['replaced'] = [];
+    if (opened.length > 0) {
+      const fresh = new Set(opened.map((o) => keyOf(o.ask.id, o.mapId)));
+      const sameCollector = by ? sql`(${asks.pushedBy} IS NULL OR ${asks.pushedBy} = ${by})` : sql`true`;
+      const open = (await tx.select().from(asks).where(and(covered, sameCollector, eq(asks.status, 'open')))).map(toRow);
+      const date = now.toISOString().slice(0, 10);
+      for (const { older, newer } of replacedAsks(open, (r) => fresh.has(keyOf(r.ask.id, r.mapId ?? null)))) {
+        const answer = replacedAnswer(newer.ask.id, date);
+        const writes: AskWrite[] = [{ kind: 'ledger-only', target: older.ask.id, detail: `${answer.decision} (${newer.ask.id})`, done: true }];
+        const k: AskKey = { fleetId, mapId: older.mapId ?? null, askId: older.ask.id };
+        const [row] = await tx
+          .update(asks)
+          .set({ status: 'answered', answer, answeredBy: REPLACED_BY_NAME, answeredAt: now, writes, workerPending: false })
+          .where(and(keyWhere(k), eq(asks.status, 'open')))
+          .returning();
+        if (row) replaced.push({ mapId: k.mapId, askId: k.askId, row: toRow(row) });
+      }
+    }
     await tx
       .insert(asksPushes)
       .values({ fleetId, mapId, pushedAt: now, meta })
       .onConflictDoUpdate({ target: [asksPushes.fleetId, asksPushes.mapId], set: { pushedAt: now, meta } });
-    return { pushedAt: now.toISOString(), received: items.length, removed, kept, opened };
+    return { pushedAt: now.toISOString(), received: items.length, removed, kept, opened, replaced };
   });
 }
 
