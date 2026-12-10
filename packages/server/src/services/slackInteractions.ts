@@ -15,13 +15,17 @@
  */
 import {
   approvalSlackItems,
+  BLOCKER_ASK_OPTIONS,
+  blockerAskId,
   decodeSlackAction,
   parseSlackAnswerContext,
   parseSlackMergeContext,
   SLACK_ACTION,
   SLACK_ANSWER_VIEW,
   SLACK_MERGE_VIEW,
+  SLACK_SEND_BACK_VIEW,
   slackMergeView,
+  slackSendBackView,
   slackOffersWhenCiPasses,
   slackTime,
   slackEscape,
@@ -40,7 +44,7 @@ import { openView, postEphemeral, updateMessage, updateView } from '../lib/slack
 import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from './asks.js';
 import { fleetInbox, resolveFleetAnswer } from './asksInbox.js';
 import { approverRefusal, approveTicket, listPendingApprovals, rejectTicket, type ApprovalOutcome } from './approvals.js';
-import { mergePr, mergerRefusal, prSummary } from './prMerge.js';
+import { fleetGaveUpOnConflict, mergePr, mergerRefusal, prSummary } from './prMerge.js';
 import { markDeployedLanded } from './landedCheck.js';
 import * as permDb from '../db/permissions.js';
 import type { DeployedResult } from '@mindblown/core';
@@ -124,6 +128,15 @@ export function handleSlackInteraction(payload: unknown, hooks: SlackInteraction
         after: () => performMerge(slackUser, ctx.channel, ctx.ts, ctx.value, ctx.headSha, viewId, !!ctx.whenCiPasses),
       };
     }
+    if (view.callback_id === SLACK_SEND_BACK_VIEW) {
+      const ctx = parseSlackMergeContext(view.private_metadata);
+      if (!ctx || ctx.value.ref.kind !== 'pr') return NOTHING;
+      const viewId = s(view.id);
+      return {
+        ack: { response_action: 'update', view: noteView(`⏳ Sending PR #${ctx.value.ref.number} back to the fleet…`) },
+        after: () => performSendBack(hooks, slackUser, ctx.channel, ctx.ts, ctx.value, viewId),
+      };
+    }
     if (view.callback_id !== SLACK_ANSWER_VIEW) return NOTHING;
     const ctx = parseSlackAnswerContext(view.private_metadata);
     const text = s(obj(obj(obj(obj(view.state).values).answer).text).value)?.trim();
@@ -195,6 +208,11 @@ async function openMerge(slackUser: string, triggerId: string, value: SlackActio
   // A conflict refuses every submit: say so instead of offering Merge. mergeRefusal stays the guard (the head can move);
   // null (the forge is still computing) opens the dialog as before.
   if (pr.mergeable === false) {
+    // The fleet gave up (its conflict blocker, no fix run): offer to send it back. While it still fixes: no second run on top.
+    if (pr.worker && (await fleetGaveUpOnConflict(mapId, nodeId, number))) {
+      await updateView(viewId, slackSendBackView({ value: { key: value.key, ref: value.ref }, channel, ts, headSha: pr.headSha }, pr));
+      return;
+    }
     const next = pr.worker
       ? 'The fleet resolves them by itself (its conflict fix run); a new message comes once the PR can be merged again.'
       : 'Resolve the conflicts on the branch, or close the PR.';
@@ -226,16 +244,8 @@ async function performMerge(
   whenCiPasses = false,
 ): Promise<void> {
   if (value.ref.kind !== 'pr') return;
-  // The outcome goes into the dialog; an ephemeral only when that fails (closed already: not_found, expected).
   // A merge needs no fallback: the DM edit says it.
-  const tell = async (text: string, fallback = true): Promise<void> => {
-    if (viewId) {
-      const res = await updateView(viewId, noteView(text));
-      if (res.ok) return;
-      if (res.error !== 'not_found') console.warn(`[slack] ${value.key}: merge dialog update failed: ${res.error}`);
-    }
-    if (fallback) await postEphemeral(channel, slackUser, text);
-  };
+  const tell = dialogTeller(slackUser, channel, value, viewId);
   let claimed = false;
   try {
     const userId = await slackDb.linkedPerson(slackUser);
@@ -300,6 +310,86 @@ async function performMerge(
 }
 
 /**
+ * The outcome goes into the dialog, which stays open as the progress view;
+ * an ephemeral only when that fails (closed already: not_found, expected)
+ * and `fallback` is on.
+ */
+function dialogTeller(slackUser: string, channel: string, value: SlackActionValue, viewId: string | null) {
+  return async (text: string, fallback = true): Promise<void> => {
+    if (viewId) {
+      const res = await updateView(viewId, noteView(text));
+      if (res.ok) return;
+      if (res.error !== 'not_found') console.warn(`[slack] ${value.key}: merge dialog update failed: ${res.error}`);
+    }
+    if (fallback) await postEphemeral(channel, slackUser, text);
+  };
+}
+
+/**
+ * "Send back to the fleet" on a conflicted fleet PR the fleet gave up on:
+ * the answer "Fleet can fix it" on the worker's conflict blocker, through
+ * the same ask answer as the blocker's own button (writeAsk — the same
+ * person checks, the same writes). The DM's ledger row is the lock, as for
+ * a merge; the dialog stays open as the progress view.
+ */
+async function performSendBack(
+  hooks: SlackInteractionHooks,
+  slackUser: string,
+  channel: string,
+  ts: string,
+  value: SlackActionValue,
+  viewId: string | null,
+): Promise<void> {
+  if (value.ref.kind !== 'pr') return;
+  const tell = dialogTeller(slackUser, channel, value, viewId);
+  let claimed = false;
+  try {
+    const userId = await slackDb.linkedPerson(slackUser);
+    if (!userId) {
+      await tell(NOT_LINKED);
+      return;
+    }
+    const summary = await slackDb.sentSummary(userId, value.key);
+    if (summary === null) {
+      await tell('This message is out of date — nothing sent. Look in MindBlown.');
+      return;
+    }
+    const { mapId, nodeId, number } = value.ref;
+    const gaveUp = await fleetGaveUpOnConflict(mapId, nodeId, number);
+    if (!gaveUp) {
+      await tell(`Nothing sent: the fleet is on PR #${number} again, or its blocker changed. Look in MindBlown.`);
+      return;
+    }
+    const ask: SlackActionValue = { key: value.key, ref: { kind: 'ask', fleetId: gaveUp.fleetId, mapId, askId: blockerAskId(nodeId) } };
+    // The clicker's right first: a refused submit must not hold the lock.
+    const denied = await refusal(userId, ask);
+    if (denied) {
+      await tell(`Nothing sent: ${denied}`);
+      return;
+    }
+    if (!(await slackDb.markResolved(userId, value.key))) {
+      await tell('Already handled — nothing sent.');
+      return;
+    }
+    claimed = true;
+    const out = await writeAsk(hooks, userId, ask, 'option', BLOCKER_ASK_OPTIONS[0], (by) => `${by} sent PR #${number} back to the fleet (merge conflict)`);
+    if ('refused' in out) {
+      await slackDb.reopenItem(userId, value.key);
+      claimed = false;
+      await tell(`Nothing sent: ${out.refused}`);
+      return;
+    }
+    claimed = false;
+    await tell('✅ Sent back to the fleet — a new message comes once the fixed PR can be merged', false);
+    const res = await updateMessage(channel, ts, slackDoneMessage(summary, out.line));
+    if (!res.ok) console.warn(`[slack] ${value.key}: sent back, but the DM edit failed: ${res.error}`);
+  } catch (err) {
+    console.error(`[slack] send-back of ${value.key} failed${claimed ? ' (row left closed)' : ''}:`, err);
+    await tell('Something went wrong — check MindBlown before trying again.').catch(() => {});
+  }
+}
+
+/**
  * The ledger row behind the clicked message: the clicker's own DM
  * (slack_messages), or a team channel's post (slack_channel_posts, #692)
  * — there anyone may click, as themselves.
@@ -334,7 +424,15 @@ async function refusal(userId: string, value: SlackActionValue): Promise<string 
 /** The write a click asks for: the outcome line for the DM, or why not (and, for a changed ticket, its DM afresh). */
 type Outcome = { line: string } | { refused: string; refresh?: SlackMessage };
 
-async function writeAsk(hooks: SlackInteractionHooks, userId: string, value: SlackActionValue, act: Act, decision: string | undefined): Promise<Outcome> {
+async function writeAsk(
+  hooks: SlackInteractionHooks,
+  userId: string,
+  value: SlackActionValue,
+  act: Act,
+  decision: string | undefined,
+  /** The DM's outcome line, if not "<who> answered: <decision>". */
+  said?: (by: string) => string,
+): Promise<Outcome> {
   if (value.ref.kind !== 'ask') return { refused: 'That button does not fit this item.' };
   const { fleetId, mapId, askId } = value.ref;
   const key = await resolveFleetAnswer(userId, fleetId, askId, mapId ?? '');
@@ -355,7 +453,7 @@ async function writeAsk(hooks: SlackInteractionHooks, userId: string, value: Sla
     throw err;
   }
   await hooks.announceAnswer(key, out);
-  const line = act === 'later' ? `${by}: later` : `${by} answered: ${decision}`;
+  const line = said ? said(by) : act === 'later' ? `${by}: later` : `${by} answered: ${decision}`;
   return { line: out.ok ? line : `${line} (not every write landed — check MindBlown)` };
 }
 

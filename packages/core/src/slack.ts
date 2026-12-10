@@ -74,6 +74,8 @@ export interface SlackItem {
   prUrl?: string | null;
   /** A PR the forge would merge if a person says so (not CI red / a conflict) — the Review & merge button. */
   mergeable?: boolean;
+  /** A PR with merge conflicts — a Review… button: the dialog says who resolves them, and offers "Send back to the fleet" once the fleet gave up. */
+  conflict?: boolean;
   /** A deploy item with a "Mark deployed" button (#713). */
   markable?: boolean;
   /**
@@ -265,6 +267,7 @@ export function prSlackItems(list: PrWaiting[], maps: Map<string, string>, front
       url: `${frontendUrl}/?map=${p.mapId}&node=${p.nodeId}`,
       prUrl: slackSafeUrl(p.url),
       mergeable,
+      ...(p.waits === 'Merge conflict' ? { conflict: true } : {}),
       nodeIds: ps.map((x) => x.nodeId),
     };
   });
@@ -405,6 +408,9 @@ export const SLACK_ACTION = {
 /** The dialog behind "Review & merge…" (#711). */
 export const SLACK_MERGE_VIEW = 'mb_pr_merge_view';
 
+/** The dialog behind "Review…" on a conflicted fleet PR the fleet gave up on: its submit sends the PR back to the fleet. */
+export const SLACK_SEND_BACK_VIEW = 'mb_pr_send_back_view';
+
 /** The modal behind "Answer…". */
 export const SLACK_ANSWER_VIEW = 'mb_ask_answer_view';
 
@@ -497,6 +503,7 @@ function itemActions(item: SlackItem, sub?: string): unknown[] {
   if (item.ref.kind === 'pr') {
     const out: unknown[] = [];
     if (item.mergeable) out.push(button(SLACK_ACTION.merge, 'Review & merge…', base, { style: 'primary' }));
+    else if (item.conflict) out.push(button(SLACK_ACTION.merge, 'Review…', base));
     if (item.prUrl) out.push({ type: 'button', action_id: SLACK_ACTION.view, text: { type: 'plain_text', text: 'View PR' }, url: item.prUrl });
     return out;
   }
@@ -684,6 +691,28 @@ export function slackMergeView(ctx: SlackMergeContext, pr: PrSummary): Record<st
       ...(files ? [{ type: 'section', text: { type: 'mrkdwn', text: shorten(`*Files*\n${files}${pr.filesTotal > 12 ? `\n… ${pr.filesTotal - 12} more` : ''}`, SLACK_TEXT_MAX) } }] : []),
       { type: 'context', elements: [{ type: 'mrkdwn', text: pin }] },
     ],
+  };
+}
+
+/**
+ * The merge dialog of a conflicted fleet PR the fleet gave up on: no Merge,
+ * a "Send back to the fleet" submit instead — the answer "Fleet can fix it"
+ * on the worker's conflict blocker. The context is the merge dialog's.
+ */
+export function slackSendBackView(ctx: SlackMergeContext, pr: Pick<PrSummary, 'number' | 'base'>): Record<string, unknown> {
+  const text = [
+    `PR #${pr.number} has merge conflicts with its base \`${slackEscape(pr.base)}\` — it can't be merged.`,
+    'The fleet gave up on resolving the conflicts.',
+    '*Send back to the fleet* answers its blocker "Fleet can fix it": the fleet works on the PR again, and a new message comes once it can be merged.',
+  ].join('\n');
+  return {
+    type: 'modal',
+    callback_id: SLACK_SEND_BACK_VIEW,
+    private_metadata: JSON.stringify(ctx),
+    title: { type: 'plain_text', text: 'Merge PR' },
+    submit: { type: 'plain_text', text: 'Send back to the fleet' },
+    close: { type: 'plain_text', text: 'Cancel' },
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text } }],
   };
 }
 
