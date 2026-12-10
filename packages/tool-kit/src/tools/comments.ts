@@ -17,9 +17,11 @@ export function renderComment(c: NodeComment): string {
   const who = c.userName || c.userId;
   const when = c.createdAt.slice(0, 16).replace('T', ' ');
   const tag =
-    c.kind === 'fleet-note'
-      ? ` (note to the agent, ${c.deliveredAt ? `picked up ${hhmm(c.deliveredAt)} UTC` : 'not picked up yet'})`
-      : '';
+    c.kind !== 'fleet-note'
+      ? ''
+      : c.withdrawnAt
+        ? ` (note to the agent, withdrawn ${hhmm(c.withdrawnAt)} UTC)`
+        : ` (note to the agent, ${c.deliveredAt ? `picked up ${hhmm(c.deliveredAt)} UTC` : 'not picked up yet'})`;
   return `[${c.id}] ${when} ${who}${tag}: ${c.text}`;
 }
 
@@ -32,7 +34,9 @@ export const addNoteToAgentTool = defineTool({
     'added to the brief — the work so far is kept (unlike flag_blocker, which',
     'stops and discards). The note is handed over as written by you. Needs',
     'edit on the map. Shows on the card as a note to the agent, "sent" until',
-    'the worker picks it up.',
+    'the worker picks it up. Until the fleet pushes a new commit after the',
+    "note, the ticket's PR can't be merged by a person (NOTE_PENDING), and a",
+    'standing "merge when CI passes" lapses.',
   ].join('\n'),
   schema: {
     mapId: z.string().describe('The map ID'),
@@ -89,4 +93,25 @@ export const ackNoteToAgentTool = defineTool({
   },
 });
 
-export const commentTools = [addNoteToAgentTool, listNotesToAgentTool, ackNoteToAgentTool];
+export const withdrawNoteToAgentTool = defineTool({
+  name: 'withdraw_note_to_agent',
+  description: [
+    'Withdraw a note to the agent. A note newer than the PR head holds the',
+    "ticket's PR from every person's merge until the fleet pushes a new commit",
+    '(NOTE_PENDING); withdrawing it ends that hold, and the agent no longer',
+    "gets it. Recorded in the ticket's history. Any person with edit on the",
+    'map may withdraw a note, not only its author. Only on a person\'s explicit',
+    'decision.',
+  ].join('\n'),
+  schema: {
+    mapId: z.string().describe('The map ID'),
+    nodeId: z.string().describe('The ticket (node) ID'),
+    commentId: z.string().describe('The note id (list_notes_to_agent)'),
+  },
+  handler: async (backend, { mapId, nodeId, commentId }) => {
+    const c = await backend.withdrawFleetNote(mapId, nodeId, commentId);
+    return `Note withdrawn — it no longer holds the PR.\n${renderComment(c)}`;
+  },
+});
+
+export const commentTools = [addNoteToAgentTool, listNotesToAgentTool, ackNoteToAgentTool, withdrawNoteToAgentTool];

@@ -1091,6 +1091,9 @@ export interface NodeComment {
   kind: CommentKind;
   /** fleet-note: when the worker picked it up; null until then (always null for a plain comment). */
   deliveredAt: string | null;
+  /** fleet-note: withdrawn by a person with edit — it no longer holds the PR or goes to the agent. Absent/null = not withdrawn. */
+  withdrawnAt?: string | null;
+  withdrawnBy?: string | null;
   createdAt: string;
   updatedAt: string;
 }

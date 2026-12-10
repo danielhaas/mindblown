@@ -464,6 +464,11 @@ export const comments = pgTable('comments', {
   kind: text('kind').notNull().default('comment'),
   // fleet-note: when the fleet worker picked it up; null until then.
   deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+  // fleet-note: withdrawn by a person with edit — ends the merge hold, not handed to the agent.
+  withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+  withdrawnBy: uuid('withdrawn_by').references(() => users.id, { onDelete: 'set null' }),
+  // fleet-note: the PR that merged while no worker had picked the note up (the follow-up ask to its author).
+  missedByPr: integer('missed_by_pr'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

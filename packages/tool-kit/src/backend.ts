@@ -869,6 +869,8 @@ export interface ToolBackend {
   listComments(mapId: string, nodeId: string, opts?: { kind?: CommentKind; since?: string }): Promise<NodeComment[]>;
   /** The fleet worker picked a note up (edit on the map); `deliveredAt` ISO, default now; a second mark keeps the first time. */
   ackFleetNote(mapId: string, nodeId: string, commentId: string, deliveredAt?: string): Promise<NodeComment>;
+  /** Withdraw a note to the agent (edit on the map): it no longer holds the ticket's PR from a merge; recorded in the ticket's history. */
+  withdrawFleetNote(mapId: string, nodeId: string, commentId: string): Promise<NodeComment>;
 
   // ── A person merges a fleet PR (Tracer's voice merges) ──────────
   /** The node's PR, read live from the map's forge (view on the map). */

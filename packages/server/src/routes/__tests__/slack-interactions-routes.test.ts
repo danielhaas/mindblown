@@ -476,6 +476,23 @@ describe('merging a PR from a DM (#711)', () => {
     expect(computing.callback_id).toBe(SLACK_MERGE_VIEW);
   });
 
+  it('a PR on hold for a note to the agent: the dialog shows the note and offers no Merge', async () => {
+    m.openView.mockResolvedValue({ ok: true, data: { view: { id: 'V1' } } });
+    m.mergerRefusal.mockResolvedValue(null);
+    m.updateView.mockResolvedValue({ ok: true });
+    const message = 'Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC) — wait for its new commit';
+    m.prSummary.mockResolvedValue({ ...summary, worker: 'w-1', waits: "Waiting on the fleet's fixes", hold: { code: 'NOTE_PENDING', message } });
+    const app = await buildApp();
+    await app.inject(signed(clicked(SLACK_ACTION.merge, PR)));
+    await vi.waitFor(() => expect(m.updateView).toHaveBeenCalled());
+    const view = m.updateView.mock.calls[0][1] as { callback_id?: string; submit?: unknown; private_metadata?: string };
+    expect(view.submit).toBeUndefined();
+    expect(view.callback_id).toBeUndefined();
+    expect(view.private_metadata).toBeUndefined();
+    expect(JSON.stringify(view)).toContain("PR #12 can't be merged now. Changes were requested from the fleet (note by Dan, 2026-12-10 11:11 UTC)");
+    expect(m.mergePr).not.toHaveBeenCalled();
+  });
+
   describe('Send back to the fleet: a conflicted fleet PR the fleet gave up on', () => {
     const ctx = JSON.stringify({ value: PR, channel: 'D0DM', ts: '111.222', headSha: 'abc1234def' });
     const submit = () => signed({ type: 'view_submission', user: { id: 'U0SLACK1' }, view: { id: 'V9', callback_id: SLACK_SEND_BACK_VIEW, private_metadata: ctx } });

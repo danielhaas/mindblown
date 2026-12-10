@@ -25,6 +25,12 @@
  *                   an unkinded blocker classified after an hour) — to its
  *                   answerer, default the map owner (core blockerKinds.ts)
  *   external-<node> a wait on a party outside whose re-check date has come
+ *   missed-note-<comment> a PR merged while its ticket had a note to the
+ *                   agent no worker picked up (db/events recordPrMerged
+ *                   marks it): "PR #N merged before the fleet saw your
+ *                   note — check whether it still needs a follow-up", to
+ *                   the note's author, no blocker. Answered once, gone
+ *                   (core noteHold.ts)
  *   lint-<rule>-<node> a finding the daily self-check (lint/daily.ts) left
  *                   for a person — read from the map's newest run, so it
  *                   stays the same row while the finding stays; a node
@@ -143,6 +149,8 @@ import {
   isUnkindedBlocker,
   parkedNodeIds,
   stepNotYetDue,
+  buildMissedNoteAsk,
+  missedNoteAskCommentId,
 } from '@mindblown/core';
 import type { AskAnswerInput, AskRow, AskWrite, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, Version } from '@mindblown/core';
 import { commentOnGitHubIssue } from '@mindblown/integrations';
@@ -163,6 +171,8 @@ import { syncNodeToGitHub } from '../routes/nodes.js';
 import { mapOwnerAnswerer } from './flagBlocker.js';
 import { briefRowState } from './briefDrafts.js';
 import * as showcaseDb from '../db/showcase.js';
+import * as commentDb from '../db/comments.js';
+import { userAnswerer } from '../db/answerer.js';
 
 const rowKey = (r: { mapId?: string | null; ask: { id: string } }) => `${r.mapId ?? ''}|${r.ask.id}`;
 
@@ -279,6 +289,15 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
     for (const q of showcase?.openQuestions ?? []) {
       out.push(openRow(buildShowcaseQuestionAsk(data.map, q, await answerer(), { sourceCommit: showcase!.sourceCommit }), mapId, now, showcase!.updatedAt));
     }
+
+    // A PR merged before the fleet saw a note to the agent: its author decides whether it still needs a follow-up.
+    const missed = await commentDb.listMissedNotes(mapId).catch(() => []);
+    for (const m of missed) {
+      if (m.prNumber == null) continue;
+      const at = m.createdAt.toISOString();
+      const to = await userAnswerer(m.userId).catch(() => answerer());
+      out.push(openRow(buildMissedNoteAsk({ commentId: m.id, mapId, nodeId: m.nodeId, ticket: m.ticket, text: m.text, at, prNumber: m.prNumber }, to), mapId, now, at));
+    }
   }
   return out;
 }
@@ -354,7 +373,11 @@ export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], 
   // So does a showcase draft's question (its id fingerprints the question).
   const answered = new Set(
     stored
-      .filter((r) => (r.status !== 'open' && gateAskMapId(r.ask.id)) || (r.status === 'answered' && showcaseQuestionAskMapId(r.ask.id)))
+      .filter(
+        (r) =>
+          (r.status !== 'open' && gateAskMapId(r.ask.id)) ||
+          (r.status === 'answered' && (showcaseQuestionAskMapId(r.ask.id) || missedNoteAskCommentId(r.ask.id))),
+      )
       .map(rowKey),
   );
   // Any other ask on the node answered since the run that found a lint
@@ -499,7 +522,7 @@ async function stepIssueWrites(
 export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput, userId: string | null): Promise<AnswerAskOutcome> {
   if (gateAskMapId(key.askId)) return answerGateAsk(key, input, userId);
   if (deployProbeAskMapId(key.askId)) return answerDeployProbeAsk(key, input, userId);
-  if (showcaseQuestionAskMapId(key.askId)) return answerShowcaseQuestion(key, input);
+  if (showcaseQuestionAskMapId(key.askId) || missedNoteAskCommentId(key.askId)) return answerShowcaseQuestion(key, input);
   const nodeId = derivedAskNodeId(key.askId);
   if (!nodeId || !key.mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
@@ -691,12 +714,13 @@ async function answerDeployProbeAsk(key: asksDb.AskKey, input: AskAnswerInput, u
 }
 
 /**
- * A showcase draft's open question: the answer is recorded (the Questions
- * card's ledger), the row is gone for good — the owner works it into the
- * draft. Later / Delegate snooze it like any row.
+ * A showcase draft's open question, or a note a merge came before: the
+ * answer is recorded (the Questions card's ledger), the row is gone for
+ * good — the owner works it into the draft, the note's author files the
+ * follow-up if one is needed. Later / Delegate snooze it like any row.
  */
 async function answerShowcaseQuestion(key: asksDb.AskKey, input: AskAnswerInput): Promise<AnswerAskOutcome> {
-  const mapId = showcaseQuestionAskMapId(key.askId);
+  const mapId = missedNoteAskCommentId(key.askId) ? key.mapId : showcaseQuestionAskMapId(key.askId);
   if (!mapId || mapId !== key.mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
   const [row] = (await derivedAskRows([mapId], now)).filter((r) => r.ask.id === key.askId);

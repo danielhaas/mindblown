@@ -114,6 +114,7 @@ export const httpBackend: ToolBackend = {
   addComment: (mapId, nodeId, input) => api.addComment(mapId, nodeId, input),
   listComments: (mapId, nodeId, opts) => api.listComments(mapId, nodeId, opts),
   ackFleetNote: (mapId, nodeId, commentId, deliveredAt) => api.ackFleetNote(mapId, nodeId, commentId, deliveredAt),
+  withdrawFleetNote: (mapId, nodeId, commentId) => api.withdrawFleetNote(mapId, nodeId, commentId),
   prSummary: (mapId, nodeId) => api.prSummary(mapId, nodeId),
   mergePr: (mapId, nodeId, input) => api.mergePr(mapId, nodeId, input),
   prsWaiting: (scope) => api.prsWaiting(scope),

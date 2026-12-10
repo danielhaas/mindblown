@@ -399,6 +399,11 @@ export interface ForgeClient {
   listPullRequestFileStats(owner: string, repo: string, prNumber: number): Promise<ForgePullRequestFile[]>;
   /** Every CI check reported on a commit. Throws when the forge cannot be read — a caller gating a merge must not read that as "no CI". */
   listCommitChecks(owner: string, repo: string, sha: string): Promise<ForgeCheck[]>;
+  /**
+   * When the commit was made (its committer date, ISO); null when the forge
+   * did not say. A PR on hold for a note to the agent compares it to the note.
+   */
+  getCommitDate?(owner: string, repo: string, sha: string): Promise<string | null>;
   getRepoMergeSettings(owner: string, repo: string): Promise<RepoMergeSettings>;
   /**
    * Merge, pinned to `headSha`. Refusals are `ForgeApiError`s: 409 = the

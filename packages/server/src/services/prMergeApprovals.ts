@@ -10,7 +10,9 @@
  *       approval lapses (row dropped, reason logged, the DM it came from says
  *       why) when the head moved, CI turned red, the PR conflicts, went
  *       draft, closed or merged elsewhere, the approver may no longer merge,
- *       or MERGE_APPROVAL_TTL_MS passed (no CI ran, or it never passed). On
+ *       or MERGE_APPROVAL_TTL_MS passed (no CI ran, or it never passed), or
+ *       a note to the agent asks the fleet for changes (lapseForNote: at once
+ *       when the note is written; NOTE_PENDING on every run after). On
  *       an archived map (on hold) it is not carried out and lapses at expiry.
  *       Found merged at the approved head (a run that died after its merge),
  *       the DM says it is in. With the row gone the
@@ -25,11 +27,15 @@
  * post-merge flow (afterMerge — ticket done, claim and the worker's wait note
  * released) runs as on any person's merge.
  */
-import { approvalRefusal, ciResult, mergeRefusal, slackTime, type MergeRefusal } from '@mindblown/core';
+import { approvalRefusal, ciResult, mergeRefusal, noteTime, slackTime, type MergeRefusal } from '@mindblown/core';
+import { eq } from 'drizzle-orm';
 import * as approvalDb from '../db/prMergeApprovals.js';
+import { db } from '../db/connection.js';
+import { users } from '../db/schema.js';
 import { isMapArchived } from '../db/archived.js';
 import { getGitHubContextForMap, getMapForgeKind } from '../lib/githubContext.js';
 import { mergePr } from './prMerge.js';
+import { noteHoldInput } from './noteHold.js';
 import { editApprovalDm, tellApprovalsMerged } from './prMergeApprovalDm.js';
 
 /** How often the sweep looks at standing approvals. */
@@ -54,6 +60,8 @@ function lapseReason(r: MergeRefusal, number: number): string {
       return 'it went back to draft';
     case 'NOT_OPEN':
       return r.message.includes('merged') ? 'it was merged elsewhere' : 'the PR was closed';
+    case 'NOTE_PENDING':
+      return r.message.replace(/ — wait for its new commit$/, '').replace(/^Changes were requested/, 'changes were requested');
     default:
       return r.message;
   }
@@ -108,7 +116,8 @@ async function carryOut(a: approvalDb.ApprovalRow, now: Date): Promise<ApprovalO
     }
     if (detail.merged) return await foundMerged(a, detail);
     if (expired) return await lapse(a, checks.length === 0 ? 'no CI ran on it within 24 h of the approval' : EXPIRED);
-    const stop = approvalRefusal(detail, checks, a.headSha);
+    const hold = await noteHoldInput(a.nodeId, { number: a.prNumber, headSha: detail.headSha }, ctx);
+    const stop = approvalRefusal(detail, checks, a.headSha, undefined, now, hold);
     if (stop) return await lapse(a, lapseReason(stop, a.prNumber));
     const pending = mergeRefusal(detail, checks, a.headSha);
     if (pending) return await wait(pending.code);
@@ -183,4 +192,24 @@ async function lapse(a: approvalDb.ApprovalRow, reason: string): Promise<Approva
     console.info(`[merge-when-ci] approval of ${a.repo}#${a.prNumber} at ${a.headSha.slice(0, 10)} was replaced or gone before it lapsed (${reason}); left alone`);
   }
   return { nodeId: a.nodeId, number: a.prNumber, outcome: 'lapsed', reason };
+}
+
+/**
+ * A note to the agent was written on this ticket: its standing approval
+ * lapses at once — the person approved a head the note asks to change. The
+ * PR is on hold until the fleet's new commit (core noteHold.ts); then it
+ * waits on a person again, and a new DM asks. Never throws.
+ */
+export async function lapseForNote(nodeId: string, note: { userId: string; at: string }): Promise<number> {
+  try {
+    const rows = await approvalDb.approvalsOfNode(nodeId);
+    if (rows.length === 0) return 0;
+    const [user] = await db.select({ name: users.name }).from(users).where(eq(users.id, note.userId));
+    const reason = `changes were requested from the fleet (note by ${user?.name ?? 'someone'}, ${noteTime(note.at)})`;
+    for (const a of rows) await lapse(a, reason);
+    return rows.length;
+  } catch (err) {
+    console.warn(`[merge-when-ci] approvals of ${nodeId} not lapsed for a note:`, err instanceof Error ? err.message : err);
+    return 0;
+  }
 }

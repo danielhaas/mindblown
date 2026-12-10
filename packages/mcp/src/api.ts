@@ -2384,6 +2384,10 @@ export function ackFleetNote(mapId: string, nodeId: string, commentId: string, d
   });
 }
 
+export function withdrawFleetNote(mapId: string, nodeId: string, commentId: string): Promise<NodeComment> {
+  return request<NodeComment>(`/api/maps/${mapId}/nodes/${nodeId}/comments/${commentId}/withdraw`, { method: 'POST' });
+}
+
 // ── Decisions (Onboarding 4/6) ──────────────────────────────────
 
 export async function listDecisions(mapId: string, opts: { query?: string; docPath?: string } = {}): Promise<DecisionEntry[]> {

@@ -555,7 +555,11 @@ export type { ReporterCheck, ReporterCheckList, ReporterCheckState, ReporterChec
 export type { PendingApproval, PendingApprovalList, ApproveInput, RejectInput, AskReporterInput, ApprovalReview, ApprovalReviewVerdict } from './approval.js';
 
 // A person merges a fleet PR through MindBlown (pr_summary / merge_pr / prs_waiting)
-export { PR_SUMMARY_FILES, WAITS_ON_PERSON, waitsOnPerson, ciResult, snapshotCi, waitLabel, NO_CI_GRACE_MS, mergeRefusal, approvalRefusal, MERGE_APPROVAL_TTL_MS } from './prMerge.js';
+export { PR_SUMMARY_FILES, WAITS_ON_PERSON, waitsOnPerson, ciResult, snapshotCi, waitLabel, NO_CI_GRACE_MS, mergeRefusal, approvalRefusal, noteRefusal, MERGE_APPROVAL_TTL_MS } from './prMerge.js';
+export type { NoteHoldInput } from './prMerge.js';
+// A PR on hold for a note to the agent; a merge the note came too late for
+export { NOTE_HOLD_WAIT, pendingNote, noteTime, noteHoldMessage, MISSED_NOTE_ASK_PREFIX, missedNoteAskId, missedNoteAskCommentId, buildMissedNoteAsk } from './noteHold.js';
+export type { PendingNote } from './noteHold.js';
 export type { PrSummary, PrCheck, PrCheckState, PrCiResult, PrFileStat, MergeRefusal, MergeRefusalCode, MergePrResult, PrWaiting, PrsWaitingList, PrRisk, PrMergeApproval } from './prMerge.js';
 export {
   MERGE_RISK_TIERS,

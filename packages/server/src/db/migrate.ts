@@ -1721,6 +1721,20 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`
     ALTER TABLE comments ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ
   `);
+  // A note to the agent holds the ticket's PR from a person's merge until the
+  // fleet's new commit (core noteHold.ts). withdrawn_at/by: a person with
+  // edit withdrew it (the hold ends, the agent does not get it).
+  // missed_by_pr: the PR merged while no worker had picked it up — its
+  // author is asked whether it still needs a follow-up.
+  await db.execute(sql`
+    ALTER TABLE comments ADD COLUMN IF NOT EXISTS withdrawn_at TIMESTAMPTZ
+  `);
+  await db.execute(sql`
+    ALTER TABLE comments ADD COLUMN IF NOT EXISTS withdrawn_by UUID REFERENCES users(id) ON DELETE SET NULL
+  `);
+  await db.execute(sql`
+    ALTER TABLE comments ADD COLUMN IF NOT EXISTS missed_by_pr INTEGER
+  `);
 
   // ── Blocker kinds (every blocker reaches a person) ─────────────
   // blocked_at: when the reason was set (an unkinded blocker is classified
