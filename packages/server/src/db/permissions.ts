@@ -1,6 +1,6 @@
 import { db } from './connection.js';
 import { mapPermissions, maps, pendingInvites, users } from './schema.js';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, inArray, or } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 
 export type PermissionLevel = 'view' | 'edit' | 'admin';
@@ -92,6 +92,55 @@ export async function getPermission(mapId: string, userId: string): Promise<Perm
   if (!row) return null;
   if (row.createdBy === userId) return 'admin';
   return (row.permission as PermissionLevel | null) ?? null;
+}
+
+export interface ShareSuggestion {
+  userId: string;
+  name: string;
+  email: string;
+  /** One map the person is on with the inviter — "from Sonarpipe". */
+  fromMap: string;
+}
+
+/** People offered at most, sorted by name. */
+export const MAX_SHARE_SUGGESTIONS = 200;
+
+/**
+ * People to offer when `callerId` shares `mapId` (#847): everyone on a map
+ * the caller administers (creator or admin), so no address shows up that
+ * the caller could not already read on that map's Share dialog. Not the
+ * caller, not those already on `mapId`, not fleet service users.
+ */
+export async function shareSuggestions(mapId: string, callerId: string): Promise<ShareSuggestion[]> {
+  const adminMaps = await db
+    .selectDistinct({ id: maps.id, name: maps.name, createdBy: maps.createdBy })
+    .from(maps)
+    .leftJoin(mapPermissions, and(eq(mapPermissions.mapId, maps.id), eq(mapPermissions.userId, callerId)))
+    .where(or(eq(maps.createdBy, callerId), eq(mapPermissions.permission, 'admin')));
+  const sources = adminMaps.filter((m) => m.id !== mapId);
+  if (sources.length === 0) return [];
+  const [here] = await db.select({ createdBy: maps.createdBy }).from(maps).where(eq(maps.id, mapId));
+  const taken = new Set([callerId, here?.createdBy, ...(await listPermissions(mapId)).map((p) => p.userId)]);
+
+  const members = await db
+    .select({ userId: users.id, name: users.name, email: users.email, kind: users.kind, mapId: mapPermissions.mapId })
+    .from(mapPermissions)
+    .innerJoin(users, eq(users.id, mapPermissions.userId))
+    .where(inArray(mapPermissions.mapId, sources.map((m) => m.id)));
+  const creatorIds = [...new Set(sources.map((m) => m.createdBy).filter((id): id is string => !!id))];
+  const creators = creatorIds.length === 0 ? [] : await db.select({ userId: users.id, name: users.name, email: users.email, kind: users.kind }).from(users).where(inArray(users.id, creatorIds));
+  const mapName = new Map(sources.map((m) => [m.id, m.name]));
+
+  const out = new Map<string, ShareSuggestion>();
+  const add = (u: { userId: string; name: string; email: string; kind: string }, fromMap: string) => {
+    if (u.kind !== 'person' || taken.has(u.userId) || out.has(u.userId)) return;
+    out.set(u.userId, { userId: u.userId, name: u.name, email: u.email, fromMap });
+  };
+  for (const m of members) add(m, mapName.get(m.mapId) ?? '');
+  for (const c of creators) add(c, sources.find((m) => m.createdBy === c.userId)?.name ?? '');
+  return [...out.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+    .slice(0, MAX_SHARE_SUGGESTIONS);
 }
 
 export async function listPermissions(mapId: string) {

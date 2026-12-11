@@ -14,6 +14,7 @@ const createPendingInviteMock = vi.fn();
 const getMyAccessMock = vi.fn();
 const markWelcomeSeenMock = vi.fn();
 const sendMailMock = vi.fn();
+const suggestionsMock = vi.fn();
 let usersFound: Array<{ id: string; kind: string }> = [];
 
 vi.mock('../../db/permissions.js', async (importOriginal) => {
@@ -25,6 +26,7 @@ vi.mock('../../db/permissions.js', async (importOriginal) => {
     createPendingInvite: (...a: unknown[]) => createPendingInviteMock(...a),
     getMyAccess: (...a: unknown[]) => getMyAccessMock(...a),
     markWelcomeSeen: (...a: unknown[]) => markWelcomeSeenMock(...a),
+    shareSuggestions: (...a: unknown[]) => suggestionsMock(...a),
   };
 });
 vi.mock('../../db/connection.js', () => {
@@ -49,7 +51,7 @@ async function buildApp(): Promise<FastifyInstance> {
 }
 
 beforeEach(() => {
-  for (const m of [getPermissionMock, setPermissionMock, createPendingInviteMock, getMyAccessMock, markWelcomeSeenMock, sendMailMock]) m.mockReset();
+  for (const m of [getPermissionMock, setPermissionMock, createPendingInviteMock, getMyAccessMock, markWelcomeSeenMock, sendMailMock, suggestionsMock]) m.mockReset();
   sendMailMock.mockResolvedValue(undefined);
   usersFound = [];
 });
@@ -140,5 +142,27 @@ describe('POST /api/maps/:mapId/access/welcome-seen', () => {
     await app.close();
     expect(res.statusCode).toBe(204);
     expect(markWelcomeSeenMock).toHaveBeenCalledWith(MAP_ID, CALLER);
+  });
+});
+
+describe('GET /api/maps/:mapId/share-suggestions (#847)', () => {
+  it('an admin gets the people from their other maps', async () => {
+    getPermissionMock.mockResolvedValue('admin');
+    suggestionsMock.mockResolvedValue([{ userId: 'u-maren', name: 'Maren', email: 'maren@example.com', fromMap: 'Sonarpipe' }]);
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/share-suggestions` });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    expect(res.json().people[0].name).toBe('Maren');
+    expect(suggestionsMock).toHaveBeenCalledWith(MAP_ID, CALLER);
+  });
+
+  it('an editor is refused and nothing is looked up', async () => {
+    getPermissionMock.mockResolvedValue('edit');
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/share-suggestions` });
+    await app.close();
+    expect(res.statusCode).toBe(403);
+    expect(suggestionsMock).not.toHaveBeenCalled();
   });
 });
