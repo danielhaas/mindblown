@@ -549,10 +549,10 @@ export { PUBLIC_MEDIA_EXTENSIONS, isPublicMediaFileName } from './media.js';
 export { SAFE_TRUST_LEVEL, defaultTrustPolicy, trustLevel, automationFor, approvalAtCreation, parseTrustPolicy } from './trust.js';
 export type { TrustLevel, TrustDispatch, TrustMerge, TrustLevelPolicy, TrustPolicy, TrustAutomation, ForgeUserLink } from './trust.js';
 // Deciding on proposed tickets (#494)
-export { approvalHints, MAX_ASK_QUESTIONS } from './approval.js';
+export { approvalHints, MAX_ASK_QUESTIONS, MAX_AI_NOTE_LENGTH } from './approval.js';
 export { REPORTER_REMIND_AFTER_DAYS, REPORTER_CLOSE_AFTER_DAYS } from './reporterCheck.js';
 export type { ReporterCheck, ReporterCheckList, ReporterCheckState, ReporterCheckOutcome, ReopenAfterCheckInput, DeployedResult } from './reporterCheck.js';
-export type { PendingApproval, PendingApprovalList, ApproveInput, RejectInput, AskReporterInput, ApprovalReview, ApprovalReviewVerdict } from './approval.js';
+export type { PendingApproval, PendingApprovalList, ApproveInput, RejectInput, AskReporterInput, ApprovalReview, ApprovalReviewVerdict, ApprovalAiNote, SetAiNoteInput } from './approval.js';
 
 // A person merges a fleet PR through MindBlown (pr_summary / merge_pr / prs_waiting)
 export { PR_SUMMARY_FILES, WAITS_ON_PERSON, waitsOnPerson, ciResult, snapshotCi, waitLabel, NO_CI_GRACE_MS, mergeRefusal, approvalRefusal, noteRefusal, MERGE_APPROVAL_TTL_MS } from './prMerge.js';

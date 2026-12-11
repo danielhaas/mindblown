@@ -16,6 +16,8 @@ const listMock = vi.fn();
 const approveMock = vi.fn();
 const rejectMock = vi.fn();
 const askMock = vi.fn();
+const noteMock = vi.fn();
+const reviewNowMock = vi.fn(async () => true);
 const syncMock = vi.fn(async () => {});
 const broadcastMock = vi.fn();
 const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
@@ -25,7 +27,9 @@ vi.mock('../../services/approvals.js', () => ({
   approveTicket: (...a: unknown[]) => approveMock(...a),
   rejectTicket: (...a: unknown[]) => rejectMock(...a),
   askReporter: (...a: unknown[]) => askMock(...a),
+  setApprovalAiNote: (...a: unknown[]) => noteMock(...a),
 }));
+vi.mock('../../services/approvalReview.js', () => ({ reviewNow: (...a: unknown[]) => reviewNowMock(...(a as [])) }));
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
   hasPermission: (actual: string | null, required: string) => {
@@ -60,6 +64,8 @@ beforeEach(() => {
   listMock.mockReset().mockResolvedValue({ items: [], now: 'x' });
   approveMock.mockReset().mockResolvedValue({ node, changedFields: ['approval'], writes: [] });
   rejectMock.mockReset();
+  noteMock.mockReset().mockResolvedValue({ node: { id: 'n1', mapId: MAP }, aiNote: { text: 'Answers in #1222.', byName: 'Dan', at: 'x' } });
+  reviewNowMock.mockReset().mockResolvedValue(true);
   syncMock.mockClear();
   broadcastMock.mockClear();
 });
@@ -215,5 +221,49 @@ describe('approval routes', () => {
     expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/n1/reject`, payload: {} })).statusCode).toBe(200);
     expect(approveMock).toHaveBeenCalledTimes(1);
     expect(rejectMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+// #844: a note for the AI read — trusted guidance, so a web session like a decision.
+describe('PUT …/ai-note', () => {
+  const put = (app: FastifyInstance, nodeId = 'n1', payload: unknown = { note: 'Answers in #1222.' }) =>
+    app.inject({ method: 'PUT', url: `/api/maps/${MAP}/nodes/${nodeId}/ai-note`, payload: payload as object });
+
+  it('forwards the note, returns it, and reads the ticket again in the background', async () => {
+    const app = await buildApp();
+    const res = await put(app);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ aiNote: { text: 'Answers in #1222.', byName: 'Dan', at: 'x' } });
+    expect(noteMock).toHaveBeenCalledWith('u1', MAP, 'n1', { note: 'Answers in #1222.' });
+    await vi.waitFor(() => expect(reviewNowMock).toHaveBeenCalledWith('n1'));
+    // Once for the note, once more when the new read has landed.
+    await vi.waitFor(() => expect(broadcastMock.mock.calls.filter((c) => (c[1] as { type: string }).type === 'asks:updated')).toHaveLength(2));
+  });
+
+  it('maps a service refusal to its status and reads nothing', async () => {
+    noteMock.mockResolvedValueOnce({ status: 409, code: 'NOT_PROPOSED', message: 'no' });
+    const app = await buildApp();
+    const res = await put(app);
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('NOT_PROPOSED');
+    expect(reviewNowMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses an API key with 403 APPROVAL_NEEDS_SESSION, writing nothing', async () => {
+    auth = { authSource: 'api-key' };
+    const app = await buildApp();
+    const res = await put(app);
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('APPROVAL_NEEDS_SESSION');
+    expect(noteMock).not.toHaveBeenCalled();
+  });
+
+  it('needs edit on the map, and 404s a node of another map', async () => {
+    state.perm = { [MAP]: 'view' };
+    const app = await buildApp();
+    expect((await put(app)).statusCode).toBe(403);
+    state.perm = { [MAP]: 'edit' };
+    expect((await put(app, 'foreign')).statusCode).toBe(404);
+    expect(noteMock).not.toHaveBeenCalled();
   });
 });

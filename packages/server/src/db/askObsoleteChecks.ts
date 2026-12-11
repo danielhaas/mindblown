@@ -15,6 +15,8 @@ export interface ObsoleteCheckRow {
   nodeId: string;
   nodeUpdatedAt: Date;
   questionHash: string;
+  /** linkedTicketsHash of what the ticket's linked tickets said (#844); null = none. */
+  linkedHash: string | null;
   verdict: AskObsoleteVerdict;
   reason: string;
   provider: string;

@@ -54,6 +54,7 @@ import type {
   ReporterCheckList,
   DeployedResult,
   ApproveInput,
+  ApprovalAiNote,
   RejectInput,
   MisfiledRepo,
   WebhookEventStat,
@@ -1855,6 +1856,11 @@ export function closeAfterCheck(mapId: string, nodeId: string): Promise<CheckRes
 /** Post the questions on the linked issue; the ticket stays proposed. */
 export function askReporter(mapId: string, nodeId: string, input: { questions: string[]; expectedRevision?: number }): Promise<ApprovalResponse> {
   return request<ApprovalResponse>(`/api/maps/${mapId}/nodes/${nodeId}/ask-reporter`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** A note for the AI read of a proposed ticket (#844); "" removes it. The read runs again on the server. */
+export function setApprovalAiNote(mapId: string, nodeId: string, note: string): Promise<{ aiNote: ApprovalAiNote | null }> {
+  return request<{ aiNote: ApprovalAiNote | null }>(`/api/maps/${mapId}/nodes/${nodeId}/ai-note`, { method: 'PUT', body: JSON.stringify({ note }) });
 }
 
 // ── Attachments ──────────────────────────────────────────────────

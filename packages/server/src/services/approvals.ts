@@ -16,8 +16,8 @@
  * note on the linked forge issue; the issue stays open unless asked.
  */
 import { eq, inArray } from 'drizzle-orm';
-import { approvalHints, buildIsDonePredicate, isForgeLink, MAX_ASK_QUESTIONS, nextStepOf, proseMirrorToPlainText, trustLevel } from '@mindblown/core';
-import type { ApproveInput, ApproverRole, AskReporterInput, NodeApproval, Node as CoreNode, PendingApproval, PendingApprovalList, RejectInput } from '@mindblown/core';
+import { approvalHints, buildIsDonePredicate, isForgeLink, MAX_AI_NOTE_LENGTH, MAX_ASK_QUESTIONS, nextStepOf, proseMirrorToPlainText, trustLevel } from '@mindblown/core';
+import type { ApprovalAiNote, ApproveInput, ApproverRole, AskReporterInput, NodeApproval, SetAiNoteInput, Node as CoreNode, PendingApproval, PendingApprovalList, RejectInput } from '@mindblown/core';
 import { closeGitHubIssue, commentOnGitHubIssue, parseExternalId } from '@mindblown/integrations';
 import { db } from '../db/connection.js';
 import { maps, users } from '../db/schema.js';
@@ -30,8 +30,8 @@ import { getGitHubContextForMap } from '../lib/githubContext.js';
 import { getFleetForUser } from './fleets.js';
 import { waitingMaps } from '../lib/waitingMaps.js';
 import { loadTrustContext } from './trustPolicy.js';
-import { currentReviews, reviewTextHash, textOf } from './approvalReview.js';
-import { markReporterAsked } from '../db/approvalReviews.js';
+import { currentInputHash, currentReviews } from './approvalReview.js';
+import { listAiNotes, markReporterAsked, setAiNote as saveAiNote } from '../db/approvalReviews.js';
 import { OUTSIDE_AUTHOR_HOLD_TAG } from '../lib/forgeTrust.js';
 
 export interface ApprovalError {
@@ -133,6 +133,7 @@ export async function listPendingApprovals(userId: string, scope: { mapId?: stri
   const mayDecide = new Map<string, boolean>();
   const trusted = new Map<string, boolean>();
   const reviews = await currentReviews(nodes);
+  const notes = await listAiNotes(nodes.map((n) => n.id));
   for (const node of nodes) {
     const ctx = await loadTrustContext(node.mapId);
     if (!ctx || !node.approval) continue;
@@ -157,6 +158,7 @@ export async function listPendingApprovals(userId: string, scope: { mapId?: stri
       issue: issueOf(node),
       hints: approvalHints(`${node.text}\n${description}`),
       review: reviews.get(node.id) ?? null,
+      aiNote: aiNoteOf(notes.get(node.id)),
       canApprove: mayDecide.get(node.mapId)!,
       canAutoMerge: trusted.get(node.mapId)!,
       createdAt: node.createdAt,
@@ -395,8 +397,7 @@ async function postQuestions(userId: string, node: CoreNode, target: AskTarget, 
   }
   // The comment is out: a bookkeeping failure must not read as "not posted" and invite a second post.
   try {
-    const { title, description } = textOf(node);
-    await markReporterAsked(node.id, reviewTextHash(title, description), new Date(), questions);
+    await markReporterAsked(node.id, await currentInputHash(node), new Date(), questions);
     await recordEvent({ mapId: node.mapId, nodeId: node.id, userId, eventType: 'node.field_changed', fieldName: 'reporter_asked', oldValue: null, newValue: { questions, issue: target.ref, approved: state === 'approved' } });
   } catch (err) {
     console.warn(`[ask-reporter] posted on ${target.ref} but could not record it:`, err);
@@ -432,4 +433,34 @@ export async function askReporter(
   const target = await askTarget(node);
   if ('code' in target) return target;
   return { node, changedFields: [], writes: [await postQuestions(userId, node, target, questions, 'proposed')] };
+}
+
+function aiNoteOf(n: { note: string; byName: string; setAt: Date } | undefined): ApprovalAiNote | null {
+  return n ? { text: n.note, byName: n.byName || 'a deleted user', at: n.setAt.toISOString() } : null;
+}
+
+/**
+ * A note for the AI read of a proposed ticket (#844): where the answers
+ * are, what to leave out. Same rights as a decision — the note is trusted
+ * guidance, so only a person who may decide writes it. An empty note
+ * removes it. The caller runs the read again (approvalReview.reviewNow).
+ */
+export async function setApprovalAiNote(
+  userId: string,
+  mapId: string,
+  nodeId: string,
+  input: SetAiNoteInput,
+): Promise<{ node: CoreNode; aiNote: ApprovalAiNote | null } | ApprovalError> {
+  if (typeof input?.note !== 'string') return { status: 400, code: 'VALIDATION_ERROR', message: 'note must be a string ("" removes it)' };
+  const note = input.note.trim();
+  if (note.length > MAX_AI_NOTE_LENGTH) return { status: 400, code: 'VALIDATION_ERROR', message: `A note is at most ${MAX_AI_NOTE_LENGTH} characters` };
+  const found = await decidable(userId, mapId, nodeId);
+  if ('code' in found) return found;
+  const { node } = found;
+  if (node.approval?.state !== 'proposed') {
+    return { status: 409, code: 'NOT_PROPOSED', message: `Only a proposed ticket has an AI read (this one is ${node.approval?.state ?? 'unstamped'})` };
+  }
+  await saveAiNote(node.id, note || null, userId, new Date());
+  await recordEvent({ mapId, nodeId, userId, eventType: 'node.field_changed', fieldName: 'approval_ai_note', oldValue: null, newValue: note || null });
+  return { node, aiNote: aiNoteOf((await listAiNotes([node.id])).get(node.id)) };
 }

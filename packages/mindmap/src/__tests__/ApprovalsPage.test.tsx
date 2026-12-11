@@ -15,6 +15,7 @@ vi.mock('../api.js', async (importOriginal) => {
     fetchApprovals: vi.fn(),
     approveTicket: vi.fn(),
     rejectTicket: vi.fn(),
+    setApprovalAiNote: vi.fn(),
     fetchOpenProposals: vi.fn(),
     fetchProposalMergeTargets: vi.fn(),
     decideProposal: vi.fn(),
@@ -115,6 +116,35 @@ describe('ApprovalsPage', () => {
     m.fetchAllApprovals.mockResolvedValue(list([]));
     render(<ApprovalsPage />);
     expect(await screen.findByText('Nothing is waiting for approval.')).toBeTruthy();
+  });
+});
+
+// #844: a note for the AI read — not a decision, the row stays and is read again.
+describe('Note for the AI', () => {
+  it('saves the note, keeps the row, refetches; the note and the linked tickets show on the card', async () => {
+    m.setApprovalAiNote.mockResolvedValue({ aiNote: { text: 'Answers in #1222.', byName: 'Dan', at: PENDING.createdAt } });
+    render(<ApprovalsPage />);
+    const beta = (await screen.findAllByTestId('approval-group'))[1];
+    fireEvent.click(within(beta).getByTestId('ai-note'));
+    fireEvent.change(within(beta).getByLabelText('Note for the AI'), { target: { value: 'Answers in #1222.' } });
+    const calls = m.fetchAllApprovals.mock.calls.length;
+    m.fetchAllApprovals.mockResolvedValue(
+      list([
+        row('b1', 'mb', 'Beta', {
+          aiNote: { text: 'Answers in #1222.', byName: 'Dan', at: PENDING.createdAt },
+          review: { verdict: 'ready', reason: 'Clear with #1222.', questions: [], provider: 'claude', reviewedAt: PENDING.createdAt, askedAt: null, askedQuestions: null, linkedRefs: ['#1222'] },
+        }),
+        ALPHA_1,
+        ALPHA_2,
+      ]),
+    );
+    fireEvent.click(within(beta).getByTestId('confirm-ai-note'));
+    await waitFor(() => expect(m.setApprovalAiNote).toHaveBeenCalledWith('mb', 'b1', 'Answers in #1222.'));
+    await waitFor(() => expect(m.fetchAllApprovals.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(within(beta).getByTestId('approval-ai-note').textContent).toContain('Answers in #1222.'));
+    expect(within(beta).getByTestId('approval-review').textContent).toContain('read together with #1222');
+    // Still waiting for a decision.
+    expect(within(beta).getByTestId('approve')).toBeTruthy();
   });
 });
 
