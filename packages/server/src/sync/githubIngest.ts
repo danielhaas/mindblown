@@ -750,12 +750,14 @@ async function ensureNodeForIssueViaTriage(
       // otherwise NEVER park (their text doesn't change, so every
       // webhook short-circuits here before the parking code). The
       // stored decision is authoritative — no LLM call needed to
-      // park it now, inside the same lock-holding tx.
+      // park it now, inside the same lock-holding tx. An auto skip of an
+      // open issue parks too (#842) — the daily drift backfill lands
+      // here for every node-less open issue, so old silent skips heal.
+      // An operator's skip never reaches this point (returned above).
       const rowDecision = existingDecision.decision as TriageDecision['decision'];
       if (
         !existing &&
         issue.state === 'open' &&
-        rowDecision !== 'skip' &&
         existingDecision.placedNodeId == null
       ) {
         const parked = await nodeDb.createNode(
@@ -817,6 +819,16 @@ async function ensureNodeForIssueViaTriage(
       node: precheck.node,
       source: 'github_ingest_triage_inbox',
     });
+    if (precheck.decision === 'skip') {
+      // A parked skip is not skipped (#842): drop a `triage:skipped`
+      // label an earlier write-back put on the issue.
+      await applyTriageLabel({
+        mapId,
+        externalId,
+        decision: parkedLabelDecision(precheck.decision),
+        placedNodeId: null,
+      });
+    }
     return {
       status: 'created',
       nodeId: precheck.nodeId,

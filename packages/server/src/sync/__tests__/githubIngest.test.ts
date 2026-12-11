@@ -1765,7 +1765,8 @@ describe('ensureNodeForIssue — triage cost-opt (#142)', () => {
       decision: 'skip',
       reason: 'unrelated',
       confidence: 80,
-      placedNodeId: null,
+      // Already parked (#842: a node-less open skip would park here).
+      placedNodeId: 'node-parked-200',
       suggestedParentNodeId: null,
       decidedAt: oldDecidedAt,
       decidedBy: 'auto',
@@ -1785,7 +1786,7 @@ describe('ensureNodeForIssue — triage cost-opt (#142)', () => {
     // the existing row inside the precheck tx).
     const row = dbState.triageDecisions.get('triage-pre')!;
     expect((row.decidedAt as Date).getTime()).toBeGreaterThan(oldDecidedAt.getTime());
-    // No node was created (decision is skip).
+    // No node was created (the row already has its parked node).
     expect(createNodeCalls.length).toBe(0);
   });
 
@@ -1820,6 +1821,68 @@ describe('ensureNodeForIssue — triage cost-opt (#142)', () => {
     expect(createNodeCalls[0].parentId).toBe('inbox-1');
     const row = dbState.triageDecisions.get('triage-backlog')!;
     expect(row.placedNodeId).toBe(result.nodeId);
+  });
+
+  it('hash-match on a node-less AUTO skip of an open issue → lazy Inbox parking (#842)', async () => {
+    // The old silent skips heal: the daily drift backfill re-ingests
+    // every node-less open issue and lands here with an unchanged hash.
+    seedTriageMap();
+    const iss = issue(208, { title: 'customer portal', body: 'unchanged', user: { login: 'maren' } });
+    dbState.triageDecisions.set('triage-old-skip', {
+      id: 'triage-old-skip',
+      mapId: 'm1',
+      externalId: 'owner/repo#208',
+      issueTitle: 'customer portal',
+      issueState: 'open',
+      decision: 'skip',
+      reason: 'outside the software scope',
+      confidence: 95,
+      placedNodeId: null,
+      suggestedParentNodeId: null,
+      decidedAt: new Date(2020, 0, 1),
+      decidedBy: 'auto',
+      reviewed: false,
+      lastInputHash: expectedHash(iss),
+    });
+
+    const result = await ensureNodeForIssue('m1', 'inbox-1', iss, ctx);
+
+    expect(result.status).toBe('created');
+    expect(triageMockCalls.length).toBe(0);
+    expect(createNodeCalls).toHaveLength(1);
+    expect(createNodeCalls[0]).toMatchObject({
+      parentId: 'inbox-1',
+      reportedBy: { kind: 'forge', login: 'maren' },
+    });
+    const row = dbState.triageDecisions.get('triage-old-skip')!;
+    expect(row).toMatchObject({ decision: 'skip', reviewed: false, placedNodeId: result.nodeId });
+  });
+
+  it('an OPERATOR-reviewed skip of an open issue stays node-less (a person decided)', async () => {
+    seedTriageMap();
+    const iss = issue(209, { body: 'unchanged' });
+    dbState.triageDecisions.set('triage-op-skip', {
+      id: 'triage-op-skip',
+      mapId: 'm1',
+      externalId: 'owner/repo#209',
+      issueTitle: 'Issue 209',
+      issueState: 'open',
+      decision: 'skip',
+      reason: 'duplicate of #12',
+      confidence: 100,
+      placedNodeId: null,
+      suggestedParentNodeId: null,
+      decidedAt: new Date(2020, 0, 1),
+      decidedBy: 'operator',
+      reviewed: true,
+      lastInputHash: expectedHash(iss),
+    });
+
+    const result = await ensureNodeForIssue('m1', 'inbox-1', iss, ctx);
+
+    expect(result.status).toBe('triaged_skip');
+    expect(createNodeCalls).toHaveLength(0);
+    expect(triageMockCalls.length).toBe(0);
   });
 
   it('hash-mismatch → LLM call runs, new hash is persisted on the row', async () => {
@@ -2101,7 +2164,7 @@ describe('ensureNodeForIssue — triage cost-opt (#142)', () => {
       decision: 'skip',
       reason: 'r',
       confidence: 80,
-      placedNodeId: null,
+      placedNodeId: 'node-parked-208', // already parked (#842)
       suggestedParentNodeId: null,
       decidedAt: new Date(2020, 0, 1),
       decidedBy: 'auto',
