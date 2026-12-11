@@ -574,6 +574,19 @@ export function shareMap(mapId: string, email: string, permission: string, extra
   });
 }
 
+/** Someone from a map the caller administers, to invite here (#847). */
+export interface ShareSuggestion {
+  userId: string;
+  name: string;
+  email: string;
+  fromMap: string;
+}
+
+/** People from the caller's other maps for the Share dialog (#847); admins of the map only. */
+export function fetchShareSuggestions(mapId: string): Promise<{ people: ShareSuggestion[] }> {
+  return request<{ people: ShareSuggestion[] }>(`/api/maps/${mapId}/share-suggestions`);
+}
+
 /** The signed-in person's own membership on a map (Onboarding 1/6). */
 export interface MyMapAccess {
   permission: 'view' | 'edit' | 'admin' | null;

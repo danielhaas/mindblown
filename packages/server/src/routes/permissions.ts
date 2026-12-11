@@ -152,6 +152,21 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  // ── GET /api/maps/:mapId/share-suggestions — People to invite (#847) ──
+  // The map's admins only (the Share dialog); people from the maps the
+  // caller administers, so every email shown is one they can already see.
+  app.get<{ Params: { mapId: string } }>('/api/maps/:mapId/share-suggestions', async (req, reply) => {
+    const userId = req.userId;
+    if (!userId) {
+      return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+    }
+    const callerPerm = await permDb.getPermission(req.params.mapId, userId);
+    if (!permDb.hasPermission(callerPerm, 'admin')) {
+      return reply.status(403).send({ error: { code: 'FORBIDDEN', message: 'Only admins can share maps' } });
+    }
+    return reply.send({ people: await permDb.shareSuggestions(req.params.mapId, userId) });
+  });
+
   // ── GET /api/maps/:mapId/members — Assignable people ────────────
   //
   // The same rows as /permissions, minus the invite list and the admin

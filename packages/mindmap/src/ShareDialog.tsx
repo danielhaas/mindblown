@@ -61,6 +61,14 @@ export function ShareDialog({
   const [generatingLink, setGeneratingLink] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // People from the inviter's other maps, offered as the email is typed (#847).
+  const [suggestions, setSuggestions] = useState<api.ShareSuggestion[]>([]);
+  useEffect(() => {
+    api.fetchShareSuggestions(mapId).then((r) => setSuggestions(r.people), () => setSuggestions([]));
+  }, [mapId]);
+  const onMap = new Set(permissions.map((p) => p.userId));
+  const offered = suggestions.filter((s) => !onMap.has(s.userId));
+
   // Per-invite "Copy link" feedback
   const [copiedInviteEmail, setCopiedInviteEmail] = useState<string | null>(null);
 
@@ -283,7 +291,9 @@ export function ShareDialog({
                   e.stopPropagation();
                   if (e.key === 'Enter') handleInvite();
                 }}
-                placeholder="Enter email address"
+                placeholder={offered.length > 0 ? 'Email, or a name from your other maps' : 'Enter email address'}
+                list={`share-suggestions-${mapId}`}
+                data-testid="share-email"
                 style={{
                   flex: 1,
                   padding: '8px 12px',
@@ -295,6 +305,13 @@ export function ShareDialog({
                   boxSizing: 'border-box',
                 }}
               />
+              <datalist id={`share-suggestions-${mapId}`}>
+                {offered.map((p) => (
+                  <option key={p.userId} value={p.email} label={`${p.name} · ${p.fromMap}`}>
+                    {p.name} · {p.fromMap}
+                  </option>
+                ))}
+              </datalist>
               <select
                 value={invitePermission}
                 onChange={(e) => setInvitePermission(e.target.value)}
