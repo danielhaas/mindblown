@@ -838,6 +838,8 @@ export const askObsoleteChecks = pgTable(
     nodeId: uuid('node_id').notNull().references(() => nodes.id, { onDelete: 'cascade' }),
     nodeUpdatedAt: timestamp('node_updated_at', { withTimezone: true }).notNull(),
     questionHash: text('question_hash').notNull(),
+    // What the map's tickets the ticket mentions said when read (#844); NULL = none.
+    linkedHash: text('linked_hash'),
     verdict: text('verdict').notNull(), // relevant | probably_obsolete
     reason: text('reason').notNull(),
     provider: text('provider').notNull(),
@@ -938,6 +940,21 @@ export const approvalReviews = pgTable('approval_reviews', {
   askedAt: timestamp('asked_at', { withTimezone: true }),
   // The questions as posted (the person's edit of the AI's) — what the worker gets.
   askedQuestions: jsonb('asked_questions').$type<string[]>(),
+  // The map's other tickets the read also saw (#844): `#1222`, … NULL = none.
+  linkedRefs: jsonb('linked_refs').$type<string[]>(),
+  // The ticket's own text (title + description) the questions were asked about (#844):
+  // the asked state outlives a re-read for a note or a linked ticket. NULL = text_hash (before #844).
+  askedTextHash: text('asked_text_hash'),
+});
+
+// A trusted person's note for the AI read of a proposed ticket (#844).
+// Its own row so a new read never overwrites it; it is part of what the
+// read's hash covers, so saving one makes the next tick read again.
+export const approvalAiNotes = pgTable('approval_ai_notes', {
+  nodeId: uuid('node_id').primaryKey().references(() => nodes.id, { onDelete: 'cascade' }),
+  note: text('note').notNull(),
+  setBy: uuid('set_by').references(() => users.id, { onDelete: 'set null' }),
+  setAt: timestamp('set_at', { withTimezone: true }).notNull(),
 });
 
 // ── AI brief drafts ─────────────────────────────────────────────────

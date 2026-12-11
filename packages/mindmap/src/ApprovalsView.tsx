@@ -524,7 +524,7 @@ export function ApprovalsLink({ target: given, mobile = false }: { target?: Flee
   );
 }
 
-type Mode = 'idle' | 'edit' | 'reject' | 'ask' | 'approve-ask';
+type Mode = 'idle' | 'edit' | 'reject' | 'ask' | 'approve-ask' | 'ai-note';
 
 /** One waiting ticket with its Approve / Edit & approve / Reject — also the Kanban detail view's (#610). */
 export function ApprovalRow({
@@ -552,6 +552,7 @@ export function ApprovalRow({
   }, [r.description, mode]);
   const [note, setNote] = useState('');
   const [askText, setAskText] = useState('');
+  const [aiNoteText, setAiNoteText] = useState('');
   const [closeIssue, setCloseIssue] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -618,6 +619,24 @@ export function ApprovalRow({
       setBusy(false);
     }
   }
+  // Not a decision (#844): the note goes to the AI read, which runs again; the row refetches when it lands.
+  async function saveAiNote(value: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setApprovalAiNote(r.mapId, r.nodeId, value);
+      setMode('idle');
+      onStale();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+  const openAiNote = () => {
+    setAiNoteText(r.aiNote?.text ?? '');
+    setMode('ai-note');
+  };
   const reject = () =>
     run(
       () => api.rejectTicket(r.mapId, r.nodeId, { note: note.trim() || undefined, closeIssue }),
@@ -642,6 +661,11 @@ export function ApprovalRow({
         from {r.reporterLabel} · {LEVEL_LABEL[r.trustLevel]} · {new Date(r.createdAt).toLocaleDateString()}
       </div>
       {r.review && <ReviewNote review={r.review} />}
+      {r.aiNote && mode !== 'ai-note' && (
+        <div style={{ fontSize: 12, color: '#334155', background: '#f1f5f9', borderRadius: 4, padding: '4px 8px', marginTop: 6 }} data-testid="approval-ai-note">
+          Note for the AI ({r.aiNote.byName}, {new Date(r.aiNote.at).toLocaleDateString()}): {r.aiNote.text}
+        </div>
+      )}
       {r.hints.length > 0 && (
         <div style={{ fontSize: 12, color: '#92400e', background: '#fffbeb', borderRadius: 4, padding: '4px 8px', marginTop: 6 }} data-testid="approval-hints">
           Read twice: {r.hints.join('; ')}. A hint, not a verdict.
@@ -672,6 +696,20 @@ export function ApprovalRow({
           The fleet starts now; the worker gets these questions as posted, picks a default for each and names it in the PR.
         </div>
       )}
+      {!readOnly && mode === 'ai-note' && (
+        <div style={{ marginTop: 6 }}>
+          <textarea
+            value={aiNoteText}
+            onChange={(e) => setAiNoteText(e.target.value)}
+            rows={3}
+            maxLength={2000}
+            style={field}
+            aria-label="Note for the AI"
+            placeholder="Guidance for the AI read, e.g. “The hardware answers are in #1222” or “Ignore the pricing part”. Tickets named as #N are read too."
+          />
+          <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>The AI reads the ticket again with your note. Only the read sees it — nothing is posted on the issue.</div>
+        </div>
+      )}
       {!readOnly && mode === 'reject' && (
         <div style={{ marginTop: 6 }}>
           <textarea
@@ -692,7 +730,7 @@ export function ApprovalRow({
 
       {!readOnly && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8 }}>
-          {mode !== 'reject' && mode !== 'ask' && (
+          {mode !== 'reject' && mode !== 'ask' && mode !== 'ai-note' && (
             <label style={{ fontSize: 12, color: '#475569', display: 'flex', gap: 6, alignItems: 'center' }}>
               <input
                 type="checkbox"
@@ -722,8 +760,26 @@ export function ApprovalRow({
                   {r.review!.askedAt ? 'Ask again' : 'Ask the reporter'}
                 </button>
               )}
+              <button disabled={busy} onClick={openAiNote} style={btn('plain', busy)} data-testid="ai-note">
+                {r.aiNote ? 'Edit note for the AI' : 'Note for the AI'}
+              </button>
               <button disabled={busy} onClick={() => setMode('reject')} style={btn('danger', busy)}>
                 Reject
+              </button>
+            </>
+          )}
+          {mode === 'ai-note' && (
+            <>
+              <button disabled={busy || aiNoteText.trim() === ''} onClick={() => saveAiNote(aiNoteText)} style={btn('primary', busy)} data-testid="confirm-ai-note">
+                Save & read again
+              </button>
+              {r.aiNote && (
+                <button disabled={busy} onClick={() => saveAiNote('')} style={btn('plain', busy)}>
+                  Remove note
+                </button>
+              )}
+              <button disabled={busy} onClick={() => setMode('idle')} style={btn('plain', busy)}>
+                Cancel
               </button>
             </>
           )}
@@ -1234,6 +1290,7 @@ function ReviewNote({ review }: { review: ApprovalReview }) {
     <div style={{ fontSize: 12, color: s.color, background: s.background, borderRadius: 4, padding: '4px 8px', marginTop: 6 }} data-testid="approval-review">
       <b>AI: {s.label}</b>
       {review.reason && <> — {review.reason}</>}
+      {review.linkedRefs.length > 0 && <span style={{ color: '#64748b' }}> (read together with {review.linkedRefs.join(', ')})</span>}
       {review.questions.length > 0 && (
         <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
           {review.questions.map((q) => (

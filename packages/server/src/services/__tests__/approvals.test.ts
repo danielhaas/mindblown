@@ -62,6 +62,7 @@ vi.mock('../../db/nodes.js', () => ({
   setApproval: (...a: unknown[]) => setApprovalMock(...a),
   updateNode: (...a: unknown[]) => updateNodeMock(...a),
   listProposedNodes: async () => [...state.nodes.values()],
+  findMapNodesLinkingIssues: async () => new Map(),
 }));
 vi.mock('../../db/maps.js', () => ({
   listMapsForUser: async () => [{ id: MAP, name: 'Navy App', archivedAt: null }],
@@ -86,8 +87,15 @@ vi.mock('@mindblown/integrations', () => ({
 }));
 
 const storedReviews = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+// #844: notes for the AI read, by node id.
+const aiNotes = vi.hoisted(() => new Map<string, { nodeId: string; note: string; byName: string; setAt: Date }>());
 vi.mock('../../db/approvalReviews.js', () => ({
   listApprovalReviews: async (ids: string[]) => storedReviews.filter((r) => ids.includes(r.nodeId as string)),
+  listAiNotes: async (ids: string[]) => new Map([...aiNotes].filter(([id]) => ids.includes(id))),
+  setAiNote: async (nodeId: string, note: string | null, _userId: string, at: Date) => {
+    if (note === null) aiNotes.delete(nodeId);
+    else aiNotes.set(nodeId, { nodeId, note, byName: 'Daniel Haas', setAt: at });
+  },
   markReporterAsked: async (...a: unknown[]) => {
     markAskedMock(...a);
     if (markFails.on) throw new Error('db blip');
@@ -97,7 +105,7 @@ vi.mock('../../ai/policy.js', () => ({ getMapAiPolicy: async () => 'any' }));
 const markAskedMock = vi.hoisted(() => vi.fn());
 const markFails = vi.hoisted(() => ({ on: false }));
 
-import { approveTicket, askReporter, listPendingApprovals, rejectTicket } from '../approvals.js';
+import { approveTicket, askReporter, listPendingApprovals, rejectTicket, setApprovalAiNote } from '../approvals.js';
 import { reviewTextHash } from '../approvalReview.js';
 
 const proposed: NodeApproval = { state: 'proposed', merge: 'pr-only', by: null, at: '2026-10-28T10:00:00.000Z' };
@@ -470,5 +478,32 @@ describe('askReporter', () => {
     expect(out).toMatchObject({ writes: [{ kind: 'comment', done: false, error: '403 from forge' }] });
     expect(markAskedMock).not.toHaveBeenCalled();
     expect(recordEventMock).not.toHaveBeenCalled();
+  });
+});
+
+// #844: a note for the AI read — trusted guidance from someone who may decide.
+describe('setApprovalAiNote', () => {
+  beforeEach(() => aiNotes.clear());
+
+  it('saves the note, shows it on the row, logs it; an empty note removes it', async () => {
+    const out = await setApprovalAiNote(DAN, MAP, 'n1', { note: '  The answers are in #1222. ' });
+    expect(out).toMatchObject({ aiNote: { text: 'The answers are in #1222.', byName: 'Daniel Haas' } });
+    expect(recordEventMock).toHaveBeenCalledWith(expect.objectContaining({ fieldName: 'approval_ai_note', userId: DAN, newValue: 'The answers are in #1222.' }));
+    const list = await listPendingApprovals(DAN, { mapId: MAP });
+    expect('items' in list && list.items.find((i) => i.nodeId === 'n1')?.aiNote?.text).toBe('The answers are in #1222.');
+
+    expect(await setApprovalAiNote(DAN, MAP, 'n1', { note: '' })).toMatchObject({ aiNote: null });
+    expect(aiNotes.has('n1')).toBe(false);
+  });
+
+  it('needs the same rights as a decision, a proposed ticket, and a string of at most 2000 characters', async () => {
+    state.perm[`${MAP}|${JOE}`] = 'view';
+    expect(await setApprovalAiNote(JOE, MAP, 'n1', { note: 'x' })).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+    expect(await setApprovalAiNote(FLEET, MAP, 'n1', { note: 'x' })).toMatchObject({ status: 403, code: 'NOT_TRUSTED' });
+    expect(await setApprovalAiNote(DAN, MAP, 'n1', { note: 5 } as never)).toMatchObject({ status: 400 });
+    expect(await setApprovalAiNote(DAN, MAP, 'n1', { note: 'x'.repeat(2001) })).toMatchObject({ status: 400 });
+    state.nodes.set('n1', node({ approval: { ...proposed, state: 'approved' } }));
+    expect(await setApprovalAiNote(DAN, MAP, 'n1', { note: 'x' })).toMatchObject({ status: 409, code: 'NOT_PROPOSED' });
+    expect(aiNotes.size).toBe(0);
   });
 });

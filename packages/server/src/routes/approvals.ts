@@ -8,6 +8,7 @@
  *   POST /api/maps/:id/nodes/:nodeId/approve         — { merge?, description?, expectedRevision?, askQuestions? }
  *   POST /api/maps/:id/nodes/:nodeId/reject          — { note?, closeIssue? }
  *   POST /api/maps/:id/nodes/:nodeId/ask-reporter    — { questions, expectedRevision? } → comment on the issue
+ *   PUT  /api/maps/:id/nodes/:nodeId/ai-note         — { note } a note for the AI read ("" removes it), read again at once (#844)
  *
  * Reads need view; each row says whether the reader may decide. A decision
  * needs edit (or admin) on the map — the trusted list's people and every
@@ -17,8 +18,9 @@
  * APPROVAL_NEEDS_SESSION before anything is read or written.
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import type { ApproveInput, AskReporterInput, RejectInput } from '@mindblown/core';
-import { approveTicket, askReporter, listPendingApprovals, rejectTicket } from '../services/approvals.js';
+import type { ApproveInput, AskReporterInput, RejectInput, SetAiNoteInput } from '@mindblown/core';
+import { approveTicket, askReporter, listPendingApprovals, rejectTicket, setApprovalAiNote } from '../services/approvals.js';
+import { reviewNow } from '../services/approvalReview.js';
 import type { ApprovalError, ApprovalOutcome } from '../services/approvals.js';
 import * as nodeDb from '../db/nodes.js';
 import { guardMapRoutes } from '../lib/mapAccess.js';
@@ -98,6 +100,23 @@ export async function approvalsRoutes(app: FastifyInstance): Promise<void> {
     // The ticket stays proposed; the cards refetch to show "asked".
     broadcast(out.node.mapId, { type: 'asks:updated', kind: 'approval', nodeId: out.node.id });
     return reply.send({ approval: out.node.approval, writes: out.writes, ok: out.writes.every((w) => w.done) });
+  });
+
+  // A note for the AI read (#844): trusted guidance, so the same rights as a decision and a web session.
+  // The read runs again in the background; the cards refetch on asks:updated when it lands.
+  app.put<{ Params: { id: string; nodeId: string }; Body: SetAiNoteInput }>('/api/maps/:id/nodes/:nodeId/ai-note', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    if (isAgentRequest(req)) return needsSession(reply);
+    const out = await setApprovalAiNote(req.userId, req.params.id, req.params.nodeId, (req.body ?? {}) as SetAiNoteInput);
+    if ('status' in out) return fail(reply, out);
+    const { mapId, id: nodeId } = out.node;
+    broadcast(mapId, { type: 'asks:updated', kind: 'approval', nodeId });
+    void reviewNow(nodeId)
+      .then((read) => {
+        if (read) broadcast(mapId, { type: 'asks:updated', kind: 'approval', nodeId });
+      })
+      .catch(() => {});
+    return reply.send({ aiNote: out.aiNote });
   });
 
   app.post<{ Params: { id: string; nodeId: string }; Body: RejectInput }>('/api/maps/:id/nodes/:nodeId/reject', async (req, reply) => {

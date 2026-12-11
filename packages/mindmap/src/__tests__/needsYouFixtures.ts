@@ -64,6 +64,7 @@ export const PENDING: PendingApproval = {
   issue: { ref: '#12', url: 'https://github.com/o/r/issues/12' },
   hints: ['asks for credentials'],
   review: null,
+  aiNote: null,
   canApprove: true,
   canAutoMerge: true,
   createdAt: '2026-10-30T00:00:00.000Z',

@@ -59,9 +59,10 @@ vi.mock('../../db/events.js', () => ({
 }));
 
 vi.mock('../approvalReview.js', () => ({
-  currentReviews: async (nodes: Array<{ id: string }>) => {
+  askedOnIssue: async (node: { id: string }) => {
     if (mocks.reviewsFail) throw new Error('db blip');
-    return reviewsFor(nodes);
+    const r = reviewsFor([node]).get(node.id) as { askedAt: string | null; askedQuestions: string[] | null } | undefined;
+    return r?.askedAt && r.askedQuestions?.length ? { questions: r.askedQuestions, askedAt: r.askedAt } : null;
   },
 }));
 const reviewsFor = (nodes: Array<{ id: string }>) =>

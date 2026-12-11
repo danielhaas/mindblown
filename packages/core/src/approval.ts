@@ -30,6 +30,8 @@ export interface PendingApproval {
   hints: string[];
   /** The AI's read of the current text; null = not read yet, or AI is off for the map. */
   review: ApprovalReview | null;
+  /** A trusted person's note for the AI read (#844); null = none. */
+  aiNote: ApprovalAiNote | null;
   /** The reader may approve or reject it: a person with edit on the map (trusted list or editor), not a fleet key. */
   canApprove: boolean;
   /** The reader may let the fleet merge on its own ("full auto"): only the map's trusted list. An editor approves with the merge mode the policy gave the ticket. */
@@ -65,7 +67,28 @@ export interface ApprovalReview {
   askedAt: string | null;
   /** The questions as posted on the issue (the person's edit of `questions`); null = not asked. */
   askedQuestions: string[] | null;
+  /** The other tickets of the map the read also saw (`#1222`), mentioned in the ticket or the note (#844). */
+  linkedRefs: string[];
 }
+
+/**
+ * Guidance for the AI read from a person who may decide on the ticket
+ * (#844): where the answers are, what to ignore. The read runs again with
+ * it. Unlike the ticket text, it is trusted.
+ */
+export interface ApprovalAiNote {
+  text: string;
+  /** The person who wrote it, as a name. */
+  byName: string;
+  at: string;
+}
+
+/** Set (or, with an empty `note`, clear) the note for the AI read. */
+export interface SetAiNoteInput {
+  note: string;
+}
+
+export const MAX_AI_NOTE_LENGTH = 2000;
 
 export interface PendingApprovalList {
   items: PendingApproval[];

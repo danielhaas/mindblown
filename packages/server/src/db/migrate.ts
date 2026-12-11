@@ -1611,6 +1611,18 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE approval_reviews ADD COLUMN IF NOT EXISTS asked_at TIMESTAMPTZ`);
   // The questions as posted; the worker gets these, not the AI's draft.
   await db.execute(sql`ALTER TABLE approval_reviews ADD COLUMN IF NOT EXISTS asked_questions JSONB`);
+  // #844: the other tickets of the map the read also saw.
+  await db.execute(sql`ALTER TABLE approval_reviews ADD COLUMN IF NOT EXISTS linked_refs JSONB`);
+  await db.execute(sql`ALTER TABLE approval_reviews ADD COLUMN IF NOT EXISTS asked_text_hash TEXT`);
+  // #844: a trusted person's note for the read.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS approval_ai_notes (
+      node_id UUID PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+      note TEXT NOT NULL,
+      set_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      set_at TIMESTAMPTZ NOT NULL
+    )
+  `);
 
   // ── The reporter's check ────────────────────────────────────────
   // An outside reporter checks the deployed fix before the issue closes
@@ -2289,6 +2301,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
       PRIMARY KEY (map_id, ask_id)
     )
   `);
+  // #844: what the tickets the ticket mentions said when read — a change there reads the ask again.
+  await db.execute(sql`ALTER TABLE ask_obsolete_checks ADD COLUMN IF NOT EXISTS linked_hash TEXT`);
   // Failed AI reads per ask: a backoff so the daily cap moves on.
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS ask_obsolete_failures (
