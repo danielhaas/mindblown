@@ -30,7 +30,7 @@ import { getGitHubContextForMap } from '../lib/githubContext.js';
 import { getFleetForUser } from './fleets.js';
 import { waitingMaps } from '../lib/waitingMaps.js';
 import { loadTrustContext } from './trustPolicy.js';
-import { currentInputHash, currentReviews } from './approvalReview.js';
+import { currentReviews, reviewTextHash } from './approvalReview.js';
 import { listAiNotes, markReporterAsked, setAiNote as saveAiNote } from '../db/approvalReviews.js';
 import { OUTSIDE_AUTHOR_HOLD_TAG } from '../lib/forgeTrust.js';
 
@@ -397,7 +397,7 @@ async function postQuestions(userId: string, node: CoreNode, target: AskTarget, 
   }
   // The comment is out: a bookkeeping failure must not read as "not posted" and invite a second post.
   try {
-    await markReporterAsked(node.id, await currentInputHash(node), new Date(), questions);
+    await markReporterAsked(node.id, reviewTextHash(node.text, proseMirrorToPlainText(node.description)), new Date(), questions);
     await recordEvent({ mapId: node.mapId, nodeId: node.id, userId, eventType: 'node.field_changed', fieldName: 'reporter_asked', oldValue: null, newValue: { questions, issue: target.ref, approved: state === 'approved' } });
   } catch (err) {
     console.warn(`[ask-reporter] posted on ${target.ref} but could not record it:`, err);

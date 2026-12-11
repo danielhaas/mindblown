@@ -1,5 +1,5 @@
 /** Rows of approval_reviews — the AI's read of a proposed ticket (services/approvalReview.ts) — and approval_ai_notes, a person's note for it (#844). */
-import { and, eq, inArray } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import type { ApprovalReview, ApprovalReviewVerdict } from '@mindblown/core';
 import { db } from './connection.js';
 import { approvalAiNotes, approvalReviews, users } from './schema.js';
@@ -7,6 +7,8 @@ import { approvalAiNotes, approvalReviews, users } from './schema.js';
 export interface StoredApprovalReview extends ApprovalReview {
   nodeId: string;
   textHash: string;
+  /** The ticket's own text the questions were asked about; null = `textHash` (rows from before #844) or never asked. */
+  askedTextHash?: string | null;
 }
 
 export async function listApprovalReviews(nodeIds: string[]): Promise<StoredApprovalReview[]> {
@@ -23,10 +25,11 @@ export async function listApprovalReviews(nodeIds: string[]): Promise<StoredAppr
     askedAt: r.askedAt ? r.askedAt.toISOString() : null,
     askedQuestions: r.askedQuestions ?? null,
     linkedRefs: r.linkedRefs ?? [],
+    askedTextHash: r.askedTextHash ?? null,
   }));
 }
 
-/** A new review is about new words: it replaces the row, `askedAt` included. */
+/** A new review replaces the row; the caller carries the asked state over while the ticket's own text is unchanged (keptAsk). */
 export async function saveApprovalReview(row: StoredApprovalReview): Promise<void> {
   const values = {
     nodeId: row.nodeId,
@@ -39,17 +42,20 @@ export async function saveApprovalReview(row: StoredApprovalReview): Promise<voi
     askedAt: row.askedAt ? new Date(row.askedAt) : null,
     askedQuestions: row.askedQuestions,
     linkedRefs: row.linkedRefs.length > 0 ? row.linkedRefs : null,
+    askedTextHash: row.askedAt ? (row.askedTextHash ?? null) : null,
   };
   const { nodeId: _id, ...set } = values;
   await db.insert(approvalReviews).values(values).onConflictDoUpdate({ target: approvalReviews.nodeId, set });
 }
 
-/** Mark the review of this text as asked on the issue, with the questions as posted. No row for this text = nothing marked. */
-export async function markReporterAsked(nodeId: string, textHash: string, at: Date, questions: string[]): Promise<void> {
-  await db
-    .update(approvalReviews)
-    .set({ askedAt: at, askedQuestions: questions })
-    .where(and(eq(approvalReviews.nodeId, nodeId), eq(approvalReviews.textHash, textHash)));
+/**
+ * Mark the ticket as asked on the issue, with the questions as posted,
+ * about its own text `askedTextHash` (reviewTextHash). Keyed on that text,
+ * not on the read: a re-read for a note or a linked ticket keeps it. No
+ * review row = nothing marked.
+ */
+export async function markReporterAsked(nodeId: string, askedTextHash: string, at: Date, questions: string[]): Promise<void> {
+  await db.update(approvalReviews).set({ askedAt: at, askedQuestions: questions, askedTextHash }).where(eq(approvalReviews.nodeId, nodeId));
 }
 
 export interface StoredAiNote {

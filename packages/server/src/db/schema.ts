@@ -942,6 +942,9 @@ export const approvalReviews = pgTable('approval_reviews', {
   askedQuestions: jsonb('asked_questions').$type<string[]>(),
   // The map's other tickets the read also saw (#844): `#1222`, … NULL = none.
   linkedRefs: jsonb('linked_refs').$type<string[]>(),
+  // The ticket's own text (title + description) the questions were asked about (#844):
+  // the asked state outlives a re-read for a note or a linked ticket. NULL = text_hash (before #844).
+  askedTextHash: text('asked_text_hash'),
 });
 
 // A trusted person's note for the AI read of a proposed ticket (#844).

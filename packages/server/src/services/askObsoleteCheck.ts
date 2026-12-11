@@ -80,7 +80,7 @@ export interface ObsoletePromptInput {
   linked?: LinkedTicket[];
 }
 
-const fence = (s: string) => s.replace(/<\s*\/?\s*(linked-ticket|ticket|question)\b[^>]*>/gi, '[$1]');
+const fence = (s: string) => s.replace(/<\s*\/?\s*(linked-ticket|ticket|question)\b[^>\n]*>?/gi, '[$1]');
 
 export function obsoleteCheckPrompt(i: ObsoletePromptInput): string {
   const lines = ['<question>', fence(i.question.trim()).slice(0, 2000)];
@@ -344,6 +344,20 @@ export async function checkAskObsoleteNow(
  * and the AI reads the ticket afresh on its next run either way. Returns
  * the verdicts cleared.
  */
+/**
+ * The `probably_obsolete` verdicts still current: the ticket unchanged
+ * (checksDb.currentFlags) and its linked tickets saying what they said
+ * when checked (#844) — an answer withdrawn in #1222 takes the badge off.
+ */
+async function currentFlags(mapIds: string[]): Promise<Awaited<ReturnType<typeof checksDb.currentFlags>>> {
+  const flags = await checksDb.currentFlags(mapIds);
+  for (const [key, f] of flags) {
+    const node = await nodeDb.getNode(f.nodeId);
+    if (!node || linkedTicketsHash(await linkedTickets(node)) !== (f.linkedHash ?? null)) flags.delete(key);
+  }
+  return flags;
+}
+
 export async function clearStaleObsoleteBadges(
   refreshSlack: ObsoleteCheckDeps['refreshSlack'] = defaultDeps.refreshSlack,
   now: Date = new Date(),
@@ -351,7 +365,7 @@ export async function clearStaleObsoleteBadges(
   const flags = await checksDb.listFlags();
   if (flags.length === 0) return 0;
   const mapIds = [...new Set(flags.map((f) => f.mapId))];
-  const current = await checksDb.currentFlags(mapIds);
+  const current = await currentFlags(mapIds);
   const stored = await db
     .select({ fleetId: asks.fleetId, fleetName: fleets.name, row: asks })
     .from(asks)
@@ -399,7 +413,7 @@ export async function attachObsoleteHints(rows: AskRow[]): Promise<void> {
   const mapIds = [...new Set(rows.filter((r) => r.status === 'open' && r.mapId).map((r) => r.mapId!))];
   if (mapIds.length === 0) return;
   try {
-    const flags = await checksDb.currentFlags(mapIds);
+    const flags = await currentFlags(mapIds);
     if (flags.size === 0) return;
     const off = new Map<string, boolean>();
     for (const r of rows) {

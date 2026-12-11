@@ -23,7 +23,7 @@ import { db } from '../db/connection.js';
 import { maps } from '../db/schema.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
-import { listAiNotes, listApprovalReviews, saveApprovalReview } from '../db/approvalReviews.js';
+import { listAiNotes, listApprovalReviews, saveApprovalReview, type StoredApprovalReview } from '../db/approvalReviews.js';
 import { aiCapabilities } from '../ai/capabilities.js';
 import { capabilitiesForMap, getMapAiPolicy, resolveProviderForMap } from '../ai/policy.js';
 import { withProviderFallback } from '../ai/providers/fallback.js';
@@ -75,7 +75,8 @@ export interface ReviewInput {
 
 export function approvalReviewUserPrompt(input: { mapName: string; path: string[] } & ReviewInput): string {
   // Untrusted text must not be able to close a data block early or forge a note.
-  const fence = (s: string) => s.replace(/<\s*\/?\s*(?:linked-ticket|ticket|note)\b[^>]*>/gi, '[tag]');
+  // `>` optional: an unclosed `</ticket` or `<note` reads as a tag to a model too.
+  const fence = (s: string) => s.replace(/<\s*\/?\s*(?:linked-ticket|ticket|note)\b[^>\n]*>?/gi, '[tag]');
   const lines = [`Project: ${input.mapName}`];
   if (input.path.length > 0) lines.push(`Filed under: ${input.path.join(' › ')}`);
   lines.push('', '<ticket>', `Title: ${fence(input.title)}`, '', fence(input.description.trim() || '(no description)').slice(0, 6000), '</ticket>');
@@ -194,6 +195,31 @@ export async function reviewTicket(node: CoreNode, mapName: string, input: Revie
 }
 
 /**
+ * The asked state a new read of this node keeps: the questions posted on
+ * the issue stand while the ticket's own text is the one asked about — a
+ * re-read for a note or an edited linked ticket must not invite a second
+ * post, nor drop the questions from the worker's brief (#844).
+ */
+async function keptAsk(nodeId: string, input: ReviewInput): Promise<Pick<StoredApprovalReview, 'askedAt' | 'askedQuestions' | 'askedTextHash'>> {
+  const [prev] = await listApprovalReviews([nodeId]);
+  const own = reviewTextHash(input.title, input.description);
+  if (prev?.askedAt && (prev.askedTextHash ?? prev.textHash) === own) return { askedAt: prev.askedAt, askedQuestions: prev.askedQuestions, askedTextHash: own };
+  return { askedAt: null, askedQuestions: null, askedTextHash: null };
+}
+
+/**
+ * The questions a person posted on the node's issue, while its own text is
+ * the one asked about — whatever the read's linked tickets or note did
+ * since. Null when none.
+ */
+export async function askedOnIssue(node: CoreNode): Promise<{ questions: string[]; askedAt: string } | null> {
+  const [r] = await listApprovalReviews([node.id]);
+  if (!r?.askedAt || !r.askedQuestions?.length) return null;
+  const { title, description } = textOf(node);
+  return (r.askedTextHash ?? r.textHash) === reviewTextHash(title, description) ? { questions: r.askedQuestions, askedAt: r.askedAt } : null;
+}
+
+/**
  * Node id → the failed reads of its current text; in memory, so a restart
  * retries at once. A text edit starts the count over.
  */
@@ -245,8 +271,9 @@ export async function runApprovalReviews(now: Date = new Date()): Promise<Approv
   for (const node of due) {
     const textHash = hashOf(node);
     try {
-      const review = await reviewTicket(node, names.get(node.mapId) ?? '', inputs.get(node.id)!);
-      await saveApprovalReview({ nodeId: node.id, textHash, ...review });
+      const input = inputs.get(node.id)!;
+      const review = await reviewTicket(node, names.get(node.mapId) ?? '', input);
+      await saveApprovalReview({ nodeId: node.id, textHash, ...review, ...(await keptAsk(node.id, input)) });
       failures.delete(node.id);
       result.reviewed++;
     } catch (err) {
@@ -258,11 +285,6 @@ export async function runApprovalReviews(now: Date = new Date()): Promise<Approv
   return result;
 }
 
-/** The hash a review of this node must carry to be current now: text, linked tickets, note. */
-export async function currentInputHash(node: CoreNode): Promise<string> {
-  return reviewInputHash((await reviewInputs([node])).get(node.id)!);
-}
-
 /**
  * Read one proposed ticket now — a person just saved a note for the read
  * (#844), so the card shows the new verdict without waiting for the tick.
@@ -271,18 +293,19 @@ export async function currentInputHash(node: CoreNode): Promise<string> {
  */
 export async function reviewNow(nodeId: string): Promise<boolean> {
   if (!aiCapabilities().structured) return false;
-  const node = await nodeDb.getNode(nodeId);
-  if (!node || !(await capabilitiesForMap(node.mapId)).structured) return false;
-  const input = (await reviewInputs([node])).get(node.id)!;
-  const textHash = reviewInputHash(input);
   try {
-    const [map] = await db.select({ name: maps.name }).from(maps).where(eq(maps.id, node.mapId));
-    const review = await reviewTicket(node, map?.name ?? '', input);
-    await saveApprovalReview({ nodeId: node.id, textHash, ...review });
+    const node = await nodeDb.getNode(nodeId);
+    if (!node || node.approval?.state !== 'proposed' || !(await capabilitiesForMap(node.mapId)).structured) return false;
+    const [map] = await db.select({ name: maps.name, archivedAt: maps.archivedAt }).from(maps).where(eq(maps.id, node.mapId));
+    if (!map || map.archivedAt) return false;
+    const input = (await reviewInputs([node])).get(node.id)!;
+    const textHash = reviewInputHash(input);
+    const review = await reviewTicket(node, map.name, input);
+    await saveApprovalReview({ nodeId: node.id, textHash, ...review, ...(await keptAsk(node.id, input)) });
     failures.delete(node.id);
     return true;
   } catch (err) {
-    console.warn(`[approval-review] read of ${node.id} after a note failed: ${err instanceof Error ? err.message : err}`);
+    console.warn(`[approval-review] read of ${nodeId} after a note failed: ${err instanceof Error ? err.message : err}`);
     return false;
   }
 }

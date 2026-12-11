@@ -22,7 +22,7 @@ import { broadcast } from '../ws.js';
 import * as events from '../db/events.js';
 import { getForgeRepoForMap } from '../lib/githubContext.js';
 import { noteQueueState } from './webhooks.js';
-import { currentReviews } from './approvalReview.js';
+import { askedOnIssue } from './approvalReview.js';
 import {
   buildClaimedEvent,
   buildReleasedEvent,
@@ -1217,9 +1217,8 @@ async function claimFromMap(
 async function openQuestionsOf(node: CoreNode): Promise<Pick<TicketBrief, 'openQuestions'>> {
   if (node.approval?.state !== 'approved' || !node.approval.by) return {};
   try {
-    const review = (await currentReviews([node])).get(node.id);
-    if (!review?.askedAt || !review.askedQuestions?.length) return {};
-    return { openQuestions: { questions: review.askedQuestions, askedAt: review.askedAt } };
+    const asked = await askedOnIssue(node);
+    return asked ? { openQuestions: asked } : {};
   } catch (err) {
     console.warn(`[pull] open questions of ${node.id} not loaded:`, err);
     return {};

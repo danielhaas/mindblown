@@ -62,7 +62,7 @@ vi.mock('../../db/nodes.js', () => ({
   setApproval: (...a: unknown[]) => setApprovalMock(...a),
   updateNode: (...a: unknown[]) => updateNodeMock(...a),
   listProposedNodes: async () => [...state.nodes.values()],
-  findMapNodesLinkingIssue: async () => [],
+  findMapNodesLinkingIssues: async () => new Map(),
 }));
 vi.mock('../../db/maps.js', () => ({
   listMapsForUser: async () => [{ id: MAP, name: 'Navy App', archivedAt: null }],

@@ -26,6 +26,8 @@ export interface LinkedTicket {
 export const MAX_LINKED_TICKETS = 3;
 /** Characters of each linked ticket's description a read gets. */
 export const LINKED_TEXT_CAP = 2000;
+/** `#N` mentions looked up at all — a pasted changelog must not cost a query per number. */
+export const MAX_REFS_LOOKED_UP = 10;
 
 /** `#N` mentions in text, first-seen order, no repeats. Not `owner/repo#N`, `&#N;`, `abc#N` or `##N`. */
 export function ticketRefs(text: string): number[] {
@@ -47,15 +49,18 @@ export async function linkedTickets(node: CoreNode, extraText = ''): Promise<Lin
   if (!own || !own.includes('#')) return [];
   const repo = own.slice(0, own.lastIndexOf('#'));
   const text = `${node.text}\n${proseMirrorToPlainText(node.description) ?? ''}\n${extraText}`;
+  const refs = ticketRefs(text)
+    .map((n) => ({ n, externalId: `${repo}#${n}` }))
+    .filter((r) => r.externalId !== own)
+    .slice(0, MAX_REFS_LOOKED_UP);
+  if (refs.length === 0) return [];
+  const hits = await nodeDb.findMapNodesLinkingIssues(node.mapId, refs.map((r) => r.externalId), node.id);
   const out: LinkedTicket[] = [];
-  for (const n of ticketRefs(text)) {
-    if (out.length === MAX_LINKED_TICKETS) break;
-    const externalId = `${repo}#${n}`;
-    if (externalId === own) continue;
-    const hit = (await nodeDb.findMapNodesLinkingIssue(node.mapId, externalId)).find((h) => h.id !== node.id);
-    const other = hit ? await nodeDb.getNode(hit.id) : null;
+  for (const r of refs) {
+    const other = hits.get(r.externalId);
     if (!other) continue;
-    out.push({ ref: `#${n}`, title: other.text, description: (proseMirrorToPlainText(other.description) ?? '').slice(0, LINKED_TEXT_CAP) });
+    out.push({ ref: `#${r.n}`, title: other.text, description: (proseMirrorToPlainText(other.description as CoreNode['description']) ?? '').slice(0, LINKED_TEXT_CAP) });
+    if (out.length === MAX_LINKED_TICKETS) break;
   }
   return out;
 }

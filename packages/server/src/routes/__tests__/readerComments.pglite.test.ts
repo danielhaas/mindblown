@@ -17,7 +17,7 @@ vi.mock('../../services/slackChannel.js', () => ({ slackChannelDecided: vi.fn(as
 // on PGlite's one connection that waits forever. None are asked here.
 vi.mock('../../services/approvalReview.js', async (orig) => ({
   ...(await orig<typeof import('../../services/approvalReview.js')>()),
-  currentReviews: async () => new Map(),
+  askedOnIssue: async () => null,
 }));
 vi.mock('../../lib/pushover.js', () => ({ pushoverConfigured: () => false, sendPush: vi.fn(async () => true) }));
 

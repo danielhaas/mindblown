@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { linksAnyExternalId } from './externalLinkFilter.js';
 import { db } from './connection.js';
 import { nodes, maps, versions, changeEvents, mediaOwners, reporterChecks } from './schema.js';
@@ -1607,6 +1607,32 @@ export async function findHeldCloseCandidates(
  * one issue, one node). Used by the manual link route and the title
  * auto-link before they add a second node to an issue.
  */
+/**
+ * For each of `externalIds`, the oldest node of the map (other than
+ * `exceptId`) whose forge link is that issue — one query (#844). Oldest
+ * first, so the pick holds still while nodes change.
+ */
+export async function findMapNodesLinkingIssues(
+  mapId: string,
+  externalIds: string[],
+  exceptId: string,
+): Promise<Map<string, { id: string; text: string; description: unknown }>> {
+  const out = new Map<string, { id: string; text: string; description: unknown }>();
+  if (externalIds.length === 0) return out;
+  const rows = await db
+    .select({ id: nodes.id, text: nodes.text, description: nodes.description, externalLinks: nodes.externalLinks })
+    .from(nodes)
+    .where(and(eq(nodes.mapId, mapId), notDeleted, linksAnyExternalId(externalIds)))
+    .orderBy(asc(nodes.createdAt), asc(nodes.id));
+  for (const r of rows) {
+    if (r.id === exceptId) continue;
+    for (const l of (r.externalLinks as ExternalLink[]) ?? []) {
+      if (isForgeLink(l) && externalIds.includes(l.externalId) && !out.has(l.externalId)) out.set(l.externalId, { id: r.id, text: r.text, description: r.description });
+    }
+  }
+  return out;
+}
+
 export async function findMapNodesLinkingIssue(
   mapId: string,
   externalId: string,

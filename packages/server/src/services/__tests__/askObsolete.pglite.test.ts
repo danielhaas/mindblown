@@ -248,6 +248,18 @@ describe('the AI check (suggestion only)', () => {
     expect((d.judge.mock.calls[1] as unknown as [string, string])[1]).toContain('Decided: CSV and XLSX.');
   });
 
+  it('the badge goes when a linked ticket changes, though the ask\'s own ticket did not', async () => {
+    const link = (n: number) => ({ provider: 'github', externalId: `o/r#${n}`, url: `https://github.com/o/r/issues/${n}` });
+    await db.update(nodes).set({ description: 'Format: see #13.', externalLinks: [link(12)] }).where(eq(nodes.id, s.node.id));
+    await db.update(nodes).set({ description: 'Decided: CSV only.', externalLinks: [link(13)] }).where(eq(nodes.id, s.other.id));
+    const d = deps();
+    await runAskObsoleteChecks(new Date(), d.deps);
+    expect((await open())[0].obsoleteHint).toBeTruthy();
+    await db.update(nodes).set({ description: 'Withdrawn: format still open.' }).where(eq(nodes.id, s.other.id));
+    expect((await open())[0].obsoleteHint ?? null).toBeNull();
+    expect(await clearStaleObsoleteBadges(d.refreshSlack, new Date())).toBe(1);
+  });
+
   it('AI off: nothing is asked, no badge; AI failing: no badge either', async () => {
     const off = deps({ aiOn: async () => false });
     expect(await runAskObsoleteChecks(new Date(), off.deps)).toMatchObject({ asked: 0, flagged: 0 });

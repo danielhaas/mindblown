@@ -1613,6 +1613,7 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE approval_reviews ADD COLUMN IF NOT EXISTS asked_questions JSONB`);
   // #844: the other tickets of the map the read also saw.
   await db.execute(sql`ALTER TABLE approval_reviews ADD COLUMN IF NOT EXISTS linked_refs JSONB`);
+  await db.execute(sql`ALTER TABLE approval_reviews ADD COLUMN IF NOT EXISTS asked_text_hash TEXT`);
   // #844: a trusted person's note for the read.
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS approval_ai_notes (
