@@ -38,6 +38,7 @@ import {
   findNodesByExternalIds,
   syncIssueLabelsToNodes,
 } from '../sync/githubIngest.js';
+import { keepsLinkedNode, parkedLabelDecision } from '../sync/triageParking.js';
 import * as PrSync from '../sync/prSync.js';
 import { applyMergedPr } from '../sync/prMerged.js';
 import { recordMergedPr } from '../sync/mergedPrCatchup.js';
@@ -329,9 +330,11 @@ export async function syncTriageRowsForReopen(
 
       // Clear placedNodeId when reclassify lands on a non-place
       // decision and we had a placed node previously (mindblown#99
-      // fix 4 — orphan cleanup).
+      // fix 4 — orphan cleanup) — unless the (reopened, so open)
+      // issue's node is still live: it stays linked, parked (#842).
+      const keepNode = await keepsLinkedNode(decision.decision, 'open', row.placedNodeId ?? null);
       const clearPlacedNode =
-        decision.decision !== 'place' && row.placedNodeId != null;
+        decision.decision !== 'place' && row.placedNodeId != null && !keepNode;
       // The reopen-driven re-triage is an LLM call — refresh the
       // suggested-parent column with the new pick (null on
       // skip/uncertain). Operator overrides never touch this field;
@@ -382,7 +385,7 @@ export async function syncTriageRowsForReopen(
       await applyTriageLabel({
         mapId: row.mapId,
         externalId,
-        decision: decision.decision,
+        decision: keepNode ? parkedLabelDecision(decision.decision) : decision.decision,
         placedNodeId: reopenNewParent,
       });
     } catch (err) {

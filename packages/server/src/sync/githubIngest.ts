@@ -60,6 +60,7 @@ import { broadcast } from '../ws.js';
 import { buildMapContext } from './mapContext.js';
 import { recordTriageHistory } from './triageHistory.js';
 import { applyTriageLabel } from './triageLabelWriteback.js';
+import { parkedLabelDecision } from './triageParking.js';
 import {
   triageIssue,
   triageAvailable,
@@ -371,14 +372,6 @@ function issueReporter(issue: GitHubIssue, ctx: IngestContext): NodeReporter | n
   return { kind: 'forge', provider: forgeKindForRepoCached(ctx.owner, ctx.repo), login };
 }
 
-/**
- * The label a parked node's issue gets. A parked skip (#599) is not
- * skipped — writing `triage:skipped` would tell the reporter otherwise —
- * so it labels like an uncertain call (clears both labels).
- */
-function parkedLabelDecision(decision: TriageDecision['decision']): TriageDecision['decision'] {
-  return decision === 'skip' ? 'uncertain' : decision;
-}
 
 /**
  * Build the create-input for a triaged node. Same defaults as the
