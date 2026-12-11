@@ -60,6 +60,7 @@ import { broadcast } from '../ws.js';
 import { buildMapContext } from './mapContext.js';
 import { recordTriageHistory } from './triageHistory.js';
 import { applyTriageLabel } from './triageLabelWriteback.js';
+import { parkedLabelDecision } from './triageParking.js';
 import {
   triageIssue,
   triageAvailable,
@@ -371,14 +372,6 @@ function issueReporter(issue: GitHubIssue, ctx: IngestContext): NodeReporter | n
   return { kind: 'forge', provider: forgeKindForRepoCached(ctx.owner, ctx.repo), login };
 }
 
-/**
- * The label a parked node's issue gets. A parked skip (#599) is not
- * skipped — writing `triage:skipped` would tell the reporter otherwise —
- * so it labels like an uncertain call (clears both labels).
- */
-function parkedLabelDecision(decision: TriageDecision['decision']): TriageDecision['decision'] {
-  return decision === 'skip' ? 'uncertain' : decision;
-}
 
 /**
  * Build the create-input for a triaged node. Same defaults as the
@@ -750,12 +743,14 @@ async function ensureNodeForIssueViaTriage(
       // otherwise NEVER park (their text doesn't change, so every
       // webhook short-circuits here before the parking code). The
       // stored decision is authoritative — no LLM call needed to
-      // park it now, inside the same lock-holding tx.
+      // park it now, inside the same lock-holding tx. An auto skip of an
+      // open issue parks too (#842) — the daily drift backfill lands
+      // here for every node-less open issue, so old silent skips heal.
+      // An operator's skip never reaches this point (returned above).
       const rowDecision = existingDecision.decision as TriageDecision['decision'];
       if (
         !existing &&
         issue.state === 'open' &&
-        rowDecision !== 'skip' &&
         existingDecision.placedNodeId == null
       ) {
         const parked = await nodeDb.createNode(
@@ -817,6 +812,16 @@ async function ensureNodeForIssueViaTriage(
       node: precheck.node,
       source: 'github_ingest_triage_inbox',
     });
+    if (precheck.decision === 'skip') {
+      // A parked skip is not skipped (#842): drop a `triage:skipped`
+      // label an earlier write-back put on the issue.
+      await applyTriageLabel({
+        mapId,
+        externalId,
+        decision: parkedLabelDecision(precheck.decision),
+        placedNodeId: null,
+      });
+    }
     return {
       status: 'created',
       nodeId: precheck.nodeId,
@@ -918,13 +923,13 @@ async function ensureNodeForIssueViaTriage(
     decision.confidence >= autoApplyThreshold(decision) &&
     decision.parentNodeId != null;
 
-  // #599: an open issue a trusted person filed is never skipped — the
-  // model's skip parks it under the Inbox like an uncertain call, and
-  // the row keeps the model's reason so a person can still move it.
-  const parkTrustedSkip =
-    decision.decision === 'skip' &&
-    issue.state === 'open' &&
-    (await isTrustedReporter(mapId, issueReporter(issue, ctx)));
+  // #599/#842: an open issue is never silently skipped — the model's
+  // skip parks it under the Inbox like an uncertain call, and the row
+  // keeps the model's reason so a person can still move it. Who filed
+  // it decides only the parked node's approval stamp (#492): a trusted
+  // reporter's node is approved, anyone else's is proposed and waits
+  // on Approvals for a person to accept or reject it.
+  const parkOpenSkip = decision.decision === 'skip' && issue.state === 'open';
 
   // Persist the decision first, then (if auto-apply) create the node
   // and update placed_node_id. We do this in a single tx (and re-take
@@ -1159,9 +1164,10 @@ async function ensureNodeForIssueViaTriage(
       // a buried ticket; a node under the GitHub Inbox is visible in
       // the map, movable, and findable by the housekeeping sweeps.
       // So: uncertain and low-confidence places PARK a node under the
-      // Inbox instead. `skip` stays node-less (the junk filter is the
-      // point of triage) unless a trusted person filed the issue (#599),
-      // and closed issues stay node-less too (history needs no parking).
+      // Inbox instead. An open-issue `skip` parks too (#842): an
+      // untrusted reporter's node is proposed, so the junk filter is a
+      // person on Approvals, not a silent row. Closed issues stay
+      // node-less (history needs no parking).
       //
       // Lane: NONE — parked nodes are strictly unversioned. An
       // uncertain issue hasn't had its lane call made; any lane stamp
@@ -1171,7 +1177,7 @@ async function ensureNodeForIssueViaTriage(
       // would make the node-existence precheck skip every future
       // triage of the issue, freezing the transient error in place.
       if (
-        (decision.decision === 'skip' && !parkTrustedSkip) ||
+        (decision.decision === 'skip' && !parkOpenSkip) ||
         issue.state !== 'open' ||
         decision.reason.startsWith('triage_error')
       ) {

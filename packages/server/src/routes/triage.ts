@@ -75,6 +75,7 @@ import { applyTriageLabel } from '../sync/triageLabelWriteback.js';
 import { getGitHubContextForMap, getForgeEndpointForMap } from '../lib/githubContext.js';
 import { forgeEndpointForMapCached } from '../lib/forge.js';
 import { backfillMap, resolveIngestVersionId } from '../sync/githubIngest.js';
+import { keepsLinkedNode, parkedLabelDecision } from '../sync/triageParking.js';
 import { sdNotifyWatchdog } from '../sync/sdNotify.js';
 import { importGitHubIssues, issueWebUrl } from '@mindblown/integrations';
 import type { ExternalLink, NodeReporter } from '@mindblown/core';
@@ -570,8 +571,8 @@ export async function triageRoutes(app: FastifyInstance): Promise<void> {
           // IS in the map (parked under the Inbox) — listing it here
           // would break this endpoint's contract ("every GitHub
           // ticket that is NOT currently a node in this map") and
-          // point remediation at already-linked issues. A trusted
-          // reporter's skip is parked the same way (#599).
+          // point remediation at already-linked issues. An open
+          // issue's skip is parked the same way (#599, #842).
           if (row.placedNodeId != null) continue;
           let kind: DecisionItem['kind'];
           if (row.decision === 'uncertain') {
@@ -2044,7 +2045,10 @@ export async function triageRoutes(app: FastifyInstance): Promise<void> {
       // referencing the orphan. The original node is intentionally
       // NOT auto-deleted on reclassify (Ray's spec: "operator can
       // delete via UI") — only the decision-row reference is dropped.
-      const clearPlacedNode = decision.decision !== 'place' && row.placedNodeId != null;
+      // An open issue's live node stays linked, parked (#842).
+      const keepNode = await keepsLinkedNode(decision.decision, row.issueState, row.placedNodeId ?? null);
+      const clearPlacedNode =
+        decision.decision !== 'place' && row.placedNodeId != null && !keepNode;
       // Reclassify is an LLM call — refresh the suggested-parent
       // column with the new pick (null on skip/uncertain). This is
       // what the Override modal pre-selects when the operator opens
@@ -2121,7 +2125,7 @@ export async function triageRoutes(app: FastifyInstance): Promise<void> {
       await applyTriageLabel({
         mapId: req.params.mapId,
         externalId: row.externalId,
-        decision: decision.decision,
+        decision: keepNode ? parkedLabelDecision(decision.decision) : decision.decision,
         placedNodeId: newParent,
       });
 

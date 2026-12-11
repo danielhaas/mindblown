@@ -372,6 +372,8 @@ vi.mock('drizzle-orm', async () => {
 // ergonomic per-test assertions.
 const mocks = vi.hoisted(() => ({
   linkedNodesMock: vi.fn(async (): Promise<Array<{ id: string; text: string }>> => []),
+  // #842: the live-node check on re-triage. Default: no live node.
+  getNodeMock: vi.fn(async (_id: string): Promise<{ id: string } | null> => null),
   createNodeMock: vi.fn(async (input: Record<string, unknown>) => ({
     id: 'created-node',
     mapId: input.mapId,
@@ -406,6 +408,7 @@ vi.mock('../../db/nodes.js', () => ({
   moveNode: mocks.moveNodeMock,
   // #314: nodes already carrying an issue. Default none; a test sets it.
   findMapNodesLinkingIssue: () => mocks.linkedNodesMock(),
+  getNode: (id: string) => mocks.getNodeMock(id),
   // Soft-delete filter — shaped as the Pred this file's drizzle-orm mock
   // expects. Always matches: test dbState rows don't carry deletedAt.
   notDeleted: { __pred: true, check: () => true },
@@ -1300,6 +1303,54 @@ describe('POST .../reclassify', () => {
     expect(row.placedNodeId).toBeNull();
     expect(row.reviewed).toBe(false);
     expect(row.decidedBy).toBe('auto');
+  });
+
+  // #842: an open issue is never left node-less. Its live node stays
+  // linked through a reclassify to skip, and the issue is not labelled
+  // `triage:skipped`.
+  it('reclassify → skip on an OPEN issue with a live node keeps it linked, no skipped label (#842)', async () => {
+    triageIssueMock.mockResolvedValueOnce({
+      decision: 'skip' as const,
+      parentNodeId: undefined,
+      reason: 'outside the software scope',
+      confidence: 95,
+    } as unknown as Awaited<ReturnType<typeof triageIssueMock>>);
+    mocks.getNodeMock.mockResolvedValueOnce({ id: 'parked-node' });
+    seedRow({ id: 'tr-1', decision: 'uncertain', placedNodeId: 'parked-node', issueState: 'open' });
+    permissionLevel = 'edit';
+    const app = await buildApp('jwt');
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/maps/map-1/triage-decisions/tr-1/reclassify',
+    });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    const row = triageRows.get('tr-1')!;
+    expect(row.decision).toBe('skip');
+    expect(row.placedNodeId).toBe('parked-node');
+    expect(applyTriageLabelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: 'uncertain', placedNodeId: 'parked-node' }),
+    );
+  });
+
+  it('reclassify → skip on a CLOSED issue detaches even a live node (#99 fix 4 unchanged)', async () => {
+    triageIssueMock.mockResolvedValueOnce({
+      decision: 'skip' as const,
+      parentNodeId: undefined,
+      reason: 'shipped',
+      confidence: 92,
+    } as unknown as Awaited<ReturnType<typeof triageIssueMock>>);
+    mocks.getNodeMock.mockResolvedValueOnce({ id: 'old-node' });
+    seedRow({ id: 'tr-1', decision: 'place', placedNodeId: 'old-node', issueState: 'closed' });
+    permissionLevel = 'edit';
+    const app = await buildApp('jwt');
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/maps/map-1/triage-decisions/tr-1/reclassify',
+    });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    expect(triageRows.get('tr-1')!.placedNodeId).toBeNull();
   });
 
   it('reclassify → place keeps placedNodeId (only non-place clears it)', async () => {

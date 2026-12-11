@@ -228,8 +228,10 @@ vi.mock('../../sync/githubIngest.js', () => ({
   findNodesByExternalIds: vi.fn(),
 }));
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+// #842: getNode drives the live-node check on re-triage. Default: no node.
+const getNodeMock = vi.hoisted(() => vi.fn(async (_id: string): Promise<{ id: string } | null> => null));
 vi.mock('../../db/nodes.js', () => ({
-  getNode: vi.fn(),
+  getNode: getNodeMock,
   updateNode: vi.fn(),
 }));
 // Phase 3 follow-up (#104 item 9): syncTriageRowsForReopen now calls
@@ -274,6 +276,8 @@ beforeEach(() => {
     confidence: 90,
   });
   applyTriageLabelMock.mockClear();
+  getNodeMock.mockReset();
+  getNodeMock.mockResolvedValue(null);
 });
 
 // ── Scenarios ─────────────────────────────────────────────────────
@@ -420,6 +424,40 @@ describe('syncTriageRowsForReopen', () => {
     const row = triageRows.get('tr-1')!;
     expect(row.decision).toBe('skip');
     expect(row.placedNodeId).toBeNull();
+  });
+
+  // #842: ingest runs before this re-triage and parks a skipped reopened
+  // issue under the Inbox. A second skip here must not detach that node
+  // or label the open issue `triage:skipped`.
+  it('skip on reopen with a live parked node keeps it linked, no skipped label (#842)', async () => {
+    mapRows.set('m1', { id: 'm1', triageEnabled: true });
+    seedRow({
+      id: 'tr-1',
+      mapId: 'm1',
+      externalId: 'o/r#42',
+      issueState: 'closed',
+      decision: 'skip',
+      confidence: 95,
+      placedNodeId: 'parked-node',
+      reviewed: false,
+      decidedBy: 'auto',
+    });
+    getNodeMock.mockResolvedValue({ id: 'parked-node' });
+    triageMock.mockResolvedValueOnce({
+      decision: 'skip' as const,
+      parentNodeId: undefined,
+      reason: 'still out of scope',
+      confidence: 95,
+    } as unknown as Awaited<ReturnType<typeof triageMock>>);
+
+    await syncTriageRowsForReopen('o/r#42', reopenedIssue(42));
+
+    const row = triageRows.get('tr-1')!;
+    expect(row.decision).toBe('skip');
+    expect(row.placedNodeId).toBe('parked-node');
+    expect(applyTriageLabelMock).toHaveBeenCalledWith(
+      expect.objectContaining({ decision: 'uncertain', placedNodeId: 'parked-node' }),
+    );
   });
 
   // Phase 3 follow-up (#104 item 9): reopen-driven re-triage that flips
