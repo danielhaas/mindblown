@@ -1286,7 +1286,7 @@ describe('ensureNodeForIssue — triage fork', () => {
     expect(rows[0].suggestedParentNodeId).toBe('epic-1');
   });
 
-  it('triage_enabled=true + skip → triage row persisted, no node created', async () => {
+  it('triage_enabled=true + skip on an OPEN issue → row persisted, node parked under the Inbox (#842)', async () => {
     dbState.maps.set('m1', {
       rootNodeId: 'root-1',
       inboxId: 'inbox-1',
@@ -1296,17 +1296,18 @@ describe('ensureNodeForIssue — triage fork', () => {
     dbState.nodes.set('inbox-1', { id: 'inbox-1', mapId: 'm1', parentId: 'root-1', externalLinks: [] });
     triageMockResponse = {
       decision: 'skip',
-      reason: 'closed bug, unrelated component',
+      reason: 'unrelated component',
       confidence: 92,
     };
 
     const result = await ensureNodeForIssue('m1', 'inbox-1', issue(103), ctx);
 
-    expect(result.status).toBe('triaged_skip');
-    expect(createNodeCalls.length).toBe(0);
+    expect(result.status).toBe('created');
+    expect(createNodeCalls).toHaveLength(1);
+    expect(createNodeCalls[0]).toMatchObject({ parentId: 'inbox-1' });
     const rows = [...dbState.triageDecisions.values()];
     expect(rows.length).toBe(1);
-    expect(rows[0]).toMatchObject({ decision: 'skip', reviewed: false });
+    expect(rows[0]).toMatchObject({ decision: 'skip', reviewed: false, placedNodeId: result.nodeId });
   });
 
   it('skip ≥95 on a CLOSED issue → persisted already-reviewed (auto-confirm lever)', async () => {
@@ -1345,7 +1346,7 @@ describe('ensureNodeForIssue — triage fork', () => {
     expect(rows[0].reviewedAt).toBeInstanceOf(Date);
   });
 
-  it('skip ≥95 on an OPEN issue → still queues for review (lever is closed-only)', async () => {
+  it('skip ≥95 on an OPEN issue → parked, never auto-confirmed (lever is closed-only)', async () => {
     dbState.maps.set('m1', {
       rootNodeId: 'root-1',
       inboxId: 'inbox-1',
@@ -1361,7 +1362,8 @@ describe('ensureNodeForIssue — triage fork', () => {
 
     const result = await ensureNodeForIssue('m1', 'inbox-1', issue(105), ctx);
 
-    expect(result.status).toBe('triaged_skip');
+    expect(result.status).toBe('created');
+    expect(createNodeCalls).toHaveLength(1);
     const rows = [...dbState.triageDecisions.values()];
     expect(rows.length).toBe(1);
     expect(rows[0]).toMatchObject({ decision: 'skip', reviewed: false });
@@ -1847,7 +1849,7 @@ describe('ensureNodeForIssue — triage cost-opt (#142)', () => {
 
     const result = await ensureNodeForIssue('m1', 'inbox-1', iss, ctx);
 
-    expect(result.status).toBe('triaged_skip');
+    expect(result.status).toBe('created');
     // LLM was called exactly once.
     expect(triageMockCalls.length).toBe(1);
     // The row's hash was overwritten with the new content's hash.
@@ -1882,7 +1884,7 @@ describe('ensureNodeForIssue — triage cost-opt (#142)', () => {
 
     const result = await ensureNodeForIssue('m1', 'inbox-1', iss, ctx);
 
-    expect(result.status).toBe('triaged_skip');
+    expect(result.status).toBe('created');
     expect(triageMockCalls.length).toBe(1);
     const row = dbState.triageDecisions.get('triage-legacy')!;
     expect(row.lastInputHash).toBe(expectedHash(iss));
@@ -1899,7 +1901,7 @@ describe('ensureNodeForIssue — triage cost-opt (#142)', () => {
 
     const result = await ensureNodeForIssue('m1', 'inbox-1', iss, ctx);
 
-    expect(result.status).toBe('triaged_skip');
+    expect(result.status).toBe('created');
     expect(triageMockCalls.length).toBe(1);
     const rows = [...dbState.triageDecisions.values()];
     expect(rows).toHaveLength(1);
@@ -2056,7 +2058,7 @@ describe('ensureNodeForIssue — triage cost-opt (#142)', () => {
 
     const result = await ensureNodeForIssue('m1', 'inbox-1', issue(206), ctx);
 
-    expect(result.status).toBe('triaged_skip');
+    expect(result.status).toBe('created');
     expect(triageMockCalls.length).toBe(1);
   });
 
@@ -2071,7 +2073,7 @@ describe('ensureNodeForIssue — triage cost-opt (#142)', () => {
     const iss = issue(207, { body: 'a' });
 
     const first = await ensureNodeForIssue('m1', 'inbox-1', iss, ctx);
-    expect(first.status).toBe('triaged_skip');
+    expect(first.status).toBe('created');
     expect(triageMockCalls.length).toBe(1);
 
     // Same externalId, different content (so the hash short-circuit
@@ -2276,7 +2278,7 @@ describe('outside-author hold (#489)', () => {
   });
 });
 
-describe('trusted reporter is never auto-skipped (#599)', () => {
+describe('an open issue is never silently skipped (#599, #842)', () => {
   const ctx = { owner: 'owner', repo: 'repo', createdBy: 'u1' };
 
   function setupMap() {
@@ -2306,14 +2308,41 @@ describe('trusted reporter is never auto-skipped (#599)', () => {
     expect(row.placedNodeId).toBe(result.nodeId);
   });
 
-  it('GitHub: an untrusted login\'s skip is still skipped', async () => {
+  // #842: untrusted reporters are parked too. The create input carries
+  // the reporter, which is what makes createNode stamp the node
+  // `proposed` (#492, core trust.test.ts) — so it waits on Approvals.
+  it('GitHub: an external login\'s skip is parked with its reporter, so it goes to Approvals (#842)', async () => {
     setupMap();
 
     const result = await ensureNodeForIssue('m1', 'inbox-1', issue(598, { user: { login: 'stranger' } }), ctx);
 
-    expect(result.status).toBe('triaged_skip');
-    expect(createNodeCalls).toHaveLength(0);
-    expect([...dbState.triageDecisions.values()][0]).toMatchObject({ decision: 'skip', placedNodeId: null });
+    expect(result.status).toBe('created');
+    expect(createNodeCalls).toHaveLength(1);
+    expect(createNodeCalls[0]).toMatchObject({
+      parentId: 'inbox-1',
+      reportedBy: { kind: 'forge', provider: 'github', login: 'stranger' },
+    });
+    expect([...dbState.triageDecisions.values()][0]).toMatchObject({
+      decision: 'skip',
+      reviewed: false,
+      placedNodeId: result.nodeId,
+    });
+  });
+
+  it('Gitea: a known (member, not trusted) reporter\'s skip is parked with its reporter (#842)', async () => {
+    setupMap();
+    forgeKindMock = 'gitea';
+    trustContextMock!.memberIds = ['u1', 'u2'];
+    trustContextMock!.forgeUsers.push({ provider: 'gitea', login: 'maren', userId: 'u2' });
+    triageMockResponse = { decision: 'skip', reason: 'outside the software scope', confidence: 95 };
+
+    const result = await ensureNodeForIssue('m1', 'inbox-1', issue(1221, { user: { login: 'maren' } }), ctx);
+
+    expect(result.status).toBe('created');
+    expect(createNodeCalls[0]).toMatchObject({
+      parentId: 'inbox-1',
+      reportedBy: { kind: 'forge', provider: 'gitea', login: 'maren' },
+    });
   });
 
   it('Gitea: a trusted user\'s linked login parks the skip under the Inbox', async () => {
@@ -2334,24 +2363,13 @@ describe('trusted reporter is never auto-skipped (#599)', () => {
     });
   });
 
-  it('Gitea: an untrusted login is still skipped — the GitHub link of the same name does not count', async () => {
-    setupMap();
-    forgeKindMock = 'gitea';
-    trustContextMock!.forgeUsers = [{ provider: 'github', login: 'dan-gitea', userId: 'u1' }];
-
-    const result = await ensureNodeForIssue('m1', 'inbox-1', issue(13, { user: { login: 'dan-gitea' } }), ctx);
-
-    expect(result.status).toBe('triaged_skip');
-    expect(createNodeCalls).toHaveLength(0);
-  });
-
-  it('an issue with no author is not trusted', async () => {
+  it('an issue with no author is parked with no reporter — external, so proposed (#842)', async () => {
     setupMap();
 
     const result = await ensureNodeForIssue('m1', 'inbox-1', issue(14), ctx);
 
-    expect(result.status).toBe('triaged_skip');
-    expect(createNodeCalls).toHaveLength(0);
+    expect(result.status).toBe('created');
+    expect(createNodeCalls[0]).toMatchObject({ parentId: 'inbox-1', reportedBy: null });
   });
 
   it('a closed issue from a trusted reporter is still auto-confirmed as skipped', async () => {
