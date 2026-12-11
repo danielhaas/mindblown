@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import * as api from '../api.js';
 import type { MapSummary } from '../api.js';
+import { byMapName } from '../mapOrder.js';
 
 interface Props {
   onPick: (m: MapSummary) => void;
@@ -71,7 +72,7 @@ export function MobileMapList({ onPick }: Props) {
       <div style={{ fontSize: 12, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.04 }}>
         Pick a map to view
       </div>
-      {[...maps.filter((m) => !m.archivedAt), ...maps.filter((m) => m.archivedAt)].map((m) => {
+      {[...maps.filter((m) => !m.archivedAt).sort(byMapName), ...maps.filter((m) => m.archivedAt).sort(byMapName)].map((m) => {
         const pct = Math.round(m.computedProgress ?? 0);
         const archived = m.archivedAt != null;
         return (
