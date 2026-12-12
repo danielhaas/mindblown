@@ -2314,5 +2314,19 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── Products (Products epic) ─────────────────────────────────────
+  // What several maps together build; a map belongs to 0..1 product.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS products (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      workspace_id UUID NOT NULL REFERENCES workspaces(id),
+      name TEXT NOT NULL,
+      owner_id UUID NOT NULL REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS product_id UUID REFERENCES products(id) ON DELETE SET NULL`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS maps_product_id_idx ON maps (product_id)`);
+
   console.log('[db] Migrations complete.');
 }

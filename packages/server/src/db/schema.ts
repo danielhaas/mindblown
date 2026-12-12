@@ -223,6 +223,10 @@ export const maps = pgTable('maps', {
   // The fleet's repo token may change CI workflows (off: #507's default).
   fleetCanEditCi: boolean('fleet_can_edit_ci').notNull().default(false),
 
+  // ── Product (Products epic) ─────────────────────────────────────
+  // The product the map belongs to (0..1). Deleting the product leaves the map without one.
+  productId: uuid('product_id').references(() => products.id, { onDelete: 'set null' }),
+
   // ── Trust (#491) ────────────────────────────────────────────────
   // TrustPolicy | null — who may run the fleet on this map. NULL = the
   // defaults (services/trustPolicy.ts), computed on read.
@@ -261,6 +265,16 @@ export const fleets = pgTable('fleets', {
   serviceUserId: uuid('service_user_id').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ── Products (Products epic) ───────────────────────────────────────
+// What several maps together build. Read rules live in services/products.ts.
+export const products = pgTable('products', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
+  name: text('name').notNull(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 // ── Fleet pairings (#506) ──────────────────────────────────────────

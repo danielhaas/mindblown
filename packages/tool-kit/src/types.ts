@@ -192,6 +192,9 @@ export interface MapDetail {
     fleetShare?: number;
     /** The fleet's repo token may change CI workflows. */
     fleetCanEditCi?: boolean;
+    /** Products epic — the product the map belongs to; null/absent = none. */
+    productId?: string | null;
+    productName?: string | null;
     /** The map's own pull-queue cap; 0 = on hold. */
     maxActiveClaims?: number;
     /** Repo binding, derived at read time (core MindMap.forgeKind / forgeProblem). */

@@ -41,6 +41,7 @@ vi.mock('../MapFleetPanel.js', async () => {
   };
 });
 vi.mock('../MapTrustPolicyPanel.js', () => ({ MapTrustPolicyPanel: Panel('trust') }));
+vi.mock('../MapProductPanel.js', () => ({ MapProductPanel: Panel('product') }));
 // The deploy probe panel renders nothing until its data is in (as the real ones do); the fleet panel above it loads later still.
 const { probeGate, fleetGate } = vi.hoisted(() => ({
   probeGate: { ready: true, wake: [] as Array<() => void> },
