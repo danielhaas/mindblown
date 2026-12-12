@@ -1,4 +1,4 @@
-import type { Node as CoreNode, MindMap, Fleet, CustomFieldValue } from '@mindblown/core';
+import type { Node as CoreNode, MindMap, Fleet, Product, CustomFieldValue } from '@mindblown/core';
 import { isAiPolicy, sanitizeLintAutoFix } from '@mindblown/core';
 
 /** Convert a database fleet row to the core Fleet type. */
@@ -13,6 +13,18 @@ export function dbFleetToCore(row: Record<string, unknown>): Fleet {
     autoCheckBlockers: (get('autoCheckBlockers', 'auto_check_blockers') as boolean) ?? false,
     createdAt: iso(get('createdAt', 'created_at')),
     updatedAt: iso(get('updatedAt', 'updated_at')),
+  };
+}
+
+export function dbProductToCore(row: Record<string, unknown>): Product {
+  const get = (camel: string, snake: string) => row[camel] ?? row[snake];
+  const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : (v as string));
+  return {
+    id: get('id', 'id') as string,
+    workspaceId: get('workspaceId', 'workspace_id') as string,
+    name: get('name', 'name') as string,
+    ownerId: get('ownerId', 'owner_id') as string,
+    createdAt: iso(get('createdAt', 'created_at')),
   };
 }
 
@@ -143,6 +155,7 @@ export function dbMapToCore(row: Record<string, unknown>): MindMap {
     fleetId: (get('fleetId', 'fleet_id') as string | null) ?? null,
     fleetShare: (get('fleetShare', 'fleet_share') as number) ?? 1,
     fleetCanEditCi: (get('fleetCanEditCi', 'fleet_can_edit_ci') as boolean) ?? false,
+    productId: (get('productId', 'product_id') as string | null) ?? null,
     mergeRisk: (get('mergeRisk', 'merge_risk') as MindMap['mergeRisk']) ?? null,
     createdAt: (get('createdAt', 'created_at') instanceof Date
       ? (get('createdAt', 'created_at') as Date).toISOString()

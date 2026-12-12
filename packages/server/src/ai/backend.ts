@@ -44,6 +44,8 @@ import { unblockNode as unblockNodeService } from '../services/unblock.js';
 import * as fleetTelemetry from '../services/fleetTelemetry.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as fleetService from '../services/fleets.js';
+import * as productService from '../services/products.js';
+import * as productDb from '../db/products.js';
 import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
 import { authorizeFleetCiChange } from '../services/mapRepoBinding.js';
@@ -218,6 +220,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
           fleetName: await fleetService.fleetNameOf(data.map.fleetId),
           fleetShare: data.map.fleetShare,
           fleetCanEditCi: data.map.fleetCanEditCi ?? false,
+          productId: data.map.productId,
+          productName: await productService.productNameOf(data.map.productId),
           // The setup checklist (project_setup_status) reads these, as GET /api/maps/:id derives them.
           maxActiveClaims: data.map.maxActiveClaims,
           forgeKind: await getMapForgeKind(mapId),
@@ -250,6 +254,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       // The edit-level guard already ran; connecting a fleet asks for more.
       const fleetDenied = await fleetService.authorizeMapFleetChange(userId, mapId, fields);
       if (fleetDenied) throw new Error(fleetDenied.message);
+      const productDenied = await productService.authorizeMapProductChange(userId, mapId, fields);
+      if (productDenied) throw new Error(productDenied.message);
       const ciDenied = await authorizeFleetCiChange(userId, mapId, fields);
       if (ciDenied) throw new Error(ciDenied.message);
       const riskDenied = await authorizeMergeRiskChange(userId, mapId, fields);
@@ -292,6 +298,16 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       const view = await fleetService.getFleetForUser(userId, fleetId);
       if ('status' in view) throw new Error(view.message);
       return view;
+    },
+    // ── Products (Products epic) — scoped to the chatting user, same rules as REST ──
+    listProducts: () => productService.listProductsForUser(userId),
+    async createProduct(name) {
+      if (await fleetEntityDb.isFleetUser(userId)) throw new Error('A fleet key cannot create products');
+      const checked = productService.validateProductName(name);
+      if ('error' in checked) throw new Error(checked.error);
+      const product = await productDb.createProduct({ name: checked.name, ownerId: userId });
+      if (!product) throw new Error('No workspace found. Create a workspace first.');
+      return { ...product, maps: [], isOwner: true };
     },
     async pullFleetTicket(fleetId, sessionId, opts) {
       const scope = await fleetService.fleetPullScope(userId, fleetId);
@@ -976,6 +992,9 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   'listFleets',
   'createFleet',
   'updateFleet',
+  // Products: owner / visible-map rules live in services/products.
+  'listProducts',
+  'createProduct',
   // Fleet pull (#478): takes only from maps the user may edit (fleetPullScope).
   'pullFleetTicket',
   // Fleet telemetry reads (#479): the fleet read rule, claims redacted.

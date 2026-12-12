@@ -8,6 +8,7 @@ import type { ScheduleConstraint, NodeId, Node as CoreNode, MindMap, TrustPolicy
 import * as mapDb from '../db/maps.js';
 import * as permDb from '../db/permissions.js';
 import * as fleetService from '../services/fleets.js';
+import * as productService from '../services/products.js';
 import { authorizeFleetCiChange, authorizeMapRepoBinding } from '../services/mapRepoBinding.js';
 import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
@@ -277,15 +278,16 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
     // for the Blocked panel, the Cockpit and blocked_digest.
     // And whether the repo the map names is reachable (#513) — a failed
     // check must not fail the map load, so it reads as "no problem known".
-    const [forgeKind, fleetName, stalled, forgeProblem] = await Promise.all([
+    const [forgeKind, fleetName, productName, stalled, forgeProblem] = await Promise.all([
       getMapForgeKind(req.params.id),
       fleetService.fleetNameOf(data.map.fleetId),
+      productService.productNameOf(data.map.productId),
       stalledOrEmpty(data.map, data.nodes),
       forgeProblemForMap(data.map).catch(() => null),
     ]);
 
     return reply.send({
-      map: { ...data.map, forgeKind, fleetName, forgeProblem },
+      map: { ...data.map, forgeKind, fleetName, productName, forgeProblem },
       nodes: nodesWithComputed,
       stalled,
     });
@@ -474,6 +476,11 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
     const fleetDenied = await fleetService.authorizeMapFleetChange(userId, req.params.id, body);
     if (fleetDenied) {
       return reply.status(fleetDenied.status).send({ error: { code: fleetDenied.code, message: fleetDenied.message } });
+    }
+    // Product (Products epic): admin on the map, and the product readable to the caller.
+    const productDenied = await productService.authorizeMapProductChange(userId, req.params.id, body);
+    if (productDenied) {
+      return reply.status(productDenied.status).send({ error: { code: productDenied.code, message: productDenied.message } });
     }
     const repoDenied =
       (await authorizeMapRepoBinding(userId, req.params.id, body)) ?? (await authorizeFleetCiChange(userId, req.params.id, body));

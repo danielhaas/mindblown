@@ -32,6 +32,7 @@ import type {
   AskStatus,
   FleetJournal,
   FleetWithMaps,
+  ProductWithMaps,
   StalledLeaf,
   TrustPolicy,
   NodeApproval,
@@ -1448,6 +1449,18 @@ export function flagBlocker(
   body: FlagBlockerBody,
 ): Promise<{ node: Node; kind: FlagBlockerKind | null; dependsOn?: { id: string; text: string } }> {
   return request(`/api/maps/${mapId}/nodes/${nodeId}/flag-blocker`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+// ── Products (Products epic) ─────────────────────────────────────
+
+/** Products the caller owns or one of whose maps the caller can view. */
+export function listProducts(): Promise<ProductWithMaps[]> {
+  return request<ProductWithMaps[]>('/api/products');
+}
+
+/** Create a product; the caller becomes its owner. Put maps in it via updateMap({ productId }). */
+export function createProduct(name: string): Promise<ProductWithMaps> {
+  return request<ProductWithMaps>('/api/products', { method: 'POST', body: JSON.stringify({ name }) });
 }
 
 // ── Fleets (#477) ────────────────────────────────────────────────
