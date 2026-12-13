@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   getWikiSetup: vi.fn(),
   fetchPermissions: vi.fn(),
   shareMap: vi.fn(),
+  fetchShareSuggestions: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...mocks }));
 
@@ -55,6 +56,7 @@ let setActiveView: ReturnType<typeof vi.fn>;
 beforeEach(() => {
   for (const fn of Object.values(mocks)) fn.mockReset();
   mocks.fetchPermissions.mockResolvedValue({ permissions: [], pendingInvites: [] });
+  mocks.fetchShareSuggestions.mockResolvedValue({ people: [] });
   mocks.shareMap.mockResolvedValue({ status: 'invited', email: 'maren@x.invalid', permission: 'edit' });
   setActiveView = vi.fn();
   useMindmapStore.setState({ user: { id: 'u1', name: 'Dan' } as never, currentMap: { id: 'm1', name: 'Sonar', createdBy: 'u1' } as never, setActiveView: setActiveView as never });
@@ -100,5 +102,24 @@ describe('invite: the wiki is not ready for readers (#812)', () => {
     expect(wikiInviteGaps(s).map((x) => x.id)).not.toContain('docCheck');
     expect(wikiInviteGaps(s).map((x) => x.id)).not.toContain('weeklyMail');
     expect(wikiInviteGaps(status())).toEqual([]);
+  });
+});
+
+describe('invite: people from my other maps (#847)', () => {
+  it('offers them on the email box, name and map shown, minus those already on the map', async () => {
+    mocks.getWikiSetup.mockResolvedValue(status());
+    mocks.fetchPermissions.mockResolvedValue({ permissions: [{ mapId: 'm1', userId: 'u-joe', permission: 'view', userName: 'Joe' }], pendingInvites: [] });
+    mocks.fetchShareSuggestions.mockResolvedValue({
+      people: [
+        { userId: 'u-maren', name: 'Maren', email: 'maren@x.invalid', fromMap: 'Sonarpipe' },
+        { userId: 'u-joe', name: 'Joe', email: 'joe@x.invalid', fromMap: 'Navy' },
+      ],
+    });
+    render(<ShareDialog mapId="m1" onClose={vi.fn()} />);
+    const box = await screen.findByPlaceholderText('Email, or a name from your other maps');
+    const list = document.getElementById(box.getAttribute('list')!)!;
+    await waitFor(() => expect([...list.querySelectorAll('option')].map((o) => o.getAttribute('label'))).toEqual(['Maren · Sonarpipe']));
+    expect(list.querySelector('option')!.getAttribute('value')).toBe('maren@x.invalid');
+    expect(mocks.fetchShareSuggestions).toHaveBeenCalledWith('m1');
   });
 });
