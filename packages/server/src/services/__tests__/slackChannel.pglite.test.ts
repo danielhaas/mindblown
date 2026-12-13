@@ -37,7 +37,7 @@ import {
   WebhookForbiddenError,
   WebhookValidationError,
 } from '../webhooks.js';
-import { GONE_AFTER_MS, setSlackChannelPauseForTests, slackChannelAnswered, slackChannelQueueLength, sweepChannelPosts } from '../slackChannel.js';
+import { setSlackChannelPauseForTests, slackChannelAnswered, slackChannelQueueLength, sweepChannelPosts } from '../slackChannel.js';
 // Loaded up front: the sweeps import these lazily, and a channel create starts a backfill that imports them
 // at the same moment — vitest's SSR loader can hand one of them out half-initialised (TDZ); Node's ESM loader does not.
 import '../asksInbox.js';
@@ -227,7 +227,7 @@ describe('Slack channel targets', () => {
     await expect(updateWebhook(sub, { slackChannel: 'C0999ZZZZ' }, rita.id)).rejects.toThrow(WebhookForbiddenError);
   });
 
-  it('the sweep closes a channel question answered past announceAnswer at once, one gone from the push only after 24 h', async () => {
+  it('the sweep closes a channel question answered past announceAnswer at once, one gone from the push once it stays gone; back, it is posted again', async () => {
     const { owner, fleet, map } = await seed();
     const sub = await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
     const pushed = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }, { ask: ask('q2'), mapId: map.id }], {} as never);
@@ -242,10 +242,39 @@ describe('Slack channel targets', () => {
     expect(await sweepChannelPosts()).toBe(1);
     expect(calls.filter((c) => c.method === 'chat.update').map((c) => c.body.text)).toEqual(['Rita answered: Adyen — Navy App: Payments']);
 
-    expect(await sweepChannelPosts(new Date(Date.now() + GONE_AFTER_MS + 60_000))).toBe(1);
+    // Gone for one pass may be a blip; gone for 10 min is closed (the DM sweep closes its DM at once).
+    expect(await sweepChannelPosts(new Date(Date.now() + 5 * 60_000))).toBe(0);
+    expect(await sweepChannelPosts(new Date(Date.now() + 11 * 60_000))).toBe(1);
     expect(calls.filter((c) => c.method === 'chat.update').at(-1)!.body.text).toBe('No longer open — Navy App: Payments');
     const left = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.subscriptionId, sub.id));
     expect(left.every((r) => r.resolvedAt !== null)).toBe(true);
+
+    // q2 comes back with a later push: news again, not held by the 24 h dedupe ledger.
+    const before = posts().length;
+    const back = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }, { ask: ask('q2'), mapId: map.id }], {} as never);
+    await emitOpenedAsks(back.opened);
+    await vi.waitFor(() => expect(posts()).toHaveLength(before + 1));
+    await vi.waitFor(async () => {
+      const [q2] = await db.select().from(slackChannelPosts).where(eq(slackChannelPosts.itemKey, `ask:${map.id}:q2`));
+      expect(q2.resolvedAt).toBeNull();
+    });
+  });
+
+  it('a pushed question back within the grace keeps its post open', async () => {
+    const { owner, fleet, map } = await seed();
+    await createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, owner.id);
+    const pushed = await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }], {} as never);
+    await emitOpenedAsks(pushed.opened);
+    await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(1));
+
+    await replaceAsks(fleet.id, map.id, [], {} as never); // a partial push
+    expect(await sweepChannelPosts()).toBe(0);
+    await replaceAsks(fleet.id, map.id, [{ ask: ask('q1'), mapId: map.id }], {} as never);
+    expect(await sweepChannelPosts(new Date(Date.now() + 5 * 60_000))).toBe(0);
+    // The clock restarts: back and gone again is a fresh 10 min.
+    await replaceAsks(fleet.id, map.id, [], {} as never);
+    expect(await sweepChannelPosts(new Date(Date.now() + 12 * 60_000))).toBe(0);
+    expect(await sweepChannelPosts(new Date(Date.now() + 23 * 60_000))).toBe(1);
   });
 
   it('a blocker question MindBlown derives: posted, kept past 24 h and past an older answer, closed at once when it stops waiting (#696)', async () => {
@@ -266,7 +295,7 @@ describe('Slack channel targets', () => {
     await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(1));
     expect(JSON.stringify(posts()[0].body.blocks)).toContain('Which DB?');
     expect(await sweepChannelPosts()).toBe(0);
-    expect(await sweepChannelPosts(new Date(Date.now() + GONE_AFTER_MS + 60_000))).toBe(0);
+    expect(await sweepChannelPosts(new Date(Date.now() + 24 * 3_600_000 + 60_000))).toBe(0);
 
     await db.update(nodes).set({ blockedReason: null, blockerInfo: null }).where(eq(nodes.id, n.id));
     expect(await sweepChannelPosts()).toBe(0); // one pass gone may be a blip
