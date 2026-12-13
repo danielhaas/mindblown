@@ -131,7 +131,7 @@ export function setSlackChannelPauseForTests(fn: () => Promise<void>): void {
   claimWait = fn;
   queues.clear();
   draining.clear();
-  derivedMissingSince.clear();
+  missingSince.clear();
 }
 
 /** Tests: how many deliveries wait in a channel's queue. */
@@ -511,11 +511,8 @@ async function approvalPostClosing(mapId: string, nodeId: string): Promise<strin
   return node.status === 'done' || node.status === 'cancelled' || isDone(node.status) ? gone : null;
 }
 
-/** A question gone from the inbox may come back with the next push; the dedupe ledger would not post it again within 24 h. */
-export const GONE_AFTER_MS = 24 * 60 * 60 * 1000;
-
-/** subscription|itemKey → when a derived question's post was first seen no longer waiting. A restart only delays a close. */
-const derivedMissingSince = new Map<string, number>();
+/** subscription|itemKey → when a question's post was first seen no longer waiting. A restart only delays a close. */
+const missingSince = new Map<string, number>();
 
 /**
  * A subscription leaves a channel (moved to another, or removed): its open
@@ -546,7 +543,9 @@ export async function closeChannelPosts(subscriptionId: string, channel: string,
  * Close channel questions that no longer wait, however that happened
  * without an answer passing through announceAnswer: answered by a path
  * that writes the row directly, deferred, moot — at once; gone from the
- * collector's push — after GONE_AFTER_MS. Runs with the Slack DM sweep.
+ * collector's push — once it stays gone for DERIVED_GONE_MS (a blip is not
+ * a close), as the DMs do; its ledger entry is forgotten then, so one that
+ * comes back is posted again. Runs with the Slack DM sweep.
  * An approval post (#714) closes once its ticket is no longer proposed
  * (decided, deleted), is finished, or moved to another map.
  *
@@ -588,24 +587,29 @@ export async function sweepChannelPosts(now = new Date()): Promise<number> {
       const derived = isDerivedAsk({ id: askId });
       const missingKey = `${p.subscriptionId}|${p.itemKey}`;
       if (derived && fleetId && (await openDerived(fleetId, mapId)).has(askId)) {
-        derivedMissingSince.delete(missingKey);
+        missingSince.delete(missingKey);
         continue;
       }
       const row = fleetId ? await asksDb.getAsk({ fleetId, mapId, askId }) : null;
       // An answer from before this post belongs to an earlier time the ask was open.
       const answeredNow = row && row.status !== 'open' && (!row.answeredAt || new Date(row.answeredAt).getTime() >= p.postedAt.getTime());
       let line: string | null;
+      const pushedOpen = !derived && row?.status === 'open';
       if (answeredNow) line = answeredLine(row);
-      else if (derived) {
-        // Gone for one pass may be a blip (a failed read): closed once it stays gone (webhooks.ts DERIVED_GONE_MS).
-        const since = derivedMissingSince.get(missingKey) ?? now.getTime();
-        derivedMissingSince.set(missingKey, since);
+      else if (pushedOpen) {
+        missingSince.delete(missingKey);
+        line = row.ask.moot ? 'No longer open' : null;
+      } else {
+        // Gone from the derived set or the push: one pass may be a blip (a failed read, a collector's partial
+        // push) — closed once it stays gone (webhooks.ts DERIVED_GONE_MS), as the DM sweep closes its DM.
+        const since = missingSince.get(missingKey) ?? now.getTime();
+        missingSince.set(missingKey, since);
         line = now.getTime() - since >= DERIVED_GONE_MS ? 'No longer open' : null;
       }
-      else if (row && row.status === 'open') line = row.ask.moot ? 'No longer open' : null;
-      else line = now.getTime() - p.postedAt.getTime() > GONE_AFTER_MS ? 'No longer open' : null;
       if (!line || !(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
-      derivedMissingSince.delete(missingKey);
+      missingSince.delete(missingKey);
+      // A pushed ask that comes back is news again: without this the dedupe ledger would hold it for 24 h.
+      if (!derived && !answeredNow) await hookDb.forgetSends('node.question', mapId, [askId]);
       const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
       if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);
       closed++;
