@@ -42,11 +42,21 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     if (body.workspaceId !== undefined && !productDb.isProductId(body.workspaceId)) {
       return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'workspaceId must be a workspace id' } });
     }
-    const product = await productDb.createProduct({
-      name: checked.name,
-      ownerId: req.userId,
-      workspaceId: body.workspaceId as string | undefined,
-    });
+    let product;
+    try {
+      product = await productDb.createProduct({
+        name: checked.name,
+        ownerId: req.userId,
+        workspaceId: body.workspaceId as string | undefined,
+      });
+    } catch (e) {
+      // A well-formed workspaceId that names no workspace: the FK refuses (23503).
+      const err = e as { code?: string; cause?: { code?: string } };
+      if (err.code === '23503' || err.cause?.code === '23503') {
+        return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'workspaceId names no workspace' } });
+      }
+      throw e;
+    }
     if (!product) {
       return reply.status(400).send({ error: { code: 'NO_WORKSPACE', message: 'No workspace found. Create a workspace first.' } });
     }

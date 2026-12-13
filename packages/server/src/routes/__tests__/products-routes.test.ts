@@ -135,6 +135,13 @@ describe('POST /api/products', () => {
     expect((await call(OWNER, 'POST', '/api/products', { name: 'x' })).statusCode).toBe(403);
     expect(db.createProduct).not.toHaveBeenCalled();
   });
+
+  it('400s a well-formed workspaceId that names no workspace (FK 23503), not a 500', async () => {
+    db.createProduct.mockRejectedValue(Object.assign(new Error('fk'), { code: '23503' }));
+    const res = await call(OWNER, 'POST', '/api/products', { name: 'x', workspaceId: '99999999-2222-4333-8444-555555555555' });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.code).toBe('VALIDATION_ERROR');
+  });
 });
 
 describe('GET /api/products', () => {
@@ -229,9 +236,11 @@ describe('authorizeMapProductChange — setting a map\'s product', () => {
     expect(await authorizeMapProductChange(STRANGER, 'map-s', { productId: null })).toBeNull();
   });
 
-  it('a non-owner who views one of the product\'s maps may add their own map to it', async () => {
+  it('a non-owner who views one of the product\'s maps may not add their own map to it — 403', async () => {
     db.perms[VIEWER] = { [MAP_A]: 'view', 'map-v': 'admin' };
-    expect(await authorizeMapProductChange(VIEWER, 'map-v', { productId: PRODUCT_ID })).toBeNull();
+    expect(await authorizeMapProductChange(VIEWER, 'map-v', { productId: PRODUCT_ID })).toMatchObject({ status: 403 });
+    // Taking their own map out stays a map-admin matter.
+    expect(await authorizeMapProductChange(VIEWER, 'map-v', { productId: null })).toBeNull();
   });
 
   it('400s a productId that is neither a string nor null', async () => {

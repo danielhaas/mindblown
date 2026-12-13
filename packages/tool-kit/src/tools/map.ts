@@ -209,7 +209,7 @@ export const updateMapTool = defineTool({
       .uuid()
       .nullable()
       .optional()
-      .describe('Put the map in a product (id from list_products / create_product); null takes it out. A map belongs to at most one product, a product holds many maps. Needs admin on the map, and the product must be yours or hold a map you can view.'),
+      .describe('Put the map in a product (id from list_products / create_product); null takes it out. A map belongs to at most one product, a product holds many maps. Needs admin on the map; only the product\'s owner can put a map in it (any map admin can take it out).'),
     aiEstimateDrafts: z
       .boolean()
       .optional()

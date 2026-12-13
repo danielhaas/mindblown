@@ -477,7 +477,7 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
     if (fleetDenied) {
       return reply.status(fleetDenied.status).send({ error: { code: fleetDenied.code, message: fleetDenied.message } });
     }
-    // Product (Products epic): admin on the map, and the product readable to the caller.
+    // Product (Products epic): admin on the map; putting it in also needs the caller to own the product.
     const productDenied = await productService.authorizeMapProductChange(userId, req.params.id, body);
     if (productDenied) {
       return reply.status(productDenied.status).send({ error: { code: productDenied.code, message: productDenied.message } });

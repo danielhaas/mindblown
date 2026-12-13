@@ -3,12 +3,12 @@
  * next to the Fleet picker.
  *
  * A map belongs to at most one product; a product holds many maps. The
- * picker offers the products the user can see (owned, or holding a map they
- * can view) plus "New product…"; Apply writes `productId` through the store's
+ * picker offers the products the user owns (plus the map's current one)
+ * and "New product…"; Apply writes `productId` through the store's
  * map-settings action (optimistic, reverts on failure).
  *
  * The server decides (services/products.ts): it needs admin on the map, and
- * the product must be readable to the user. The controls show only to a map
+ * only the product's owner may put a map in it. The controls show only to a map
  * admin; any refusal the server still sends is shown as is.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -118,7 +118,7 @@ export function MapProductPanel() {
             data-testid="map-product-select"
           >
             <option value={NONE}>No product</option>
-            {(products ?? []).map((p) => (
+            {(products ?? []).filter((p) => p.isOwner || p.id === productId).map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
             {/* The current product before the list has loaded (or one the list no longer shows). */}

@@ -8,8 +8,8 @@
  *   - anyone with view on at least one of its maps sees it, with only the
  *     maps they can view (the others are neither named nor counted);
  *   - putting a map in a product or taking it out needs admin on the map;
- *     putting it in also needs the product readable to the caller — owned,
- *     or one of its maps viewable.
+ *     putting it in also needs the caller to own the product (viewing one
+ *     of its maps is not enough — the owner couldn't take the map out).
  */
 import { computeTree } from '@mindblown/core';
 import type { MindMap, Product, ProductWithMaps } from '@mindblown/core';
@@ -81,7 +81,7 @@ export async function requireProductOwner(userId: string, productId: string): Pr
 /**
  * May `userId` set this map's product? null = allowed (or nothing
  * product-related asked). Admin on the map; a target product must be
- * readable to the caller (a product they can't read is a 404).
+ * owned by the caller (unreadable → 404, readable but not owned → 403).
  */
 export async function authorizeMapProductChange(
   userId: string,
@@ -99,6 +99,9 @@ export async function authorizeMapProductChange(
   if (input.productId !== null) {
     const target = await readable(userId, input.productId);
     if ('status' in target) return target;
+    if (target.product.ownerId !== userId) {
+      return { status: 403, code: 'FORBIDDEN', message: "Only the product's owner can put a map in it" };
+    }
   }
   return null;
 }
