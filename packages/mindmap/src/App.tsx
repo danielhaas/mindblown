@@ -58,6 +58,7 @@ import { ApprovalsBadge, ApprovalsPage, isApprovalsPage } from './ApprovalsView.
 import type { ViewRole, PanelKey } from './roles.js';
 import { useHomeWidgetSync } from './homeWidget.js';
 import { useMapDocumentTitle } from './useDocumentTitle.js';
+import { byMapName } from './mapOrder.js';
 
 // ── Health badge colors ────────────────────────────────────────
 
@@ -575,8 +576,8 @@ export function MapList({
   // Archived maps are on hold — parked under a collapsed group so the
   // active list stays short, still one click away to reopen or unarchive.
   const [showArchived, setShowArchived] = useState(false);
-  const activeMaps = maps.filter((m) => !m.archivedAt);
-  const archivedMaps = maps.filter((m) => m.archivedAt);
+  const activeMaps = maps.filter((m) => !m.archivedAt).sort(byMapName);
+  const archivedMaps = maps.filter((m) => m.archivedAt).sort(byMapName);
   const visibleMaps = showArchived ? [...activeMaps, ...archivedMaps] : activeMaps;
   return (
     <div

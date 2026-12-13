@@ -15,7 +15,7 @@ const getMyAccessMock = vi.fn();
 const markWelcomeSeenMock = vi.fn();
 const sendMailMock = vi.fn();
 const suggestionsMock = vi.fn();
-let usersFound: Array<{ id: string; kind: string }> = [];
+let usersFound: Array<{ id: string; kind: string; name?: string; email?: string }> = [];
 
 vi.mock('../../db/permissions.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../db/permissions.js')>();
@@ -59,7 +59,7 @@ beforeEach(() => {
 describe('POST /api/maps/:mapId/share — role label and personal line', () => {
   it('an existing user: the label and inviter go on the membership, both go to the mail', async () => {
     getPermissionMock.mockResolvedValue('admin');
-    usersFound = [{ id: 'u-anna', kind: 'person' }];
+    usersFound = [{ id: 'u-anna', kind: 'person', name: 'Anna Berg', email: 'anna@example.com' }];
     setPermissionMock.mockResolvedValue({ mapId: MAP_ID, userId: 'u-anna', permission: 'view', roleLabel: 'Contributor' });
     const app = await buildApp();
     const res = await app.inject({
@@ -70,6 +70,8 @@ describe('POST /api/maps/:mapId/share — role label and personal line', () => {
     await app.close();
 
     expect(res.statusCode).toBe(201);
+    // The row as the list shows it: the dialog names the person at once, not "User".
+    expect(res.json()).toMatchObject({ userId: 'u-anna', userName: 'Anna Berg', userEmail: 'anna@example.com', userKind: 'person' });
     expect(setPermissionMock).toHaveBeenCalledWith(MAP_ID, 'u-anna', 'view', { roleLabel: 'Contributor', invitedBy: CALLER });
     expect(sendMailMock).toHaveBeenCalledWith(expect.objectContaining({
       mapId: MAP_ID, inviterId: CALLER, recipientEmail: 'anna@example.com', isNewUser: false, roleLabel: 'Contributor', note: 'Welcome aboard',

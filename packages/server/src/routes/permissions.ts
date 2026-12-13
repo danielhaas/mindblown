@@ -58,7 +58,7 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
 
       // Find user by email
       const [targetUser] = await db
-        .select({ id: users.id, kind: users.kind })
+        .select({ id: users.id, kind: users.kind, name: users.name, email: users.email })
         .from(users)
         .where(eq(users.email, body.email.toLowerCase()))
         .limit(1);
@@ -83,12 +83,18 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
             )),
             pending: true as const,
           }
-        : await permDb.setPermission(
-            req.params.mapId,
-            targetUser!.id,
-            body.permission as permDb.PermissionLevel,
-            { roleLabel, invitedBy: userId },
-          );
+        : {
+            ...(await permDb.setPermission(
+              req.params.mapId,
+              targetUser!.id,
+              body.permission as permDb.PermissionLevel,
+              { roleLabel, invitedBy: userId },
+            )),
+            // The row as GET /permissions lists it, so the dialog shows the name at once, not "User".
+            userName: targetUser!.name,
+            userEmail: targetUser!.email,
+            userKind: targetUser!.kind,
+          };
 
       // Fire-and-forget invitation email. Errors are logged inside the
       // helper; the API response succeeds either way.
