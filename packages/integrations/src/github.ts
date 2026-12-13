@@ -423,6 +423,18 @@ export interface UpdateIssueOptions {
 }
 
 /**
+ * The issue title a node's text stands for. Ingest names a node
+ * `#<n> <title>`; that prefix is MindBlown's display, not part of the
+ * title. Pushing it back made the next ingest read `#<n> #<n> <title>`.
+ * Strips every leading `#<issueNumber> ` token, nothing else.
+ */
+export function issueTitleFromNodeText(text: string, issueNumber: number): string {
+  const prefix = new RegExp(`^(?:#${issueNumber}\\s+)+`);
+  const stripped = text.replace(prefix, '');
+  return stripped.trim() ? stripped : text;
+}
+
+/**
  * Sync node changes to the linked GitHub Issue.
  * Updates title, body, state (open/closed), and labels. The issue's
  * GitHub milestone is left untouched (we no longer track it).
@@ -494,7 +506,7 @@ export async function updateGitHubIssue(
   const body = renderedBody || undefined;
 
   const patchBody: UpdateIssueInput = {
-    title: node.text,
+    title: issueTitleFromNodeText(node.text, issueNumber),
     body,
     labels,
   };

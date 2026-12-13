@@ -8,8 +8,9 @@
  * progress, tags, reporter, approval, comments and attachments all go
  * with it. What is per map does not:
  *  - versions, sprints and phase are cleared;
- *  - an issue link stays only when it points at the target map's repo,
- *    else it is dropped with a note;
+ *  - an issue link keeps syncing only when it points at the target map's
+ *    repo, else it stays with sync off and a note (so the source map's
+ *    ingest still counts the issue as present);
  *  - a dependency across the two maps is dropped, with a note on both ends;
  *  - a claim is released — refused while an agent runs on it.
  * The source map no longer has the node (not in its Trash: it lives on in
@@ -142,12 +143,15 @@ export async function moveNodeToMap(input: {
   const notes: string[] = [];
   const comments: Array<{ nodeId: string; text: string }> = [];
   const moved = subtree.map((n) => {
-    const externalLinks = (n.externalLinks ?? []).filter((l) => {
-      if (!isForgeLink(l) || sameRepo(linkRepo(l), targetRepo)) return true;
-      const note = `Issue link ${l.externalId} dropped on the move from map ${sourceName}: it is not in ${targetRepo ? `${targetRepo.owner}/${targetRepo.name}` : 'a repo this map plans'}.`;
+    // A foreign issue link stays, with sync off: the source map's ingest
+    // still sees the issue as planned (no re-import every catch-up), and
+    // nothing of this node is pushed to a repo the target map doesn't plan.
+    const externalLinks = (n.externalLinks ?? []).map((l) => {
+      if (!isForgeLink(l) || sameRepo(linkRepo(l), targetRepo) || !l.syncEnabled) return l;
+      const note = `Issue link ${l.externalId} kept on the move from map ${sourceName}, sync off: it is not in ${targetRepo ? `${targetRepo.owner}/${targetRepo.name}` : 'a repo this map plans'}.`;
       notes.push(`"${n.text}": ${note}`);
       comments.push({ nodeId: n.id, text: note });
-      return false;
+      return { ...l, syncEnabled: false };
     });
     const dependencies = (n.dependencies ?? []).filter((d) => {
       if (movedIds.has(d.targetNodeId)) return true;

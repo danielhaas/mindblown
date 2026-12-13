@@ -426,7 +426,7 @@ export const moveNodeTool = defineTool({
 export const moveNodeToMapTool = defineTool({
   name: 'move_node_to_map',
   description:
-    "Move a node (and its subtree) to another map of the same workspace — for a ticket filed in the wrong map (create_node and plan_lint's misfiled-repo say which map plans the repo it names). It keeps its id, text, description, priority, estimate, progress, tags, reporter, approval, comments and attachments. Per map and so cleared: version, sprint, phase. An issue link stays only when it points at the target map's repo (else dropped, with a note); a dependency across the two maps is dropped, with a note on both ends; a claim is released — refused while an agent is working on it. The misfiled? hold comes off. Needs edit on both maps.",
+    "Move a node (and its subtree) to another map of the same workspace — for a ticket filed in the wrong map (create_node and plan_lint's misfiled-repo say which map plans the repo it names). It keeps its id, text, description, priority, estimate, progress, tags, reporter, approval, comments and attachments. Per map and so cleared: version, sprint, phase. An issue link keeps syncing only when it points at the target map's repo (else it stays with sync off, with a note); a dependency across the two maps is dropped, with a note on both ends; a claim is released — refused while an agent is working on it. The misfiled? hold comes off. Needs edit on both maps.",
   schema: {
     nodeId: z.string().describe('The node to move'),
     fromMapId: z.string().describe('The map it is in now'),

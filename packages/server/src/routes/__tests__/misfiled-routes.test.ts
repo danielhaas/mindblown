@@ -258,10 +258,11 @@ describe('POST /api/maps/:id/nodes/:nodeId/move-to-map', () => {
     expect(logged.filter((e) => e.eventType === 'node.moved').map((e) => e.mapId)).toEqual([MB, CF]);
   });
 
-  it("keeps an issue link into the target map's repo, drops another repo's with a note", async () => {
+  it("keeps an issue link into the target map's repo syncing; another repo's stays with sync off and a note", async () => {
     const res = await move('ticket', { toMapId: CF });
-    const links = h.moveWrite.mock.calls[0][0].moved[0].externalLinks.map((l: { externalId: string }) => l.externalId);
-    expect(links).toEqual(['danielhaas/claude-fleet#98', 'doc']);
+    const links = h.moveWrite.mock.calls[0][0].moved[0].externalLinks.map((l: { externalId: string; syncEnabled: boolean }) => [l.externalId, l.syncEnabled]);
+    // The foreign link stays so the source map's ingest still counts the issue as present (12.12.2026 re-import loop).
+    expect(links).toEqual([['danielhaas/claude-fleet#98', true], ['danielhaas/mindblown#546', false], ['doc', false]]);
     expect(res.json().notes.some((n: string) => n.includes('danielhaas/mindblown#546'))).toBe(true);
     expect(h.createComment).toHaveBeenCalledWith(expect.objectContaining({ nodeId: 'ticket', text: expect.stringContaining('danielhaas/mindblown#546') }));
   });
