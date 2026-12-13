@@ -609,7 +609,11 @@ export async function sweepChannelPosts(now = new Date()): Promise<number> {
       if (!line || !(await channelDb.resolvePost(p.subscriptionId, p.itemKey, p.ts))) continue;
       missingSince.delete(missingKey);
       // A pushed ask that comes back is news again: without this the dedupe ledger would hold it for 24 h.
-      if (!derived && !answeredNow) await hookDb.forgetSends('node.question', mapId, [askId]);
+      if (!derived && !answeredNow) {
+        await hookDb.forgetSends('node.question', mapId, [askId]).catch((e) => {
+          console.warn(`[slack-channel] ${p.itemKey}: ledger reset failed: ${e instanceof Error ? e.message : e}`);
+        });
+      }
       const res = await updateMessage(p.channel, p.ts, slackDoneMessage(p.summary, line));
       if (!res.ok) console.warn(`[slack-channel] ${p.itemKey}: closing edit in ${p.channel} failed: ${res.error}`);
       closed++;
