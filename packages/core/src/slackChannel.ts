@@ -23,6 +23,8 @@ export interface SlackChannelContext {
   interactive: boolean;
   /** The webhook subscription this channel belongs to — carried by the buttons. */
   subscriptionId: string;
+  /** Slack member ids of the question's answerer in this channel (#855): @-mentioned. */
+  mention?: string[];
 }
 
 /** What one event becomes in a channel. `key` = the channel ledger key of a question or approval (edited once answered / decided). */
@@ -130,7 +132,7 @@ export function slackChannelPost(p: WebhookPayload, ctx: SlackChannelContext): S
     const message = slackItemMessage(item, {
       // Without the map's fleet the click could not name the ask: no buttons.
       interactive: ctx.interactive && ctx.fleetId !== null,
-      channel: { sub: ctx.subscriptionId, answerer: s(d.answerer) || null },
+      channel: { sub: ctx.subscriptionId, answerer: s(d.answerer) || null, mention: ctx.mention },
     });
     return { message, line: null, key, summary: `${ctx.mapName}: ${title ?? s(d.question)}` };
   }
