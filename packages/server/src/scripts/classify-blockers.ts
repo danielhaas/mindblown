@@ -1,7 +1,7 @@
 /**
  * One-time: classify the free-text blockers already on live maps, the way
  * the hourly run classifies new ones (services/flagBlocker.ts) — a
- * dependency when the text names an open ticket/PR of the same map, a
+ * dependency when the text names an open ticket/PR of the same map or a map of the same product, a
  * question to the map owner on the Questions card when the text reads as
  * one, else a person-step on Your steps. Fleet workers' own
  * notes are left alone.
