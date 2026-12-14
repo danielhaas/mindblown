@@ -199,11 +199,28 @@ describe('a blocker without a kind', () => {
     expect(after.dependencies).toEqual([{ targetNodeId: api.id, type: 'FS', lag: 0 }]);
   });
 
-  it('naming only a finished ticket is a question', async () => {
+  it('naming only a finished ticket: a question only when the text asks one', async () => {
     const { map, ticket } = await seed();
-    await nodeDb.updateNode(ticket.id, { blockedReason: 'Blocked by #7' });
+    await nodeDb.updateNode(ticket.id, { blockedReason: 'Blocked by #7 — still needed?' });
     const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: new Date(Date.now() + 2 * HOUR) });
     expect(m.items[0].plan.kind).toBe('question');
+  });
+
+  it('a to-do / status note (no "?", no choice) becomes a person-step: needs-human, the next step, no blocker (#853)', async () => {
+    const { map, ticket } = await seed();
+    const note = 'Stop-gap done 13 Dec. Still needs AWS: 1. bucket 2. Restore test';
+    await nodeDb.updateNode(ticket.id, { blockedReason: note });
+    const later = new Date(Date.now() + 2 * HOUR);
+    const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: later });
+    expect(m.items).toEqual([{ nodeId: ticket.id, text: ticket.text, reason: note, plan: { kind: 'person-step' } }]);
+    const after = await row(ticket.id);
+    expect(after.blockedReason).toBeNull();
+    expect(after.blockerInfo).toBeNull();
+    expect(after.tags).toContain('needs-human');
+    expect(String(after.description)).toMatch(/^\*\*Next step \(a person\): Stop-gap done 13 Dec\./);
+    const rows = await derivedAskRows([map.id], later);
+    expect(rows.find((r) => r.ask.id === `question-${ticket.id}`)).toBeUndefined();
+    expect(rows.find((r) => r.ask.id === `step-${ticket.id}`)?.ask).toMatchObject({ hint: 'ops-task', options: ['Done', 'Fleet can do it'] });
   });
 
   it("leaves a fleet worker's own note alone", async () => {

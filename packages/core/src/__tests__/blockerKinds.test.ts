@@ -41,11 +41,23 @@ describe('classifyUnkinded', () => {
     expect(classifyUnkinded({ id: 'me', blockedReason: 'merge dan/placet PR #62 first' }, nodes, isDone)).toEqual({ kind: 'waits-on', targetNodeId: 'pr' });
   });
 
-  it('a question when it names none, only a finished one, another repo, or itself', () => {
+  it('naming no open ticket: a question when the text reads as one', () => {
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Stripe or Adyen?' }, nodes, isDone)).toEqual({ kind: 'question' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Stripe or Adyen' }, nodes, isDone)).toEqual({ kind: 'question' });
     expect(classifyUnkinded({ id: 'me', blockedReason: 'Release dirs writable — needs a design choice' }, nodes, isDone)).toEqual({ kind: 'question' });
-    expect(classifyUnkinded({ id: 'me', blockedReason: 'after #7' }, nodes, isDone)).toEqual({ kind: 'question' });
-    expect(classifyUnkinded({ id: 'me', blockedReason: 'other/repo#62' }, nodes, isDone)).toEqual({ kind: 'question' });
-    expect(classifyUnkinded({ id: 'me', blockedReason: 'see #1' }, nodes, isDone)).toEqual({ kind: 'question' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'after #7 — still needed?' }, nodes, isDone)).toEqual({ kind: 'question' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Dan to decide the domain' }, nodes, isDone)).toEqual({ kind: 'question' });
+  });
+
+  it('naming no open ticket (none, a finished one, another repo, itself): else a person-step (#853)', () => {
+    const note = 'Stop-gap done 13 Dec (local dumps). Still needs AWS:\n1. bucket + IAM user\n2. Restore test from the bucket';
+    expect(classifyUnkinded({ id: 'me', blockedReason: note }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Upload the build to the store' }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'after #7' }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'other/repo#62' }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'see #1' }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    // A long sentence with an "or" in it is no choice offered.
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Move the backups to S3 or the restore test cannot run at all' }, nodes, isDone)).toEqual({ kind: 'person-step' });
   });
 });
 

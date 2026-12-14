@@ -199,8 +199,8 @@ export interface BlockerTriageItem {
   nodeId: string;
   text: string;
   reason: string;
-  /** waits-on: the open ticket the text names; question: an ask to `answerer`. */
-  plan: { kind: 'waits-on'; targetNodeId: string; targetText: string } | { kind: 'question'; answerer: string };
+  /** waits-on: the open ticket the text names; question: an ask to `answerer`; person-step: the text the next step (needs-human). */
+  plan: { kind: 'waits-on'; targetNodeId: string; targetText: string } | { kind: 'question'; answerer: string } | { kind: 'person-step' };
   error?: string;
 }
 
@@ -213,8 +213,9 @@ export interface BlockerTriageMap {
 /**
  * Classify the unkinded blockers of these maps (default: every live map)
  * that have sat UNKINDED_GRACE_MINUTES: a dependency when the text names
- * an open ticket/PR of the same map, else a question to the map owner.
- * Fleet workers' notes are left alone. `dryRun` lists without writing —
+ * an open ticket/PR of the same map; else a question to the map owner when
+ * the text reads as one; else a person-step (needs-human, the text the next
+ * step — #853). Fleet workers' notes are left alone. `dryRun` lists without writing —
  * the one-time run over today's blockers goes through it first.
  */
 export async function classifyUnkindedBlockers(
@@ -239,13 +240,21 @@ export async function classifyUnkindedBlockers(
         nodeId: node.id,
         text: node.text,
         reason: node.blockedReason!.trim(),
-        plan: plan.kind === 'waits-on' ? { kind: 'waits-on', targetNodeId: plan.targetNodeId, targetText: byId.get(plan.targetNodeId)?.text ?? '' } : { kind: 'question', answerer },
+        plan:
+          plan.kind === 'waits-on'
+            ? { kind: 'waits-on', targetNodeId: plan.targetNodeId, targetText: byId.get(plan.targetNodeId)?.text ?? '' }
+            : plan.kind === 'question'
+              ? { kind: 'question', answerer }
+              : { kind: 'person-step' },
       };
       items.push(item);
       if (opts.dryRun) continue;
       try {
         if (plan.kind === 'waits-on') {
           await dependOn(mapId, node, byId.get(plan.targetNodeId)!, opts.userId ?? null, true);
+        } else if (plan.kind === 'person-step') {
+          // The blocker text becomes "Next step (a person)", the blocker goes — as flag_blocker person-step.
+          await applyLintFix(mapId, node.id, 'needs-human', opts.userId ?? null);
         } else {
           // The same text keeps its clock; only the kind is written.
           const updated = await nodeDb.updateNode(node.id, { blockerInfo: { kind: 'question', answerer, auto: true } });
