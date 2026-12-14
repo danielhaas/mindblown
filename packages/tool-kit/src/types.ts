@@ -2,7 +2,7 @@
  * Data shapes returned by backend operations.
  * Mirror the server's API response envelopes (also used by packages/mcp/src/api.ts).
  */
-import type { MergeRiskPolicy, TrustPolicy } from '@mindblown/core';
+import type { ForeignPredecessor, MergeRiskPolicy, TrustPolicy } from '@mindblown/core';
 
 export interface MapSummary {
   id: string;
@@ -206,4 +206,6 @@ export interface MapDetail {
     setupCompletedAt?: string | null;
   };
   nodes: NodeWithComputed[];
+  /** Dependency targets in another map of the product (Products 5/7); names hidden for maps the caller cannot view. */
+  foreignPredecessors?: ForeignPredecessor[];
 }
