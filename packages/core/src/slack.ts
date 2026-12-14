@@ -556,7 +556,11 @@ function itemActions(item: SlackItem, sub?: string): unknown[] {
  * The DM for one waiting item. `interactive` (the server can verify
  * Slack's clicks) adds the buttons; without it, plain links.
  */
-export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean; channel?: { sub: string; answerer: string | null } } = {}): SlackMessage {
+export function slackItemMessage(
+  item: SlackItem,
+  /** `channel.mention`: Slack member ids the question is for (#855) — @-mentioned in place of the answerer's name. */
+  opts: { interactive?: boolean; channel?: { sub: string; answerer: string | null; mention?: string[] } } = {},
+): SlackMessage {
   // In a team channel (#692) the question is for someone named, not "you"; an approval (#714) for whoever may decide.
   // A person's step is headed as one (#853): "Question for you" over a to-do read as if something were asked.
   const noun = item.step ? 'Step' : 'Question';
@@ -572,7 +576,10 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean;
           : item.kind === 'deploy'
             ? 'Deploy'
           : `${noun} for you`;
-  const lines = [`*${slackEscape(head)}* · ${slackEscape(item.groupName)}`];
+  // The answerer in the channel (#855): an @-mention, so Slack notifies them as a DM would.
+  const mention = item.kind === 'ask' ? (opts.channel?.mention ?? []).filter((u) => /^[UW][A-Z0-9]+$/.test(u)) : [];
+  const at = mention.length > 0 ? `${noun} for ${mention.map((u) => `<@${u}>`).join(' ')}` : null;
+  const lines = [`${at ? `*${at}*` : `*${slackEscape(head)}*`} · ${slackEscape(item.groupName)}`];
   if (item.title) lines.push(`*${slackEscape(item.title)}*`);
   if (item.kind === 'ask' || item.kind === 'pr' || item.kind === 'deploy') lines.push(slackEscape(item.question));
   if (item.detail) lines.push(`>${slackEscape(item.detail).replace(/\n/g, '\n>')}`);
@@ -586,7 +593,7 @@ export function slackItemMessage(item: SlackItem, opts: { interactive?: boolean;
   if (actions.length > 0) blocks.push({ type: 'actions', elements: actions });
   // The AI check's suggestion (never a close): next to the buttons, Obsolete among them.
   if (item.obsoleteHint) blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: shorten(`⚠ ${slackEscape(item.obsoleteHint)}`, SLACK_TEXT_MAX) }] });
-  return { text: `${head}: ${slackItemSummary(item)}`, blocks };
+  return { text: `${at ?? head}: ${slackItemSummary(item)}`, blocks };
 }
 
 /** The DM rewritten once its item no longer waits on the person. */

@@ -40,6 +40,17 @@ describe('slackChannelPost', () => {
     });
   });
 
+  it('a question whose answerer is in the channel @-mentions their linked Slack account (#855)', () => {
+    const data = { askId: 'q1', question: 'Stripe?', options: [], answerer: 'Rita', title: 'Payments', node: { id: 'n1', text: 'Payments' } };
+    const p = slackChannelPost(payload('node.question', data), { ...ctx, mention: ['U012AB3CD'] });
+    expect(p.message.text).toContain('Question for <@U012AB3CD>');
+    expect(p.message.text).not.toContain('Rita');
+    expect((p.message.blocks[0] as { text: { text: string } }).text.text).toMatch(/^\*Question for <@U012AB3CD>\* · Navy &amp; Co/);
+    // Not linked / not in the channel: the name, as before; a malformed id is never put into mrkdwn.
+    expect(slackChannelPost(payload('node.question', data), { ...ctx, mention: [] }).message.text).toContain('Question for Rita');
+    expect(slackChannelPost(payload('node.question', data), { ...ctx, mention: ['<!channel>'] }).message.text).toContain('Question for Rita');
+  });
+
   it('a ticket waiting for approval: its own message with Approve / Reject at the proposed revision, for the channel', () => {
     const data = {
       node: { id: 'n7', text: 'Export <CSV>' }, revision: 3, description: 'Users want a CSV export.', reportedBy: null,

@@ -18,6 +18,11 @@
  * what is already open and sends one "linked" DM — a fresh link must not
  * unload 50 old questions into Slack.
  *
+ * A question on a map whose Slack team channel (#692) holds the person
+ * (#855 — services/slackChannelCover.ts) is not DMed: the channel post
+ * @-mentions them. Left out of what waits, an open DM of it is closed on
+ * the sweep like any item that stopped waiting.
+ *
  * The ledger (slack_messages) claims an item before its DM goes out, so a
  * second API process or an overlapping tick does not post it twice; a
  * failed post gives the claim back and the next sweep tries again.
@@ -51,6 +56,7 @@ import { userAnswerer } from '../db/answerer.js';
 import { isFleetUser } from '../db/fleets.js';
 import { postDm, slackConfigured, slackInteractive, updateMessage, SLACK_GONE_ERRORS } from '../lib/slack.js';
 import { waitingMaps } from '../lib/waitingMaps.js';
+import { channelCoveredMaps, channelMentions } from './slackChannelCover.js';
 import { listPendingApprovals } from './approvals.js';
 import { fleetInbox } from './asksInbox.js';
 import { listFleetsForUser } from './fleets.js';
@@ -204,13 +210,19 @@ export async function unlinkSlack(userId: string): Promise<SlackSettings | Slack
 export async function openSlackItemsForUser(userId: string, landedCheck: (mapId: string) => Promise<LandedCheck> = freshLandedCheck): Promise<SlackItem[]> {
   const live = new Map(waitingMaps(await mapDb.listMapsForUser(userId)).map((m) => [m.id, m.name]));
   const answerer = await userAnswerer(userId);
+  const link = await slackDb.getLink(userId);
   const items: SlackItem[] = [];
   for (const fleet of await listFleetsForUser(userId)) {
     const inbox = await fleetInbox(userId, fleet.id, { status: 'open' });
     if ('status' in inbox) throw new Error(`fleet ${fleet.id} inbox: ${inbox.status} ${inbox.message}`);
     const asks = askSlackItems(inbox.items, live, fleet, answerer, FRONTEND_URL);
     const worthy = new Set(inbox.items.filter((r) => slackDmWorthyAsk(r.ask)).map((r) => r.ask.id));
+    // In the map's team channel (#855): the channel post @-mentions them — no DM; an open one is closed.
+    const covered = link?.verifiedAt
+      ? await channelCoveredMaps(link.slackUserId, new Set(asks.flatMap((a) => (a.mapId ? [a.mapId] : []))))
+      : new Set<string>();
     for (const a of asks) {
+      if (a.mapId && covered.has(a.mapId)) continue;
       // Steps, daily-check findings and the gate question go to the digest only (#752). A DM sent for one
       // before stays as it is (a hold): it is still true, and closes when the ask does.
       items.push(a.ref.kind === 'ask' && !worthy.has(a.ref.askId) ? { ...a, holdPrefix: a.key } : a);
@@ -465,7 +477,8 @@ export async function slackAskRefresh(fleet: { id: string; name: string }, row: 
       else console.warn(`[slack] ${item.key}: badge edit failed: ${res.error}`);
     }
     for (const p of await channelDb.openPosts(item.key)) {
-      const msg = slackItemMessage(item, { interactive, channel: { sub: p.subscriptionId, answerer: String(row.ask.answerer ?? '') || null } });
+      const answerer = String(row.ask.answerer ?? '') || null;
+      const msg = slackItemMessage(item, { interactive, channel: { sub: p.subscriptionId, answerer, mention: await channelMentions(p.channel, answerer) } });
       const res = await updateMessage(p.channel, p.ts, msg);
       if (res.ok) edited++;
       else console.warn(`[slack-channel] ${item.key}: badge edit in ${p.channel} failed: ${res.error}`);
