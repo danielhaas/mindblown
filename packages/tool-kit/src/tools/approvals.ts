@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import type { PendingApprovalList } from '@mindblown/core';
 import { defineTool } from '../spec.js';
+import { productIdSchema } from './productScope.js';
 
 export function renderPendingApprovals(res: PendingApprovalList): string {
   if (res.items.length === 0) return 'No tickets waiting for approval.';
@@ -50,15 +51,17 @@ export const listPendingApprovalsTool = defineTool({
     'for it on the card (shown here; set only on the Approvals page).',
     'Read-only: approving and rejecting happen only on the Approvals page',
     '(/?approvals, desktop and phone), never through an agent.',
-    'Without mapId/fleetId: every map you can view.',
+    'Without mapId/fleetId: every map you can view. `productId` keeps only',
+    'that product\'s maps (alone, or within a fleet).',
   ].join('\n'),
   schema: {
     mapId: z.string().optional().describe('One map'),
     fleetId: z.string().optional().describe('Every map of a fleet you can view'),
+    productId: productIdSchema,
   },
-  handler: async (backend, { mapId, fleetId }) => {
-    if (mapId && fleetId) throw new Error('Pass at most one of mapId or fleetId');
-    return renderPendingApprovals(await backend.listPendingApprovals({ mapId, fleetId }));
+  handler: async (backend, { mapId, fleetId, productId }) => {
+    if (mapId && (fleetId || productId)) throw new Error('Pass mapId alone, or fleetId and/or productId');
+    return renderPendingApprovals(await backend.listPendingApprovals({ mapId, fleetId, ...(productId ? { productId } : {}) }));
   },
 });
 

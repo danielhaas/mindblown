@@ -70,6 +70,17 @@ export async function getProductForUser(userId: string, productId: string): Prom
   return 'status' in r ? r : withMaps(r.product, userId, r.visible);
 }
 
+/**
+ * Products 3/7: the ids of the product's maps this reader can view — the
+ * filter the cross-map pages (approvals, asks, waiting on humans) apply.
+ * An unreadable product is a 404, like getProductForUser.
+ */
+export async function productMapIds(userId: string, productId: string): Promise<Set<string> | ProductAccessError> {
+  const r = await readable(userId, productId);
+  if ('status' in r) return r;
+  return new Set(r.visible.filter((m) => m.productId === r.product.id).map((m) => m.id));
+}
+
 /** The product, if the user owns it — else why not (404 when unreadable, 403 when read-only). */
 export async function requireProductOwner(userId: string, productId: string): Promise<Product | ProductAccessError> {
   const r = await readable(userId, productId);

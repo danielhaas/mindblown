@@ -14,6 +14,7 @@
  *   GET    /api/fleets/:id/repo-handouts      — which projects' credentials it fetched, last 7 days (owner)
  *   GET    /api/fleets/:id/waiting-on-humans  — is the fleet idle, and what waits on whom (fleet read rule)
  *   GET    /api/waiting-on-humans             — the same for every fleet the caller can see
+ *          ?productId= on both (Products 3/7)  — only that product's maps; fleets without one left out
  *
  * A map connects through PUT /api/maps/:id { fleetId } — see routes/maps.ts;
  * connecting grants the fleet's service user edit there (#481).
@@ -33,10 +34,14 @@ import { waitingOnHumansForUser } from '../services/waitingOnHumans.js';
 const unauthorized = (reply: FastifyReply) =>
   reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
 
-const sendAccessError = (reply: FastifyReply, e: fleetService.FleetAccessError) =>
+const sendAccessError = (reply: FastifyReply, e: { status: number; code: string; message: string }) =>
   reply.status(e.status).send({ error: { code: e.code, message: e.message } });
 
-const isAccessError = (v: object): v is fleetService.FleetAccessError => 'status' in v && 'code' in v;
+const isAccessError = (v: object): v is { status: number; code: string; message: string } => 'status' in v && 'code' in v;
+
+/** `?productId=` (Products 3/7): only that product's maps. */
+const productOf = (q: { productId?: string } | undefined): string | undefined =>
+  typeof q?.productId === 'string' && q.productId.trim() ? q.productId.trim() : undefined;
 
 export async function fleetEntityRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/fleets', async (req, reply) => {
@@ -45,15 +50,15 @@ export async function fleetEntityRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // waiting_on_humans: idle state + what people hold up, per fleet.
-  app.get('/api/waiting-on-humans', async (req, reply) => {
+  app.get<{ Querystring: { productId?: string } }>('/api/waiting-on-humans', async (req, reply) => {
     if (!req.userId) return unauthorized(reply);
-    const fleets = await waitingOnHumansForUser(req.userId);
+    const fleets = await waitingOnHumansForUser(req.userId, undefined, productOf(req.query));
     return isAccessError(fleets) ? sendAccessError(reply, fleets) : reply.send({ fleets, now: new Date().toISOString() });
   });
 
-  app.get<{ Params: { id: string } }>('/api/fleets/:id/waiting-on-humans', async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { productId?: string } }>('/api/fleets/:id/waiting-on-humans', async (req, reply) => {
     if (!req.userId) return unauthorized(reply);
-    const fleets = await waitingOnHumansForUser(req.userId, req.params.id);
+    const fleets = await waitingOnHumansForUser(req.userId, req.params.id, productOf(req.query));
     return isAccessError(fleets) ? sendAccessError(reply, fleets) : reply.send({ fleets, now: new Date().toISOString() });
   });
 

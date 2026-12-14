@@ -42,6 +42,7 @@ import type { FleetTarget } from './api.js';
 import { Card, Shell, Muted } from './DigestView.js';
 import { scopeTarget, useFleetScope } from './fleetScope.js';
 import { projectTag } from './FleetTelemetry.js';
+import { ProductFilter, useProductMapIds, useProducts } from './ProductFilter.js';
 
 const POLL_MS = 60_000;
 
@@ -76,16 +77,16 @@ function usePollTick(): [number, () => void] {
   return [poll, () => setPoll((t) => t + 1)];
 }
 
-/** `/api/approvals` (null = every map) or one target, refetched every minute and on `asks:updated`. */
-function useApprovalList(target: FleetTarget | null): { data: PendingApprovalList | null; error: string | null; refetch: () => void } {
+/** `/api/approvals` (null = every map, `productId` = a product's) or one target, refetched every minute and on `asks:updated`. */
+function useApprovalList(target: FleetTarget | null, productId: string | null = null): { data: PendingApprovalList | null; error: string | null; refetch: () => void } {
   const asksRev = useMindmapStore((s) => s.asksRev);
-  const key = target ? JSON.stringify(target) : 'all';
+  const key = target ? JSON.stringify(target) : `all:${productId ?? ''}`;
   const [data, setData] = useState<PendingApprovalList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [poll, refetch] = usePollTick();
   useEffect(() => {
     let cancelled = false;
-    (target ? api.fetchApprovals(target) : api.fetchAllApprovals()).then(
+    (target ? api.fetchApprovals(target) : api.fetchAllApprovals(productId)).then(
       (r) => {
         if (cancelled) return;
         setData(r);
@@ -217,7 +218,14 @@ export function groupApprovals(items: PendingApproval[]): { mapId: string; mapNa
  * reader can view, one card per project. Desktop and phone.
  */
 export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
-  const { data, error, refetch } = useApprovalList(null);
+  // Products 3/7: a product owner sees only that product's maps (default: all).
+  const products = useProducts();
+  const [productId, setProductId] = useState<string | null>(null);
+  const productMaps = useProductMapIds(products, productId);
+  const inProduct = (mapId: string) => !productMaps || productMaps.has(mapId);
+  const { data: fetched, error, refetch } = useApprovalList(null, productId);
+  // The server filters by product; the list from before a switch must not show under the new one.
+  const data = fetched && { ...fetched, items: fetched.items.filter((r) => inProduct(r.mapId)) };
   // Decided rows leave at once — the refetch must not bring back a clickable copy —
   // and what was written stays on screen under the project until a reload. A
   // ticket proposed again later (#605) comes back with a newer revision.
@@ -226,25 +234,25 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
   const groups = groupApprovals(rows);
   // A project whose last row was just decided keeps its card, to show what happened.
   for (const d of Object.values(done)) {
-    if (!groups.some((g) => g.mapId === d.mapId)) groups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
+    if (inProduct(d.mapId) && !groups.some((g) => g.mapId === d.mapId)) groups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
   }
   groups.sort((a, b) => a.mapName.localeCompare(b.mapName));
   const proposals = useOpenProposals();
   // Decided proposals leave at once, like decided tickets; what happened stays under the project.
   const [decidedProposals, setDecidedProposals] = useState<Record<string, { mapId: string; mapName: string } & DoneLine>>({});
-  const openProposals = (proposals.items ?? []).filter((p) => !decidedProposals[p.nodeId]);
+  const openProposals = (proposals.items ?? []).filter((p) => !decidedProposals[p.nodeId] && inProduct(p.mapId));
   const proposalGroups = groupProposals(openProposals);
   for (const d of Object.values(decidedProposals)) {
-    if (!proposalGroups.some((g) => g.mapId === d.mapId)) proposalGroups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
+    if (inProduct(d.mapId) && !proposalGroups.some((g) => g.mapId === d.mapId)) proposalGroups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
   }
   proposalGroups.sort((a, b) => a.mapName.localeCompare(b.mapName));
   const docPrs = useWaitingDocPrs();
   // Decided docs PRs leave at once too; what happened stays under the project.
   const [decidedDocPrs, setDecidedDocPrs] = useState<Record<string, { mapId: string; mapName: string } & DoneLine>>({});
-  const openDocPrs = (docPrs.items ?? []).filter((d) => !decidedDocPrs[docPrKey(d)]);
+  const openDocPrs = (docPrs.items ?? []).filter((d) => !decidedDocPrs[docPrKey(d)] && inProduct(d.mapId));
   const docGroups = groupByMap(openDocPrs);
   for (const d of Object.values(decidedDocPrs)) {
-    if (!docGroups.some((g) => g.mapId === d.mapId)) docGroups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
+    if (inProduct(d.mapId) && !docGroups.some((g) => g.mapId === d.mapId)) docGroups.push({ mapId: d.mapId, mapName: d.mapName, rows: [] });
   }
   docGroups.sort((a, b) => a.mapName.localeCompare(b.mapName));
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -424,6 +432,13 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
 
   const intro = `Proposed tickets the fleet runs only after a yes, readers' proposals, and docs changes waiting for a person${data ? ` — ${waiting} for you to decide` : ''}. Worker questions stay on each project's Fleet tab.`;
 
+  const filter =
+    products.length > 0 ? (
+      <div style={{ margin: mobile ? '0 4px 8px' : '0 0 12px' }}>
+        <ProductFilter products={products} value={productId} onChange={setProductId} />
+      </div>
+    ) : null;
+
   if (mobile) {
     return (
       <div className="mb-mobile">
@@ -436,6 +451,7 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
         </div>
         <div className="mb-body" data-testid="approvals-page">
           <div style={{ fontSize: 13, color: '#64748b', padding: '0 4px 8px' }}>{intro}</div>
+          {filter}
           {status}
           {cards}
           {proposalSection}
@@ -454,6 +470,7 @@ export function ApprovalsPage({ mobile = false }: { mobile?: boolean }) {
         </div>
         <h1 style={{ margin: '0 0 4px', fontSize: 20, fontWeight: 700, color: '#1e293b' }}>Approvals</h1>
         <p style={{ margin: '0 0 16px', fontSize: 13, color: '#64748b' }}>{intro}</p>
+        {filter}
         {status}
         {cards}
         {proposalSection}

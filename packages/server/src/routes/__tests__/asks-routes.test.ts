@@ -47,6 +47,11 @@ vi.mock('../../db/fleets.js', () => ({
   listFleetMaps: async () => [{ id: MAP_ID }, { id: OTHER }],
 }));
 vi.mock('../../services/fleets.js', () => ({ getFleetForUser: async () => state.view }));
+// Products 3/7: the product's viewable maps — OTHER's product is 'pB'; anything else is unreadable.
+vi.mock('../../services/products.js', () => ({
+  productMapIds: async (_u: string, productId: string) =>
+    productId === 'pB' ? new Set(['oooo-oooo']) : { status: 404, code: 'PRODUCT_NOT_FOUND', message: `Product ${productId} not found` },
+}));
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
   hasPermission: (actual: string | null, required: string) => {
@@ -381,6 +386,20 @@ describe('fleet routes (#479)', () => {
     expect(scopes[1]).toEqual({ fleetId: FLEET, visibleMapIds: [MAP_ID, OTHER], fleetLevel: true });
     expect(res.json().maps).toEqual([{ id: MAP_ID, name: 'Alpha' }]);
     expect(hidden.statusCode).toBe(404);
+  });
+
+  it('?productId= cuts the fleet read to the product\'s maps — no fleet-level asks; an unreadable product is a 404', async () => {
+    state.view = fullView;
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/api/fleets/${FLEET}/asks?productId=pB` });
+    const unknown = await app.inject({ method: 'GET', url: `/api/fleets/${FLEET}/asks?productId=pX` });
+    await app.close();
+    expect(res.statusCode).toBe(200);
+    const scopes = (listAsksMock.mock.calls as unknown as unknown[][]).map((c) => c[0]);
+    expect(scopes).toEqual([{ fleetId: FLEET, visibleMapIds: [OTHER], fleetLevel: false }]);
+    expect(res.json().maps).toEqual([{ id: OTHER, name: 'Beta' }]);
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json().error.code).toBe('PRODUCT_NOT_FOUND');
   });
 
   it('an answer through the fleet resolves one row, asks for mapId when the id is shared, and checks edit on its map', async () => {

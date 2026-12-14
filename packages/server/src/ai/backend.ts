@@ -614,7 +614,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     // Same scoping as the REST routes (services/asksInbox) — #479.
     listAsks: (mapId, opts) => asksInbox.mapInbox(userId, mapId, opts ?? {}),
     async listAsksForFleet(fleetId, opts) {
-      const out = await asksInbox.fleetInbox(userId, fleetId, opts ?? {});
+      const { productId, ...filters } = opts ?? {};
+      const out = productId ? await asksInbox.fleetInbox(userId, fleetId, filters, productId) : await asksInbox.fleetInbox(userId, fleetId, filters);
       if ('status' in out) throw new Error(out.message);
       return out;
     },
@@ -713,8 +714,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     },
 
     // ── Waiting on humans ─────────────────────────────────────────
-    async waitingOnHumans(fleetId) {
-      const fleets = await waitingOnHumansForUser(userId, fleetId);
+    async waitingOnHumans(fleetId, productId) {
+      const fleets = await waitingOnHumansForUser(userId, fleetId, productId);
       if ('status' in fleets) throw new Error(fleets.message);
       return { fleets, now: new Date().toISOString() };
     },

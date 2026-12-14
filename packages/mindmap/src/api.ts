@@ -1670,9 +1670,11 @@ export interface AnswerAskResponse {
 }
 
 /** The fleet's open human questions, as the orchestrator last pushed them. */
-export function fetchAsks(target: FleetTarget, opts: { status?: AskStatus | 'all' } = {}): Promise<AsksResponse> {
+export function fetchAsks(target: FleetTarget, opts: { status?: AskStatus | 'all'; productId?: string | null } = {}): Promise<AsksResponse> {
   const params = new URLSearchParams();
   if (opts.status) params.set('status', opts.status);
+  // Products 3/7: a fleet read cut to one product's maps.
+  if (opts.productId && typeof target === 'object' && 'fleetId' in target) params.set('productId', opts.productId);
   const qs = params.toString();
   return request<AsksResponse>(`${fleetBase(target)}/asks${qs ? `?${qs}` : ''}`);
 }
@@ -1742,8 +1744,8 @@ export function fetchApprovals(target: FleetTarget): Promise<PendingApprovalList
 }
 
 /** Every ticket waiting for approval on a map the reader can view — the Approvals page. */
-export function fetchAllApprovals(): Promise<PendingApprovalList> {
-  return request<PendingApprovalList>('/api/approvals');
+export function fetchAllApprovals(productId?: string | null): Promise<PendingApprovalList> {
+  return request<PendingApprovalList>(`/api/approvals${productId ? `?productId=${encodeURIComponent(productId)}` : ''}`);
 }
 
 export function approveTicket(mapId: string, nodeId: string, input: ApproveInput): Promise<ApprovalResponse> {

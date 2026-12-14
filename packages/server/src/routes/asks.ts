@@ -12,7 +12,7 @@
  *   DELETE /api/maps/:id/asks/:askId/route  — back to the owner (edit)
  *
  *   PUT  /api/fleets/:id/asks               — a fleet-wide collector's push (items carry map_id)
- *   GET  /api/fleets/:id/asks               — the fleet's inbox, every map the reader can view
+ *   GET  /api/fleets/:id/asks               — the fleet's inbox, every map the reader can view (?productId= — only that product's maps, Products 3/7)
  *   POST /api/fleets/:id/asks/:askId/answer — ?mapId= picks the map when two share an ask id
  *   POST /api/fleets/:id/asks/worker-ack
  *
@@ -47,7 +47,7 @@ import { answerAccess, answerName, asksForMe, routeAsk, routeAskedPeople, sugges
 const PUSH_BODY_LIMIT = 4 * 1024 * 1024;
 const STATUSES = new Set<string>(['open', 'answered', 'later', 'delegated', 'all']);
 
-type ListQuery = { status?: string; hint?: string; answerer?: string; since?: string; limit?: string };
+type ListQuery = { status?: string; hint?: string; answerer?: string; since?: string; limit?: string; productId?: string };
 
 function unauthorized(reply: FastifyReply) {
   return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
@@ -253,7 +253,9 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
     if (!req.userId) return unauthorized(reply);
     const filters = parseList(req.query, reply);
     if (!filters) return;
-    const out = await fleetInbox(req.userId, req.params.id, filters);
+    // ?productId= (Products 3/7): only the product's maps of the fleet.
+    const productId = typeof req.query.productId === 'string' && req.query.productId.trim() ? req.query.productId.trim() : undefined;
+    const out = productId ? await fleetInbox(req.userId, req.params.id, filters, productId) : await fleetInbox(req.userId, req.params.id, filters);
     return 'status' in out ? fail(reply, out.status, out.code, out.message) : reply.send(out);
   });
 
