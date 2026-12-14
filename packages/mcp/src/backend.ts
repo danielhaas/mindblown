@@ -25,6 +25,7 @@ export const httpBackend: ToolBackend = {
   updateFleet: (fleetId, fields) => api.updateFleet(fleetId, fields),
   listProducts: () => api.listProducts(),
   createProduct: (name) => api.createProduct(name),
+  getProductOverview: (productId) => api.getProductOverview(productId),
   freezeBaseline: (mapId, name) => api.freezeBaseline(mapId, name),
   exportMarkdown: (mapId, opts) => api.exportMarkdown(mapId, opts),
   listLeave: () => api.listLeave(),

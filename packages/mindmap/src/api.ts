@@ -33,6 +33,7 @@ import type {
   FleetJournal,
   FleetWithMaps,
   ProductWithMaps,
+  ProductOverview,
   StalledLeaf,
   TrustPolicy,
   NodeApproval,
@@ -1461,6 +1462,11 @@ export function listProducts(): Promise<ProductWithMaps[]> {
 /** Create a product; the caller becomes its owner. Put maps in it via updateMap({ productId }). */
 export function createProduct(name: string): Promise<ProductWithMaps> {
   return request<ProductWithMaps>('/api/products', { method: 'POST', body: JSON.stringify({ name }) });
+}
+
+/** Products 2/7: per map the caller can view and combined — finish, remaining, health, risks. */
+export function getProductOverview(productId: string): Promise<ProductOverview> {
+  return request<ProductOverview>(`/api/products/${encodeURIComponent(productId)}/overview`);
 }
 
 // ── Fleets (#477) ────────────────────────────────────────────────

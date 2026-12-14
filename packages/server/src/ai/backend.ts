@@ -46,6 +46,7 @@ import * as fleetEntityDb from '../db/fleets.js';
 import * as fleetService from '../services/fleets.js';
 import * as productService from '../services/products.js';
 import * as productDb from '../db/products.js';
+import { getProductOverview } from '../services/productOverview.js';
 import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
 import { authorizeFleetCiChange } from '../services/mapRepoBinding.js';
@@ -308,6 +309,11 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       const product = await productDb.createProduct({ name: checked.name, ownerId: userId });
       if (!product) throw new Error('No workspace found. Create a workspace first.');
       return { ...product, maps: [], isOwner: true };
+    },
+    async getProductOverview(productId) {
+      const overview = await getProductOverview(userId, productId);
+      if ('status' in overview) throw new Error(overview.message);
+      return overview;
     },
     async pullFleetTicket(fleetId, sessionId, opts) {
       const scope = await fleetService.fleetPullScope(userId, fleetId);
@@ -995,6 +1001,7 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   // Products: owner / visible-map rules live in services/products.
   'listProducts',
   'createProduct',
+  'getProductOverview',
   // Fleet pull (#478): takes only from maps the user may edit (fleetPullScope).
   'pullFleetTicket',
   // Fleet telemetry reads (#479): the fleet read rule, claims redacted.

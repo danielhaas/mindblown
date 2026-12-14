@@ -4,3 +4,32 @@ import type { MapSummary } from './api.js';
 export function byMapName(a: Pick<MapSummary, 'name'>, b: Pick<MapSummary, 'name'>): number {
   return a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
 }
+
+/**
+ * The map list with products above their maps (Products 2/7): each product,
+ * by name, followed by its maps by name; then the maps in no product.
+ * `productNames` names the products (GET /api/products); one it lacks reads "Product".
+ */
+export function groupByProduct<M extends Pick<MapSummary, 'name' | 'productId'>>(
+  maps: M[],
+  productNames: Record<string, string>,
+): Array<{ product: { id: string; name: string } | null; maps: M[] }> {
+  const groups = new Map<string, M[]>();
+  const loose: M[] = [];
+  for (const m of maps) {
+    if (!m.productId) loose.push(m);
+    else groups.set(m.productId, [...(groups.get(m.productId) ?? []), m]);
+  }
+  const products = [...groups.keys()].map((id) => ({ id, name: productNames[id] ?? 'Product' })).sort(byMapName);
+  const out: Array<{ product: { id: string; name: string } | null; maps: M[] }> = products.map((p) => ({
+    product: p,
+    maps: groups.get(p.id)!.sort(byMapName),
+  }));
+  if (loose.length > 0) out.push({ product: null, maps: loose.sort(byMapName) });
+  return out;
+}
+
+/** The product overview page's link. */
+export function productHref(productId: string): string {
+  return `/?product=${encodeURIComponent(productId)}`;
+}
