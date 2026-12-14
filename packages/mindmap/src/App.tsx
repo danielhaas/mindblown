@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMindmapStore } from './store.js';
 import type { ActiveView } from './store.js';
 import { resolveFilterChip } from './scopeFilter.js';
@@ -12,7 +12,7 @@ import { SprintPanel } from './SprintPanel.js';
 import { BlockedPanel, useBlockedLeaves } from './BlockedPanel.js';
 import { TriagePanel } from './TriagePanel.js';
 import { PlanHealthPanel } from './PlanHealthPanel.js';
-import { listShowcaseSuggestions, listTriageDecisions } from './api.js';
+import { listProducts, listShowcaseSuggestions, listTriageDecisions } from './api.js';
 import { CommandPalette } from './CommandPalette.js';
 import { QuickAdd } from './QuickAdd.js';
 import { HillChart } from './HillChart.js';
@@ -58,7 +58,8 @@ import { ApprovalsBadge, ApprovalsPage, isApprovalsPage } from './ApprovalsView.
 import type { ViewRole, PanelKey } from './roles.js';
 import { useHomeWidgetSync } from './homeWidget.js';
 import { useMapDocumentTitle } from './useDocumentTitle.js';
-import { byMapName } from './mapOrder.js';
+import { byMapName, groupByProduct, productHref } from './mapOrder.js';
+import { ProductPage } from './ProductView.js';
 
 // ── Health badge colors ────────────────────────────────────────
 
@@ -578,7 +579,23 @@ export function MapList({
   const [showArchived, setShowArchived] = useState(false);
   const activeMaps = maps.filter((m) => !m.archivedAt).sort(byMapName);
   const archivedMaps = maps.filter((m) => m.archivedAt).sort(byMapName);
-  const visibleMaps = showArchived ? [...activeMaps, ...archivedMaps] : activeMaps;
+  // Products above their maps (Products 2/7): a product's header links to its overview page.
+  const [productNames, setProductNames] = useState<Record<string, string>>({});
+  const inProducts = maps.some((m) => m.productId);
+  useEffect(() => {
+    if (!inProducts) return;
+    let live = true;
+    listProducts()
+      .then((ps) => live && setProductNames(Object.fromEntries(ps.map((p) => [p.id, p.name]))))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [inProducts]);
+  const listed: Array<{ map: MapSummary; header: { id: string; name: string } | null }> = [
+    ...groupByProduct(activeMaps, productNames).flatMap((g) => g.maps.map((map, i) => ({ map, header: i === 0 ? g.product : null }))),
+    ...(showArchived ? archivedMaps.map((map) => ({ map, header: null })) : []),
+  ];
   return (
     <div
       style={{
@@ -725,14 +742,24 @@ export function MapList({
           )}
 
           {!loading &&
-            visibleMaps.map((map) => {
+            listed.map(({ map, header }) => {
               const isArchived = map.archivedAt != null;
               const healthInfo = isArchived
                 ? { text: 'Archived', bg: '#f1f5f9', fg: '#64748b' }
                 : HEALTH_LABEL[map.healthSignal] ?? HEALTH_LABEL.on_track;
               return (
+                <Fragment key={map.id}>
+                {header && (
+                  <a
+                    href={productHref(header.id)}
+                    data-testid="map-list-product"
+                    style={{ display: 'block', padding: '10px 16px 2px', fontSize: 11, fontWeight: 700, color: '#4f46e5', textTransform: 'uppercase', letterSpacing: 0.5, textDecoration: 'none' }}
+                    title="Product overview — when is the whole product done?"
+                  >
+                    {header.name} ›
+                  </a>
+                )}
                 <button
-                  key={map.id}
                   onClick={() => onSelect(map.id)}
                   data-archived={isArchived || undefined}
                   style={{
@@ -826,6 +853,7 @@ export function MapList({
                     {healthInfo.text}
                   </span>
                 </button>
+                </Fragment>
               );
             })}
 
@@ -1809,6 +1837,13 @@ export function App() {
   if (fleetPageId) {
     return <FleetPage fleetId={fleetPageId} />;
   }
+  // ── Product page (Products 2/7) ──────────────────────────────
+  // ?product=<id> without a map: when is the whole product done, per map
+  // and combined. Reached from the map header's product name and the map list.
+  const productPageId = !currentMapId ? new URLSearchParams(window.location.search).get('product') : null;
+  if (productPageId) {
+    return <ProductPage productId={productPageId} />;
+  }
   // ?approvals without a map: every proposed ticket waiting for a yes, across projects.
   if (!currentMapId && isApprovalsPage(window.location.search)) {
     return <ApprovalsPage />;
@@ -1948,6 +1983,17 @@ export function App() {
           <ApprovalsBadge />
 
           <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
+
+          {currentMap?.productId && (
+            <a
+              href={productHref(currentMap.productId)}
+              data-testid="map-header-product"
+              title="Product overview — when is the whole product done?"
+              style={{ fontSize: 13, color: '#4f46e5', textDecoration: 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 180, flexShrink: 1 }}
+            >
+              {currentMap.productName ?? 'Product'} ›
+            </a>
+          )}
 
           <EditableMapName
             name={currentMap?.name ?? 'Untitled'}

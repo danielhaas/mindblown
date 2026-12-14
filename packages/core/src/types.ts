@@ -767,6 +767,66 @@ export interface ProductWithMaps extends Product {
   isOwner: boolean;
 }
 
+/** One map's line on the product overview (Products 2/7). */
+export interface ProductOverviewMap {
+  id: MapId;
+  name: string;
+  archivedAt: string | null;
+  computedProgress: number;
+  healthSignal: HealthSignal;
+  /** Remaining effort in the map's own unit — never converted. */
+  remainingEffort: number;
+  effortUnit: EffortUnit;
+  /** completion_forecast's headline date (YYYY-MM-DD); null = no open work, or not forecastable. */
+  forecastFinish: string | null;
+  /** Why there is no date (or which model gave it) — the forecast headline's reason. */
+  forecastNote: string;
+  /** Open leaves: no forecast date with open work means the finish is unknown, not done. */
+  openLeaves: number;
+  openAsks: number;
+  /** Open leaves that are blocked (manual blocker or unfinished predecessor) — blocked_digest's count. */
+  blocked: number;
+}
+
+/** An at-risk or behind leaf on the product overview, with its map. */
+export interface ProductOverviewRisk {
+  mapId: MapId;
+  mapName: string;
+  nodeId: NodeId;
+  text: string;
+  healthSignal: Exclude<HealthSignal, 'on_track'>;
+  percentComplete: number;
+  dueDate: string | null;
+}
+
+/**
+ * GET /api/products/:id/overview, `product_status`: is the whole product done,
+ * how much is left, what is at risk — over the maps this reader can view only.
+ */
+export interface ProductOverview {
+  product: Product & { isOwner: boolean };
+  maps: ProductOverviewMap[];
+  combined: {
+    /** Remaining effort summed per unit — days are never added to hours. */
+    remainingByUnit: Partial<Record<EffortUnit, number>>;
+    /** Latest map forecast finish; null when no map has one. */
+    forecastFinish: string | null;
+    /** Maps with open work but no forecast date — the product finish can't be later-bounded by them. */
+    unforecastMaps: number;
+    /** Worst map health (worst-child-wins). */
+    healthSignal: HealthSignal;
+    onTrackMaps: number;
+    openAsks: number;
+    blocked: number;
+  };
+  /** At-risk/behind open leaves across the maps, behind first, max 10. */
+  risks: ProductOverviewRisk[];
+  /** How many there were before the cut to 10. */
+  riskCount: number;
+  /** Server day (YYYY-MM-DD) the overview was computed on — "N days left" counts from it. */
+  today: string;
+}
+
 /**
  * A fleet as one reader sees it (REST `GET /api/fleets[/:id]`, `list_fleets`):
  * the connected maps this reader can view, plus how many others it can't.

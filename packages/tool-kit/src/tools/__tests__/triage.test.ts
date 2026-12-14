@@ -93,6 +93,7 @@ function makeRecorder(): Recorder {
     updateFleet: async () => { throw new Error('not used'); },
     listProducts: async () => { throw new Error('not used'); },
     createProduct: async () => { throw new Error('not used'); },
+    getProductOverview: async () => { throw new Error('not used'); },
     freezeBaseline: async () => { throw new Error('not used'); },
     exportMarkdown: async () => { throw new Error('not used'); },
     publishToWiki: async () => { throw new Error('not used'); },

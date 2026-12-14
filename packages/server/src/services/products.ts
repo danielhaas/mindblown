@@ -56,7 +56,7 @@ export async function listProductsForUser(userId: string): Promise<ProductWithMa
  * it, or views one of its maps. Otherwise a 404, so its existence doesn't
  * leak. No progress computed — the access checks don't need it.
  */
-async function readable(userId: string, productId: string): Promise<{ product: Product; visible: MindMap[] } | ProductAccessError> {
+export async function readable(userId: string, productId: string): Promise<{ product: Product; visible: MindMap[] } | ProductAccessError> {
   const product = await productDb.getProduct(productId);
   if (!product) return notFound(productId);
   const visible = await mapDb.listMapsForUser(userId);

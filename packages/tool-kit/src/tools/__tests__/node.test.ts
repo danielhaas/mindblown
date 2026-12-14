@@ -77,6 +77,7 @@ function makeRecordingBackend(): {
     updateFleet: async () => { throw new Error('not implemented'); },
     listProducts: async () => { throw new Error('not implemented'); },
     createProduct: async () => { throw new Error('not implemented'); },
+    getProductOverview: async () => { throw new Error('not implemented'); },
     freezeBaseline: async () => { throw new Error('not implemented'); },
     exportMarkdown: async () => { throw new Error('not implemented'); },
     publishToWiki: async () => { throw new Error('not implemented'); },

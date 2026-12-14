@@ -4,6 +4,7 @@
  *   GET    /api/products      — products the caller owns or one of whose maps they can view
  *   POST   /api/products      — create one; the caller becomes its owner
  *   GET    /api/products/:id  — one product (owner, or view on one of its maps)
+ *   GET    /api/products/:id/overview — per visible map + combined: finish, remaining, health, risks
  *   PATCH  /api/products/:id  — rename (owner)
  *   DELETE /api/products/:id  — delete (owner); its maps fall back to no product (broadcast)
  *
@@ -13,6 +14,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import * as productDb from '../db/products.js';
 import * as productService from '../services/products.js';
+import { getProductOverview } from '../services/productOverview.js';
 import { isFleetUser } from '../db/fleets.js';
 import { broadcast } from '../ws.js';
 
@@ -67,6 +69,13 @@ export async function productRoutes(app: FastifyInstance): Promise<void> {
     if (!req.userId) return unauthorized(reply);
     const view = await productService.getProductForUser(req.userId, req.params.id);
     return isAccessError(view) ? sendAccessError(reply, view) : reply.send(view);
+  });
+
+  // Products 2/7: per map the reader can view and combined — done when, how much is left, what is at risk.
+  app.get<{ Params: { id: string } }>('/api/products/:id/overview', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const overview = await getProductOverview(req.userId, req.params.id, req.log);
+    return isAccessError(overview) ? sendAccessError(reply, overview) : reply.send(overview);
   });
 
   app.patch<{ Params: { id: string } }>('/api/products/:id', async (req, reply) => {
