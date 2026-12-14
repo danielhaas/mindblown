@@ -32,6 +32,7 @@ import { MapDeployProbePanel } from './MapDeployProbePanel.js';
 import { MapSlackPanel } from './MapSlackPanel.js';
 import { MapArchivePanel } from './MapArchivePanel.js';
 import { MapFleetPanel } from './MapFleetPanel.js';
+import { MapProductPanel } from './MapProductPanel.js';
 import { MapTrustPolicyPanel } from './MapTrustPolicyPanel.js';
 import { RepoCombobox } from './RepoCombobox.js';
 import { SETTINGS_HIGHLIGHT_MS, SETTINGS_SETTLE_MS } from './settingsLink.js';
@@ -604,6 +605,9 @@ export function WorkspaceSettings({
 
           {/* Fleet connection (#480) — shown only for a map */}
           {mapReady && section('fleet', <MapFleetPanel />)}
+
+          {/* Product (Products epic) — shown only for a map, next to the fleet */}
+          {mapReady && <MapProductPanel />}
 
           {/* Who may run the fleet (#491) — shown only for a map, to its admins */}
           {mapReady && section('trust-policy', <MapTrustPolicyPanel />)}

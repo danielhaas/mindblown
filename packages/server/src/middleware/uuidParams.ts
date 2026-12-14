@@ -37,6 +37,7 @@ const NODE: Kind = { noun: 'node', list: mapScoped('nodes') };
 const VERSION: Kind = { noun: 'version', list: () => 'GET /api/versions?mapId=…' };
 const CYCLE: Kind = { noun: 'cycle', list: () => 'GET /api/cycles?mapId=…' };
 const FLEET: Kind = { noun: 'fleet', list: () => 'GET /api/fleets' };
+const PRODUCT: Kind = { noun: 'product', list: () => 'GET /api/products' };
 const COMMENT: Kind = { noun: 'comment', list: () => null };
 const DECISION: Kind = { noun: 'triage decision', list: mapScoped('triage-decisions') };
 const WEBHOOK: Kind = { noun: 'webhook', list: mapScoped('webhooks') };
@@ -62,6 +63,7 @@ const ID_BY_PREFIX: Array<[string, Kind]> = [
   ['/api/cycles/:id', CYCLE],
   ['/api/comments/:id', COMMENT],
   ['/api/fleets/:id', FLEET],
+  ['/api/products/:id', PRODUCT],
   ['/api/api-keys/:id', API_KEY],
   ['/api/fleet-pairings/:id', PAIRING],
 ];

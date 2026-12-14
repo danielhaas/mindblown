@@ -6,6 +6,7 @@ export type NodeId = string;
 export type UserId = string;
 export type MapId = string;
 export type FleetId = string;
+export type ProductId = string;
 export type CycleId = string;
 export type VersionId = string;
 
@@ -739,6 +740,34 @@ export interface Fleet {
 }
 
 /**
+ * A product (Products epic): the thing several maps together build. A map
+ * belongs to at most one product (`MindMap.productId`); deleting the product
+ * leaves its maps without one. Anyone who can view one of its maps sees the
+ * product, with only the maps they can view.
+ */
+export interface Product {
+  id: ProductId;
+  workspaceId: string;
+  name: string;
+  ownerId: UserId;
+  createdAt: string;
+}
+
+/** A product as one reader sees it (REST `GET /api/products`, `list_products`). */
+export interface ProductWithMaps extends Product {
+  /** Maps in the product the reader can view — the others are not named, nor counted. */
+  maps: Array<{
+    id: MapId;
+    name: string;
+    computedProgress: number;
+    healthSignal: HealthSignal;
+    archivedAt: string | null;
+  }>;
+  /** The reader owns the product: may rename or delete it. */
+  isOwner: boolean;
+}
+
+/**
  * A fleet as one reader sees it (REST `GET /api/fleets[/:id]`, `list_fleets`):
  * the connected maps this reader can view, plus how many others it can't.
  */
@@ -925,6 +954,12 @@ export interface MindMap {
   mergeRisk?: MergeRiskPolicy | null;
   /** Name of `fleetId`, derived at read time by GET /api/maps/:id. Not stored. */
   fleetName?: string | null;
+
+  // ── Product (Products epic) ───────────────────────────────
+  /** The product this map belongs to (0..1); null = none. */
+  productId: ProductId | null;
+  /** Name of `productId`, derived at read time by GET /api/maps/:id. Not stored. */
+  productName?: string | null;
 
   // ── Metadata ──────────────────────────────────────────────
   createdAt: string;

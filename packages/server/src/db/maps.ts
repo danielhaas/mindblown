@@ -199,6 +199,12 @@ export interface UpdateMapInput {
   fleetId?: string | null;
   /** Weight inside the fleet (#478); clamped to 0.1–100. */
   fleetShare?: number;
+  /**
+   * Put the map in a product (Products epic), null takes it out. Who may do
+   * it is checked by the callers through services/products
+   * `authorizeMapProductChange` — not here.
+   */
+  productId?: string | null;
   githubInstallationId?: string | null;
   githubRepoOwner?: string | null;
   githubRepoName?: string | null;
@@ -307,6 +313,7 @@ export async function updateMap(
   const connectCap = capOnFleetConnect(before, input);
   if (connectCap !== undefined) updates.maxActiveClaims = connectCap;
   if (input.fleetShare !== undefined) updates.fleetShare = clampFleetShare(input.fleetShare);
+  if (input.productId !== undefined) updates.productId = input.productId;
   if (input.githubInstallationId !== undefined) updates.githubInstallationId = input.githubInstallationId;
   if (input.githubRepoOwner !== undefined) updates.githubRepoOwner = input.githubRepoOwner;
   if (input.githubRepoName !== undefined) updates.githubRepoName = input.githubRepoName;

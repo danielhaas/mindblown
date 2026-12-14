@@ -83,6 +83,7 @@ import { asksTools } from './tools/asks.js';
 import { fleetJournalTools } from './tools/fleetJournal.js';
 import { attachmentTools } from './tools/attachments.js';
 import { fleetTools } from './tools/fleets.js';
+import { productTools } from './tools/products.js';
 import { docsTools } from './tools/docs.js';
 import { repoCodeTools } from './tools/repoCode.js';
 import { docDriftTools } from './tools/docDrift.js';
@@ -102,13 +103,14 @@ import { setupTools } from './tools/setup.js';
 import { suggestionTools } from './tools/suggestions.js';
 import { showcaseTools } from './tools/showcase.js';
 import { wikiSetupTools } from './tools/wikiSetup.js';
-export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, docsTools, repoCodeTools, docDriftTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools, wikiSetupTools };
+export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, productTools, docsTools, repoCodeTools, docDriftTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools, wikiSetupTools };
 export { renderAskList } from './tools/asks.js';
 export { renderPendingApprovals } from './tools/approvals.js';
 
 export const allTools = [
   ...mapTools,
   ...fleetTools,
+  ...productTools,
   ...nodeTools,
   ...bulkTools,
   ...triageTools,

@@ -204,6 +204,8 @@ export function formatMapTree(data: MapDetail): string {
     lines.push(`Fleet: ${data.map.fleetName ?? 'unnamed'} (fleetId: ${data.map.fleetId}${share})`);
   }
   if (data.map.fleetCanEditCi) lines.push('Fleet may change CI workflows (fleetCanEditCi)');
+  // Product (Products epic) — only when the map is in one.
+  if (data.map.productId) lines.push(`Product: ${data.map.productName ?? 'unnamed'} (productId: ${data.map.productId})`);
   if (data.map.mergeRisk) lines.push(formatMergeRisk(data.map.mergeRisk));
   if (data.map.deployProbe) {
     lines.push(data.map.deployProbe === 'none' ? 'Deploy probe: none (not deployed)' : `Deploy probe: ${data.map.deployProbe}`);
