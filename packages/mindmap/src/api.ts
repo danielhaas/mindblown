@@ -1458,6 +1458,11 @@ export function listProducts(): Promise<ProductWithMaps[]> {
   return request<ProductWithMaps[]>('/api/products');
 }
 
+/** One product, with only the maps the caller can view (404 when the caller may not read it). */
+export function fetchProduct(productId: string): Promise<ProductWithMaps> {
+  return request<ProductWithMaps>(`/api/products/${productId}`);
+}
+
 /** Create a product; the caller becomes its owner. Put maps in it via updateMap({ productId }). */
 export function createProduct(name: string): Promise<ProductWithMaps> {
   return request<ProductWithMaps>('/api/products', { method: 'POST', body: JSON.stringify({ name }) });
