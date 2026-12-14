@@ -263,6 +263,8 @@ Everything we have covered so far happens on the mindmap -- and the mindmap is a
 
 A node tagged into V1, assigned to Sprint 3, and living under `Compliance > Reporting` appears everywhere the moment you add the tag. You never file the same work in two places.
 
+When the map belongs to a product, the Kanban toolbar has a **This map / Whole product** toggle. Whole product puts the cards of every map of the product you can view on one board. Because maps can have different status workflows, the columns are the status categories: To do, In progress, Done, plus No status. Each card carries a chip naming its map, and the chip row above the board narrows it to one map. Click a card to open it in its own map. Drop a card on a column to give it the first status of that category in its own map's workflow. A card dropped into the category it is already in keeps its status. The sprint, version and phase filters only narrow the open map's cards. Desktop only.
+
 ### Sharing files
 
 Any node can carry **attachments** -- files you upload, or links to somewhere else -- from the Attachments section of its property panel. The **Files** view collects all of them across the map, newest first, with the node each one hangs on; click the node to jump to it in the mindmap. Filter by files or links, or search titles, URLs and node names.
