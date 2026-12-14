@@ -16,7 +16,10 @@
  *
  * A blocker set without a kind (old clients, update_node blockedReason) is
  * classified after UNKINDED_GRACE_MINUTES: a dependency when its text names
- * an open ticket/PR of the same map, else a question to the map owner.
+ * an open ticket/PR of the same map; else a question to the map owner when
+ * the text reads as one (a "?", a choice); else a person-step (#853 — a
+ * status note "Still needs AWS: 1. bucket 2. restore test" became an empty
+ * "Question for you" with nothing asked in it).
  * Fleet workers' own notes ("Fleet worker <host>: …") keep their path —
  * the blocker row on Your steps and the worker's own asks.
  *
@@ -171,8 +174,22 @@ export function waitedOnNode<N extends { id: string; status: string | null; exte
   return null;
 }
 
+/**
+ * Does a blocker's text read as a question — a "?", a decision to make
+ * ("decide", "choose", "whether", "either"), or a short "A or B"? Anything
+ * else (a status note, a to-do list) is something a person has to do.
+ */
+export function readsAsQuestion(text: string | null | undefined): boolean {
+  const t = (text ?? '').trim();
+  if (t.includes('?')) return true;
+  // Not "decision": a recorded one ("Decision (Dan, 12 Dec): …") is a note, not an ask.
+  if (/\b(decide|choose|choice|whether|either)\b/i.test(t)) return true;
+  // "Stripe or Adyen" — a short line offering two things, not a long sentence that happens to hold an "or".
+  return t.split('\n').some((line) => /^\s*(\S+\s+){1,3}or\s+\S+(\s+\S+){0,3}\s*$/i.test(line));
+}
+
 /** What the classification makes of an unkinded blocker. */
-export type UnkindedPlan = { kind: 'waits-on'; targetNodeId: string } | { kind: 'question' };
+export type UnkindedPlan = { kind: 'waits-on'; targetNodeId: string } | { kind: 'question' } | { kind: 'person-step' };
 
 export function classifyUnkinded<N extends { id: string; status: string | null; externalLinks?: ExternalLink[] }>(
   node: { id: string; blockedReason?: string | null },
@@ -180,7 +197,8 @@ export function classifyUnkinded<N extends { id: string; status: string | null; 
   isDone: (status: string | null) => boolean,
 ): UnkindedPlan {
   const target = waitedOnNode(node, nodes, isDone);
-  return target ? { kind: 'waits-on', targetNodeId: target.id } : { kind: 'question' };
+  if (target) return { kind: 'waits-on', targetNodeId: target.id };
+  return readsAsQuestion(node.blockedReason) ? { kind: 'question' } : { kind: 'person-step' };
 }
 
 function baseAsk(node: BlockerNode, mapId: string): Ask {

@@ -532,8 +532,9 @@ async function main(): Promise<void> {
   // ── Unkinded blockers ─────────────────────────────────────────
   // Every 10 min: a blocker set without a kind (update_node blockedReason,
   // old clients) that has sat an hour becomes a dependency when it names an
-  // open ticket of its map, else a question to the map owner on the
-  // Questions card (services/flagBlocker). Fleet workers' notes are left alone.
+  // open ticket of its map, a question to the map owner on the Questions
+  // card when it reads as one, else a person-step on Your steps
+  // (services/flagBlocker). Fleet workers' notes are left alone.
   const BLOCKER_TRIAGE_INTERVAL_MS = 10 * 60 * 1000;
   const blockerTriageTick = async (): Promise<void> => {
     try {
