@@ -159,7 +159,9 @@ function expandParentDependencies(nodes: Node[]): Node[] {
       if (!sourceIsParent && !targetIsParent) continue; // both leaves, nothing to expand
 
       const sourceLeaves = leafsOf(node.id);
-      const targetLeaves = leafsOf(dep.targetNodeId);
+      // A target outside this node list (another map's node, Products 6/7)
+      // stands for itself: the scheduler reads its bar from foreignBars.
+      const targetLeaves = nodeMap.has(dep.targetNodeId) ? leafsOf(dep.targetNodeId) : [dep.targetNodeId];
 
       if (sourceLeaves.length === 0 || targetLeaves.length === 0) continue;
 
@@ -231,6 +233,18 @@ export interface ScheduleConstraint {
 export interface ScheduleContext {
   effortUnit?: EffortUnit;
   hoursPerDay?: number;
+  /**
+   * Predecessors in another map (Products 6/7): their bar from their own
+   * map's schedule, in THIS schedule's units. A dependency on one is a
+   * fixed constraint (type and lag as usual); one not listed is ignored.
+   */
+  foreignBars?: Map<NodeId, ForeignBar>;
+}
+
+/** A node of another map as a fixed bar on this schedule's axis. */
+export interface ForeignBar {
+  computedStart: number;
+  computedEnd: number;
 }
 
 /** Days off as sorted, non-overlapping [start, end) intervals in scheduler units. */
@@ -657,7 +671,7 @@ export function schedule(
 
     // Dep constraints first — these don't depend on which track we pick.
     for (const dep of node.dependencies) {
-      const target = scheduled.get(dep.targetNodeId);
+      const target = scheduled.get(dep.targetNodeId) ?? context?.foreignBars?.get(dep.targetNodeId);
       if (!target) continue;
       let constraint: number;
       switch (dep.type) {
@@ -1131,11 +1145,16 @@ export function latestAskDates(
  * @param nodeMap - All nodes in the map (for predecessor lookup).
  * @param isDone - Callback that returns true when a status string maps to a
  *   'done' category in the map's workflow. Returns false for null status.
+ * @param foreignDone - For a predecessor not in `nodeMap` (a node in another
+ *   map of the same product): true when it is done or gone. The server
+ *   reads those nodes and their maps' workflows; core only asks. Omitted =
+ *   such a predecessor is skipped, as before cross-map dependencies.
  */
 export function isReady(
   node: Node,
   nodeMap: NodeMap,
   isDone: (status: string | null) => boolean,
+  foreignDone?: ForeignDone,
 ): boolean {
   // Claimed nodes are not available
   if (node.claimedBySession !== null) return false;
@@ -1145,11 +1164,57 @@ export function isReady(
   // "was the predecessor completed?" regardless of FS/SS/FF/SF.
   for (const dep of node.dependencies) {
     const predecessor = nodeMap.get(dep.targetNodeId);
-    if (!predecessor) continue; // predecessor not in this map — skip
+    if (!predecessor) {
+      // Another map's node (or a deleted one): blocks only while it exists and is not done.
+      if (foreignDone && !foreignDone(dep.targetNodeId)) return false;
+      continue;
+    }
     if (!isDone(predecessor.status)) return false;
   }
 
   return true;
+}
+
+/**
+ * Whether a predecessor outside the map at hand is satisfied: true when it
+ * is done (by its own map's workflow) or no longer exists. Built by the
+ * server from the nodes it read (products: dependencies across the maps of
+ * one product).
+ */
+export type ForeignDone = (nodeId: NodeId) => boolean;
+
+/**
+ * A predecessor in another map, as one caller may see it. `mapId`,
+ * `mapName` and `text` are null when the caller cannot view that map —
+ * it is then only "a ticket in another map".
+ */
+export interface ForeignPredecessor {
+  id: NodeId;
+  mapId: string | null;
+  mapName: string | null;
+  text: string | null;
+  done: boolean;
+}
+
+/** "<map name>: <ticket text>", or "a ticket in another map" for a map the caller cannot view. */
+export function foreignPredecessorLabel(p: Pick<ForeignPredecessor, 'mapName' | 'text'>): string {
+  return p.mapName !== null && p.text !== null ? `${p.mapName}: ${p.text}` : 'a ticket in another map';
+}
+
+/**
+ * A dependency target as text tools list it: its text when it is in the
+ * map, "<map name>: <ticket text> (map <mapId>)" when it is in another map
+ * the reader can view, "a ticket in another map" when not, else the id.
+ */
+export function dependencyTargetText(
+  targetId: NodeId,
+  inMapText: string | undefined,
+  foreign: readonly ForeignPredecessor[] | null | undefined,
+): string {
+  if (inMapText !== undefined) return inMapText;
+  const f = foreign?.find((x) => x.id === targetId);
+  if (!f) return targetId;
+  return f.mapId !== null ? `${foreignPredecessorLabel(f)} (map ${f.mapId})` : foreignPredecessorLabel(f);
 }
 
 /**

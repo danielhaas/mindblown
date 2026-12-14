@@ -25,7 +25,7 @@ import { extractAutoLinkIssueNumber } from '../lib/autoLink.js';
 import { stampMirrorHash } from '../lib/descriptionMirror.js';
 import { discardStoredMedia, mediaDir, storeMediaBytes } from '../lib/media.js';
 import { readAttachmentText } from '../lib/attachmentText.js';
-import { guardMapRoutes, parentErrorForUser } from '../lib/mapAccess.js';
+import { dependencyErrorForUser, guardMapRoutes, parentErrorForUser } from '../lib/mapAccess.js';
 import { issueCloseHeld } from '../db/reporterChecks.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap, MoveToMapError } from '../services/moveToMap.js';
@@ -557,7 +557,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       } catch (err) {
         if (err instanceof DependencyValidationError) {
           return reply.status(400).send({
-            error: { code: 'DEPENDENCY_VALIDATION_ERROR', message: err.message },
+            error: { code: 'DEPENDENCY_VALIDATION_ERROR', message: await dependencyErrorForUser(err, req.userId) },
           });
         }
         throw err;
@@ -1013,7 +1013,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
           return reply.status(status).send({ error: { code: err.code, message: err.message } });
         }
         if (err instanceof DependencyValidationError) {
-          return reply.status(400).send({ error: { code: 'DEPENDENCY_INVALID', message: err.message } });
+          return reply.status(400).send({ error: { code: 'DEPENDENCY_INVALID', message: await dependencyErrorForUser(err, req.userId) } });
         }
         throw err;
       }
@@ -1168,7 +1168,7 @@ async function applyNodeUpdate(
     updated = await nodeDb.updateNode(nodeId, body, expectedRevision);
   } catch (err) {
     if (err instanceof DependencyValidationError) {
-      return { ok: false, status: 400, error: { code: 'DEPENDENCY_VALIDATION_ERROR', message: err.message } };
+      return { ok: false, status: 400, error: { code: 'DEPENDENCY_VALIDATION_ERROR', message: await dependencyErrorForUser(err, userId ?? undefined) } };
     }
     if (err instanceof TagsModeConflictError) {
       return { ok: false, status: 400, error: { code: 'TAGS_MODE_CONFLICT', message: err.message } };

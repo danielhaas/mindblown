@@ -58,6 +58,8 @@ export interface AskListOptions {
   /** Rows answered at/after this ISO timestamp. */
   since?: string;
   limit?: number;
+  /** Fleet read only (Products 3/7): only the product's maps — no fleet-level asks. */
+  productId?: string;
 }
 
 /** GET /api/maps/:id/asks, /api/fleets/:id/asks */
@@ -826,8 +828,8 @@ export interface ToolBackend {
   listAsksForMe(mapId: string): Promise<{ items: AskHelpItem[] }>;
 
   // ── Approvals (#494) ────────────────────────────────────────────
-  /** Proposed tickets: one map, a fleet's maps, or (neither) every map the caller can view. */
-  listPendingApprovals(scope: { mapId?: string; fleetId?: string }): Promise<PendingApprovalList>;
+  /** Proposed tickets: one map, a fleet's maps, or (neither) every map the caller can view — `productId` keeps that product's maps. */
+  listPendingApprovals(scope: { mapId?: string; fleetId?: string; productId?: string }): Promise<PendingApprovalList>;
 
   // ── Proposals (Contributions 1/5) ───────────────────────────────
   /** Every proposal on the map, oldest first (view on the map). */
@@ -858,8 +860,8 @@ export interface ToolBackend {
   setMyPeopleEntry(mapId: string, input: PersonProfileInput): Promise<PersonProfile>;
 
   // ── Waiting on humans ───────────────────────────────────────────
-  /** Is the fleet idle, and what waits on whom — one fleet, or (none) every fleet the caller can see. */
-  waitingOnHumans(fleetId?: string): Promise<WaitingOnHumansResult>;
+  /** Is the fleet idle, and what waits on whom — one fleet, or (none) every fleet the caller can see; `productId` keeps that product's maps. */
+  waitingOnHumans(fleetId?: string, productId?: string): Promise<WaitingOnHumansResult>;
   // No approve/reject (#606): deciding happens on the approval card only.
 
   // ── The reporter's check ────────────────────────────────────────

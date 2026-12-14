@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk } from '@mindblown/core';
 import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
@@ -237,6 +237,8 @@ export interface MapDetail {
     deployProbe?: string | null;
   };
   nodes: NodeWithComputed[];
+  /** Dependency targets in another map of the product (Products 5/7); names hidden for maps the caller cannot view. */
+  foreignPredecessors?: ForeignPredecessor[];
   /** In-progress leaves nobody is working on (core findStalled); absent on older servers. */
   stalled?: StalledLeaf[];
 }
@@ -293,6 +295,23 @@ export interface ScheduleResult {
     toNodeId: string;
     toText: string;
     type: string;
+  }>;
+  /**
+   * Products 6/7 — predecessors in another map of the product: their bar
+   * from their own map's schedule (first and last day), a fixed constraint
+   * here. mapId/mapName/text are null for a caller who cannot view that map.
+   * `behind`: health behind in its map, or projected past its due date.
+   */
+  foreignPredecessors?: Array<{
+    nodeId: string;
+    mapId: string | null;
+    mapName: string | null;
+    text: string | null;
+    done: boolean;
+    start: string;
+    end: string;
+    behind: boolean;
+    dependents: Array<{ nodeId: string; type: string; lag: number }>;
   }>;
 }
 
@@ -2024,6 +2043,7 @@ function askQuery(opts: AskListOptions): string {
   if (opts.answerer) params.set('answerer', opts.answerer);
   if (opts.since) params.set('since', opts.since);
   if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+  if (opts.productId) params.set('productId', opts.productId);
   const qs = params.toString();
   return qs ? `?${qs}` : '';
 }
@@ -2077,10 +2097,15 @@ export function fleetCheckBlockers(fleetId: string, by?: string): Promise<FleetC
   return request<FleetCheckResult>(`/api/fleets/${fleetId}/asks/fleet-check`, { method: 'POST', body: JSON.stringify(by ? { by } : {}) });
 }
 
+/** `?productId=` (Products 3/7) — nothing without one. */
+function productQuery(productId: string | undefined): string {
+  return productId ? `?productId=${encodeURIComponent(productId)}` : '';
+}
+
 /** list_pending_approvals (#494): one map, a fleet, or every map the key can view. */
-export function listPendingApprovals(scope: { mapId?: string; fleetId?: string }): Promise<PendingApprovalList> {
+export function listPendingApprovals(scope: { mapId?: string; fleetId?: string; productId?: string }): Promise<PendingApprovalList> {
   const base = scope.mapId ? `/api/maps/${scope.mapId}` : scope.fleetId ? `/api/fleets/${scope.fleetId}` : '/api';
-  return request<PendingApprovalList>(`${base}/approvals`);
+  return request<PendingApprovalList>(`${base}/approvals${productQuery(scope.productId)}`);
 }
 
 // ── Proposals (Contributions 1/5) ───────────────────────────────
@@ -2110,8 +2135,8 @@ export function decideProposal(mapId: string, nodeId: string, input: DecidePropo
 }
 
 /** waiting_on_humans: one fleet, or every fleet the key can see. */
-export function waitingOnHumans(fleetId?: string): Promise<WaitingOnHumansResult> {
-  return request<WaitingOnHumansResult>(fleetId ? `/api/fleets/${fleetId}/waiting-on-humans` : '/api/waiting-on-humans');
+export function waitingOnHumans(fleetId?: string, productId?: string): Promise<WaitingOnHumansResult> {
+  return request<WaitingOnHumansResult>(`${fleetId ? `/api/fleets/${fleetId}/waiting-on-humans` : '/api/waiting-on-humans'}${productQuery(productId)}`);
 }
 
 /** list_reporter_checks: one map, a fleet, or every map the key can view. */

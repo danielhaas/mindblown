@@ -1,8 +1,9 @@
 /**
  * One-time: classify the free-text blockers already on live maps, the way
  * the hourly run classifies new ones (services/flagBlocker.ts) — a
- * dependency when the text names an open ticket/PR of the same map, else
- * a question to the map owner on the Questions card. Fleet workers' own
+ * dependency when the text names an open ticket/PR of the same map or a map of the same product, a
+ * question to the map owner on the Questions card when the text reads as
+ * one, else a person-step on Your steps. Fleet workers' own
  * notes are left alone.
  *
  * The hourly run skips blockers from before `blocked_at` existed (no
@@ -31,7 +32,12 @@ async function main(): Promise<void> {
     console.log(`\n${m.mapName} (${m.mapId}) — ${m.items.length} blocker(s)`);
     for (const it of m.items) {
       total++;
-      const what = it.plan.kind === 'waits-on' ? `→ depends on "${it.plan.targetText}" (${it.plan.targetNodeId.slice(0, 8)}), blocker cleared` : `→ question to ${it.plan.answerer}`;
+      const what =
+        it.plan.kind === 'waits-on'
+          ? `→ depends on "${it.plan.targetText}" (${it.plan.targetNodeId.slice(0, 8)}), blocker cleared`
+          : it.plan.kind === 'question'
+            ? `→ question to ${it.plan.answerer}`
+            : '→ a person-step (needs-human), blocker cleared';
       const reason = it.reason.length > 100 ? `${it.reason.slice(0, 99)}…` : it.reason;
       console.log(`  ${it.nodeId.slice(0, 8)} "${it.text}"\n      "${reason}"\n      ${what}${it.error ? `  FAILED: ${it.error}` : ''}`);
     }

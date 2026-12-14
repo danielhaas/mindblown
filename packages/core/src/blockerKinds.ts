@@ -16,7 +16,11 @@
  *
  * A blocker set without a kind (old clients, update_node blockedReason) is
  * classified after UNKINDED_GRACE_MINUTES: a dependency when its text names
- * an open ticket/PR of the same map, else a question to the map owner.
+ * an open ticket/PR of the same map or of a map of the same product (its
+ * repo named: "owner/name#N", "name#N", "name PR #N"); else a question to the map owner when
+ * the text reads as one (a "?", a choice); else a person-step (#853 — a
+ * status note "Still needs AWS: 1. bucket 2. restore test" became an empty
+ * "Question for you" with nothing asked in it).
  * Fleet workers' own notes ("Fleet worker <host>: …") keep their path —
  * the blocker row on Your steps and the worker's own asks.
  *
@@ -127,23 +131,31 @@ export function unkindedDue(n: BlockerNode, now: Date, opts: { legacy?: boolean 
   return now.getTime() - since >= UNKINDED_GRACE_MINUTES * 60_000;
 }
 
-/** A reference a blocker names: "owner/repo#12", "owner/repo PR #12", "PR #12", "#12". */
+/**
+ * A reference a blocker names: "owner/repo#12", "owner/repo PR #12",
+ * "repo#12", "repo PR #12", "PR #12", "#12". `name` is a bare repo name
+ * ("repo#12") — it points at a sibling map of the product only when that
+ * map's repo has the name; else it reads as "#12".
+ */
 export interface BlockerRef {
   repo: string | null;
+  name?: string;
   number: number;
 }
 
 export function blockerRefs(text: string): BlockerRef[] {
   const out: BlockerRef[] = [];
-  const re = /(?:(?<![\w.-])([\w.-]+\/[\w.-]+)(?:\s+(?:PR|pull request|issue|ticket))?\s*)?#(\d+)\b/gi;
+  const kw = '(?:PR|pull request|issue|ticket)';
+  const re = new RegExp(`(?<![\\w./-])(?:([\\w.-]+\\/[\\w.-]+)(?:\\s+${kw})?\\s*|([\\w.-]+)(?:\\s+${kw}\\s*)?)?#(\\d+)\\b`, 'gi');
   for (const m of (text ?? '').matchAll(re)) {
-    const ref = { repo: m[1]?.toLowerCase() ?? null, number: Number(m[2]) };
-    if (!out.some((r) => r.repo === ref.repo && r.number === ref.number)) out.push(ref);
+    const ref: BlockerRef = { repo: m[1]?.toLowerCase() ?? null, number: Number(m[3]) };
+    if (m[2]) ref.name = m[2].toLowerCase();
+    if (!out.some((r) => r.repo === ref.repo && r.name === ref.name && r.number === ref.number)) out.push(ref);
   }
   return out;
 }
 
-function linksTo(n: { externalLinks?: ExternalLink[] }, ref: BlockerRef): boolean {
+function linksTo(n: { externalLinks?: ExternalLink[] }, ref: { repo: string | null; number: number }): boolean {
   return (n.externalLinks ?? []).some((l) => {
     if (!isForgeLink(l)) return false;
     const m = /^(.+)#(\d+)$/.exec(l.externalId);
@@ -151,36 +163,80 @@ function linksTo(n: { externalLinks?: ExternalLink[] }, ref: BlockerRef): boolea
   });
 }
 
+type RefNode = { id: string; status: string | null; externalLinks?: ExternalLink[] };
+
 /**
- * The open node of the same map the blocker's text names through its
- * issue or PR link — the ticket it waits on. Null when it names none, or
- * only finished ones (a wait on finished work is a question: why still?).
+ * Another map of the same product (Products 7/7): the repo bound to it
+ * (`owner/name`), its nodes and its own done predicate. A blocker naming
+ * that repo waits on the map's node for the issue / PR.
  */
-export function waitedOnNode<N extends { id: string; status: string | null; externalLinks?: ExternalLink[] }>(
+export interface SiblingMap<N extends RefNode = RefNode> {
+  repo: string;
+  nodes: Iterable<N>;
+  isDone: (status: string | null) => boolean;
+}
+
+/**
+ * The open node the blocker's text names through its issue or PR link —
+ * the ticket it waits on: in the same map, or in a sibling map of the
+ * product whose repo the reference names ("owner/name#N", "name#N",
+ * "name PR #N"). Null when it names none, or only finished ones (a wait
+ * on finished work is a question: why still?).
+ */
+export function waitedOnNode<N extends RefNode>(
   node: { id: string; blockedReason?: string | null },
   nodes: Iterable<N>,
   isDone: (status: string | null) => boolean,
+  siblings: SiblingMap<N>[] = [],
 ): N | null {
   const refs = blockerRefs(node.blockedReason ?? '');
   if (refs.length === 0) return null;
   const all = [...nodes];
+  const open = (list: Iterable<N>, done: (s: string | null) => boolean, ref: { repo: string | null; number: number }) =>
+    [...list].find((n) => n.id !== node.id && !done(n.status) && linksTo(n, ref)) ?? null;
   for (const ref of refs) {
-    const hit = all.find((n) => n.id !== node.id && !isDone(n.status) && linksTo(n, ref));
+    const sibling = siblings.find((s) => {
+      const repo = s.repo.toLowerCase();
+      return ref.repo != null ? repo === ref.repo : ref.name != null && repo.split('/').pop() === ref.name;
+    });
+    if (sibling) {
+      const hit = open(sibling.nodes, sibling.isDone, { repo: sibling.repo.toLowerCase(), number: ref.number });
+      if (hit) return hit;
+      // A sibling's own repo names no node of this map either: no fallback to "#N" here.
+      if (ref.repo == null) continue;
+    }
+    const hit = open(all, isDone, ref);
     if (hit) return hit;
   }
   return null;
 }
 
-/** What the classification makes of an unkinded blocker. */
-export type UnkindedPlan = { kind: 'waits-on'; targetNodeId: string } | { kind: 'question' };
+/**
+ * Does a blocker's text read as a question — a "?", a decision to make
+ * ("decide", "choose", "whether", "either"), or a short "A or B"? Anything
+ * else (a status note, a to-do list) is something a person has to do.
+ */
+export function readsAsQuestion(text: string | null | undefined): boolean {
+  const t = (text ?? '').trim();
+  if (t.includes('?')) return true;
+  // Not "decision": a recorded one ("Decision (Dan, 12 Dec): …") is a note, not an ask.
+  if (/\b(decide|choose|choice|whether|either)\b/i.test(t)) return true;
+  // "Stripe or Adyen" — a short line offering two things, not a long sentence that happens to hold an "or".
+  return t.split('\n').some((line) => /^\s*(\S+\s+){1,3}or\s+\S+(\s+\S+){0,3}\s*$/i.test(line));
+}
 
-export function classifyUnkinded<N extends { id: string; status: string | null; externalLinks?: ExternalLink[] }>(
+/** What the classification makes of an unkinded blocker. */
+export type UnkindedPlan = { kind: 'waits-on'; targetNodeId: string } | { kind: 'question' } | { kind: 'person-step' };
+
+export function classifyUnkinded<N extends RefNode>(
   node: { id: string; blockedReason?: string | null },
   nodes: Iterable<N>,
   isDone: (status: string | null) => boolean,
+  siblings: SiblingMap<N>[] = [],
 ): UnkindedPlan {
-  const target = waitedOnNode(node, nodes, isDone);
-  return target ? { kind: 'waits-on', targetNodeId: target.id } : { kind: 'question' };
+  const target = waitedOnNode(node, nodes, isDone, siblings);
+  if (target) return { kind: 'waits-on', targetNodeId: target.id };
+  return readsAsQuestion(node.blockedReason) ? { kind: 'question' } : { kind: 'person-step' };
 }
 
 function baseAsk(node: BlockerNode, mapId: string): Ask {

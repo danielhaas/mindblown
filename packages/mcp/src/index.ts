@@ -23,12 +23,13 @@ import { McpServer, ResourceTemplate, type ToolCallback } from '@modelcontextpro
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { allTools as sharedTools, type ToolSpec } from '@mindblown/tool-kit';
-import { clampFocusFactor, scopedCapacityDays, assessCalibration, assessForecastConfidence, calibrationSamplesFromNodes, requirementStage, stageCounts, BUILT_THRESHOLD, STAGE_ORDER, CLAIM_EVENT_TYPES, describeClaimEvent, effectiveVersionId, ownCompletionStats, assessForecastEvidence, chooseTicketRate, forecastHeadline, groupBlockers, summarisePace, makeDayMapper } from '@mindblown/core';
+import { clampFocusFactor, scopedCapacityDays, assessCalibration, assessForecastConfidence, calibrationSamplesFromNodes, requirementStage, stageCounts, BUILT_THRESHOLD, STAGE_ORDER, CLAIM_EVENT_TYPES, describeClaimEvent, effectiveVersionId, ownCompletionStats, assessForecastEvidence, chooseTicketRate, forecastHeadline, groupBlockers, summarisePace, makeDayMapper, dependencyTargetText } from '@mindblown/core';
 import type { RequirementStage } from '@mindblown/core';
 import { isForgeLink, forgeLabel, LINT_RULE_IDS, LINT_ACTION_IDS, lintDigestLine } from '@mindblown/core';
 import type { LintRun } from '@mindblown/core';
 import * as api from './api.js';
 import { scopedLeaves } from './scope.js';
+import { behindElsewhere, type BehindElsewhere } from './foreignRisk.js';
 import { stalledSectionLines, wipClaimMarker, wipPhaseTexts } from './stalled.js';
 import { blockedBelowCounts } from './blockedSubtrees.js';
 import { formatAttachmentList } from './attachments.js';
@@ -1295,7 +1296,7 @@ server.tool(
 
 server.tool(
   'risk_scan',
-  'Surface project risks across a map/subtree/version/phase: stalled in-progress work, leaves without estimates, in-flight overruns (actual > estimate), fragile critical-path nodes (on CP with problems), unassigned P0/P1 leaves, and waits on outside parties to ask for now (a leadTime leaf with no requestedAt whose last day to ask without delaying the plan is within askWithinDays). Use this before planning sessions to catch problems early. Pass `category` to drill into one bucket; pass `limit` (default 20, max 1000) to see more than the top of each list.',
+  'Surface project risks across a map/subtree/version/phase: stalled in-progress work, leaves without estimates, in-flight overruns (actual > estimate), fragile critical-path nodes (on CP with problems), unassigned P0/P1 leaves, waits on outside parties to ask for now (a leadTime leaf with no requestedAt whose last day to ask without delaying the plan is within askWithinDays), and work waiting on a predecessor in another map of the product that is behind there (behind_elsewhere, naming that map). Use this before planning sessions to catch problems early. Pass `category` to drill into one bucket; pass `limit` (default 20, max 1000) to see more than the top of each list.',
   {
     mapId: z.string().describe('The map ID'),
     nodeId: z.string().optional().describe('Scope to this node and its descendants'),
@@ -1303,9 +1304,9 @@ server.tool(
     phaseId: z.string().optional().describe('Scope to leaves in this phase (nearest phaseId on the leaf→root path decides, like the UI phase filter)'),
     stalledDays: z.number().int().min(1).default(7).describe('Days since last update before in-progress work is flagged as stalled (default 7)'),
     category: z
-      .enum(['stalled', 'no_estimate', 'overruns', 'unassigned_high_prio', 'fragile_cp', 'ask_now'])
+      .enum(['stalled', 'no_estimate', 'overruns', 'unassigned_high_prio', 'fragile_cp', 'ask_now', 'behind_elsewhere'])
       .optional()
-      .describe('Show only one risk category instead of all six — useful for paging through a long list.'),
+      .describe('Show only one risk category instead of all seven — useful for paging through a long list.'),
     askWithinDays: z
       .number()
       .int()
@@ -1378,9 +1379,12 @@ server.tool(
       let cpIds = new Set<string>();
       // Waits to ask for now (#654): not requested, last day to ask is close.
       const askNow: Array<{ node: typeof leaves[number]; latestAskDate: string; days: number; waitingOn: string | null }> = [];
+      // Waiting on a predecessor in another map that is behind there (Products 6/7).
+      const behindElsewhereList: BehindElsewhere<typeof leaves[number]>[] = [];
       try {
         const sched = await api.getSchedule(mapId);
         cpIds = new Set(sched.criticalPath?.path ?? []);
+        behindElsewhereList.push(...behindElsewhere(leaves, data.nodes, sched.foreignPredecessors ?? []));
         const today = Date.parse(new Date().toISOString().slice(0, 10));
         const inScope = new Map(leaves.map((l) => [l.id, l]));
         for (const a of sched.askBy ?? []) {
@@ -1399,6 +1403,7 @@ server.tool(
         ...noEstimate.map((n) => n.id),
         ...overruns.map((o) => o.node.id),
         ...unassignedHighPrio.map((n) => n.id),
+        ...behindElsewhereList.map((b) => b.node.id),
       ]);
       const fragileCP = cpScopedLeaves.filter(
         (l) => riskIds.has(l.id) || l.healthSignal === 'behind' || l.healthSignal === 'at_risk',
@@ -1417,7 +1422,7 @@ server.tool(
       };
 
       const totalRisks =
-        stalled.length + noEstimate.length + overruns.length + unassignedHighPrio.length + fragileCP.length + askNow.length;
+        stalled.length + noEstimate.length + overruns.length + unassignedHighPrio.length + fragileCP.length + askNow.length + behindElsewhereList.length;
 
       const lines: string[] = [];
       lines.push(`Risk scan — ${scopeLabel}`);
@@ -1512,6 +1517,19 @@ server.tool(
             lines.push(`  - ${fmtNode(a.node)} — ask${who} by ${a.latestAskDate} (${when}), lead time ${a.node.leadTime}. Set requestedAt once asked.`);
           }
           if (askNow.length > limit) lines.push(`  … and ${askNow.length - limit} more (raise \`limit\` or pass \`category: "ask_now"\` to see them)`);
+        }
+        lines.push('');
+      }
+
+      if (shows('behind_elsewhere')) {
+        lines.push(`## Waiting on work that is behind in another map: ${behindElsewhereList.length}`);
+        if (behindElsewhereList.length === 0) {
+          lines.push('  ✓ None');
+        } else {
+          for (const b of behindElsewhereList.slice(0, limit)) {
+            lines.push(`  - ${fmtNode(b.node)} — waits on ${b.on}, behind there (projected ${b.end})`);
+          }
+          if (behindElsewhereList.length > limit) lines.push(`  … and ${behindElsewhereList.length - limit} more (raise \`limit\` or pass \`category: "behind_elsewhere"\` to see them)`);
         }
       }
 
@@ -1867,335 +1885,369 @@ server.tool(
   },
 );
 
+/**
+ * Products 3/7: a single-map digest for `mapId`, or — with `productId`, which
+ * wins (the in-app chat always passes its map) — the digest of each map of the
+ * product the caller can view, one section per map under a product header.
+ */
+async function perMapOrProduct(mapId: string | undefined, productId: string | undefined, run: (mapId: string) => Promise<string>): Promise<string> {
+  if (!productId) {
+    if (!mapId) throw new Error('Pass mapId or productId');
+    return run(mapId);
+  }
+  const product = (await api.listProducts()).find((p) => p.id === productId);
+  if (!product) throw new Error(`Product ${productId} not found (list_products shows the ones you can see)`);
+  const maps = product.maps.filter((m) => !m.archivedAt);
+  if (maps.length === 0) return `# ${product.name}\n_No map of this product you can view._`;
+  const sections: string[] = [];
+  for (const m of maps) sections.push(await run(m.id));
+  return [`# ${product.name} — ${maps.length} map(s): ${maps.map((m) => m.name).join(', ')}`, ...sections].join('\n\n---\n\n');
+}
+
+/** status_digest for one map. */
+async function statusDigest(mapId: string, sinceDays: number): Promise<string> {
+  const data = await api.getMap(mapId);
+  const leaves = data.nodes.filter((n) => (n.childrenIds?.length ?? 0) === 0);
+  const inProgressIds = new Set(
+    (data.map.statusWorkflow ?? [])
+      .filter((s) => s.category === 'in_progress')
+      .map((s) => s.id),
+  );
+
+  // Current state buckets
+  const inProgress = leaves.filter(
+    (n) => n.status != null && inProgressIds.has(n.status) && (n.percentComplete ?? 0) < 100,
+  );
+  const behind = leaves.filter(
+    (n) => n.healthSignal === 'behind' && (n.percentComplete ?? 0) < 100,
+  );
+  const atRisk = leaves.filter(
+    (n) => n.healthSignal === 'at_risk' && (n.percentComplete ?? 0) < 100,
+  );
+
+  // Change-log driven sections
+  const { events } = await api.getChangeHistory(mapId, { sinceDays, limit: 1000 });
+
+  // Just-completed: percentComplete crossed to 100 in window
+  const completedNodeIds = new Set<string>();
+  for (const e of events) {
+    if (
+      e.eventType === 'node.field_changed' &&
+      e.fieldName === 'percentComplete' &&
+      Number(e.newValue ?? 0) >= 100 &&
+      e.nodeId
+    ) {
+      completedNodeIds.add(e.nodeId);
+    }
+  }
+  const justCompleted = leaves.filter((n) => completedNodeIds.has(n.id));
+
+  // Recently changed nodes (any field_changed in window, excluding completion which we show separately)
+  const changedNodeIds = new Set<string>();
+  for (const e of events) {
+    if (e.eventType === 'node.field_changed' && e.nodeId && !completedNodeIds.has(e.nodeId)) {
+      changedNodeIds.add(e.nodeId);
+    }
+  }
+  const recentlyChanged = data.nodes.filter((n) => changedNodeIds.has(n.id)).slice(0, 15);
+
+  // Scope flow (lightweight, like burnup totals only)
+  let scopeAdded = 0;
+  let scopeRemoved = 0;
+  let completedEffort = 0;
+  const estimateById = new Map<string, number>();
+  for (const l of leaves) estimateById.set(l.id, l.effortEstimate ?? 0);
+  for (const e of events) {
+    if (e.eventType === 'node.created') {
+      const nv = e.newValue as { effortEstimate?: number | null } | null;
+      scopeAdded += nv?.effortEstimate ?? 0;
+    } else if (e.eventType === 'node.deleted') {
+      const ov = e.oldValue as { effortEstimate?: number | null; isLeaf?: boolean } | null;
+      if (ov?.isLeaf) scopeRemoved += ov.effortEstimate ?? 0;
+    } else if (e.eventType === 'node.field_changed' && e.fieldName === 'effortEstimate') {
+      const delta = Number(e.newValue ?? 0) - Number(e.oldValue ?? 0);
+      if (delta > 0) scopeAdded += delta;
+      else scopeRemoved += -delta;
+    } else if (e.eventType === 'node.field_changed' && e.fieldName === 'percentComplete') {
+      const delta = Number(e.newValue ?? 0) - Number(e.oldValue ?? 0);
+      const est = e.nodeId ? (estimateById.get(e.nodeId) ?? 0) : 0;
+      if (est > 0) completedEffort += est * (delta / 100);
+    }
+  }
+
+  // ── Slippage, honest without due dates (#321) — see slippageLines ──
+  let releaseRows: api.ReleaseTrendRow[] = [];
+  try {
+    releaseRows = (await api.getReleaseForecast(mapId, { trendDays: sinceDays })).releases;
+  } catch {
+    /* forecast unavailable — the event-based signals still stand */
+  }
+
+  const unit = data.map.effortUnit ?? 'units';
+  const fmtNode = (n: typeof leaves[number]) => {
+    const bits: string[] = [`**${n.text}**`];
+    if (n.priority) bits.push(`[${n.priority}]`);
+    if (n.dueDate) bits.push(`(due ${n.dueDate})`);
+    return bits.join(' ');
+  };
+
+  const lines: string[] = [];
+  lines.push(`# Status digest — ${data.map.name}`);
+  lines.push(`*Window: last ${sinceDays} days*`);
+  lines.push('');
+  // Pace: estimated days finished per calendar day vs the plan — the
+  // Cockpit's Pace card, one line.
+  // 56 days = the forecast's own measurement (a repo-throughput cache
+  // hit); the line reads its last 14 days, like the Cockpit card.
+  const velocity = await api.getVelocity(mapId, { windowDays: 56 }).catch(() => null);
+  if (velocity?.daily && velocity.daily.length > 0) {
+    const pace = summarisePace(velocity.daily.slice(-14), velocity.nominalCapacity, velocity.effortUnit ?? 'days');
+    lines.push(`**Pace:** ${pace.note} (today ${pace.today.toFixed(1)}, last 7 days ${pace.last7.toFixed(1)}, ${pace.windowDays} days ${pace.window.toFixed(1)})`);
+    lines.push('');
+  }
+  // Triage itself failing (#320) leads — it explains a quiet Inbox.
+  const triageLine = triagePipelineLine(await api.getTriagePipeline(mapId).catch(() => null));
+  if (triageLine) {
+    lines.push(triageLine);
+    lines.push('');
+  }
+
+  lines.push(`## Done in window (${justCompleted.length})`);
+  if (justCompleted.length === 0) {
+    lines.push('_Nothing completed in the window._');
+  } else {
+    for (const n of justCompleted) lines.push(`- ${fmtNode(n)}`);
+  }
+  lines.push('');
+
+  lines.push(`## In progress now (${inProgress.length})`);
+  if (inProgress.length === 0) {
+    lines.push('_Nothing in progress._');
+  } else {
+    for (const n of inProgress.slice(0, 15)) {
+      lines.push(`- ${fmtNode(n)} — ${n.percentComplete ?? 0}%`);
+    }
+    if (inProgress.length > 15) lines.push(`- _… and ${inProgress.length - 15} more_`);
+  }
+  lines.push('');
+
+  lines.push(
+    ...slippageLines({
+      releaseRows,
+      events,
+      nodes: data.nodes,
+      sinceDays,
+      unit,
+      completedEffort,
+      completedCount: justCompleted.length,
+      completedWithEstimate: justCompleted.filter((n) => (n.effortEstimate ?? 0) > 0).length,
+      openLeaves: leaves.filter((n) => (n.percentComplete ?? 0) < 100).length,
+      eventsTruncated: events.length >= 1000,
+      fmtNode,
+    }),
+  );
+  lines.push('');
+
+  lines.push(`## Behind (${behind.length}) / At risk (${atRisk.length})`);
+  if (behind.length === 0 && atRisk.length === 0) {
+    // Date health only sees dated work: say how much of it there is.
+    const open = leaves.filter((n) => (n.percentComplete ?? 0) < 100);
+    const dated = open.filter((n) => n.dueDate != null).length;
+    lines.push(
+      open.length > 0 && dated < open.length / 2
+        ? `_No dated item is behind or at risk — but only ${dated} of ${open.length} open items have a due date, so this says little; see Slippage above._`
+        : '_All work on track._',
+    );
+  } else {
+    for (const n of behind.slice(0, 10)) lines.push(`- 🔴 ${fmtNode(n)}`);
+    for (const n of atRisk.slice(0, 10)) lines.push(`- 🟡 ${fmtNode(n)}`);
+  }
+  lines.push('');
+
+  lines.push(`## Recently changed (${recentlyChanged.length})`);
+  if (recentlyChanged.length === 0) {
+    lines.push('_No field changes in the window._');
+  } else {
+    for (const n of recentlyChanged) lines.push(`- ${fmtNode(n)}`);
+  }
+  lines.push('');
+
+  lines.push(`## Scope flow`);
+  const netScope = scopeAdded - scopeRemoved;
+  lines.push(`- Scope added: +${scopeAdded.toFixed(2)} ${unit}`);
+  lines.push(`- Scope removed: -${scopeRemoved.toFixed(2)} ${unit}`);
+  lines.push(`- Net change: ${netScope >= 0 ? '+' : ''}${netScope.toFixed(2)} ${unit}`);
+  lines.push(`- Effort completed: ${completedEffort.toFixed(2)} ${unit}`);
+
+  return lines.join('\n');
+}
+
 server.tool(
   'status_digest',
   'Generate a markdown status digest for a map: what was done, what is in progress, what slipped, what is behind/at-risk, what changed recently, and scope flow over the window. "Slippage" works without due dates: how far each open release\'s forecast moved since the window start, items pulled into an active release, estimates that grew, reopened work, and a red flag when no estimated effort was completed. Combines current map state with the change_events log and the release-forecast snapshots. Useful for standups, weekly reviews, or feeding into a narrative AI summary.',
   {
-    mapId: z.string().describe('The map ID'),
+    mapId: z.string().optional().describe('The map ID — or productId'),
+    productId: z.string().min(1).optional().describe('A product ID (list_products): the digest of each of its maps you can view, one section per map (instead of mapId)'),
     sinceDays: z.number().int().min(1).max(90).default(7).describe('Look-back window in days'),
   },
-  async ({ mapId, sinceDays }) => {
+  async ({ mapId, productId, sinceDays }) => {
     try {
-      const data = await api.getMap(mapId);
-      const leaves = data.nodes.filter((n) => (n.childrenIds?.length ?? 0) === 0);
-      const inProgressIds = new Set(
-        (data.map.statusWorkflow ?? [])
-          .filter((s) => s.category === 'in_progress')
-          .map((s) => s.id),
-      );
-
-      // Current state buckets
-      const inProgress = leaves.filter(
-        (n) => n.status != null && inProgressIds.has(n.status) && (n.percentComplete ?? 0) < 100,
-      );
-      const behind = leaves.filter(
-        (n) => n.healthSignal === 'behind' && (n.percentComplete ?? 0) < 100,
-      );
-      const atRisk = leaves.filter(
-        (n) => n.healthSignal === 'at_risk' && (n.percentComplete ?? 0) < 100,
-      );
-
-      // Change-log driven sections
-      const { events } = await api.getChangeHistory(mapId, { sinceDays, limit: 1000 });
-
-      // Just-completed: percentComplete crossed to 100 in window
-      const completedNodeIds = new Set<string>();
-      for (const e of events) {
-        if (
-          e.eventType === 'node.field_changed' &&
-          e.fieldName === 'percentComplete' &&
-          Number(e.newValue ?? 0) >= 100 &&
-          e.nodeId
-        ) {
-          completedNodeIds.add(e.nodeId);
-        }
-      }
-      const justCompleted = leaves.filter((n) => completedNodeIds.has(n.id));
-
-      // Recently changed nodes (any field_changed in window, excluding completion which we show separately)
-      const changedNodeIds = new Set<string>();
-      for (const e of events) {
-        if (e.eventType === 'node.field_changed' && e.nodeId && !completedNodeIds.has(e.nodeId)) {
-          changedNodeIds.add(e.nodeId);
-        }
-      }
-      const recentlyChanged = data.nodes.filter((n) => changedNodeIds.has(n.id)).slice(0, 15);
-
-      // Scope flow (lightweight, like burnup totals only)
-      let scopeAdded = 0;
-      let scopeRemoved = 0;
-      let completedEffort = 0;
-      const estimateById = new Map<string, number>();
-      for (const l of leaves) estimateById.set(l.id, l.effortEstimate ?? 0);
-      for (const e of events) {
-        if (e.eventType === 'node.created') {
-          const nv = e.newValue as { effortEstimate?: number | null } | null;
-          scopeAdded += nv?.effortEstimate ?? 0;
-        } else if (e.eventType === 'node.deleted') {
-          const ov = e.oldValue as { effortEstimate?: number | null; isLeaf?: boolean } | null;
-          if (ov?.isLeaf) scopeRemoved += ov.effortEstimate ?? 0;
-        } else if (e.eventType === 'node.field_changed' && e.fieldName === 'effortEstimate') {
-          const delta = Number(e.newValue ?? 0) - Number(e.oldValue ?? 0);
-          if (delta > 0) scopeAdded += delta;
-          else scopeRemoved += -delta;
-        } else if (e.eventType === 'node.field_changed' && e.fieldName === 'percentComplete') {
-          const delta = Number(e.newValue ?? 0) - Number(e.oldValue ?? 0);
-          const est = e.nodeId ? (estimateById.get(e.nodeId) ?? 0) : 0;
-          if (est > 0) completedEffort += est * (delta / 100);
-        }
-      }
-
-      // ── Slippage, honest without due dates (#321) — see slippageLines ──
-      let releaseRows: api.ReleaseTrendRow[] = [];
-      try {
-        releaseRows = (await api.getReleaseForecast(mapId, { trendDays: sinceDays })).releases;
-      } catch {
-        /* forecast unavailable — the event-based signals still stand */
-      }
-
-      const unit = data.map.effortUnit ?? 'units';
-      const fmtNode = (n: typeof leaves[number]) => {
-        const bits: string[] = [`**${n.text}**`];
-        if (n.priority) bits.push(`[${n.priority}]`);
-        if (n.dueDate) bits.push(`(due ${n.dueDate})`);
-        return bits.join(' ');
-      };
-
-      const lines: string[] = [];
-      lines.push(`# Status digest — ${data.map.name}`);
-      lines.push(`*Window: last ${sinceDays} days*`);
-      lines.push('');
-      // Pace: estimated days finished per calendar day vs the plan — the
-      // Cockpit's Pace card, one line.
-      // 56 days = the forecast's own measurement (a repo-throughput cache
-      // hit); the line reads its last 14 days, like the Cockpit card.
-      const velocity = await api.getVelocity(mapId, { windowDays: 56 }).catch(() => null);
-      if (velocity?.daily && velocity.daily.length > 0) {
-        const pace = summarisePace(velocity.daily.slice(-14), velocity.nominalCapacity, velocity.effortUnit ?? 'days');
-        lines.push(`**Pace:** ${pace.note} (today ${pace.today.toFixed(1)}, last 7 days ${pace.last7.toFixed(1)}, ${pace.windowDays} days ${pace.window.toFixed(1)})`);
-        lines.push('');
-      }
-      // Triage itself failing (#320) leads — it explains a quiet Inbox.
-      const triageLine = triagePipelineLine(await api.getTriagePipeline(mapId).catch(() => null));
-      if (triageLine) {
-        lines.push(triageLine);
-        lines.push('');
-      }
-
-      lines.push(`## Done in window (${justCompleted.length})`);
-      if (justCompleted.length === 0) {
-        lines.push('_Nothing completed in the window._');
-      } else {
-        for (const n of justCompleted) lines.push(`- ${fmtNode(n)}`);
-      }
-      lines.push('');
-
-      lines.push(`## In progress now (${inProgress.length})`);
-      if (inProgress.length === 0) {
-        lines.push('_Nothing in progress._');
-      } else {
-        for (const n of inProgress.slice(0, 15)) {
-          lines.push(`- ${fmtNode(n)} — ${n.percentComplete ?? 0}%`);
-        }
-        if (inProgress.length > 15) lines.push(`- _… and ${inProgress.length - 15} more_`);
-      }
-      lines.push('');
-
-      lines.push(
-        ...slippageLines({
-          releaseRows,
-          events,
-          nodes: data.nodes,
-          sinceDays,
-          unit,
-          completedEffort,
-          completedCount: justCompleted.length,
-          completedWithEstimate: justCompleted.filter((n) => (n.effortEstimate ?? 0) > 0).length,
-          openLeaves: leaves.filter((n) => (n.percentComplete ?? 0) < 100).length,
-          eventsTruncated: events.length >= 1000,
-          fmtNode,
-        }),
-      );
-      lines.push('');
-
-      lines.push(`## Behind (${behind.length}) / At risk (${atRisk.length})`);
-      if (behind.length === 0 && atRisk.length === 0) {
-        // Date health only sees dated work: say how much of it there is.
-        const open = leaves.filter((n) => (n.percentComplete ?? 0) < 100);
-        const dated = open.filter((n) => n.dueDate != null).length;
-        lines.push(
-          open.length > 0 && dated < open.length / 2
-            ? `_No dated item is behind or at risk — but only ${dated} of ${open.length} open items have a due date, so this says little; see Slippage above._`
-            : '_All work on track._',
-        );
-      } else {
-        for (const n of behind.slice(0, 10)) lines.push(`- 🔴 ${fmtNode(n)}`);
-        for (const n of atRisk.slice(0, 10)) lines.push(`- 🟡 ${fmtNode(n)}`);
-      }
-      lines.push('');
-
-      lines.push(`## Recently changed (${recentlyChanged.length})`);
-      if (recentlyChanged.length === 0) {
-        lines.push('_No field changes in the window._');
-      } else {
-        for (const n of recentlyChanged) lines.push(`- ${fmtNode(n)}`);
-      }
-      lines.push('');
-
-      lines.push(`## Scope flow`);
-      const netScope = scopeAdded - scopeRemoved;
-      lines.push(`- Scope added: +${scopeAdded.toFixed(2)} ${unit}`);
-      lines.push(`- Scope removed: -${scopeRemoved.toFixed(2)} ${unit}`);
-      lines.push(`- Net change: ${netScope >= 0 ? '+' : ''}${netScope.toFixed(2)} ${unit}`);
-      lines.push(`- Effort completed: ${completedEffort.toFixed(2)} ${unit}`);
-
-      return toolResult(lines.join('\n'));
+      return toolResult(await perMapOrProduct(mapId, productId, (id) => statusDigest(id, sinceDays)));
     } catch (err) {
       return toolError(err);
     }
   },
 );
 
+/** blocked_digest for one map (Products 3/7: run per map of a product). */
+async function blockedDigest(mapId: string, versionId: string | undefined, scopeNodeId: string | undefined): Promise<string> {
+  const data = await api.getMap(mapId);
+
+  // Build subtree filter once if scopeNodeId provided
+  const allowedIds = new Set<string>();
+  if (scopeNodeId) {
+    const childrenOf = new Map<string, string[]>();
+    for (const n of data.nodes) childrenOf.set(n.id, n.childrenIds ?? []);
+    const stack = [scopeNodeId];
+    while (stack.length > 0) {
+      const id = stack.pop()!;
+      if (allowedIds.has(id)) continue;
+      allowedIds.add(id);
+      for (const c of childrenOf.get(id) ?? []) stack.push(c);
+    }
+  }
+
+  const leaves = data.nodes.filter((n) => (n.childrenIds?.length ?? 0) === 0);
+  const inScope = leaves.filter((n) => {
+    if (scopeNodeId && !allowedIds.has(n.id)) return false;
+    if (versionId && n.versionId !== versionId) return false;
+    return true;
+  });
+
+  // Done work is not blocked — the Cockpit's rule (status category done
+  // OR 100 %), applied to every list below so the counts add up.
+  const doneStatusIds = new Set(
+    (data.map.statusWorkflow ?? []).filter((s) => s.category === 'done').map((s) => s.id),
+  );
+  const isDone = (n: (typeof inScope)[number]) =>
+    (n.percentComplete ?? 0) >= 100 || (n.status != null && (doneStatusIds.has(n.status) || n.status.toLowerCase() === 'done'));
+  const blocked = inScope.filter((n) => n.isBlocked && !isDone(n));
+  const manual = blocked.filter((n) => n.blockedBy?.manual);
+  const depWaiting = blocked.filter((n) => !n.blockedBy?.manual && (n.blockedBy?.predecessorIds.length ?? 0) > 0);
+
+  // Map ids → titles for predecessor lookups
+  const titleById = new Map<string, string>();
+  for (const n of data.nodes) titleById.set(n.id, n.text);
+  // Predecessors in another map of the product: "<map>: <ticket>" (map id), or "a ticket in another map".
+  for (const f of data.foreignPredecessors ?? []) titleById.set(f.id, dependencyTargetText(f.id, undefined, data.foreignPredecessors));
+
+  const fmtNode = (n: typeof inScope[number]) => {
+    const bits: string[] = [`**${n.text}**`];
+    if (n.priority) bits.push(`[${n.priority}]`);
+    if (n.dueDate) bits.push(`(due ${n.dueDate})`);
+    const assigneeCount = n.assigneeIds?.length ?? 0;
+    if (assigneeCount > 0) bits.push(`${assigneeCount} assignee${assigneeCount === 1 ? '' : 's'}`);
+    return bits.join(' ');
+  };
+
+  // Parents with blocked descendants, counted from `blocked` so done leaves stay out
+  const blockedBelow = blockedBelowCounts(blocked, data.nodes);
+  const blockedSubtrees = data.nodes.filter((n) => {
+    if (scopeNodeId && !allowedIds.has(n.id)) return false;
+    return blockedBelow.has(n.id);
+  });
+
+  const lines: string[] = [];
+  const scopeNote =
+    scopeNodeId
+      ? ` (scope: subtree of "${titleById.get(scopeNodeId) ?? scopeNodeId}")`
+      : versionId
+        ? ` (version ${versionId})`
+        : '';
+  lines.push(`# Blocked — ${data.map.name}${scopeNote}`);
+  lines.push('');
+
+  // In progress with nobody on it (server-side findStalled) — not a
+  // blocker, but the same "needs a decision" list, scoped like the rest.
+  const inScopeIds = new Set(inScope.map((n) => n.id));
+  const blockedIds = new Set(blocked.map((n) => n.id));
+  const stalled = (data.stalled ?? []).filter((s) => inScopeIds.has(s.nodeId) && !blockedIds.has(s.nodeId));
+
+  if (blocked.length === 0 && stalled.length === 0) {
+    lines.push('_Nothing blocked. 🎉_');
+    return lines.join('\n');
+  }
+
+  lines.push(
+    `**${blocked.length} blocked leaf node(s)** — ${manual.length} manual, ${depWaiting.length} waiting on dependencies` +
+      (stalled.length > 0 ? `; **${stalled.length} stalled** (in progress, nobody working on it).` : '.'),
+  );
+  lines.push('');
+
+  // By cause and unblocker (#322) — the same grouping the PM Cockpit
+  // and the Blocked panel show: one action for one person, not 200
+  // free-text reasons. Done leaves are not blockers.
+  const causeGroups = groupBlockers([
+    ...[...manual, ...depWaiting].map((n) => ({ id: n.id, blockedReason: n.blockedReason ?? null, predecessorIds: n.blockedBy?.predecessorIds ?? [] })),
+    ...stalled.map((s) => ({ id: s.nodeId, blockedReason: null, predecessorIds: [], stalled: true })),
+  ]);
+  if (causeGroups.length > 0) {
+    lines.push(`## By cause (${causeGroups.length})`);
+    for (const g of causeGroups) {
+      const sample = g.nodeIds.slice(0, 3).map((id) => `"${titleById.get(id) ?? id}"`).join(', ');
+      lines.push(`- **${g.label}** — ${g.nodeIds.length}: ${sample}${g.nodeIds.length > 3 ? ', …' : ''}`);
+    }
+    lines.push('');
+  }
+
+  lines.push(...stalledSectionLines(stalled, (id) => titleById.get(id) ?? id));
+
+  if (manual.length > 0) {
+    lines.push(`## Manually blocked (${manual.length})`);
+    for (const n of manual.slice(0, 30)) {
+      lines.push(`- 🔒 ${fmtNode(n)} — "${n.blockedReason ?? ''}"`);
+    }
+    if (manual.length > 30) lines.push(`- _… and ${manual.length - 30} more_`);
+    lines.push('');
+  }
+
+  if (depWaiting.length > 0) {
+    lines.push(`## Waiting on dependencies (${depWaiting.length})`);
+    for (const n of depWaiting.slice(0, 30)) {
+      const predTitles = (n.blockedBy?.predecessorIds ?? [])
+        .map((pid) => titleById.get(pid) ?? pid)
+        .map((t) => `"${t}"`)
+        .join(', ');
+      lines.push(`- ⛓ ${fmtNode(n)} — blocked by: ${predTitles}`);
+    }
+    if (depWaiting.length > 30) lines.push(`- _… and ${depWaiting.length - 30} more_`);
+    lines.push('');
+  }
+
+  if (blockedSubtrees.length > 0) {
+    lines.push(`## Blocked subtrees (${blockedSubtrees.length})`);
+    for (const n of blockedSubtrees.slice(0, 15)) {
+      lines.push(`- 📁 **${n.text}** — ${blockedBelow.get(n.id)} blocked leaf(s) below`);
+    }
+    if (blockedSubtrees.length > 15) lines.push(`- _… and ${blockedSubtrees.length - 15} more_`);
+  }
+
+  return lines.join('\n');
+}
+
 server.tool(
   'blocked_digest',
   'List every blocked node across a map. A node counts as blocked if its `blockedReason` is set (manual) OR it has an incomplete Finish-to-Start predecessor (derived). Also lists STALLED leaves — in progress, no claim held, no change for 2+ hours (typically a worker that died mid-ticket and had its claim released) — with progress, idle time and the last claim holder; those need a decision (park or reopen). Output leads with the blockers grouped BY CAUSE and unblocker (stalled, orphaned claims, code done but cannot merge, waiting on a named decision — per person, PR in review, external party, predecessor tasks, other) — the same grouping as the PM Cockpit and the Blocked panel — then lists manual vs dependency-waiting with blocker text or predecessor titles. Use this to triage what is stuck before a standup or to decide what to unblock first.',
   {
-    mapId: z.string().describe('The map ID'),
+    mapId: z.string().optional().describe('The map ID — or productId'),
+    productId: z.string().min(1).optional().describe('A product ID (list_products): the digest of each of its maps you can view, one section per map (instead of mapId)'),
     versionId: z.string().optional().describe('Limit to nodes targeting this version'),
     scopeNodeId: z.string().optional().describe('Limit to descendants of this node'),
   },
-  async ({ mapId, versionId, scopeNodeId }) => {
+  async ({ mapId, productId, versionId, scopeNodeId }) => {
     try {
-      const data = await api.getMap(mapId);
-
-      // Build subtree filter once if scopeNodeId provided
-      const allowedIds = new Set<string>();
-      if (scopeNodeId) {
-        const childrenOf = new Map<string, string[]>();
-        for (const n of data.nodes) childrenOf.set(n.id, n.childrenIds ?? []);
-        const stack = [scopeNodeId];
-        while (stack.length > 0) {
-          const id = stack.pop()!;
-          if (allowedIds.has(id)) continue;
-          allowedIds.add(id);
-          for (const c of childrenOf.get(id) ?? []) stack.push(c);
-        }
-      }
-
-      const leaves = data.nodes.filter((n) => (n.childrenIds?.length ?? 0) === 0);
-      const inScope = leaves.filter((n) => {
-        if (scopeNodeId && !allowedIds.has(n.id)) return false;
-        if (versionId && n.versionId !== versionId) return false;
-        return true;
-      });
-
-      // Done work is not blocked — the Cockpit's rule (status category done
-      // OR 100 %), applied to every list below so the counts add up.
-      const doneStatusIds = new Set(
-        (data.map.statusWorkflow ?? []).filter((s) => s.category === 'done').map((s) => s.id),
-      );
-      const isDone = (n: (typeof inScope)[number]) =>
-        (n.percentComplete ?? 0) >= 100 || (n.status != null && (doneStatusIds.has(n.status) || n.status.toLowerCase() === 'done'));
-      const blocked = inScope.filter((n) => n.isBlocked && !isDone(n));
-      const manual = blocked.filter((n) => n.blockedBy?.manual);
-      const depWaiting = blocked.filter((n) => !n.blockedBy?.manual && (n.blockedBy?.predecessorIds.length ?? 0) > 0);
-
-      // Map ids → titles for predecessor lookups
-      const titleById = new Map<string, string>();
-      for (const n of data.nodes) titleById.set(n.id, n.text);
-
-      const fmtNode = (n: typeof inScope[number]) => {
-        const bits: string[] = [`**${n.text}**`];
-        if (n.priority) bits.push(`[${n.priority}]`);
-        if (n.dueDate) bits.push(`(due ${n.dueDate})`);
-        const assigneeCount = n.assigneeIds?.length ?? 0;
-        if (assigneeCount > 0) bits.push(`${assigneeCount} assignee${assigneeCount === 1 ? '' : 's'}`);
-        return bits.join(' ');
-      };
-
-      // Parents with blocked descendants, counted from `blocked` so done leaves stay out
-      const blockedBelow = blockedBelowCounts(blocked, data.nodes);
-      const blockedSubtrees = data.nodes.filter((n) => {
-        if (scopeNodeId && !allowedIds.has(n.id)) return false;
-        return blockedBelow.has(n.id);
-      });
-
-      const lines: string[] = [];
-      const scopeNote =
-        scopeNodeId
-          ? ` (scope: subtree of "${titleById.get(scopeNodeId) ?? scopeNodeId}")`
-          : versionId
-            ? ` (version ${versionId})`
-            : '';
-      lines.push(`# Blocked — ${data.map.name}${scopeNote}`);
-      lines.push('');
-
-      // In progress with nobody on it (server-side findStalled) — not a
-      // blocker, but the same "needs a decision" list, scoped like the rest.
-      const inScopeIds = new Set(inScope.map((n) => n.id));
-      const blockedIds = new Set(blocked.map((n) => n.id));
-      const stalled = (data.stalled ?? []).filter((s) => inScopeIds.has(s.nodeId) && !blockedIds.has(s.nodeId));
-
-      if (blocked.length === 0 && stalled.length === 0) {
-        lines.push('_Nothing blocked. 🎉_');
-        return toolResult(lines.join('\n'));
-      }
-
-      lines.push(
-        `**${blocked.length} blocked leaf node(s)** — ${manual.length} manual, ${depWaiting.length} waiting on dependencies` +
-          (stalled.length > 0 ? `; **${stalled.length} stalled** (in progress, nobody working on it).` : '.'),
-      );
-      lines.push('');
-
-      // By cause and unblocker (#322) — the same grouping the PM Cockpit
-      // and the Blocked panel show: one action for one person, not 200
-      // free-text reasons. Done leaves are not blockers.
-      const causeGroups = groupBlockers([
-        ...[...manual, ...depWaiting].map((n) => ({ id: n.id, blockedReason: n.blockedReason ?? null, predecessorIds: n.blockedBy?.predecessorIds ?? [] })),
-        ...stalled.map((s) => ({ id: s.nodeId, blockedReason: null, predecessorIds: [], stalled: true })),
-      ]);
-      if (causeGroups.length > 0) {
-        lines.push(`## By cause (${causeGroups.length})`);
-        for (const g of causeGroups) {
-          const sample = g.nodeIds.slice(0, 3).map((id) => `"${titleById.get(id) ?? id}"`).join(', ');
-          lines.push(`- **${g.label}** — ${g.nodeIds.length}: ${sample}${g.nodeIds.length > 3 ? ', …' : ''}`);
-        }
-        lines.push('');
-      }
-
-      lines.push(...stalledSectionLines(stalled, (id) => titleById.get(id) ?? id));
-
-      if (manual.length > 0) {
-        lines.push(`## Manually blocked (${manual.length})`);
-        for (const n of manual.slice(0, 30)) {
-          lines.push(`- 🔒 ${fmtNode(n)} — "${n.blockedReason ?? ''}"`);
-        }
-        if (manual.length > 30) lines.push(`- _… and ${manual.length - 30} more_`);
-        lines.push('');
-      }
-
-      if (depWaiting.length > 0) {
-        lines.push(`## Waiting on dependencies (${depWaiting.length})`);
-        for (const n of depWaiting.slice(0, 30)) {
-          const predTitles = (n.blockedBy?.predecessorIds ?? [])
-            .map((pid) => titleById.get(pid) ?? pid)
-            .map((t) => `"${t}"`)
-            .join(', ');
-          lines.push(`- ⛓ ${fmtNode(n)} — blocked by: ${predTitles}`);
-        }
-        if (depWaiting.length > 30) lines.push(`- _… and ${depWaiting.length - 30} more_`);
-        lines.push('');
-      }
-
-      if (blockedSubtrees.length > 0) {
-        lines.push(`## Blocked subtrees (${blockedSubtrees.length})`);
-        for (const n of blockedSubtrees.slice(0, 15)) {
-          lines.push(`- 📁 **${n.text}** — ${blockedBelow.get(n.id)} blocked leaf(s) below`);
-        }
-        if (blockedSubtrees.length > 15) lines.push(`- _… and ${blockedSubtrees.length - 15} more_`);
-      }
-
-      return toolResult(lines.join('\n'));
+      if (productId && (versionId || scopeNodeId)) throw new Error('versionId and scopeNodeId belong to one map — not with productId');
+      return toolResult(await perMapOrProduct(mapId, productId, (id) => blockedDigest(id, versionId, scopeNodeId)));
     } catch (err) {
       return toolError(err);
     }
@@ -2761,11 +2813,11 @@ server.tool(
 
 server.tool(
   'add_dependency',
-  'Add a dependency between two nodes ("fromNode depends on toNode")',
+  'Add a dependency between two nodes ("fromNode depends on toNode"). toNodeId may be a node in another map of the same product (cross-map dependency): the dependent is not pulled (get_next_ticket, ready_nodes) until that node is done in its own map, and get_map lists it as "<map name>: <ticket text>". A target in a map outside this map\'s product is refused (400 DEPENDENCY_VALIDATION_ERROR).',
   {
-    mapId: z.string().describe('The map ID'),
+    mapId: z.string().describe('The map ID (of fromNodeId)'),
     fromNodeId: z.string().describe('The dependent node (downstream)'),
-    toNodeId: z.string().describe('The dependency target (upstream)'),
+    toNodeId: z.string().describe('The dependency target (upstream) — in this map, or in another map of the same product'),
     type: z.enum(['FS', 'SS', 'FF', 'SF']).describe('Dependency type: FS=Finish-to-Start, SS=Start-to-Start, FF=Finish-to-Finish, SF=Start-to-Finish'),
     lag: z
       .number()
@@ -2785,10 +2837,9 @@ server.tool(
         return toolResult(`Error: Node ${fromNodeId} not found in map ${mapId}.`);
       }
 
+      // A target outside this map: the server checks it is in the same
+      // product and runs the cycle check across the product's maps.
       const targetNode = mapData.nodes.find((n) => n.id === toNodeId);
-      if (!targetNode) {
-        return toolResult(`Error: Target node ${toNodeId} not found in map ${mapId}.`);
-      }
 
       const existingDeps = node.dependencies ?? [];
       const alreadyExists = existingDeps.some(
@@ -2826,7 +2877,7 @@ server.tool(
 
       const newDeps = [...existingDeps, { targetNodeId: toNodeId, type, lag: lag ?? 0 }];
       await api.updateNode(mapId, fromNodeId, { dependencies: newDeps });
-      return toolResult(`Added dependency: ${fromNodeId} depends on ${toNodeId} (${type}${lag ? `, lag ${lag}` : ''}).`);
+      return toolResult(`Added dependency: ${fromNodeId} depends on ${toNodeId}${targetNode ? '' : ' (in another map of the product)'} (${type}${lag ? `, lag ${lag}` : ''}).`);
     } catch (err) {
       return toolError(err);
     }
@@ -3502,7 +3553,7 @@ toolWithAlias(
 
 server.tool(
   'get_schedule',
-  'Get computed schedule and critical path for a map, plus every node whose projected end lands after its due date (a due date is a deadline: it never moves or stretches the bar). The critical path is capacity-aware: the chain that decides the projected end under the map\'s workerCount — a task is on it when it waited for a dependency OR for a free worker. Pass versionId to scope the schedule to a single release — the scheduler runs only on nodes in that version (via ancestor inheritance) and any dependencies that cross the version boundary are reported in crossVersionDependencies. Personal leave (#664) of the people who do the work (update_map workers, node assignees; add_leave) is already in the dates; the report names it and lists the leave days per track.',
+  'Get computed schedule and critical path for a map, plus every node whose projected end lands after its due date (a due date is a deadline: it never moves or stretches the bar). The critical path is capacity-aware: the chain that decides the projected end under the map\'s workerCount — a task is on it when it waited for a dependency OR for a free worker. Pass versionId to scope the schedule to a single release — the scheduler runs only on nodes in that version (via ancestor inheritance) and any dependencies that cross the version boundary are reported in crossVersionDependencies. Personal leave (#664) of the people who do the work (update_map workers, node assignees; add_leave) is already in the dates; the report names it and lists the leave days per track. A dependency on a node in another map of the product is a fixed date — that node\'s projected finish (or close date) from its own map\'s schedule, with the dependency\'s type and lag — so a slip there moves the dates here; the report lists them under "Waiting on other maps".',
   {
     mapId: z.string().describe('The map ID'),
     versionId: z
@@ -3521,6 +3572,18 @@ server.tool(
         lines.push('', `## Missed due dates (${late.length})`);
         for (const v of late) {
           lines.push(`  - "${v.text}" [${v.nodeId}]: due ${v.dueDate}, projected ${v.projectedEnd} — ${v.lateDays} day(s) late`);
+        }
+      }
+      // Products 6/7: predecessors in other maps are fixed dates from their own schedule.
+      const foreign = scheduleData.foreignPredecessors ?? [];
+      if (foreign.length > 0) {
+        const textOf = new Map(mapData.nodes.map((n) => [n.id, n.text]));
+        lines.push('', `## Waiting on other maps (${foreign.length}) — fixed dates from their own schedule`);
+        for (const f of foreign) {
+          const what = f.mapName ? `${f.mapName}: "${f.text}"` : 'a ticket in another map';
+          const when = f.done ? `done ${f.end}` : `projected finish ${f.end}`;
+          const waiting = f.dependents.map((d) => `"${textOf.get(d.nodeId) ?? d.nodeId}" (${d.type}${d.lag ? ` +${d.lag}` : ''})`).join(', ');
+          lines.push(`  - ${what} [${f.nodeId}] — ${when}${f.behind ? ', BEHIND' : ''} → ${waiting}`);
         }
       }
       if (versionId && scheduleData.crossVersionDependencies && scheduleData.crossVersionDependencies.length > 0) {

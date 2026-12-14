@@ -15,7 +15,7 @@ import { GanttWorkers } from './GanttWorkers.js';
 import { useMindmapStore } from './store.js';
 import { collectScopeMatches, hasActiveScopeFilter } from './scopeFilter.js';
 import { collectDoneNodeIds, collectRequirementKeepIds } from './viewScope.js';
-import { fetchSchedule, updateMap as updateMapApi, createBaseline, deleteBaseline, type DueViolation, type ScheduleLeave } from './api.js';
+import { fetchSchedule, updateMap as updateMapApi, createBaseline, deleteBaseline, type DueViolation, type ScheduleLeave, type ForeignPredecessorBar } from './api.js';
 
 // ── Schedule response shape (from GET /api/maps/:id/schedule) ────
 
@@ -34,6 +34,8 @@ interface ScheduleResponse {
   leave?: ScheduleLeave[];
   /** #664 — open leaves whose dates follow a person's leave: nodeId → userId. */
   nodeLeave?: Record<string, string>;
+  /** Products 6/7 — predecessors in other maps: drawn as a stub, not a line. */
+  foreignPredecessors?: ForeignPredecessorBar[];
 }
 
 // ── Constants ─────────────────────────────────────────────────────
@@ -374,6 +376,10 @@ export function GanttView() {
 
   const scheduleData: ScheduleResponse | null = serverScheduleData;
   const criticalPath = scheduleData?.criticalPath ?? null;
+  const foreignById = useMemo(
+    () => new Map((scheduleData?.foreignPredecessors ?? []).map((f) => [f.nodeId, f])),
+    [scheduleData],
+  );
   const lateById = useMemo(
     () => new Map((scheduleData?.dueViolations ?? []).map((v) => [v.nodeId, v])),
     [scheduleData],
@@ -2186,6 +2192,34 @@ export function GanttView() {
                       )}
                     </g>
                   );
+                })}
+
+                {/* ── Predecessors in another map (Products 6/7) ─────
+                    Its bar is not on this chart: a short stub into the
+                    dependent's bar, labelled "<map> · <date>". */}
+                {rows.map((row, idx) => {
+                  const dates = scheduleDates.get(row.node.id);
+                  if (!dates) return null;
+                  const deps = row.node.dependencies.filter((d) => foreignById.has(d.targetNodeId));
+                  if (deps.length === 0) return null;
+                  const toX = getBarX(dates.start);
+                  const y = idx * ROW_HEIGHT + ROW_HEIGHT / 2;
+                  return deps.map((dep, k) => {
+                    const f = foreignById.get(dep.targetNodeId)!;
+                    const label = `${f.mapName ?? 'Another map'} · ${f.done ? 'done ' : ''}${f.end}`;
+                    const color = f.behind ? '#ef4444' : '#64748b';
+                    const yy = y - 6 + k * 6;
+                    return (
+                      <g key={`fdep-${dep.targetNodeId}-${row.node.id}`} data-testid="gantt-foreign-dep">
+                        <title>{`Waits on ${f.mapName ? `${f.mapName}: ${f.text}` : 'a ticket in another map'} — ${f.done ? 'done' : 'projected to finish'} ${f.end}${f.behind ? ' (behind there)' : ''}`}</title>
+                        <line x1={toX - 22} y1={yy} x2={toX - 2} y2={yy} stroke={color} strokeWidth={1.5} strokeDasharray="3 2" markerEnd={`url(#${ARROW_MARKER_ID})`} />
+                        <circle cx={toX - 22} cy={yy} r={2.5} fill={color} />
+                        <text x={toX - 27} y={yy + 3} textAnchor="end" fontSize={10} fill={color}>
+                          {label}
+                        </text>
+                      </g>
+                    );
+                  });
                 })}
 
                 {/* ── Dependency arrows ───────────────────────────── */}

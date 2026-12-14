@@ -35,6 +35,10 @@
  * the threads; a reply there reaches the chat with the ticket known
  * (services/slackEvents.ts).
  *
+ * Its answerer's copy (#855): a question whose answerer's linked Slack
+ * account is in the channel @-mentions them, and they get no DM of it
+ * (services/slackChannelCover.ts).
+ *
  * Who decides who reads it: the channel's members are not MindBlown
  * users, so only an admin of the map (a workspace-wide channel: the
  * workspace owner) may point a map at a channel — the webhook rules.
@@ -62,6 +66,7 @@ import * as fleetEntityDb from '../db/fleets.js';
 import * as asksDb from '../db/asks.js';
 import { userAnswerer } from '../db/answerer.js';
 import { isChannelMember, slackCall, slackInteractive, updateMessage, type SlackResult } from '../lib/slack.js';
+import { channelMentions } from './slackChannelCover.js';
 import { DERIVED_GONE_MS, WebhookForbiddenError, type AttemptResult } from './webhooks.js';
 import * as slackDb from '../db/slack.js';
 import { db } from '../db/connection.js';
@@ -363,7 +368,11 @@ export async function slackChannelAttempt(target: { id: string; url: string; gro
   const channel = slackChannelOfTarget(target.url);
   if (!channel) return { ok: false, retry: false, status: null, error: 'not a Slack channel target' };
   const mapName = await channelDb.mapName(payload.mapId);
+  // A question's answerer in this channel is @-mentioned (#855): the DM sweep leaves it to this post.
+  const answerer = payload.event === 'node.question' ? (payload.data as { answerer?: unknown }).answerer : null;
+  const mention = typeof answerer === 'string' ? await channelMentions(channel, answerer) : [];
   const post = slackChannelPost(payload, {
+    mention,
     mapName,
     fleetId: await fleetEntityDb.getMapFleetId(payload.mapId),
     frontendUrl: FRONTEND_URL,

@@ -168,7 +168,7 @@ export function BlockerKindChoices({
           ))}
         </select>
       )}
-      <div style={noteStyle}>Left without a choice, it is sorted in an hour: a wait on a ticket it names, else a question to the map owner.</div>
+      <div style={noteStyle}>Left without a choice, it is sorted in an hour: a wait on a ticket it names, a question to the map owner if it asks one, else a step for a person.</div>
       {hold}
     </div>
   );

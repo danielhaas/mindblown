@@ -40,6 +40,7 @@ import type { Ask, AskAnswerInput, AskRouteView, AskRow, AskSuggestResult, AskWr
 import { useMindmapStore } from './store.js';
 import { SuggestionsList } from './SuggestionsCard.js';
 import * as api from './api.js';
+import { ProductFilter, useProducts } from './ProductFilter.js';
 import type { AsksResponse } from './api.js';
 import { Card, Muted } from './DigestView.js';
 import { answerRoute, projectLabel, scopeTarget, useFleetScope } from './fleetScope.js';
@@ -138,7 +139,16 @@ export function AsksSection() {
   // This project or the whole fleet (#480); without a provider, this map.
   const scope = useFleetScope();
   const target = scopeTarget(scope, currentMapId);
-  const targetKey = target ? JSON.stringify(target) : '';
+  // Products 3/7: all projects of the fleet, cut to one product's maps (default: all products).
+  const fleetRead = !!target && typeof target === 'object' && 'fleetId' in target;
+  const allProducts = useProducts(fleetRead);
+  const products = useMemo(
+    () => allProducts.filter((p) => p.maps.some((m) => scope?.mapNames.has(m.id))),
+    [allProducts, scope?.mapNames],
+  );
+  const [pickedProduct, setPickedProduct] = useState<string | null>(null);
+  const productId = fleetRead && products.some((p) => p.id === pickedProduct) ? pickedProduct : null;
+  const targetKey = target ? JSON.stringify({ target, productId }) : '';
   const [data, setData] = useState<AsksResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [poll, setPoll] = useState(0);
@@ -168,7 +178,7 @@ export function AsksSection() {
     if (!target) return;
     let cancelled = false;
     api
-      .fetchAsks(target, { status: 'all' })
+      .fetchAsks(target, { status: 'all', productId })
       .then((r) => {
         if (cancelled) return;
         const now = new Map(r.items.map((x) => [rowKey(x), x.ask] as const));
@@ -307,6 +317,11 @@ export function AsksSection() {
   return (
     <>
     <Card title={cardTitle}>
+      {products.length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <ProductFilter products={products} value={productId} onChange={setPickedProduct} />
+        </div>
+      )}
       <Muted>
         As of {fmtTime(data.pushedAt)}
         {data.meta?.tick ? ` · tick ${data.meta.tick}` : ''}

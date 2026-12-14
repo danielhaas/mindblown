@@ -89,8 +89,10 @@ export {
   resolvedSiblingOrder,
   isReady,
   scopeOverlap,
+  foreignPredecessorLabel,
+  dependencyTargetText,
 } from './dependencies.js';
-export type { ScheduleConstraint, ScheduleContext, ScheduleCalendars, DaysOff } from './dependencies.js';
+export type { ScheduleConstraint, ScheduleContext, ForeignBar, ScheduleCalendars, DaysOff, ForeignDone, ForeignPredecessor } from './dependencies.js';
 export { endOverDaysOff } from './dependencies.js';
 
 // Personal leave (#664)
@@ -542,11 +544,12 @@ export {
   blockerRefs,
   waitedOnNode,
   classifyUnkinded,
+  readsAsQuestion,
   buildQuestionAsk,
   buildExternalAsk,
   externalAnswerAction,
 } from './blockerKinds.js';
-export type { BlockerRef, UnkindedPlan, ExternalAnswer, AnswererSetting } from './blockerKinds.js';
+export type { BlockerRef, SiblingMap, UnkindedPlan, ExternalAnswer, AnswererSetting } from './blockerKinds.js';
 
 // Which uploaded files stay public capability URLs (#292, decision D)
 export { PUBLIC_MEDIA_EXTENSIONS, isPublicMediaFileName } from './media.js';

@@ -25,9 +25,11 @@ import {
   type FlagBlockerKind,
   type MindMap,
   type Node as CoreNode,
+  type SiblingMap,
 } from '@mindblown/core';
 import * as nodeDb from '../db/nodes.js';
 import * as mapDb from '../db/maps.js';
+import { listProductMapIds } from '../db/products.js';
 import { userAnswerer } from '../db/answerer.js';
 import { recordClaimTransition, recordFieldChanges } from '../db/events.js';
 import { broadcast } from '../ws.js';
@@ -110,6 +112,27 @@ function resolveTarget(ref: string, nodes: CoreNode[]): CoreNode | null {
  * Depend on `target` (finish-to-start) instead of waiting in a blocker.
  * `clearBlocker`: the free text it replaces goes too.
  */
+/**
+ * The other live maps of the map's product that are bound to a repo
+ * (Products 7/7): a blocker naming "<their repo>#N" waits on their node.
+ * Empty when the map is in no product.
+ */
+export async function siblingMaps(map: Pick<MindMap, 'id' | 'productId'>): Promise<SiblingMap<CoreNode>[]> {
+  if (!map.productId) return [];
+  const out: SiblingMap<CoreNode>[] = [];
+  for (const id of await listProductMapIds(map.productId)) {
+    if (id === map.id) continue;
+    const data = await mapDb.getMap(id);
+    if (!data || data.map.archivedAt || !data.map.githubRepoOwner || !data.map.githubRepoName) continue;
+    out.push({
+      repo: `${data.map.githubRepoOwner}/${data.map.githubRepoName}`,
+      nodes: data.nodes,
+      isDone: buildIsDonePredicate(data.map.statusWorkflow ?? []),
+    });
+  }
+  return out;
+}
+
 async function dependOn(
   mapId: string,
   before: CoreNode,
@@ -149,7 +172,7 @@ export async function flagBlocker(mapId: string, nodeId: string, input: FlagBloc
     const isDone = buildIsDonePredicate(data.map.statusWorkflow ?? []);
     const target = input.waitsOn?.trim()
       ? resolveTarget(input.waitsOn, data.nodes.filter((n) => n.id !== nodeId))
-      : waitedOnNode({ id: nodeId, blockedReason: reason }, data.nodes, isDone);
+      : waitedOnNode({ id: nodeId, blockedReason: reason }, data.nodes, isDone, blockerRefs(reason).length ? await siblingMaps(data.map) : []);
     if (!target) {
       throw new FlagBlockerError(
         'NO_TARGET',
@@ -199,8 +222,8 @@ export interface BlockerTriageItem {
   nodeId: string;
   text: string;
   reason: string;
-  /** waits-on: the open ticket the text names; question: an ask to `answerer`. */
-  plan: { kind: 'waits-on'; targetNodeId: string; targetText: string } | { kind: 'question'; answerer: string };
+  /** waits-on: the open ticket the text names; question: an ask to `answerer`; person-step: the text the next step (needs-human). */
+  plan: { kind: 'waits-on'; targetNodeId: string; targetText: string } | { kind: 'question'; answerer: string } | { kind: 'person-step' };
   error?: string;
 }
 
@@ -213,8 +236,10 @@ export interface BlockerTriageMap {
 /**
  * Classify the unkinded blockers of these maps (default: every live map)
  * that have sat UNKINDED_GRACE_MINUTES: a dependency when the text names
- * an open ticket/PR of the same map, else a question to the map owner.
- * Fleet workers' notes are left alone. `dryRun` lists without writing —
+ * an open ticket/PR of the same map or of a map of the same product
+ * (Products 7/7); else a question to the map owner when
+ * the text reads as one; else a person-step (needs-human, the text the next
+ * step — #853). Fleet workers' notes are left alone. `dryRun` lists without writing —
  * the one-time run over today's blockers goes through it first.
  */
 export async function classifyUnkindedBlockers(
@@ -232,20 +257,30 @@ export async function classifyUnkindedBlockers(
     if (due.length === 0) continue;
     const answerer = await mapOwnerAnswerer(data.map);
     const byId = new Map(data.nodes.map((n) => [n.id, n]));
+    const siblings = due.some((n) => blockerRefs(n.blockedReason ?? '').length > 0) ? await siblingMaps(data.map) : [];
+    for (const s of siblings) for (const n of s.nodes) byId.set(n.id, n);
     const items: BlockerTriageItem[] = [];
     for (const node of due) {
-      const plan = classifyUnkinded(node, data.nodes, isDone);
+      const plan = classifyUnkinded(node, data.nodes, isDone, siblings);
       const item: BlockerTriageItem = {
         nodeId: node.id,
         text: node.text,
         reason: node.blockedReason!.trim(),
-        plan: plan.kind === 'waits-on' ? { kind: 'waits-on', targetNodeId: plan.targetNodeId, targetText: byId.get(plan.targetNodeId)?.text ?? '' } : { kind: 'question', answerer },
+        plan:
+          plan.kind === 'waits-on'
+            ? { kind: 'waits-on', targetNodeId: plan.targetNodeId, targetText: byId.get(plan.targetNodeId)?.text ?? '' }
+            : plan.kind === 'question'
+              ? { kind: 'question', answerer }
+              : { kind: 'person-step' },
       };
       items.push(item);
       if (opts.dryRun) continue;
       try {
         if (plan.kind === 'waits-on') {
           await dependOn(mapId, node, byId.get(plan.targetNodeId)!, opts.userId ?? null, true);
+        } else if (plan.kind === 'person-step') {
+          // The blocker text becomes "Next step (a person)", the blocker goes — as flag_blocker person-step.
+          await applyLintFix(mapId, node.id, 'needs-human', opts.userId ?? null);
         } else {
           // The same text keeps its clock; only the kind is written.
           const updated = await nodeDb.updateNode(node.id, { blockerInfo: { kind: 'question', answerer, auto: true } });

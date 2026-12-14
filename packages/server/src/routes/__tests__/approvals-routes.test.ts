@@ -86,6 +86,22 @@ describe('approval routes', () => {
     expect(listMock.mock.calls.map((c) => c[1])).toEqual([{}, { mapId: MAP }, { fleetId: 'f1' }]);
   });
 
+  it('?productId= narrows the all-maps and the fleet list to a product (Products 3/7)', async () => {
+    const app = await buildApp();
+    await app.inject({ method: 'GET', url: '/api/approvals?productId=p1' });
+    await app.inject({ method: 'GET', url: '/api/fleets/f1/approvals?productId=p1' });
+    await app.inject({ method: 'GET', url: '/api/approvals?productId=' });
+    expect(listMock.mock.calls.map((c) => c[1])).toEqual([{ productId: 'p1' }, { fleetId: 'f1', productId: 'p1' }, {}]);
+  });
+
+  it('a product the reader cannot see is the service\'s 404', async () => {
+    listMock.mockResolvedValueOnce({ status: 404, code: 'PRODUCT_NOT_FOUND', message: 'Product p2 not found' });
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: '/api/approvals?productId=p2' });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe('PRODUCT_NOT_FOUND');
+  });
+
   it('needs view to list a map, edit to decide', async () => {
     state.perm = { [MAP]: 'view' };
     const app = await buildApp();

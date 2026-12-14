@@ -9,6 +9,11 @@ import { eq } from 'drizzle-orm';
 vi.mock('../../db/connection.js', async () =>
   (await import('../../test/pgliteDb.js')).pgliteConnection());
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+// The DM sweep reads waiting PRs per map: no forge here.
+vi.mock('../../lib/githubContext.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/githubContext.js')>()),
+  getGitHubContextForMap: vi.fn(async () => null),
+}));
 // setParent spied on: a test makes it fail once.
 vi.mock('../../db/slackTicketThreads.js', async (orig) => {
   const actual = await orig<typeof import('../../db/slackTicketThreads.js')>();
@@ -37,6 +42,8 @@ import {
   WebhookForbiddenError,
   WebhookValidationError,
 } from '../webhooks.js';
+import { resetChannelMembersForTests } from '../slackChannelCover.js';
+import { runSlackRound, openSlackItemsForUser, resetSlackPrReadsForTests } from '../slack.js';
 import { setSlackChannelPauseForTests, slackChannelAnswered, slackChannelQueueLength, sweepChannelPosts } from '../slackChannel.js';
 // Loaded up front: the sweeps import these lazily, and a channel create starts a backfill that imports them
 // at the same moment — vitest's SSR loader can hand one of them out half-initialised (TDZ); Node's ESM loader does not.
@@ -107,6 +114,8 @@ describe('Slack channel targets', () => {
     fetchMock.mockClear();
     vi.stubGlobal('fetch', fetchMock);
     setSlackChannelPauseForTests(async () => {});
+    resetChannelMembersForTests();
+    resetSlackPrReadsForTests();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -495,6 +504,8 @@ describe('Slack channel targets: one thread per ticket', () => {
     fetchMock.mockClear();
     vi.stubGlobal('fetch', fetchMock);
     setSlackChannelPauseForTests(async () => {});
+    resetChannelMembersForTests();
+    resetSlackPrReadsForTests();
   });
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -804,5 +815,94 @@ describe('Slack channel targets: one thread per ticket', () => {
     await expect(updateWebhook(sub, { groupByTicket: 'yes' }, owner.id)).rejects.toThrow(WebhookValidationError);
     // A URL target: off unless asked.
     expect((await createWebhook(map.id, { url: 'https://hub.example/x' }, owner.id)).groupByTicket).toBe(false);
+  });
+});
+
+describe("the answerer in the map's channel gets no DM — the channel post @-mentions them (#855)", () => {
+  beforeEach(async () => {
+    await truncateAll(db);
+    resetWebhooksForTests();
+    startWebhooks({ sweepMs: 0 });
+    vi.stubEnv('SLACK_BOT_TOKEN', 'xoxb-test');
+    vi.stubEnv('SLACK_SIGNING_SECRET', 'sig');
+    calls = [];
+    reply = {};
+    replyFor = () => undefined;
+    vi.stubGlobal('fetch', fetchMock);
+    setSlackChannelPauseForTests(async () => {});
+    resetChannelMembersForTests();
+    resetSlackPrReadsForTests();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    resetWebhooksForTests();
+  });
+
+  const round = () => runSlackRound({ openItems: openSlackItemsForUser, pause: async () => {} });
+  const dmsTo = (u: string) => posts().filter((c) => c.body.channel === u);
+
+  /** Dan (the owner, answerer "Dan") linked as U0DAN0001; the map's channel hears its questions; q1 asked of Dan. */
+  async function setup() {
+    const s = await seed();
+    await db.insert(slackLinks).values({ userId: s.owner.id, slackUserId: 'U0DAN0001', verifiedAt: new Date(), seededAt: new Date() });
+    await createWebhook(s.map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', events: ['node.question'] }, s.owner.id);
+    const ask1 = async () => {
+      const pushed = await replaceAsks(s.fleet.id, s.map.id, [{ ask: ask('q1'), mapId: s.map.id }], {} as never);
+      await emitOpenedAsks(pushed.opened);
+      await vi.waitFor(async () => expect(await db.select().from(slackChannelPosts)).toHaveLength(1));
+      return posts().find((c) => c.body.channel === 'C0123ABCD')!.body;
+    };
+    return { ...s, ask1 };
+  }
+
+  it('in the channel: the post @-mentions them, no DM', async () => {
+    const { ask1 } = await setup();
+    reply['conversations.members'] = { ok: true, members: ['U0OTHER01', 'U0DAN0001'] };
+    const post = await ask1();
+    expect(post.text).toContain('Question for <@U0DAN0001>');
+    const r = await round();
+    expect(r.errors).toEqual([]);
+    expect(dmsTo('U0DAN0001')).toEqual([]);
+    // Membership is read once and kept (10 min): the post and the sweep share it.
+    expect(calls.filter((c) => c.method === 'conversations.members')).toHaveLength(1);
+  });
+
+  it('not in the channel: named in the post, DMed as before', async () => {
+    const { ask1 } = await setup();
+    reply['conversations.members'] = { ok: true, members: ['U0OTHER01'] };
+    const post = await ask1();
+    expect(post.text).toContain('Question for Dan');
+    expect(post.text).not.toContain('<@');
+    await round();
+    expect(dmsTo('U0DAN0001').map((c) => c.body.text)).toEqual([expect.stringContaining('Question for you')]);
+  });
+
+  it('membership cannot be read (scope missing): DMed — a question is never lost', async () => {
+    const { ask1 } = await setup();
+    reply['conversations.members'] = { ok: false, error: 'missing_scope' };
+    const post = await ask1();
+    expect(post.text).toContain('Question for Dan');
+    await round();
+    expect(dmsTo('U0DAN0001')).toHaveLength(1);
+  });
+
+  it('an open DM of a question the channel now covers is closed on the sweep', async () => {
+    const { ask1 } = await setup();
+    reply['conversations.members'] = { ok: false, error: 'missing_scope' };
+    await ask1();
+    await round();
+    const [dm] = dmsTo('U0DAN0001');
+    expect(dm).toBeDefined();
+
+    // The scope is granted: Dan is in the channel — his DM is closed, no new one.
+    resetChannelMembersForTests();
+    reply['conversations.members'] = { ok: true, members: ['U0DAN0001'] };
+    const r = await round();
+    expect(r.resolved).toBe(1);
+    expect(dmsTo('U0DAN0001')).toHaveLength(1);
+    const edit = calls.filter((c) => c.method === 'chat.update').at(-1)!;
+    expect(edit.body).toMatchObject({ channel: 'U0DAN0001', ts: dm.ts });
+    expect(edit.body.text).toContain('No longer waiting on you');
   });
 });

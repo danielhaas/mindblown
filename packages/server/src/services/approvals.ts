@@ -28,6 +28,7 @@ import { proposalNodeIds } from '../db/proposals.js';
 import { recordEvent, recordFieldChanges } from '../db/events.js';
 import { getGitHubContextForMap } from '../lib/githubContext.js';
 import { getFleetForUser } from './fleets.js';
+import { productMapIds } from './products.js';
 import { waitingMaps } from '../lib/waitingMaps.js';
 import { loadTrustContext } from './trustPolicy.js';
 import { currentReviews, reviewTextHash } from './approvalReview.js';
@@ -80,8 +81,28 @@ export async function approverRefusal(userId: string, mapId: string): Promise<Ap
  */
 export async function mapsInScope(
   userId: string,
-  scope: { mapId?: string; fleetId?: string },
+  scope: ApprovalScope,
   opts: { includeArchived?: boolean } = {},
+): Promise<Array<{ id: string; name: string; archived: boolean }> | ApprovalError> {
+  const all = await unfilteredMapsInScope(userId, scope, opts);
+  if (!scope.productId || 'status' in all) return all;
+  // Products 3/7: only the product's maps the reader can view; an unreadable product is a 404.
+  const ids = await productMapIds(userId, scope.productId);
+  if ('status' in ids) return ids;
+  return all.filter((m) => ids.has(m.id));
+}
+
+/** Which maps a cross-map read covers: one map, a fleet's, (neither) every viewable map — and then only a product's. */
+export interface ApprovalScope {
+  mapId?: string;
+  fleetId?: string;
+  productId?: string;
+}
+
+async function unfilteredMapsInScope(
+  userId: string,
+  scope: ApprovalScope,
+  opts: { includeArchived?: boolean },
 ): Promise<Array<{ id: string; name: string; archived: boolean }> | ApprovalError> {
   if (scope.mapId) {
     if (!permDb.hasPermission(await permDb.getPermission(scope.mapId, userId), 'view')) {
@@ -108,7 +129,7 @@ function issueOf(node: CoreNode): PendingApproval['issue'] {
 }
 
 /** The proposed tickets in scope (proposals left out — services/proposals listOpenProposals), each with its reporter and whether the reader may decide. */
-export async function listPendingApprovals(userId: string, scope: { mapId?: string; fleetId?: string }): Promise<PendingApprovalList | ApprovalError> {
+export async function listPendingApprovals(userId: string, scope: ApprovalScope): Promise<PendingApprovalList | ApprovalError> {
   const inScope = await mapsInScope(userId, scope);
   if ('status' in inScope) return inScope;
   // Done by the map's own workflow (category or name), as the pull queue reads it.

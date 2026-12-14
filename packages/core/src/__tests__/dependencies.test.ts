@@ -855,3 +855,41 @@ describe('capacityCriticalPath (#112)', () => {
     expect(cp.float.D).toBeUndefined();
   });
 });
+
+describe('schedule — a predecessor in another map (Products 6/7)', () => {
+  const run = (deps: Node['dependencies'], end: number, parent = false) => {
+    const nodes = parent
+      ? [
+          makeNode({ id: 'P', childrenIds: ['A', 'X'], dependencies: deps }),
+          makeNode({ id: 'A', parentId: 'P', effortEstimate: 3 }),
+          makeNode({ id: 'X', parentId: 'P', effortEstimate: 1 }),
+        ]
+      : [makeNode({ id: 'A', effortEstimate: 3, dependencies: deps }), makeNode({ id: 'X', effortEstimate: 1 })];
+    const out = schedule(nodes, 0, undefined, { foreignBars: new Map([['B1', { computedStart: end - 4, computedEnd: end }]]) }, 2);
+    return new Map(out.map((s) => [s.nodeId, s]));
+  };
+
+  it('an FS dependent starts no earlier than the foreign finish plus lag', () => {
+    expect(run([{ targetNodeId: 'B1', type: 'FS', lag: 0 }], 10).get('A')!.computedStart).toBe(10);
+    expect(run([{ targetNodeId: 'B1', type: 'FS', lag: 2 }], 10).get('A')!.computedStart).toBe(12);
+    // The other map slips → this map moves with it.
+    expect(run([{ targetNodeId: 'B1', type: 'FS', lag: 0 }], 15).get('A')!.computedEnd).toBe(18);
+  });
+
+  it('SS reads the foreign start; other work is untouched', () => {
+    const s = run([{ targetNodeId: 'B1', type: 'SS', lag: 1 }], 10);
+    expect(s.get('A')!.computedStart).toBe(7);
+    expect(s.get('X')!.computedStart).toBe(0);
+  });
+
+  it('a parent depending on a foreign node holds back every leaf under it', () => {
+    const s = run([{ targetNodeId: 'B1', type: 'FS', lag: 0 }], 10, true);
+    expect(s.get('A')!.computedStart).toBe(10);
+    expect(s.get('X')!.computedStart).toBe(10);
+  });
+
+  it('without a bar the foreign dependency is ignored, as before', () => {
+    const out = schedule([makeNode({ id: 'A', effortEstimate: 3, dependencies: [{ targetNodeId: 'B1', type: 'FS', lag: 0 }] })]);
+    expect(out[0].computedStart).toBe(0);
+  });
+});

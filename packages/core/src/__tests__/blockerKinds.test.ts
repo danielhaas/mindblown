@@ -28,6 +28,13 @@ describe('blockerRefs', () => {
     ]);
     expect(blockerRefs('needs a design choice from Dan')).toEqual([]);
   });
+
+  it('reads a bare repo name: "api#17", "api PR #17"', () => {
+    expect(blockerRefs('waiting for api#42; needs the change in api PR #17')).toEqual([
+      { repo: null, name: 'api', number: 42 },
+      { repo: null, name: 'api', number: 17 },
+    ]);
+  });
 });
 
 describe('classifyUnkinded', () => {
@@ -41,11 +48,55 @@ describe('classifyUnkinded', () => {
     expect(classifyUnkinded({ id: 'me', blockedReason: 'merge dan/placet PR #62 first' }, nodes, isDone)).toEqual({ kind: 'waits-on', targetNodeId: 'pr' });
   });
 
-  it('a question when it names none, only a finished one, another repo, or itself', () => {
+  it('naming no open ticket: a question when the text reads as one', () => {
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Stripe or Adyen?' }, nodes, isDone)).toEqual({ kind: 'question' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Stripe or Adyen' }, nodes, isDone)).toEqual({ kind: 'question' });
     expect(classifyUnkinded({ id: 'me', blockedReason: 'Release dirs writable — needs a design choice' }, nodes, isDone)).toEqual({ kind: 'question' });
-    expect(classifyUnkinded({ id: 'me', blockedReason: 'after #7' }, nodes, isDone)).toEqual({ kind: 'question' });
-    expect(classifyUnkinded({ id: 'me', blockedReason: 'other/repo#62' }, nodes, isDone)).toEqual({ kind: 'question' });
-    expect(classifyUnkinded({ id: 'me', blockedReason: 'see #1' }, nodes, isDone)).toEqual({ kind: 'question' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'after #7 — still needed?' }, nodes, isDone)).toEqual({ kind: 'question' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Dan to decide the domain' }, nodes, isDone)).toEqual({ kind: 'question' });
+  });
+
+  it('naming no open ticket (none, a finished one, another repo, itself): else a person-step (#853)', () => {
+    const note = 'Stop-gap done 13 Dec (local dumps). Still needs AWS:\n1. bucket + IAM user\n2. Restore test from the bucket';
+    expect(classifyUnkinded({ id: 'me', blockedReason: note }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Upload the build to the store' }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'after #7' }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'other/repo#62' }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'see #1' }, nodes, isDone)).toEqual({ kind: 'person-step' });
+    // A long sentence with an "or" in it is no choice offered.
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Move the backups to S3 or the restore test cannot run at all' }, nodes, isDone)).toEqual({ kind: 'person-step' });
+  });
+
+  describe('a sibling map of the product (Products 7/7)', () => {
+    const own = [...nodes, { id: 'own17', status: 'todo', externalLinks: [link('o/r#17')] }];
+    const apiNodes = [
+      { id: 'api42', status: 'todo', externalLinks: [link('acme/api#42')] },
+      { id: 'api17', status: 'in_review', externalLinks: [link('acme/api#17', true)] },
+      { id: 'api9', status: 'shipped', externalLinks: [link('acme/api#9')] },
+    ];
+    const siblings = [{ repo: 'acme/api', nodes: apiNodes, isDone: (s: string | null) => s === 'shipped' }];
+
+    it('"owner/name#N", "name#N" and "name PR #N" → a dependency on its node', () => {
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'waiting for acme/api#42' }, own, isDone, siblings)).toEqual({ kind: 'waits-on', targetNodeId: 'api42' });
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'waiting for api#42' }, own, isDone, siblings)).toEqual({ kind: 'waits-on', targetNodeId: 'api42' });
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'needs the API change in api PR #17' }, own, isDone, siblings)).toEqual({ kind: 'waits-on', targetNodeId: 'api17' });
+    });
+
+    it('a done target (by its own map) → no dependency', () => {
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'waiting for api#9' }, own, isDone, siblings)).toEqual({ kind: 'person-step' });
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'is api#9 still needed?' }, own, isDone, siblings)).toEqual({ kind: 'question' });
+    });
+
+    it('a repo outside the product, or no node for the number → as before', () => {
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'other/api#42 — merge it?' }, own, isDone, siblings)).toEqual({ kind: 'question' });
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'web#42 — merge it?' }, own, isDone, siblings)).toEqual({ kind: 'question' });
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'api#5 first' }, own, isDone, siblings)).toEqual({ kind: 'person-step' });
+    });
+
+    it('a bare name that is no sibling repo still reads as "#N" of the map', () => {
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'merge PR #17 first' }, own, isDone, siblings)).toEqual({ kind: 'waits-on', targetNodeId: 'own17' });
+      expect(classifyUnkinded({ id: 'me', blockedReason: 'merge PR #17 first' }, own, isDone)).toEqual({ kind: 'waits-on', targetNodeId: 'own17' });
+    });
   });
 });
 

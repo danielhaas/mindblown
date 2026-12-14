@@ -16,6 +16,7 @@ import * as routesDb from '../db/askRoutes.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as permDb from '../db/permissions.js';
 import { getFleetForUser } from './fleets.js';
+import { productMapIds } from './products.js';
 import { waitingMaps } from '../lib/waitingMaps.js';
 import { authorizeTickPush, type TelemetryError } from './fleetTelemetry.js';
 import { autoCheckBlockers, openDerivedAsks, requeueOrphans, sendBlockersToFleet, type FleetCheckOutcome } from './derivedAsks.js';
@@ -97,12 +98,19 @@ export async function mapInbox(userId: string, mapId: string, filters: asksDb.As
 }
 
 /** The fleet's asks as this reader may see them — or why not (404 hides the fleet). */
-export async function fleetInbox(userId: string, fleetId: string, filters: asksDb.AskListFilters): Promise<AskInbox | TelemetryError> {
+export async function fleetInbox(userId: string, fleetId: string, filters: asksDb.AskListFilters, productId?: string): Promise<AskInbox | TelemetryError> {
   const view = await getFleetForUser(userId, fleetId);
   if ('status' in view) return view;
-  const full = view.isOwner || view.hiddenMapCount === 0;
+  // Products 3/7: `productId` keeps the product's maps — no fleet-level asks, and a fleet-wide push's meta cut as for a partial reader.
+  let full = view.isOwner || view.hiddenMapCount === 0;
   // An archived map's asks wait on no one: read them through the map (mapInbox).
-  const live = waitingMaps(view.maps);
+  let live = waitingMaps(view.maps);
+  if (productId) {
+    const ids = await productMapIds(userId, productId);
+    if ('status' in ids) return ids;
+    live = live.filter((m) => ids.has(m.id));
+    full = false;
+  }
   const scope = { fleetId: view.id, visibleMapIds: live.map((m) => m.id), fleetLevel: full };
   return { ...(await inbox(scope, filters, full)), maps: live.map((m) => ({ id: m.id, name: m.name })) };
 }

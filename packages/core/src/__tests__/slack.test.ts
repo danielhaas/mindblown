@@ -190,6 +190,30 @@ describe('messages', () => {
     expect((m.blocks[0] as { text: { text: string } }).text.text).not.toContain('Options:');
   });
 
+  it('a step row is headed "Step for you" / "Step for X", a question row "Question for you" / "Question for X" (#853)', () => {
+    const [step, question] = askSlackItems(
+      [row('step-n1', { hint: 'ops-task', question: 'Next step: Restore test', options: ['Done', 'Fleet can do it'] }), row('question-n2')],
+      maps,
+      fleet,
+      'Dan',
+      FE,
+    );
+    expect(step.step).toBe(true);
+    expect(question.step).toBeUndefined();
+    const head = (m: { text: string }) => m.text.split(':')[0];
+    expect(head(slackItemMessage(step))).toBe('Step for you');
+    expect(head(slackItemMessage(step, { channel: { sub: 'c', answerer: 'Rita' } }))).toBe('Step for Rita');
+    expect(head(slackItemMessage(question))).toBe('Question for you');
+    expect(head(slackItemMessage(question, { channel: { sub: 'c', answerer: 'Rita' } }))).toBe('Question for Rita');
+    // The step's answers are its buttons: Done / Fleet can do it.
+    expect(buttons(slackItemMessage(step, { interactive: true })).slice(0, 2).map((x) => x.text.text)).toEqual(['Done', 'Fleet can do it']);
+  });
+
+  it('a question with no options still has Answer… and Later', () => {
+    const ids = buttons(slackItemMessage({ ...askItem, options: [] }, { interactive: true })).map((x) => x.action_id);
+    expect(ids.slice(0, 2)).toEqual([SLACK_ACTION.answer, SLACK_ACTION.later]);
+  });
+
   it('every question with buttons gets Check again, after Obsolete — in a DM and in a channel; it carries the item, no decision', () => {
     const dm = buttons(slackItemMessage({ ...askItem, options: [] }, { interactive: true }));
     expect(dm.map((x) => x.text.text)).toEqual(['Answer…', 'Later', 'Obsolete', 'Check again']);

@@ -86,7 +86,7 @@ import type {
   ShowcaseWrongOutcome,
   DocChange,
 } from '@mindblown/core';
-import type { DocDriftRun } from '@mindblown/core';
+import type { DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
@@ -284,6 +284,8 @@ export interface NodeWithComputed extends Node {
 export interface MapDetail {
   map: MindMap;
   nodes: NodeWithComputed[];
+  /** Dependency targets in another map of the product (Products 5/7); absent when none. */
+  foreignPredecessors?: ForeignPredecessor[];
 }
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -1459,6 +1461,11 @@ export function listProducts(): Promise<ProductWithMaps[]> {
   return request<ProductWithMaps[]>('/api/products');
 }
 
+/** One product, with only the maps the caller can view (404 when the caller may not read it). */
+export function fetchProduct(productId: string): Promise<ProductWithMaps> {
+  return request<ProductWithMaps>(`/api/products/${productId}`);
+}
+
 /** Create a product; the caller becomes its owner. Put maps in it via updateMap({ productId }). */
 export function createProduct(name: string): Promise<ProductWithMaps> {
   return request<ProductWithMaps>('/api/products', { method: 'POST', body: JSON.stringify({ name }) });
@@ -1669,9 +1676,11 @@ export interface AnswerAskResponse {
 }
 
 /** The fleet's open human questions, as the orchestrator last pushed them. */
-export function fetchAsks(target: FleetTarget, opts: { status?: AskStatus | 'all' } = {}): Promise<AsksResponse> {
+export function fetchAsks(target: FleetTarget, opts: { status?: AskStatus | 'all'; productId?: string | null } = {}): Promise<AsksResponse> {
   const params = new URLSearchParams();
   if (opts.status) params.set('status', opts.status);
+  // Products 3/7: a fleet read cut to one product's maps.
+  if (opts.productId && typeof target === 'object' && 'fleetId' in target) params.set('productId', opts.productId);
   const qs = params.toString();
   return request<AsksResponse>(`${fleetBase(target)}/asks${qs ? `?${qs}` : ''}`);
 }
@@ -1741,8 +1750,8 @@ export function fetchApprovals(target: FleetTarget): Promise<PendingApprovalList
 }
 
 /** Every ticket waiting for approval on a map the reader can view — the Approvals page. */
-export function fetchAllApprovals(): Promise<PendingApprovalList> {
-  return request<PendingApprovalList>('/api/approvals');
+export function fetchAllApprovals(productId?: string | null): Promise<PendingApprovalList> {
+  return request<PendingApprovalList>(`/api/approvals${productId ? `?productId=${encodeURIComponent(productId)}` : ''}`);
 }
 
 export function approveTicket(mapId: string, nodeId: string, input: ApproveInput): Promise<ApprovalResponse> {
@@ -2018,6 +2027,25 @@ export function restoreNode(
 
 // ── Schedule ─────────────────────────────────────────────────────
 
+/**
+ * Products 6/7 — a predecessor in another map of the product, as its own map
+ * schedules it: a fixed date here. mapId/mapName/text are null for a viewer
+ * who cannot view that map.
+ */
+export interface ForeignPredecessorBar {
+  nodeId: string;
+  mapId: string | null;
+  mapName: string | null;
+  text: string | null;
+  done: boolean;
+  /** First and last day (inclusive) of its bar. */
+  start: string;
+  end: string;
+  /** Behind in its own map (health, or projected past its due date). */
+  behind: boolean;
+  dependents: Array<{ nodeId: string; type: string; lag: number }>;
+}
+
 export interface ScheduleResponse {
   schedule: ScheduledNode[];
   criticalPath: CriticalPathResult;
@@ -2036,6 +2064,8 @@ export interface ScheduleResponse {
   workingCalendar?: { jurisdiction: string | null; holidays: string[] } | null;
   /** #664 — personal leave inside the projected work, per person / track. */
   leave?: ScheduleLeave[];
+  /** Products 6/7 — predecessors in other maps of the product, with their dates. */
+  foreignPredecessors?: ForeignPredecessorBar[];
   /** #664 — open leaves whose dates follow a person's leave: nodeId → userId. */
   nodeLeave?: Record<string, string>;
 }

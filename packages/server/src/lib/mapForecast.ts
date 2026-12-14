@@ -24,6 +24,9 @@ import type { ScheduleConstraint, NodeId, Node as CoreNode, MindMap } from '@min
 import * as versionDb from '../db/versions.js';
 import { measureMapVelocity } from './velocityMeasure.js';
 import { mapDayMapper } from './holidays.js';
+import { foreignBarsOnAxis } from './mapSchedule.js';
+import { withForeignSchedule } from './foreignSchedule.js';
+import * as leaveDb from '../db/leave.js';
 
 export interface MapForecastQuery {
   nodeId?: string;
@@ -180,7 +183,11 @@ export async function computeMapForecast(
       }
     } else {
       // Whole map: the critical-path scheduler IS the right answer.
-      const scheduled = schedule(withoutParked(data.nodes), 0, constraints, undefined, workers);
+      // A predecessor in another map of the product is a fixed date from
+      // its own map's schedule (Products 6/7) — the same as the Gantt.
+      const { foreign } = await withForeignSchedule(await leaveDb.withMapLeave(data));
+      const foreignBars = foreignBarsOnAxis(foreign, mapper, unitsPerDay);
+      const scheduled = schedule(withoutParked(data.nodes), 0, constraints, foreignBars.size > 0 ? { foreignBars } : undefined, workers);
       const scopedIds = new Set(leaves.map((l) => l.id));
       maxScopedEnd = scheduled
         .filter((s) => scopedIds.has(s.nodeId))

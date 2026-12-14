@@ -80,6 +80,7 @@ import * as docDriftRunsDb from '../db/docDriftRuns.js';
 import { docDriftRunning, startDocDriftRun } from '../services/docDrift.js';
 import type { AiConsumer } from './policy.js';
 import { slackChannelAnswered } from '../services/slackChannel.js';
+import { withForeignSchedule } from '../lib/foreignSchedule.js';
 
 function toIsoString(value: unknown): string {
   if (value instanceof Date) return value.toISOString();
@@ -332,7 +333,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     async exportMarkdown(mapId, opts) {
       const data = await mapDb.getMap(mapId);
       if (!data) throw new Error(`Map ${mapId} not found`);
-      return buildTimelineMarkdown(await leaveDb.withMapLeave(await visibleMapData(data, userId)), opts ?? {});
+      return buildTimelineMarkdown(await withForeignSchedule(await leaveDb.withMapLeave(await visibleMapData(data, userId))), opts ?? {});
     },
 
     // Personal leave (#664): the chatting user's own.
@@ -619,7 +620,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     // Same scoping as the REST routes (services/asksInbox) — #479.
     listAsks: (mapId, opts) => asksInbox.mapInbox(userId, mapId, opts ?? {}),
     async listAsksForFleet(fleetId, opts) {
-      const out = await asksInbox.fleetInbox(userId, fleetId, opts ?? {});
+      const { productId, ...filters } = opts ?? {};
+      const out = productId ? await asksInbox.fleetInbox(userId, fleetId, filters, productId) : await asksInbox.fleetInbox(userId, fleetId, filters);
       if ('status' in out) throw new Error(out.message);
       return out;
     },
@@ -718,8 +720,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     },
 
     // ── Waiting on humans ─────────────────────────────────────────
-    async waitingOnHumans(fleetId) {
-      const fleets = await waitingOnHumansForUser(userId, fleetId);
+    async waitingOnHumans(fleetId, productId) {
+      const fleets = await waitingOnHumansForUser(userId, fleetId, productId);
       if ('status' in fleets) throw new Error(fleets.message);
       return { fleets, now: new Date().toISOString() };
     },

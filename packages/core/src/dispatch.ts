@@ -17,7 +17,7 @@
 import type { ApprovalState, Node, NodeMap, PhaseDef, StatusDef } from './types.js';
 import { isForgeLink } from './types.js';
 import { effectiveVersionId } from './versions.js';
-import { isReady } from './dependencies.js';
+import { isReady, type ForeignDone } from './dependencies.js';
 import { MISFILED_TAG } from './misfiled.js';
 import { buildIsDonePredicate, buildTodoIds } from './statusWorkflow.js';
 import { proseMirrorToPlainText } from './richtext.js';
@@ -344,11 +344,15 @@ export function missedGateEntries(node: Node, gate: string[], nodeMap: NodeMap):
  * is returned in `justFiled` instead (03.12.2026 — the fleet pulled an epic
  * and its tickets in the minute between create_node and the children and
  * dependencies that followed). Only the leaf's own `createdAt` counts.
+ *
+ * `foreignDone`: predecessors in another map of the product (the server
+ * reads them) — see `isReady`.
  */
 export function pullableNodes(
   nodes: Node[],
   workflow: StatusDef[],
   now: Date = new Date(),
+  foreignDone?: ForeignDone,
 ): { pullable: Node[]; nodeMap: NodeMap; justFiled: Node[] } {
   const isDone = buildIsDonePredicate(workflow);
   const todoIds = buildTodoIds(workflow);
@@ -360,7 +364,7 @@ export function pullableNodes(
       !hasChild.has(n.id) &&
       (n.status === null || todoIds.has(n.status)) &&
       n.claimedBySession === null &&
-      isReady(n, nodeMap, isDone),
+      isReady(n, nodeMap, isDone, foreignDone),
   );
   const pullable = open.filter((n) => justFiledWaitMs(n, now) === 0);
   const justFiled = open.filter((n) => justFiledWaitMs(n, now) > 0);
@@ -671,12 +675,12 @@ export interface MilestoneFence {
  */
 export function milestoneFence(
   nodes: Node[],
-  opts: { workflow: StatusDef[]; gate: string[]; phases?: readonly PhaseDef[] | null; now?: Date },
+  opts: { workflow: StatusDef[]; gate: string[]; phases?: readonly PhaseDef[] | null; now?: Date; foreignDone?: ForeignDone },
   milestoneOf: (nodeId: string) => MilestoneRef | null = milestoneOrder(nodes, opts.phases),
 ): MilestoneFence {
   const none: MilestoneFence = { current: null, waits: () => false };
   if (!hasMilestoneGate(opts.gate)) return none;
-  const { pullable, nodeMap } = pullableNodes(nodes, opts.workflow, opts.now);
+  const { pullable, nodeMap } = pullableNodes(nodes, opts.workflow, opts.now, opts.foreignDone);
   const isDone = buildIsDonePredicate(opts.workflow);
   const ancestors = { nodeMap, isDone };
   const hasChild = new Set(nodes.map((n) => n.parentId).filter((p): p is string => p !== null));
@@ -826,10 +830,10 @@ export interface GatedOutReady {
   byVersion: Record<string, number>;
 }
 
-export function gatedOutReady(nodes: Node[], opts: { workflow: StatusDef[]; gate: string[] }): GatedOutReady {
+export function gatedOutReady(nodes: Node[], opts: { workflow: StatusDef[]; gate: string[]; foreignDone?: ForeignDone }): GatedOutReady {
   const out: GatedOutReady = { ids: [], unversioned: 0, byVersion: {} };
   if (opts.gate.length === 0) return out;
-  const { pullable, nodeMap } = pullableNodes(nodes, opts.workflow);
+  const { pullable, nodeMap } = pullableNodes(nodes, opts.workflow, undefined, opts.foreignDone);
   const ancestors = { nodeMap, isDone: buildIsDonePredicate(opts.workflow) };
   for (const n of pullable) {
     if (matchesDispatchGate(n, opts.gate, nodeMap) || dispatchHold(n, ancestors) !== null) continue;

@@ -262,15 +262,26 @@ describe('waiting on humans', () => {
     const all = await call(OWNER, 'GET', '/api/waiting-on-humans');
     expect(all.statusCode).toBe(200);
     expect(all.json().fleets).toEqual([{ fleetId: FLEET_ID, idle: true }]);
-    expect(waiting).toHaveBeenLastCalledWith(OWNER);
+    expect(waiting).toHaveBeenLastCalledWith(OWNER, undefined, undefined);
 
     expect((await call(VIEWER, 'GET', `/api/fleets/${FLEET_ID}/waiting-on-humans`)).statusCode).toBe(200);
-    expect(waiting).toHaveBeenLastCalledWith(VIEWER, FLEET_ID);
+    expect(waiting).toHaveBeenLastCalledWith(VIEWER, FLEET_ID, undefined);
+
+    // ?productId= (Products 3/7) is passed on; the service owns the filter.
+    await call(OWNER, 'GET', '/api/waiting-on-humans?productId=p1');
+    expect(waiting).toHaveBeenLastCalledWith(OWNER, undefined, 'p1');
+    await call(VIEWER, 'GET', `/api/fleets/${FLEET_ID}/waiting-on-humans?productId=p1`);
+    expect(waiting).toHaveBeenLastCalledWith(VIEWER, FLEET_ID, 'p1');
 
     waiting.mockResolvedValue({ status: 404, code: 'FLEET_NOT_FOUND', message: 'no' });
     const hidden = await call(STRANGER, 'GET', `/api/fleets/${FLEET_ID}/waiting-on-humans`);
     expect(hidden.statusCode).toBe(404);
     expect(hidden.json().error.code).toBe('FLEET_NOT_FOUND');
+
+    waiting.mockResolvedValue({ status: 404, code: 'PRODUCT_NOT_FOUND', message: 'no' });
+    const noProduct = await call(OWNER, 'GET', '/api/waiting-on-humans?productId=px');
+    expect(noProduct.statusCode).toBe(404);
+    expect(noProduct.json().error.code).toBe('PRODUCT_NOT_FOUND');
 
     expect((await call(null, 'GET', '/api/waiting-on-humans')).statusCode).toBe(401);
   });

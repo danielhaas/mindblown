@@ -14,11 +14,13 @@ import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
 import { visibleMapData } from '../services/proposalSpam.js';
 import { isFleetUser } from '../db/fleets.js';
-import { guardMapRoutes } from '../lib/mapAccess.js';
+import { checkMapAccess, guardMapRoutes } from '../lib/mapAccess.js';
+import { loadForeignPredecessors, foreignPredecessorsFor } from '../db/foreignDeps.js';
 import * as versionDb from '../db/versions.js';
 import * as cycleDb from '../db/cycles.js';
 import { computeReleaseForecast } from '../lib/releaseForecast.js';
 import { computeMapSchedule } from '../lib/mapSchedule.js';
+import { withForeignSchedule } from '../lib/foreignSchedule.js';
 import * as leaveDb from '../db/leave.js';
 import { getMapForgeKind } from '../lib/githubContext.js';
 import { forgeProblemForMap } from '../lib/forgeProblem.js';
@@ -244,16 +246,37 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
     // Compute rollups using @mindblown/core
     const computed = computeTree(data.nodes, data.map.healthThreshold);
 
+    // Predecessors in another map of the product (Products 5/7): named
+    // only for a caller who can view that map. A failed read must not fail
+    // the map load — the dependencies then show as ids.
+    const foreign = await loadForeignPredecessors(data.nodes).catch(() => new Map());
+    const foreignPredecessors = await foreignPredecessorsFor(
+      foreign,
+      async (mapId) => (await checkMapAccess(userId, mapId, 'view')) === null,
+    );
+    const foreignOpen = new Set(foreignPredecessors.filter((f) => !f.done).map((f) => f.id));
+
     // Attach computed fields to each node
     const nodesWithComputed = data.nodes.map((node) => {
       const cv = computed.get(node.id);
+      let isBlocked = cv?.isBlocked ?? false;
+      let blockedBy = cv?.blockedBy ?? { manual: false, predecessorIds: [], blockedDescendantCount: 0 };
+      // A leaf waits on an open finish-to-start predecessor in another map
+      // too (core computeIsBlocked sees this map's nodes only).
+      const waitsAbroad = node.childrenIds.length === 0
+        ? node.dependencies.filter((d) => d.type === 'FS' && foreignOpen.has(d.targetNodeId)).map((d) => d.targetNodeId)
+        : [];
+      if (waitsAbroad.length > 0) {
+        isBlocked = true;
+        blockedBy = { ...blockedBy, predecessorIds: [...blockedBy.predecessorIds, ...waitsAbroad] };
+      }
       return {
         ...node,
         computedEffort: cv?.computedEffort ?? 0,
         computedProgress: cv?.computedProgress ?? 0,
         healthSignal: cv?.healthSignal ?? 'on_track',
-        isBlocked: cv?.isBlocked ?? false,
-        blockedBy: cv?.blockedBy ?? { manual: false, predecessorIds: [], blockedDescendantCount: 0 },
+        isBlocked,
+        blockedBy,
       };
     });
 
@@ -291,6 +314,7 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
       map: { ...data.map, forgeKind, fleetName, productName, forgeProblem },
       nodes: nodesWithComputed,
       stalled,
+      ...(foreignPredecessors.length > 0 ? { foreignPredecessors } : {}),
     });
   });
 
@@ -434,7 +458,7 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
       }
       let markdown: string;
       try {
-        markdown = buildTimelineMarkdown(await leaveDb.withMapLeave(await visibleMapData(data, req.userId)), { rootNodeId: req.query.root, detail: req.query.detail, timeZone: req.query.tz });
+        markdown = buildTimelineMarkdown(await withForeignSchedule(await leaveDb.withMapLeave(await visibleMapData(data, req.userId))), { rootNodeId: req.query.root, detail: req.query.detail, timeZone: req.query.tz });
       } catch (err) {
         if (err instanceof TimelineOptionError) {
           return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: err.message } });
@@ -770,7 +794,18 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // Personal leave (#664): the workers' and assignees' days off. Spam proposals left out below edit.
-    const { barDates: _barDates, barSpan: _barSpan, ...result } = computeMapSchedule(await leaveDb.withMapLeave(await visibleMapData(data, req.userId)), req.query);
+    // Predecessors in other maps of the product (Products 6/7) are fixed
+    // dates from their own map's schedule.
+    const withDates = await withForeignSchedule(await leaveDb.withMapLeave(await visibleMapData(data, req.userId)));
+    const { barDates: _barDates, barSpan: _barSpan, ...result } = computeMapSchedule(withDates, req.query);
+    // Their map and text only for a caller who can view that map (as GET /api/maps/:id).
+    const canView = new Map<string, boolean>();
+    for (const mapId of new Set(result.foreignPredecessors.map((f) => f.mapId!))) {
+      canView.set(mapId, await checkMapAccess(req.userId, mapId, 'view').then((d) => d === null, () => false));
+    }
+    result.foreignPredecessors = result.foreignPredecessors.map((f) =>
+      canView.get(f.mapId!) ? f : { ...f, mapId: null, mapName: null, text: null },
+    );
     return reply.send(result);
   });
 

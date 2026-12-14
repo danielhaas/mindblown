@@ -96,21 +96,28 @@ export function postEphemeral(channel: string, slackUserId: string, text: string
 }
 
 /**
- * Is this Slack member in this channel? Needs the bot in the channel and
- * the `channels:read` (public) / `groups:read` (private) scopes. Pages
- * through the member list; `error` when Slack would not say.
+ * The members of a channel. Needs the bot in the channel and the
+ * `channels:read` (public) / `groups:read` (private) scopes. Pages through
+ * the member list; `error` when Slack would not say.
  */
-export async function isChannelMember(channel: string, slackUserId: string, fetchImpl?: typeof fetch): Promise<{ member: boolean; error?: string }> {
+export async function channelMembers(channel: string, fetchImpl?: typeof fetch): Promise<{ members: string[]; error?: string }> {
+  const all: string[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 50; page++) {
     const res = await slackCall('conversations.members', { channel, limit: 1000, ...(cursor ? { cursor } : {}) }, fetchImpl, true);
-    if (!res.ok) return { member: false, error: res.error };
+    if (!res.ok) return { members: [], error: res.error };
     const members = Array.isArray(res.data?.members) ? (res.data.members as unknown[]) : [];
-    if (members.includes(slackUserId)) return { member: true };
+    all.push(...members.filter((m): m is string => typeof m === 'string'));
     cursor = (res.data?.response_metadata as { next_cursor?: string } | undefined)?.next_cursor || undefined;
-    if (!cursor) return { member: false };
+    if (!cursor) return { members: all };
   }
-  return { member: false, error: 'too many members to check' };
+  return { members: [], error: 'too many members to check' };
+}
+
+/** Is this Slack member in this channel? (channelMembers, read fresh.) */
+export async function isChannelMember(channel: string, slackUserId: string, fetchImpl?: typeof fetch): Promise<{ member: boolean; error?: string }> {
+  const r = await channelMembers(channel, fetchImpl);
+  return r.error ? { member: false, error: r.error } : { member: r.members.includes(slackUserId) };
 }
 
 /** Open a modal; `triggerId` comes with the click and lasts three seconds. */
