@@ -5,7 +5,7 @@
  * connection, open asks and misfiled tickets, fed into the pure engine.
  */
 import * as cycleDb from '../db/cycles.js';
-import { computeTree, isForgeLink, type ExternalLink, type Node, type StalledLeaf } from '@mindblown/core';
+import { computeTree, foreignPredecessorLabel, isForgeLink, type ExternalLink, type Node, type StalledLeaf } from '@mindblown/core';
 import { getForgeContextForMap } from '../lib/githubContext.js';
 import * as versionDb from '../db/versions.js';
 import { pickActiveLane } from '../lib/activeLane.js';
@@ -18,6 +18,8 @@ import * as asksDb from '../db/asks.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import type * as mapDb from '../db/maps.js';
 import { misfiledForMap } from '../services/misfiled.js';
+import { loadForeignPredecessors, foreignPredecessorsFor } from '../db/foreignDeps.js';
+import { checkMapAccess } from '../lib/mapAccess.js';
 import {
   buildDonePredicate,
   computePlanLint,
@@ -32,6 +34,31 @@ import {
 } from './engine.js';
 
 const MS_PER_DAY = 86_400_000;
+
+/**
+ * Dependencies into a map outside this map's product (a map left its
+ * product; the edge stays stored) — per dependent node, how each such
+ * predecessor reads to this caller.
+ */
+async function outsideProductDeps(
+  map: { productId?: string | null },
+  list: Node[],
+  userId: string | null | undefined,
+): Promise<Map<string, string[]>> {
+  const foreign = await loadForeignPredecessors(list);
+  const productId = map.productId ?? null;
+  const outside = new Map([...foreign].filter(([, f]) => productId === null || f.productId !== productId));
+  const labels = new Map(
+    (await foreignPredecessorsFor(outside, async (mapId) => !!userId && (await checkMapAccess(userId, mapId, 'view')) === null))
+      .map((f) => [f.id, foreignPredecessorLabel(f)] as const),
+  );
+  const out = new Map<string, string[]>();
+  for (const n of list) {
+    const hit = n.dependencies.filter((d) => labels.has(d.targetNodeId)).map((d) => labels.get(d.targetNodeId)!);
+    if (hit.length > 0) out.set(n.id, hit);
+  }
+  return out;
+}
 
 async function loadHistory(mapId: string, now: Date): Promise<LintHistory> {
   try {
@@ -236,7 +263,7 @@ export async function buildLintReport(
     if ('error' in scoped) return { error: scoped.error };
     const wantsForge = q.rule == null || q.rule === 'done-without-pr';
 
-    const [history, dismissalRows, acceptances, forge, sprints, stalled, forgeProblem, openAskNodeIds, misfiled] = await Promise.all([
+    const [history, dismissalRows, acceptances, forge, sprints, stalled, forgeProblem, openAskNodeIds, misfiled, outsideDeps] = await Promise.all([
       loadHistory(mapId, now),
       lintDb.listDismissals(mapId),
       // Best-effort: a failed acceptance load skips stale-acceptance
@@ -261,6 +288,8 @@ export async function buildLintReport(
       openAskNodeIdsForMap(mapId).catch(() => undefined),
       // Same contract: an unbound map or a failed read skips misfiled-repo.
       misfiledForMap(mapId, data.nodes, userId).catch(() => undefined),
+      // Same contract: a failed read skips dependency-outside-product.
+      outsideProductDeps(data.map, data.nodes, userId).catch(() => undefined),
     ]);
 
     // Rolled-up progress so requirement rules work on parent nodes too.
@@ -283,6 +312,7 @@ export async function buildLintReport(
       forgeProblem,
       openAskNodeIds,
       misfiled,
+      outsideProductDeps: outsideDeps,
       nodeId: q.nodeId,
       versionId: effectiveVersionId,
       cycleId: q.cycleId,

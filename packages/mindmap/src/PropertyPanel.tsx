@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { Node, ComputedNodeValues, Priority, ClaimTrailEntry } from '@mindblown/core';
-import { BLOCKED_TAG, CLAIM_EVENT_TYPES, claimTrail, describeSession, parseSession } from '@mindblown/core';
+import { BLOCKED_TAG, CLAIM_EVENT_TYPES, claimTrail, describeSession, foreignPredecessorLabel, parseSession } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import { CommentsPanel } from './CommentsPanel.js';
 import { GitHubNodeSection } from './GitHubPanel.js';
@@ -357,6 +357,10 @@ function PropertyPanelInner({
   const computedPreds = computedValues?.blockedBy?.predecessorIds ?? [];
   const predecessorTitles = (computedPreds.length > 0 ? computedPreds : parentStepWaitsOn(node, nodeMap, workflow ?? []))
     .map((pid) => allNodes[pid]?.text ?? pid);
+  // Dependencies on tickets in another map of the product (Products 5/7):
+  // "<map>: <ticket>", linked when this user can view that map.
+  const foreignPredecessors = useMindmapStore((s) => s.foreignPredecessors);
+  const foreignDeps = foreignPredecessors.filter((f) => node.dependencies.some((d) => d.targetNodeId === f.id));
   const selectNode = useMindmapStore((s) => s.selectNode);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
 
@@ -651,6 +655,22 @@ function PropertyPanelInner({
               }}
             >
               Waiting on: {predecessorTitles.map((t) => `"${t}"`).join(', ')}
+            </div>
+          )}
+          {foreignDeps.length > 0 && (
+            <div style={{ marginTop: 6, fontSize: 11, color: '#374151' }} data-testid="foreign-dependencies">
+              Depends on, in other maps:{' '}
+              {foreignDeps.map((f, i) => (
+                <span key={f.id}>
+                  {i > 0 && ', '}
+                  {f.mapId !== null ? (
+                    <a href={`/?map=${f.mapId}&node=${f.id}`}>{foreignPredecessorLabel(f)}</a>
+                  ) : (
+                    foreignPredecessorLabel(f)
+                  )}
+                  {f.done ? ' (done)' : ' (not done)'}
+                </span>
+              ))}
             </div>
           )}
           {hasChildren && computedValues?.isBlocked && (

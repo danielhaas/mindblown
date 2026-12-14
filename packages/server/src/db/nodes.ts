@@ -10,6 +10,7 @@ import type { Node as CoreNode, BlockerInfo, Dependency, DependencyType, Externa
 import { invalidateMapContext } from '../sync/mapContext.js';
 import { approvalForNewNode } from '../services/trustPolicy.js';
 import { ParentValidationError } from '../lib/parentError.js';
+import { loadForeignNodes } from './foreignDeps.js';
 
 // Soft-delete filter shared by every read that returns user-visible nodes.
 // Audit / pre-delete-snapshot paths in routes/nodes.ts deliberately bypass
@@ -2267,8 +2268,59 @@ async function buildNodeMapForNode(
 }
 
 /**
+ * The graph a dependency check runs on (Products 5/7). Targets in the node's
+ * own map need nothing more. A target in another map is accepted only when
+ * both maps are in the same product — else DependencyValidationError — and
+ * then the nodes of every map of that product join the graph, so the cycle
+ * check sees a loop through any of them. A new target that is no live node
+ * is refused (a stored one whose node was deleted since stays — it counts
+ * as satisfied wherever it is read).
+ */
+async function dependencyGraphFor(
+  nodeId: string,
+  newTargetIds: string[],
+  handle: DbHandle = db,
+): Promise<{ mapId: string; nodeMap: NodeMap }> {
+  const graph = await buildNodeMapForNode(nodeId, handle);
+  const outside = newTargetIds.filter((id) => !graph.nodeMap.has(id));
+  if (outside.length === 0) return graph;
+  const foreign = await loadForeignNodes(outside, handle);
+  const unknown = outside.find((id) => !foreign.has(id));
+  if (unknown !== undefined) throw new DependencyValidationError(`Node ${unknown} not found`);
+
+  const [own] = await handle.select({ productId: maps.productId }).from(maps).where(eq(maps.id, graph.mapId));
+  const productId = own?.productId ?? null;
+  for (const f of foreign.values()) {
+    if (productId === null || f.productId !== productId) {
+      throw new DependencyValidationError(
+        `"${f.mapName}" is not in this map's product — a dependency may point into another map only when both maps are in the same product`,
+        { mapId: f.mapId, nodeId: f.id },
+      );
+    }
+  }
+
+  const productMaps = await handle.select({ id: maps.id }).from(maps).where(eq(maps.productId, productId!));
+  const otherMapIds = productMaps.map((m) => m.id).filter((id) => id !== graph.mapId);
+  if (otherMapIds.length > 0) {
+    const rows = await handle
+      .select()
+      .from(nodes)
+      .where(and(inArray(nodes.mapId, otherMapIds), notDeleted));
+    for (const r of rows) {
+      const n = dbNodeToCore(r as unknown as Record<string, unknown>);
+      graph.nodeMap.set(n.id, n);
+    }
+  }
+  return graph;
+}
+
+/**
  * Validate a full dependency array for a node.
- * Rejects self-references and circular dependencies.
+ * Rejects self-references and circular dependencies, and targets in a map
+ * outside this map's product. Only targets the node does not already
+ * depend on are checked against the product: a map that left its product
+ * keeps its stored cross-map dependencies (plan_lint lists them), and
+ * saving the node must not fail on them.
  */
 async function validateDependencies(
   nodeId: string,
@@ -2286,7 +2338,16 @@ async function validateDependencies(
 
   // Check for circular dependencies by simulating the new dependency set
   if (deps.length > 0) {
-    const { nodeMap } = await buildNodeMapForNode(nodeId, handle);
+    const [current] = await handle
+      .select({ dependencies: nodes.dependencies })
+      .from(nodes)
+      .where(and(eq(nodes.id, nodeId), notDeleted));
+    const had = new Set(((current?.dependencies as Dependency[] | null) ?? []).map((d) => d.targetNodeId));
+    const { nodeMap } = await dependencyGraphFor(
+      nodeId,
+      deps.map((d) => d.targetNodeId).filter((id) => !had.has(id)),
+      handle,
+    );
 
     // Temporarily update the node's dependencies in the map for cycle detection
     const currentNode = nodeMap.get(nodeId);
@@ -2327,7 +2388,7 @@ export async function addDependency(
     );
   }
 
-  const { nodeMap } = await buildNodeMapForNode(nodeId);
+  const { nodeMap } = await dependencyGraphFor(nodeId, [targetNodeId]);
 
   const node = nodeMap.get(nodeId);
   if (!node) {
@@ -2369,7 +2430,11 @@ export async function addDependency(
  * Custom error class for dependency validation failures.
  */
 export class DependencyValidationError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** A target in a map outside the product — the route names that map only to a caller who can view it. */
+    public readonly otherMap?: { mapId: string; nodeId: string },
+  ) {
     super(message);
     this.name = 'DependencyValidationError';
   }

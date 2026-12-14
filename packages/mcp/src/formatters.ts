@@ -5,7 +5,7 @@
 
 import type { MapDetail, NodeWithComputed, ScheduleResult, ReleaseTrendRow, ChangeEvent } from './api.js';
 import * as api from './api.js';
-import { makeDayMapper, describeHolidayCalendar, describeLeave, formatLeaveRange } from '@mindblown/core';
+import { makeDayMapper, describeHolidayCalendar, describeLeave, formatLeaveRange, dependencyTargetText } from '@mindblown/core';
 import { formatApproval, formatReporter } from '@mindblown/tool-kit';
 
 // ── Status icons ────────────────────────────────────────────────
@@ -41,6 +41,7 @@ function renderTreeNode(
   lookup: Map<string, NodeWithComputed>,
   indent: number,
   phaseNameById?: Map<string, string>,
+  foreign?: MapDetail['foreignPredecessors'],
 ): string[] {
   const node = lookup.get(nodeId);
   if (!node) return [];
@@ -81,8 +82,7 @@ function renderTreeNode(
   if (approval) parts.push(`approval: ${approval}`);
   if (node.dependencies.length > 0) {
     const depLabels = node.dependencies.map((d) => {
-      const target = lookup.get(d.targetNodeId);
-      const name = target?.text ?? d.targetNodeId;
+      const name = dependencyTargetText(d.targetNodeId, lookup.get(d.targetNodeId)?.text, foreign);
       return `→ ${name} (${d.type})`;
     });
     parts.push(`deps: ${depLabels.join(', ')}`);
@@ -95,7 +95,7 @@ function renderTreeNode(
 
   // Recurse into children
   for (const childId of node.childrenIds) {
-    lines.push(...renderTreeNode(childId, lookup, indent + 1, phaseNameById));
+    lines.push(...renderTreeNode(childId, lookup, indent + 1, phaseNameById, foreign));
   }
 
   return lines;
@@ -147,7 +147,7 @@ export function filterMapData(data: MapDetail, filters: MapFilters): MapDetail {
       childrenIds: n.childrenIds.filter((cid) => includedIds.has(cid)),
     }));
 
-  return { map: data.map, nodes: filteredNodes };
+  return { ...data, nodes: filteredNodes };
 }
 
 // ── Public formatters ───────────────────────────────────────────
@@ -175,7 +175,7 @@ export function formatMapTree(data: MapDetail): string {
 
   const phaseNameById = new Map(orderedPhases.map((p) => [p.id, p.name] as const));
   if (rootNode) {
-    lines.push(...renderTreeNode(data.map.rootNodeId, lookup, 0, phaseNameById));
+    lines.push(...renderTreeNode(data.map.rootNodeId, lookup, 0, phaseNameById, data.foreignPredecessors));
   } else {
     lines.push('(empty map)');
   }
@@ -441,7 +441,7 @@ export function formatNodeDetail(node: NodeWithComputed, mapData: MapDetail): st
     lines.push('## Dependencies');
     for (const dep of node.dependencies) {
       const target = mapData.nodes.find((n) => n.id === dep.targetNodeId);
-      lines.push(`- Depends on: ${target?.text ?? dep.targetNodeId} (${dep.type}, lag: ${dep.lag})`);
+      lines.push(`- Depends on: ${dependencyTargetText(dep.targetNodeId, target?.text, mapData.foreignPredecessors)} (${dep.type}, lag: ${dep.lag})`);
     }
   }
 
