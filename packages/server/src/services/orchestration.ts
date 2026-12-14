@@ -17,6 +17,7 @@ import { db } from '../db/connection.js';
 import { nodes, maps, cycles, fleets, users, versions } from '../db/schema.js';
 import { dbNodeToCore } from '../db/helpers.js';
 import { notDeleted } from '../db/nodes.js';
+import { loadForeignPredecessors, foreignDoneOf } from '../db/foreignDeps.js';
 import { holdsCapSlotSql } from '../db/capSlot.js';
 import { broadcast } from '../ws.js';
 import * as events from '../db/events.js';
@@ -61,7 +62,7 @@ import {
   advanceFleetPull,
 } from '@mindblown/core';
 import { isForgeLink, withApproverRole } from '@mindblown/core';
-import type { Node as CoreNode, StatusDef, NodeMap, ProfilePolicy, EffortUnit, DispatchHold, FleetPullDeficits, GatedOutReady, MilestoneRef, PhaseDef } from '@mindblown/core';
+import type { Node as CoreNode, ForeignDone, StatusDef, NodeMap, ProfilePolicy, EffortUnit, DispatchHold, FleetPullDeficits, GatedOutReady, MilestoneRef, PhaseDef } from '@mindblown/core';
 import type {
   ReadyNodesResult,
   ClaimNodeResult,
@@ -155,7 +156,9 @@ export async function readyNodes(
   // The pull queue's own predicate (core/dispatch.ts, as selectPullCandidates
   // and dispatchQueueSnapshot): non-root todo LEAVES (#323), unclaimed,
   // predecessors done, not just filed.
-  const { pullable: open, nodeMap, justFiled: fresh } = pullableNodes(allNodes, workflow, now);
+  // Predecessors in another map of the product block until done there.
+  const foreignDone = foreignDoneOf(await loadForeignPredecessors(allNodes));
+  const { pullable: open, nodeMap, justFiled: fresh } = pullableNodes(allNodes, workflow, now, foreignDone);
   // Filed less than JUST_FILED_GRACE_MS ago: the filer may still add
   // children and dependencies — listed apart with the time left.
   const justFiled = devQueueOrder(fresh).map((n) => ({
@@ -208,7 +211,7 @@ export async function readyNodes(
   // listed outside the gate with the milestone it waits for.
   const phases = (mapRow.phases as PhaseDef[] | null) ?? [];
   const milestoneOf = milestoneOrder(allNodes, phases);
-  const fence = milestoneFence(allNodes, { workflow, gate, phases, now }, milestoneOf);
+  const fence = milestoneFence(allNodes, { workflow, gate, phases, now, foreignDone }, milestoneOf);
   for (const n of devQueueOrder(inGate.filter((x) => hasBrief(x) && fence.waits(x.id)))) {
     const reason = `gate wants the current milestone "${fence.current!.name}" — this leaf is in "${milestoneOf(n.id)!.name}"`;
     outsideGate.push({ id: n.id, text: n.text, reason, missedGate: [GATE_MILESTONE_CURRENT] });
@@ -713,6 +716,8 @@ export function selectPullCandidates(
     phases?: PhaseDef[] | null;
     /** The clock of the just-filed grace (core JUST_FILED_GRACE_MS). Default now. */
     now?: Date;
+    /** Predecessors in another map of the product: true = done or gone (core isReady). */
+    foreignDone?: ForeignDone;
   },
 ): PullDecision {
   const active = allNodes.filter(holdsCapSlot).length;
@@ -723,7 +728,7 @@ export function selectPullCandidates(
 
   // Same pullable set the cockpit's Dispatch card renders (core/dispatch.ts):
   // non-root, todo-or-null status, unclaimed, predecessors done, not just filed.
-  const { pullable: ready, nodeMap } = pullableNodes(allNodes, opts.workflow, opts.now);
+  const { pullable: ready, nodeMap } = pullableNodes(allNodes, opts.workflow, opts.now, opts.foreignDone);
   const gatedAll = ready.filter((n) => matchesDispatchGate(n, opts.gate, nodeMap));
   // Held for a person (#266 skip tag, or a manual blocker — on the ticket or
   // an open ancestor): never granted,
@@ -1073,6 +1078,7 @@ async function evaluateMapPull(
     .where(and(eq(nodes.mapId, mapRow.id), notDeleted));
   const allNodes = allRows.map((r) => dbNodeToCore(r as unknown as Record<string, unknown>));
   const nodeMap: NodeMap = new Map(allNodes.map((n) => [n.id, n]));
+  const foreignDone = foreignDoneOf(await loadForeignPredecessors(allNodes, tx));
 
   const decision = selectPullCandidates(allNodes, {
     workflow: ((mapRow.statusWorkflow as StatusDef[]) ?? []),
@@ -1088,6 +1094,7 @@ async function evaluateMapPull(
     mixAcc: (mapRow.dispatchMixAcc as number) ?? 0,
     fleetFull,
     phases: (mapRow.phases as PhaseDef[] | null) ?? [],
+    foreignDone,
   });
 
   const tagged: CoreNode[] = [];
@@ -1123,6 +1130,7 @@ async function evaluateMapPull(
   const gatedOut = gatedOutReady(allNodes, {
     workflow: (mapRow.statusWorkflow as StatusDef[]) ?? [],
     gate: (mapRow.dispatchGate as string[]) ?? [],
+    foreignDone,
   });
 
   return { mapRow, decision, gatedOut, nodeMap, skipped, tagged };

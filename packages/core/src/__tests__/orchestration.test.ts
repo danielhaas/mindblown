@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { isReady, scopeOverlap } from '../dependencies.js';
+import { isReady, scopeOverlap, dependencyTargetText, foreignPredecessorLabel } from '../dependencies.js';
 import type { Node, NodeMap } from '../types.js';
 
 // ── Test helpers ────────────────────────────────────────────────
@@ -241,6 +241,49 @@ describe('isReady()', () => {
 });
 
 // ── scopeOverlap() tests ─────────────────────────────────────────
+
+// ── Products 5/7: predecessors in another map of the product ────
+
+describe('isReady() — a predecessor in another map', () => {
+  const dependent = makeNode({ id: 'A', dependencies: [{ targetNodeId: 'B-in-other-map', type: 'FS', lag: 0 }] });
+  const map = toMap([dependent]);
+
+  it('blocks while the foreign predecessor is not done', () => {
+    expect(isReady(dependent, map, isDone, () => false)).toBe(false);
+  });
+
+  it('is ready once it is done (or gone)', () => {
+    expect(isReady(dependent, map, isDone, () => true)).toBe(true);
+  });
+
+  it('without the predicate it is skipped, as before', () => {
+    expect(isReady(dependent, map, isDone)).toBe(true);
+  });
+
+  it('an in-map predecessor is still read from the map, not the predicate', () => {
+    const pred = makeNode({ id: 'P', status: 'todo' });
+    const local = makeNode({ id: 'L', dependencies: [{ targetNodeId: 'P', type: 'FS', lag: 0 }] });
+    expect(isReady(local, toMap([pred, local]), isDone, () => true)).toBe(false);
+  });
+});
+
+describe('foreign predecessor labels', () => {
+  it('"<map>: <ticket>", or "a ticket in another map" without view', () => {
+    expect(foreignPredecessorLabel({ mapName: 'Backend', text: 'Publish v2' })).toBe('Backend: Publish v2');
+    expect(foreignPredecessorLabel({ mapName: null, text: null })).toBe('a ticket in another map');
+  });
+
+  it('dependencyTargetText prefers the in-map text, then the foreign label with the map id, then the id', () => {
+    const foreign = [
+      { id: 'b1', mapId: 'map-b', mapName: 'Backend', text: 'Publish v2', done: false },
+      { id: 'x9', mapId: null, mapName: null, text: null, done: false },
+    ];
+    expect(dependencyTargetText('a1', 'Local ticket', foreign)).toBe('Local ticket');
+    expect(dependencyTargetText('b1', undefined, foreign)).toBe('Backend: Publish v2 (map map-b)');
+    expect(dependencyTargetText('x9', undefined, foreign)).toBe('a ticket in another map');
+    expect(dependencyTargetText('zz', undefined, foreign)).toBe('zz');
+  });
+});
 
 describe('scopeOverlap()', () => {
   it('empty-empty → no overlap', () => {

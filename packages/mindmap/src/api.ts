@@ -85,7 +85,7 @@ import type {
   ShowcaseWrongOutcome,
   DocChange,
 } from '@mindblown/core';
-import type { DocDriftRun } from '@mindblown/core';
+import type { DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
@@ -283,6 +283,8 @@ export interface NodeWithComputed extends Node {
 export interface MapDetail {
   map: MindMap;
   nodes: NodeWithComputed[];
+  /** Dependency targets in another map of the product (Products 5/7); absent when none. */
+  foreignPredecessors?: ForeignPredecessor[];
 }
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -1456,6 +1458,11 @@ export function flagBlocker(
 /** Products the caller owns or one of whose maps the caller can view. */
 export function listProducts(): Promise<ProductWithMaps[]> {
   return request<ProductWithMaps[]>('/api/products');
+}
+
+/** One product, with only the maps the caller can view (404 when the caller may not read it). */
+export function fetchProduct(productId: string): Promise<ProductWithMaps> {
+  return request<ProductWithMaps>(`/api/products/${productId}`);
 }
 
 /** Create a product; the caller becomes its owner. Put maps in it via updateMap({ productId }). */

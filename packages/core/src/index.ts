@@ -86,8 +86,10 @@ export {
   resolvedSiblingOrder,
   isReady,
   scopeOverlap,
+  foreignPredecessorLabel,
+  dependencyTargetText,
 } from './dependencies.js';
-export type { ScheduleConstraint, ScheduleContext, ScheduleCalendars, DaysOff } from './dependencies.js';
+export type { ScheduleConstraint, ScheduleContext, ScheduleCalendars, DaysOff, ForeignDone, ForeignPredecessor } from './dependencies.js';
 export { endOverDaysOff } from './dependencies.js';
 
 // Personal leave (#664)
@@ -539,6 +541,7 @@ export {
   blockerRefs,
   waitedOnNode,
   classifyUnkinded,
+  readsAsQuestion,
   buildQuestionAsk,
   buildExternalAsk,
   externalAnswerAction,

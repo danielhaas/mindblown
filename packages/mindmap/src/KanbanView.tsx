@@ -3,9 +3,22 @@ import { useClock } from './useClock.js';
 import { useMindmapStore } from './store.js';
 import { collectScopeMatches, hasActiveScopeFilter } from './scopeFilter.js';
 import type { Node, NodeId, StatusDef, HealthSignal, Priority, BlockedBy } from '@mindblown/core';
-import { isForgeLink } from '@mindblown/core';
+import { computeTree, isForgeLink } from '@mindblown/core';
 import { ForgeIcon } from './icons/ForgeIcon.js';
-import { useTicketPhases, type CardPhase } from './useTicketPhases.js';
+import { useTicketPhases, useTicketPhasesForMaps, type CardPhase } from './useTicketPhases.js';
+import { useProductBoard } from './useProductBoard.js';
+import * as api from './api.js';
+import {
+  boardWorkflow,
+  breadcrumbIn,
+  bucketProductCards,
+  mapChipColor,
+  PRODUCT_CATEGORIES,
+  productCategory,
+  statusForCategory,
+  type ProductBoardMap,
+  type StatusCategory,
+} from './productBoard.js';
 import { StopTicketButton } from './StopTicketButton.js';
 import { NoteToAgentButton } from './NoteToAgent.js';
 import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, dueLabel, durationLabels, outsideGate, personHolds, holdPersonName, needsLabel, type CardBlock } from './kanban.js';
@@ -14,6 +27,40 @@ import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColu
 
 const WIP_LIMIT = 8;
 const NO_STATUS_COLUMN_ID = '__unset__';
+/** Whole-product board: one column per status category. */
+const CATEGORY_COLUMN_PREFIX = '__category_';
+
+/** A card's map on the whole-product board: the chip it shows. */
+interface MapChip {
+  mapId: string;
+  name: string;
+  background: string;
+  color: string;
+}
+
+function MapChipLabel({ chip, testId }: { chip: MapChip; testId?: string }) {
+  return (
+    <span
+      data-testid={testId}
+      title={`Map: ${chip.name}`}
+      style={{
+        fontSize: 10,
+        fontWeight: 600,
+        background: chip.background,
+        color: chip.color,
+        padding: '1px 6px',
+        borderRadius: 4,
+        maxWidth: 140,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
+      }}
+    >
+      {chip.name}
+    </span>
+  );
+}
 
 const PRIORITY_COLORS: Record<Priority, string> = {
   P0: '#dc2626',
@@ -90,6 +137,7 @@ function Card({
   who,
   showStarted,
   phase,
+  mapChip,
   onClick,
   onDragStart,
 }: {
@@ -107,6 +155,8 @@ function Card({
   showStarted: boolean;
   /** Where the fleet is with this ticket (#546); null for a ticket no fresh rollup reports. */
   phase: CardPhase | null;
+  /** Whole-product board: the card's map. */
+  mapChip?: MapChip;
   onClick: () => void;
   onDragStart: (e: React.DragEvent) => void;
 }) {
@@ -151,19 +201,24 @@ function Card({
         if (!selected) e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.06)';
       }}
     >
-      {/* Breadcrumb */}
-      {breadcrumb && (
-        <div
-          style={{
-            fontSize: 10,
-            color: '#94a3b8',
-            marginBottom: 4,
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
-        >
-          {breadcrumb}
+      {/* Map chip (whole-product board) and breadcrumb */}
+      {(breadcrumb || mapChip) && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, minWidth: 0 }}>
+          {mapChip && <MapChipLabel chip={mapChip} testId="kanban-card-map" />}
+          {breadcrumb && (
+            <div
+              style={{
+                fontSize: 10,
+                color: '#94a3b8',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                minWidth: 0,
+              }}
+            >
+              {breadcrumb}
+            </div>
+          )}
         </div>
       )}
 
@@ -415,6 +470,7 @@ function Column({
   who,
   later,
   phases,
+  mapChips,
   onSelectNode,
   onDragStart,
   onDragOver,
@@ -433,6 +489,8 @@ function Column({
   later: Map<string, string>;
   /** Fleet tickets' phases (`useTicketPhases`), shown in in-progress columns. */
   phases: Map<string, CardPhase>;
+  /** Whole-product board: each card's map. */
+  mapChips?: Map<string, MapChip>;
   onSelectNode: (id: string) => void;
   onDragStart: (e: React.DragEvent, nodeId: string) => void;
   onDragOver: (e: React.DragEvent) => void;
@@ -477,10 +535,12 @@ function Column({
   };
 
   // One block state per card: drives the card badge and the column's ready count.
+  // Another map's card on the whole-product board comes from the slim payload
+  // (no description): it cannot tell a missing brief, so it doesn't claim one.
   const blocks = new Map(
     column.cards.map((c) => [
       c.node.id,
-      cardBlockState(c.node, c.blockedBy, isDone, (id) => nodes[id]?.text ?? id, holds.get(c.node.id) ?? null, later.get(c.node.id) ?? null, needsBriefOnBoard(c.node, column.category)),
+      cardBlockState(c.node, c.blockedBy, isDone, (id) => nodes[id]?.text ?? id, holds.get(c.node.id) ?? null, later.get(c.node.id) ?? null, c.node.description !== undefined && needsBriefOnBoard(c.node, column.category)),
     ]),
   );
   // Ready = nothing in its way: not blocked, not waiting on a dependency, not held for a person, not fenced out by the gate.
@@ -496,6 +556,7 @@ function Column({
       who={who.get(card.node.id)}
       showStarted={column.category === 'in_progress'}
       phase={column.category === 'in_progress' ? phases.get(card.node.id) ?? null : null}
+      mapChip={mapChips?.get(card.node.id)}
       onClick={() => onSelectNode(card.node.id)}
       onDragStart={(e) => onDragStart(e, card.node.id)}
     />
@@ -726,9 +787,11 @@ function Column({
 export function KanbanView() {
   const nodes = useMindmapStore((s) => s.nodes);
   const currentMap = useMindmapStore((s) => s.currentMap);
+  const currentMapId = useMindmapStore((s) => s.currentMapId);
   const computed = useMindmapStore((s) => s.computed);
   const selectedNodeId = useMindmapStore((s) => s.selectedNodeId);
   const selectNode = useMindmapStore((s) => s.selectNode);
+  const loadMap = useMindmapStore((s) => s.loadMap);
   const updateNode = useMindmapStore((s) => s.updateNode);
   const getLeafNodes = useMindmapStore((s) => s.getLeafNodes);
   const getNodeBreadcrumb = useMindmapStore((s) => s.getNodeBreadcrumb);
@@ -740,17 +803,15 @@ export function KanbanView() {
   const [swimlanes, setSwimlanes] = useState(false);
   const [dragNodeId, setDragNodeId] = useState<string | null>(null);
 
+  // Whole product (Products 4/7): only on a map that belongs to one.
+  const productId = currentMap?.productId ?? null;
+  const [scope, setScope] = useState<'map' | 'product'>('map');
+  const productMode = scope === 'product' && productId !== null;
+  const [mapFilter, setMapFilter] = useState<string | null>(null);
+  const board = useProductBoard(productId, currentMapId, productMode);
+
   // Build status columns from map's statusWorkflow
-  const statusColumns: StatusDef[] = useMemo(() => {
-    if (!currentMap?.statusWorkflow || currentMap.statusWorkflow.length === 0) {
-      return [
-        { id: 'todo', name: 'Todo', category: 'todo', color: '#94a3b8', position: 0 },
-        { id: 'in_progress', name: 'In Progress', category: 'in_progress', color: '#3b82f6', position: 1 },
-        { id: 'done', name: 'Done', category: 'done', color: '#10b981', position: 2 },
-      ];
-    }
-    return [...currentMap.statusWorkflow].sort((a, b) => a.position - b.position);
-  }, [currentMap]);
+  const statusColumns: StatusDef[] = useMemo(() => boardWorkflow(currentMap?.statusWorkflow), [currentMap]);
 
   const effortUnit = currentMap?.effortUnit ?? 'days';
 
@@ -761,7 +822,6 @@ export function KanbanView() {
   // Who each hold waits on (PM round, 03.12.2026): a needs-<name> tag names
   // them; otherwise the map owner — the map's one admin, when there is just one.
   const viewer = useMindmapStore((s) => s.user);
-  const currentMapId = useMindmapStore((s) => s.currentMapId);
   const members = useMindmapStore((s) => (s.membersMapId === currentMapId ? s.members : null));
   const loadMembers = useMindmapStore((s) => s.loadMembers);
   useEffect(() => {
@@ -786,24 +846,41 @@ export function KanbanView() {
     [nodes, gate, statusColumns, versions],
   );
 
-  // Build columns with cards
-  const columns: KanbanColumn[] = useMemo(() => {
-    // Kanban shows ALL leaves regardless of the mindmap's collapse state or
-    // depth limit — those are mindmap-only concerns. We still respect the
-    // explicit version/sprint/phase filters via ancestor inheritance
-    // (shared walk in scopeFilter.ts, same semantics as getVisibleNodes).
-    let leafNodes = getLeafNodes();
-
+  // Kanban shows ALL leaves regardless of the mindmap's collapse state or
+  // depth limit — those are mindmap-only concerns. We still respect the
+  // explicit version/sprint/phase filters via ancestor inheritance
+  // (shared walk in scopeFilter.ts, same semantics as getVisibleNodes).
+  // Versions, sprints and phases are the open map's own: the other maps of
+  // the whole-product board are not narrowed by them.
+  const leafNodes = useMemo(() => {
+    const leaves = getLeafNodes();
     const scopeFilters = {
       versionId: activeVersionFilter,
       cycleId: activeCycleFilter,
       phaseId: activePhaseFilter,
     };
-    if (hasActiveScopeFilter(scopeFilters) && rootNodeId) {
-      const inScope = collectScopeMatches(nodes, rootNodeId, scopeFilters);
-      leafNodes = leafNodes.filter((n) => inScope.has(n.id));
-    }
+    if (!hasActiveScopeFilter(scopeFilters) || !rootNodeId) return leaves;
+    const inScope = collectScopeMatches(nodes, rootNodeId, scopeFilters);
+    return leaves.filter((n) => inScope.has(n.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [getLeafNodes, activeCycleFilter, activeVersionFilter, activePhaseFilter, nodes, rootNodeId]);
 
+  const cardFor = useCallback(
+    (node: Node): KanbanCard => {
+      const cv = computed.get(node.id as NodeId);
+      return {
+        node,
+        breadcrumb: getNodeBreadcrumb(node.id as NodeId),
+        healthSignal: cv?.healthSignal ?? 'on_track',
+        computedProgress: cv?.computedProgress ?? 0,
+        blockedBy: cv?.blockedBy ?? null,
+      };
+    },
+    [computed, getNodeBreadcrumb],
+  );
+
+  // Build columns with cards
+  const columns: KanbanColumn[] = useMemo(() => {
     // Bucket leaves by status
     const buckets: Record<string, KanbanCard[]> = {};
     const unset: KanbanCard[] = [];
@@ -815,15 +892,7 @@ export function KanbanView() {
 
     for (const node of leafNodes) {
       if (hiddenFromBoard(node, statusColumns)) continue;
-      const cv = computed.get(node.id as NodeId);
-      const card: KanbanCard = {
-        node,
-        breadcrumb: getNodeBreadcrumb(node.id as NodeId),
-        healthSignal: cv?.healthSignal ?? 'on_track',
-        computedProgress: cv?.computedProgress ?? 0,
-        blockedBy: cv?.blockedBy ?? null,
-      };
-
+      const card = cardFor(node);
       const columnId = kanbanColumnId(node, statusColumns);
       if (columnId) {
         buckets[columnId].push(card);
@@ -856,7 +925,99 @@ export function KanbanView() {
     }
 
     return result;
-  }, [statusColumns, getLeafNodes, getNodeBreadcrumb, computed, activeCycleFilter, activeVersionFilter, activePhaseFilter, nodes, rootNodeId]);
+  }, [statusColumns, leafNodes, cardFor]);
+
+  // ── Whole product ──
+  // The other maps, each read on its own terms: its workflow, its computed
+  // tree (blocked / waiting, health), its holds and its dispatch gate.
+  const others = useMemo(
+    () =>
+      Object.values(board.others).map(({ map, nodes: list }) => {
+        const nodeRec: Record<string, Node> = Object.fromEntries(list.map((n) => [n.id, n]));
+        const wf = boardWorkflow(map.statusWorkflow);
+        return { map, list, nodeRec, workflow: wf, computed: computeTree(list, map.healthThreshold) };
+      }),
+    [board.others],
+  );
+  const otherHolds = useMemo(() => {
+    const holdsOut = new Map<string, string>();
+    const whoOut = new Map<string, string>();
+    for (const o of others) {
+      const nodeMap = new Map(o.list.map((n) => [n.id, n]));
+      for (const [id, text] of personHolds(o.list, o.workflow, new Date(now))) {
+        holdsOut.set(id, text);
+        // The other map's members are not loaded: a hold names its person by tag, or says "Needs a person".
+        whoOut.set(id, needsLabel(holdPersonName(o.nodeRec[id], nodeMap), viewer, null));
+      }
+    }
+    return { holds: holdsOut, who: whoOut };
+  }, [others, now, viewer]);
+  const otherLater = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const o of others) for (const [id, text] of outsideGate(o.list, o.map.dispatchGate ?? [], o.workflow)) out.set(id, text);
+    return out;
+  }, [others]);
+  const otherPhases = useTicketPhasesForMaps(useMemo(() => others.map((o) => ({ mapId: o.map.id, fleetId: o.map.fleetId ?? null })), [others]));
+
+  /** The product's maps on the board, in the product's order, each with its chip. */
+  const productMaps: MapChip[] = useMemo(() => {
+    if (!productMode || !currentMapId) return [];
+    const ids = board.mapIds.length > 0 ? board.mapIds : [currentMapId];
+    return ids.map((id) => ({
+      mapId: id,
+      name: id === currentMapId ? (currentMap?.name ?? 'This map') : (board.others[id]?.map.name ?? id),
+      ...mapChipColor(id),
+    }));
+  }, [productMode, currentMapId, currentMap, board.mapIds, board.others]);
+  const activeMapFilter = mapFilter && productMaps.some((m) => m.mapId === mapFilter) ? mapFilter : null;
+
+  const product = useMemo(() => {
+    if (!productMode || !currentMapId) return null;
+    const boardMaps: ProductBoardMap[] = [
+      { mapId: currentMapId, name: currentMap?.name ?? '', workflow: statusColumns, nodes: leafNodes },
+      ...others.map((o) => ({ mapId: o.map.id, name: o.map.name, workflow: o.workflow, nodes: o.list })),
+    ];
+    const buckets = bucketProductCards(boardMaps, activeMapFilter);
+    const otherById = new Map(others.map((o) => [o.map.id, o]));
+    const chipById = new Map(productMaps.map((m) => [m.mapId, m]));
+    const mapOf = new Map<string, string>();
+    const chips = new Map<string, MapChip>();
+    const toCard = ({ node, mapId }: { node: Node; mapId: string }): KanbanCard => {
+      mapOf.set(node.id, mapId);
+      const chip = chipById.get(mapId);
+      if (chip) chips.set(node.id, chip);
+      if (mapId === currentMapId) return cardFor(node);
+      const o = otherById.get(mapId)!;
+      const cv = o.computed.get(node.id as NodeId);
+      return {
+        node,
+        breadcrumb: breadcrumbIn(node.id, o.nodeRec),
+        healthSignal: cv?.healthSignal ?? 'on_track',
+        computedProgress: cv?.computedProgress ?? 0,
+        blockedBy: cv?.blockedBy ?? null,
+      };
+    };
+    const cols: KanbanColumn[] = [];
+    if (buckets.none.length > 0) {
+      cols.push({ id: NO_STATUS_COLUMN_ID, name: 'No status', color: '#cbd5e1', category: null, cards: buckets.none.map(toCard) });
+    }
+    for (const c of PRODUCT_CATEGORIES) {
+      cols.push({ id: CATEGORY_COLUMN_PREFIX + c.category, name: c.name, color: c.color, category: c.category, cards: buckets[c.category].map(toCard) });
+    }
+    // Lookups across every map: node ids are unique, so they merge.
+    const allNodes: Record<string, Node> = { ...nodes };
+    for (const o of others) Object.assign(allNodes, o.nodeRec);
+    return {
+      columns: cols,
+      mapOf,
+      chips,
+      nodes: allNodes,
+      holds: new Map([...holds, ...otherHolds.holds]),
+      who: new Map([...who, ...otherHolds.who]),
+      later: new Map([...later, ...otherLater]),
+      phases: new Map([...phases, ...otherPhases]),
+    };
+  }, [productMode, currentMapId, currentMap, statusColumns, leafNodes, others, activeMapFilter, productMaps, cardFor, nodes, holds, who, later, phases, otherHolds, otherLater, otherPhases]);
 
   // Drag and drop handlers
   const handleDragStart = useCallback((e: React.DragEvent, nodeId: string) => {
@@ -879,6 +1040,26 @@ export function KanbanView() {
     e.dataTransfer.dropEffect = 'move';
   }, []);
 
+  /** Write a status on a node of the open map (through the store), mirroring the server's stamps. */
+  const setStatusHere = useCallback(
+    (nodeId: string, newStatus: string | null) => {
+      const node = nodes[nodeId];
+      if (!node || node.status === newStatus) return;
+      updateNode(nodeId, { status: newStatus });
+      // The server stamps completedAt and broadcasts it a moment later;
+      // mirror it locally now so a card dropped on Done lands under
+      // "Today" instead of vanishing into the collapsed "Earlier" group
+      // (and leaves the done groups when dragged back out). Same for
+      // startedAt: a card dropped on In Progress reads "started just now".
+      const stamps = statusStamps(node, newStatus, statusColumns);
+      if (stamps) {
+        const current = useMindmapStore.getState().nodes[nodeId];
+        if (current) useMindmapStore.getState().applyServerNode({ ...current, ...stamps });
+      }
+    },
+    [statusColumns, nodes, updateNode],
+  );
+
   const handleDrop = useCallback(
     (e: React.DragEvent, columnId: string) => {
       e.preventDefault();
@@ -887,46 +1068,53 @@ export function KanbanView() {
 
       setDragNodeId(null);
 
-      // Determine the new status value
-      let newStatus: string | null = null;
-      if (columnId === NO_STATUS_COLUMN_ID) {
-        newStatus = null;
-      } else {
-        const col = statusColumns.find((s) => s.id === columnId);
-        newStatus = col?.name ?? null;
+      if (!product) {
+        // Determine the new status value
+        const newStatus = columnId === NO_STATUS_COLUMN_ID ? null : (statusColumns.find((s) => s.id === columnId)?.name ?? null);
+        setStatusHere(nodeId, newStatus);
+        return;
       }
 
-      // Update the node
-      const node = nodes[nodeId];
-      if (node && node.status !== newStatus) {
-        updateNode(nodeId, { status: newStatus });
-        // The server stamps completedAt and broadcasts it a moment later;
-        // mirror it locally now so a card dropped on Done lands under
-        // "Today" instead of vanishing into the collapsed "Earlier" group
-        // (and leaves the done groups when dragged back out). Same for
-        // startedAt: a card dropped on In Progress reads "started just now".
-        const toCategory = statusColumns.find((s) => s.id === columnId)?.category;
-        const toDone = toCategory === 'done';
-        const fromDone = statusColumns.find(
-          (s) => s.id === node.status || s.name.toLowerCase() === (node.status ?? '').toLowerCase(),
-        )?.category === 'done';
-        const stampStart = toCategory === 'in_progress' && !node.startedAt;
-        const clearStart = toCategory === 'todo' && (node.startedAt != null || node.expectedDoneAt != null);
-        if (toDone !== fromDone || stampStart || clearStart) {
-          const current = useMindmapStore.getState().nodes[nodeId];
-          if (current) {
-            useMindmapStore.getState().applyServerNode({
-              ...current,
-              ...(toDone !== fromDone && { completedAt: toDone ? new Date().toISOString() : null }),
-              ...(stampStart && { startedAt: new Date().toISOString() }),
-              ...(clearStart && { startedAt: null, expectedDoneAt: null }),
-            });
-          }
-        }
+      // Whole product: the category's first status in the card's own map.
+      const category = columnId === NO_STATUS_COLUMN_ID ? null : (columnId.slice(CATEGORY_COLUMN_PREFIX.length) as StatusCategory);
+      const mapId = product.mapOf.get(nodeId);
+      const node = product.nodes[nodeId];
+      if (!mapId || !node) return;
+      const mapWorkflow = mapId === currentMapId ? statusColumns : (board.others[mapId] ? boardWorkflow(board.others[mapId].map.statusWorkflow) : null);
+      if (!mapWorkflow) return;
+      // Within its category already (e.g. "Review" dropped on In progress): keep its own status.
+      if (productCategory(node, mapWorkflow) === category) return;
+      const newStatus = statusForCategory(mapWorkflow, category);
+      if (category && !newStatus) return;
+      if (mapId === currentMapId) {
+        setStatusHere(nodeId, newStatus);
+        return;
       }
+      board.patchNode(mapId, { ...node, status: newStatus, ...statusStamps(node, newStatus, mapWorkflow) });
+      api
+        .updateNode(mapId, nodeId, { status: newStatus })
+        .catch(() => {})
+        .finally(() => board.reload(mapId));
     },
-    [statusColumns, nodes, updateNode],
+    [product, statusColumns, setStatusHere, currentMapId, board],
   );
+
+  /** Open a card in its own map: another map's card loads that map first. */
+  const openCard = useCallback(
+    (nodeId: string) => {
+      const mapId = product?.mapOf.get(nodeId);
+      if (!mapId || mapId === currentMapId) {
+        selectNode(nodeId);
+        return;
+      }
+      void loadMap(mapId).then(() => {
+        if (useMindmapStore.getState().currentMapId === mapId) selectNode(nodeId);
+      });
+    },
+    [product, currentMapId, selectNode, loadMap],
+  );
+
+  const shown = product ?? { columns, nodes, holds, who, later, phases, chips: undefined };
 
   return (
     <div
@@ -950,6 +1138,37 @@ export function KanbanView() {
         }}
       >
         <span style={{ fontSize: 12, fontWeight: 600, color: '#64748b' }}>Kanban Board</span>
+        {productId && (
+          <div
+            role="group"
+            aria-label="Board scope"
+            title={currentMap?.productName ? `Product: ${currentMap.productName}` : undefined}
+            style={{ display: 'flex', border: '1px solid #cbd5e1', borderRadius: 6, overflow: 'hidden' }}
+          >
+            {(['map', 'product'] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                data-testid={`kanban-scope-${s}`}
+                aria-pressed={scope === s}
+                onClick={() => setScope(s)}
+                style={{
+                  fontSize: 11,
+                  fontWeight: 600,
+                  padding: '3px 10px',
+                  border: 'none',
+                  cursor: 'pointer',
+                  background: scope === s ? '#4f46e5' : '#ffffff',
+                  color: scope === s ? '#ffffff' : '#475569',
+                }}
+              >
+                {s === 'map' ? 'This map' : 'Whole product'}
+              </button>
+            ))}
+          </div>
+        )}
+        {productMode && board.loading && <span style={{ fontSize: 11, color: '#94a3b8' }}>Loading the product's maps…</span>}
+        {productMode && board.error && <span style={{ fontSize: 11, color: '#dc2626' }}>{board.error}</span>}
         <div style={{ flex: 1 }} />
         <label
           style={{
@@ -972,6 +1191,40 @@ export function KanbanView() {
         </label>
       </div>
 
+      {/* Whole product: one chip per map — click one to see only its cards. */}
+      {product && productMaps.length > 0 && (
+        <div
+          data-testid="kanban-map-filter"
+          style={{ padding: '6px 16px', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid #e2e8f0', background: '#ffffff' }}
+        >
+          <span style={{ fontSize: 11, color: '#64748b' }}>Maps:</span>
+          <button
+            type="button"
+            data-testid="kanban-map-filter-all"
+            aria-pressed={activeMapFilter === null}
+            onClick={() => setMapFilter(null)}
+            style={filterChipStyle(activeMapFilter === null, { background: '#f1f5f9', color: '#334155' })}
+          >
+            All
+          </button>
+          {productMaps.map((m) => (
+            <button
+              key={m.mapId}
+              type="button"
+              data-testid={`kanban-map-filter-${m.mapId}`}
+              aria-pressed={activeMapFilter === m.mapId}
+              onClick={() => setMapFilter(activeMapFilter === m.mapId ? null : m.mapId)}
+              style={filterChipStyle(activeMapFilter === m.mapId, m)}
+            >
+              {m.name}
+            </button>
+          ))}
+          <span style={{ fontSize: 10, color: '#94a3b8', marginLeft: 4 }}>
+            Columns by status category; a drop writes the first status of that category in the card's own map.
+          </span>
+        </div>
+      )}
+
       {/* Columns */}
       <div
         style={{
@@ -984,19 +1237,20 @@ export function KanbanView() {
           alignItems: 'flex-start',
         }}
       >
-        {columns.map((col) => (
+        {shown.columns.map((col) => (
           <Column
             key={col.id}
             column={col}
             effortUnit={effortUnit}
             selectedNodeId={selectedNodeId}
             swimlanes={swimlanes}
-            nodes={nodes}
-            holds={holds}
-            who={who}
-            later={later}
-            phases={phases}
-            onSelectNode={selectNode}
+            nodes={shown.nodes}
+            holds={shown.holds}
+            who={shown.who}
+            later={shown.later}
+            phases={shown.phases}
+            mapChips={shown.chips}
+            onSelectNode={openCard}
             onDragStart={handleDragStart}
             onDragOver={handleDragOver}
             onDrop={handleDrop}
@@ -1005,4 +1259,44 @@ export function KanbanView() {
       </div>
     </div>
   );
+}
+
+function filterChipStyle(active: boolean, look: { background: string; color: string }): React.CSSProperties {
+  return {
+    fontSize: 11,
+    fontWeight: 600,
+    padding: '2px 8px',
+    borderRadius: 10,
+    cursor: 'pointer',
+    background: look.background,
+    color: look.color,
+    border: active ? `2px solid ${look.color}` : '2px solid transparent',
+    opacity: active ? 1 : 0.8,
+  };
+}
+
+/**
+ * The stamps the server writes on a status change, mirrored locally so the
+ * card lands right before the broadcast: completedAt in and out of done,
+ * startedAt on the way into in-progress, both cleared back in todo. null
+ * when nothing changes.
+ */
+function statusStamps(
+  node: Node,
+  newStatus: string | null,
+  workflow: readonly StatusDef[],
+): Partial<Pick<Node, 'completedAt' | 'startedAt' | 'expectedDoneAt'>> | null {
+  const categoryOf = (status: string | null) =>
+    status ? workflow.find((s) => s.id === status || s.name.toLowerCase() === status.toLowerCase())?.category : undefined;
+  const toCategory = categoryOf(newStatus);
+  const toDone = toCategory === 'done';
+  const fromDone = categoryOf(node.status) === 'done';
+  const stampStart = toCategory === 'in_progress' && !node.startedAt;
+  const clearStart = toCategory === 'todo' && (node.startedAt != null || node.expectedDoneAt != null);
+  if (toDone === fromDone && !stampStart && !clearStart) return null;
+  return {
+    ...(toDone !== fromDone && { completedAt: toDone ? new Date().toISOString() : null }),
+    ...(stampStart && { startedAt: new Date().toISOString() }),
+    ...(clearStart && { startedAt: null, expectedDoneAt: null }),
+  };
 }

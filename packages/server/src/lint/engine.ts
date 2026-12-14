@@ -182,6 +182,13 @@ export interface LintOptions {
    * map plans no repo, so nothing on it can be misfiled.
    */
   misfiled?: Map<string, MisfiledRepo>;
+  /**
+   * Nodes with a dependency on a node in a map outside this map's product
+   * (a map left its product; the dependency stays stored) → how each such
+   * predecessor reads ("<map>: <ticket>" or "a ticket in another map").
+   * Omit to skip dependency-outside-product.
+   */
+  outsideProductDeps?: Map<string, string[]>;
   nodeId?: string;
   versionId?: string;
   cycleId?: string;
@@ -873,6 +880,29 @@ export function computePlanLint(opts: LintOptions): LintReport | { error: string
           })
       : [],
     skipped: misfiled ? undefined : 'the map plans no repo',
+  });
+
+  // 23. dependency-outside-product (Products 5/7) — a dependency into a map
+  // that is not in this map's product. Accepted only inside a product, so
+  // it is left over from a map leaving its product. It still holds the
+  // ticket until that node is done, so it is listed, not deleted.
+  const outsideDeps = opts.outsideProductDeps;
+  const scopedIds = new Set(scopedNodes.map((n) => n.id));
+  rules.push({
+    ruleId: 'dependency-outside-product',
+    severity: 'warn',
+    title: 'Depends on a map outside its product',
+    why: 'A dependency may point into another map only when both maps are in the same product. This one was made while they were; since then a map left the product. It still holds the ticket out of the queue until that node is done.',
+    fix: 'Remove the dependency (remove_dependency), or put the map back into the product.',
+    findings: outsideDeps
+      ? [...outsideDeps]
+          .filter(([id]) => scopedIds.has(id))
+          .flatMap(([id, labels]) => {
+            const n = nodeById.get(id);
+            return n ? [finding(n, `depends on a map outside its product: ${labels.join(', ')}`)] : [];
+          })
+      : [],
+    skipped: outsideDeps ? undefined : 'cross-map dependencies not checked',
   });
 
   // ── Apply dismissals ──

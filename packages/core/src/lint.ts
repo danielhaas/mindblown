@@ -38,6 +38,8 @@ export const LINT_RULE_IDS = [
   'hold-on-parent',
   // Wrong-map guard — a ticket naming the repo another map plans.
   'misfiled-repo',
+  // Products — a dependency on a map that is not (or no longer) in this map's product.
+  'dependency-outside-product',
 ] as const;
 export type LintRuleId = (typeof LINT_RULE_IDS)[number];
 
@@ -122,6 +124,7 @@ export const LINT_DAILY: Record<LintRuleId, { handling: LintHandling; label?: st
   'blocker-without-question': { handling: 'ask' },
   'hold-on-parent': { handling: 'off' },
   'misfiled-repo': { handling: 'ask' },
+  'dependency-outside-product': { handling: 'off' },
 };
 
 /** The rules whose handling is `auto` — the keys `lintAutoFix` may switch on. */

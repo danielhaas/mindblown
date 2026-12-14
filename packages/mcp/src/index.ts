@@ -23,7 +23,7 @@ import { McpServer, ResourceTemplate, type ToolCallback } from '@modelcontextpro
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { allTools as sharedTools, type ToolSpec } from '@mindblown/tool-kit';
-import { clampFocusFactor, scopedCapacityDays, assessCalibration, assessForecastConfidence, calibrationSamplesFromNodes, requirementStage, stageCounts, BUILT_THRESHOLD, STAGE_ORDER, CLAIM_EVENT_TYPES, describeClaimEvent, effectiveVersionId, ownCompletionStats, assessForecastEvidence, chooseTicketRate, forecastHeadline, groupBlockers, summarisePace, makeDayMapper } from '@mindblown/core';
+import { clampFocusFactor, scopedCapacityDays, assessCalibration, assessForecastConfidence, calibrationSamplesFromNodes, requirementStage, stageCounts, BUILT_THRESHOLD, STAGE_ORDER, CLAIM_EVENT_TYPES, describeClaimEvent, effectiveVersionId, ownCompletionStats, assessForecastEvidence, chooseTicketRate, forecastHeadline, groupBlockers, summarisePace, makeDayMapper, dependencyTargetText } from '@mindblown/core';
 import type { RequirementStage } from '@mindblown/core';
 import { isForgeLink, forgeLabel, LINT_RULE_IDS, LINT_ACTION_IDS, lintDigestLine } from '@mindblown/core';
 import type { LintRun } from '@mindblown/core';
@@ -2120,6 +2120,8 @@ async function blockedDigest(mapId: string, versionId: string | undefined, scope
   // Map ids → titles for predecessor lookups
   const titleById = new Map<string, string>();
   for (const n of data.nodes) titleById.set(n.id, n.text);
+  // Predecessors in another map of the product: "<map>: <ticket>" (map id), or "a ticket in another map".
+  for (const f of data.foreignPredecessors ?? []) titleById.set(f.id, dependencyTargetText(f.id, undefined, data.foreignPredecessors));
 
   const fmtNode = (n: typeof inScope[number]) => {
     const bits: string[] = [`**${n.text}**`];
@@ -2793,11 +2795,11 @@ server.tool(
 
 server.tool(
   'add_dependency',
-  'Add a dependency between two nodes ("fromNode depends on toNode")',
+  'Add a dependency between two nodes ("fromNode depends on toNode"). toNodeId may be a node in another map of the same product (cross-map dependency): the dependent is not pulled (get_next_ticket, ready_nodes) until that node is done in its own map, and get_map lists it as "<map name>: <ticket text>". A target in a map outside this map\'s product is refused (400 DEPENDENCY_VALIDATION_ERROR).',
   {
-    mapId: z.string().describe('The map ID'),
+    mapId: z.string().describe('The map ID (of fromNodeId)'),
     fromNodeId: z.string().describe('The dependent node (downstream)'),
-    toNodeId: z.string().describe('The dependency target (upstream)'),
+    toNodeId: z.string().describe('The dependency target (upstream) — in this map, or in another map of the same product'),
     type: z.enum(['FS', 'SS', 'FF', 'SF']).describe('Dependency type: FS=Finish-to-Start, SS=Start-to-Start, FF=Finish-to-Finish, SF=Start-to-Finish'),
     lag: z
       .number()
@@ -2817,10 +2819,9 @@ server.tool(
         return toolResult(`Error: Node ${fromNodeId} not found in map ${mapId}.`);
       }
 
+      // A target outside this map: the server checks it is in the same
+      // product and runs the cycle check across the product's maps.
       const targetNode = mapData.nodes.find((n) => n.id === toNodeId);
-      if (!targetNode) {
-        return toolResult(`Error: Target node ${toNodeId} not found in map ${mapId}.`);
-      }
 
       const existingDeps = node.dependencies ?? [];
       const alreadyExists = existingDeps.some(
@@ -2858,7 +2859,7 @@ server.tool(
 
       const newDeps = [...existingDeps, { targetNodeId: toNodeId, type, lag: lag ?? 0 }];
       await api.updateNode(mapId, fromNodeId, { dependencies: newDeps });
-      return toolResult(`Added dependency: ${fromNodeId} depends on ${toNodeId} (${type}${lag ? `, lag ${lag}` : ''}).`);
+      return toolResult(`Added dependency: ${fromNodeId} depends on ${toNodeId}${targetNode ? '' : ' (in another map of the product)'} (${type}${lag ? `, lag ${lag}` : ''}).`);
     } catch (err) {
       return toolError(err);
     }

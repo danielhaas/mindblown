@@ -457,7 +457,7 @@ export const flagBlockerTool = defineTool({
     '"person-step" — something only a person can do (a phone check, a store upload, a key): no blocker; the node is tagged needs-human and the reason becomes "Next step (a person)" on Your steps. ' +
     '"external" — waiting on a party outside (vendor, client, another team): the blocker stays with a re-check date (`recheckDays`, default 7); on that date the owner is asked "Still waiting?" again. ' +
     '"waits-on" — waiting on another ticket: adds a dependency on it (`waitsOn`: its node id or the #number of its issue / PR; default the one the reason names) and sets NO blocker — it clears itself when that ticket is done. ' +
-    'Without a kind the reason is free text and is classified after an hour: a dependency when it names an open ticket/PR of the same map, else a question to the map owner (plan_lint blocker-without-question lists it until then). ' +
+    'Without a kind the reason is free text and is classified after an hour: a dependency when it names an open ticket/PR of the same map; a question to the map owner when it reads as one (a "?", a choice); else a person-step (plan_lint blocker-without-question lists it until then). ' +
     'In a parked branch (the node or an ancestor parked) the ask is held — no Questions card row, DM or Slack message — until it is un-parked; the answer says so and names the update_node parked:false call. ' +
     'A blocker sets `blockedReason` (status left alone): the node shows in blocked_digest and risk_scan, and a blocker on a parent holds every ticket below it out of the queue. ' +
     'On a ticket a fleet worker is running right now (get_wip_status shows "Agent working" / "Fixing"), a blocker is also the Stop: the worker stops its agent within about a minute, releases the claim and keeps your blocker; the partial work is discarded, and clearing the blocker requeues the ticket with its description as it is then — so to change a running ticket, flag_blocker, edit the description, then clear_blocker. ' +
@@ -503,7 +503,7 @@ export const flagBlockerTool = defineTool({
       case 'waits-on':
         return `${nodeId} now depends on "${r.dependsOn?.text}" (${r.dependsOn?.id}) — no blocker; it is ready again once that ticket is done.`;
       default:
-        done = `Flagged ${nodeId} as blocked: "${reason}". No kind given: unless you pick one (call again with kind), it is classified in an hour — a dependency if it names an open ticket of this map, else a question to the map owner.`;
+        done = `Flagged ${nodeId} as blocked: "${reason}". No kind given: unless you pick one (call again with kind), it is classified in an hour — a dependency if it names an open ticket of this map, a question to the map owner if it reads as one (a "?", a choice), else a person-step.`;
     }
     // A parked branch is "later" (#655): its asks are held — say so, or the answerer is waited on in vain (#701).
     if (held) done += `\n${heldWhileParked(held)}`;

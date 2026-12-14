@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Node, NodeId, ComputedNodeValues, MindMap, Cycle, Version, MisfiledRepo } from '@mindblown/core';
+import type { Node, NodeId, ComputedNodeValues, MindMap, Cycle, Version, MisfiledRepo, ForeignPredecessor } from '@mindblown/core';
 import { computeTree } from '@mindblown/core';
 import * as api from './api.js';
 import { showMisfiledToast } from './misfiledToast.js';
@@ -144,6 +144,8 @@ export interface MindmapState {
   selectedNodeId: string | null; // getter — first of selectedNodeIds
   editingNodeId: string | null;
   computed: Map<NodeId, ComputedNodeValues>;
+  /** Dependency targets in another map of the product, as the server names them to this user (read on map load). */
+  foreignPredecessors: ForeignPredecessor[];
 
   // Layout
   layoutType: 'tree-lr' | 'tree-tb' | 'radial' | 'org-chart';
@@ -403,6 +405,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   selectedNodeId: null,
   editingNodeId: null,
   computed: new Map(),
+  foreignPredecessors: [],
   layoutType: 'tree-lr' as const,
   focusNodeId: null,
   maxDepth: DEFAULT_MAX_DEPTH,
@@ -473,6 +476,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
       selectedNodeId: null,
       editingNodeId: null,
       computed: new Map(),
+      foreignPredecessors: [],
       wsConnected: false,
       error: null,
       presence: {},
@@ -540,6 +544,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
         wikiChapter: null,
         wikiDive: null,
         computed: recomputeValues(nodesMap),
+        foreignPredecessors: data.foreignPredecessors ?? [],
         focusNodeId: null,
         maxDepth: DEFAULT_MAX_DEPTH,
         loading: false,
@@ -587,6 +592,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
       selectedNodeId: null,
       editingNodeId: null,
       computed: new Map(),
+      foreignPredecessors: [],
       focusNodeId: null,
       maxDepth: DEFAULT_MAX_DEPTH,
       versions: [],

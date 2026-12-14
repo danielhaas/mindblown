@@ -5,7 +5,7 @@
  */
 
 import type { MapDetail, NodeWithComputed } from './types.js';
-import { describeHolidayCalendar } from '@mindblown/core';
+import { dependencyTargetText, describeHolidayCalendar } from '@mindblown/core';
 import type { MergeRiskPolicy } from '@mindblown/core';
 
 function healthIcon(signal: string): string {
@@ -66,6 +66,7 @@ function renderTreeNode(
   lookup: Map<string, NodeWithComputed>,
   indent: number,
   phaseNameById?: Map<string, string>,
+  foreign?: MapDetail['foreignPredecessors'],
 ): string[] {
   const node = lookup.get(nodeId);
   if (!node) return [];
@@ -123,8 +124,7 @@ function renderTreeNode(
   if (approval) parts.push(`approval: ${approval}`);
   if (node.dependencies.length > 0) {
     const depLabels = node.dependencies.map((d) => {
-      const target = lookup.get(d.targetNodeId);
-      return `→ ${target?.text ?? d.targetNodeId} (${d.type})`;
+      return `→ ${dependencyTargetText(d.targetNodeId, lookup.get(d.targetNodeId)?.text, foreign)} (${d.type})`;
     });
     parts.push(`deps: ${depLabels.join(', ')}`);
   }
@@ -134,7 +134,7 @@ function renderTreeNode(
 
   const lines = [line];
   for (const childId of node.childrenIds) {
-    lines.push(...renderTreeNode(childId, lookup, indent + 1, phaseNameById));
+    lines.push(...renderTreeNode(childId, lookup, indent + 1, phaseNameById, foreign));
   }
   return lines;
 }
@@ -175,7 +175,7 @@ export function filterMapData(data: MapDetail, filters: MapFilters): MapDetail {
       childrenIds: n.childrenIds.filter((cid) => includedIds.has(cid)),
     }));
 
-  return { map: data.map, nodes: filteredNodes };
+  return { ...data, nodes: filteredNodes };
 }
 
 export function formatMapTree(data: MapDetail): string {
@@ -220,7 +220,7 @@ export function formatMapTree(data: MapDetail): string {
 
   const phaseNameById = new Map(orderedPhases.map((p) => [p.id, p.name] as const));
   if (rootNode) {
-    lines.push(...renderTreeNode(data.map.rootNodeId, lookup, 0, phaseNameById));
+    lines.push(...renderTreeNode(data.map.rootNodeId, lookup, 0, phaseNameById, data.foreignPredecessors));
   } else {
     lines.push('(empty map)');
   }

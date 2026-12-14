@@ -96,6 +96,20 @@ export function parentErrorForUser(err: ParentValidationError, userId: string | 
   return parentErrorFor(err, async (mapId) => (await checkMapAccess(userId, mapId, 'view')) === null);
 }
 
+/**
+ * A refused dependency as this user may hear it (Products 5/7): a target in
+ * a map outside the product names that map only to a caller who can view
+ * it; anyone else hears the node id alone.
+ */
+export async function dependencyErrorForUser(
+  err: { message: string; otherMap?: { mapId: string; nodeId: string } },
+  userId: string | undefined,
+): Promise<string> {
+  if (!err.otherMap) return err.message;
+  if ((await checkMapAccess(userId, err.otherMap.mapId, 'view').catch(() => null)) === null) return err.message;
+  return `Node ${err.otherMap.nodeId} is not in this map's product — a dependency may point into another map only when both maps are in the same product`;
+}
+
 function sendDenied(reply: FastifyReply, denied: MapAccessDenied): FastifyReply {
   return reply.status(denied.status).send({ error: { code: denied.code, message: denied.message } });
 }
