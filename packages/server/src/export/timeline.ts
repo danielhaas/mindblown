@@ -4,7 +4,7 @@
  * export_markdown tool and the wiki publish, so they print the same page.
  */
 import { describeLeave, isTimeZone, renderTimelineMarkdown, TIMELINE_DETAILS } from '@mindblown/core';
-import type { MindMap, Node as CoreNode, PersonLeave, TimelineDetail, TimelineSpan } from '@mindblown/core';
+import type { TimelineDetail, TimelineSpan } from '@mindblown/core';
 import { computeMapSchedule } from '../lib/mapSchedule.js';
 
 export interface TimelineOptions {
@@ -19,7 +19,7 @@ export interface TimelineOptions {
 export class TimelineOptionError extends Error {}
 
 /** Validate the options; throws TimelineOptionError with a message a caller can show. */
-export function buildTimelineMarkdown(data: { map: MindMap; nodes: CoreNode[]; leave?: PersonLeave[] }, opts: TimelineOptions = {}): string {
+export function buildTimelineMarkdown(data: Parameters<typeof computeMapSchedule>[0], opts: TimelineOptions = {}): string {
   const detail = opts.detail ?? 'summary';
   if (!(TIMELINE_DETAILS as readonly string[]).includes(detail)) {
     throw new TimelineOptionError(`Unknown detail "${detail}" — use ${TIMELINE_DETAILS.join(' or ')}`);

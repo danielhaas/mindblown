@@ -79,6 +79,7 @@ import * as docDriftRunsDb from '../db/docDriftRuns.js';
 import { docDriftRunning, startDocDriftRun } from '../services/docDrift.js';
 import type { AiConsumer } from './policy.js';
 import { slackChannelAnswered } from '../services/slackChannel.js';
+import { withForeignSchedule } from '../lib/foreignSchedule.js';
 
 function toIsoString(value: unknown): string {
   if (value instanceof Date) return value.toISOString();
@@ -326,7 +327,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     async exportMarkdown(mapId, opts) {
       const data = await mapDb.getMap(mapId);
       if (!data) throw new Error(`Map ${mapId} not found`);
-      return buildTimelineMarkdown(await leaveDb.withMapLeave(await visibleMapData(data, userId)), opts ?? {});
+      return buildTimelineMarkdown(await withForeignSchedule(await leaveDb.withMapLeave(await visibleMapData(data, userId))), opts ?? {});
     },
 
     // Personal leave (#664): the chatting user's own.

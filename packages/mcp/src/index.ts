@@ -29,6 +29,7 @@ import { isForgeLink, forgeLabel, LINT_RULE_IDS, LINT_ACTION_IDS, lintDigestLine
 import type { LintRun } from '@mindblown/core';
 import * as api from './api.js';
 import { scopedLeaves } from './scope.js';
+import { behindElsewhere, type BehindElsewhere } from './foreignRisk.js';
 import { stalledSectionLines, wipClaimMarker, wipPhaseTexts } from './stalled.js';
 import { blockedBelowCounts } from './blockedSubtrees.js';
 import { formatAttachmentList } from './attachments.js';
@@ -1295,7 +1296,7 @@ server.tool(
 
 server.tool(
   'risk_scan',
-  'Surface project risks across a map/subtree/version/phase: stalled in-progress work, leaves without estimates, in-flight overruns (actual > estimate), fragile critical-path nodes (on CP with problems), unassigned P0/P1 leaves, and waits on outside parties to ask for now (a leadTime leaf with no requestedAt whose last day to ask without delaying the plan is within askWithinDays). Use this before planning sessions to catch problems early. Pass `category` to drill into one bucket; pass `limit` (default 20, max 1000) to see more than the top of each list.',
+  'Surface project risks across a map/subtree/version/phase: stalled in-progress work, leaves without estimates, in-flight overruns (actual > estimate), fragile critical-path nodes (on CP with problems), unassigned P0/P1 leaves, waits on outside parties to ask for now (a leadTime leaf with no requestedAt whose last day to ask without delaying the plan is within askWithinDays), and work waiting on a predecessor in another map of the product that is behind there (behind_elsewhere, naming that map). Use this before planning sessions to catch problems early. Pass `category` to drill into one bucket; pass `limit` (default 20, max 1000) to see more than the top of each list.',
   {
     mapId: z.string().describe('The map ID'),
     nodeId: z.string().optional().describe('Scope to this node and its descendants'),
@@ -1303,9 +1304,9 @@ server.tool(
     phaseId: z.string().optional().describe('Scope to leaves in this phase (nearest phaseId on the leaf→root path decides, like the UI phase filter)'),
     stalledDays: z.number().int().min(1).default(7).describe('Days since last update before in-progress work is flagged as stalled (default 7)'),
     category: z
-      .enum(['stalled', 'no_estimate', 'overruns', 'unassigned_high_prio', 'fragile_cp', 'ask_now'])
+      .enum(['stalled', 'no_estimate', 'overruns', 'unassigned_high_prio', 'fragile_cp', 'ask_now', 'behind_elsewhere'])
       .optional()
-      .describe('Show only one risk category instead of all six — useful for paging through a long list.'),
+      .describe('Show only one risk category instead of all seven — useful for paging through a long list.'),
     askWithinDays: z
       .number()
       .int()
@@ -1378,9 +1379,12 @@ server.tool(
       let cpIds = new Set<string>();
       // Waits to ask for now (#654): not requested, last day to ask is close.
       const askNow: Array<{ node: typeof leaves[number]; latestAskDate: string; days: number; waitingOn: string | null }> = [];
+      // Waiting on a predecessor in another map that is behind there (Products 6/7).
+      const behindElsewhereList: BehindElsewhere<typeof leaves[number]>[] = [];
       try {
         const sched = await api.getSchedule(mapId);
         cpIds = new Set(sched.criticalPath?.path ?? []);
+        behindElsewhereList.push(...behindElsewhere(leaves, data.nodes, sched.foreignPredecessors ?? []));
         const today = Date.parse(new Date().toISOString().slice(0, 10));
         const inScope = new Map(leaves.map((l) => [l.id, l]));
         for (const a of sched.askBy ?? []) {
@@ -1399,6 +1403,7 @@ server.tool(
         ...noEstimate.map((n) => n.id),
         ...overruns.map((o) => o.node.id),
         ...unassignedHighPrio.map((n) => n.id),
+        ...behindElsewhereList.map((b) => b.node.id),
       ]);
       const fragileCP = cpScopedLeaves.filter(
         (l) => riskIds.has(l.id) || l.healthSignal === 'behind' || l.healthSignal === 'at_risk',
@@ -1417,7 +1422,7 @@ server.tool(
       };
 
       const totalRisks =
-        stalled.length + noEstimate.length + overruns.length + unassignedHighPrio.length + fragileCP.length + askNow.length;
+        stalled.length + noEstimate.length + overruns.length + unassignedHighPrio.length + fragileCP.length + askNow.length + behindElsewhereList.length;
 
       const lines: string[] = [];
       lines.push(`Risk scan — ${scopeLabel}`);
@@ -1512,6 +1517,19 @@ server.tool(
             lines.push(`  - ${fmtNode(a.node)} — ask${who} by ${a.latestAskDate} (${when}), lead time ${a.node.leadTime}. Set requestedAt once asked.`);
           }
           if (askNow.length > limit) lines.push(`  … and ${askNow.length - limit} more (raise \`limit\` or pass \`category: "ask_now"\` to see them)`);
+        }
+        lines.push('');
+      }
+
+      if (shows('behind_elsewhere')) {
+        lines.push(`## Waiting on work that is behind in another map: ${behindElsewhereList.length}`);
+        if (behindElsewhereList.length === 0) {
+          lines.push('  ✓ None');
+        } else {
+          for (const b of behindElsewhereList.slice(0, limit)) {
+            lines.push(`  - ${fmtNode(b.node)} — waits on ${b.on}, behind there (projected ${b.end})`);
+          }
+          if (behindElsewhereList.length > limit) lines.push(`  … and ${behindElsewhereList.length - limit} more (raise \`limit\` or pass \`category: "behind_elsewhere"\` to see them)`);
         }
       }
 
@@ -3503,7 +3521,7 @@ toolWithAlias(
 
 server.tool(
   'get_schedule',
-  'Get computed schedule and critical path for a map, plus every node whose projected end lands after its due date (a due date is a deadline: it never moves or stretches the bar). The critical path is capacity-aware: the chain that decides the projected end under the map\'s workerCount — a task is on it when it waited for a dependency OR for a free worker. Pass versionId to scope the schedule to a single release — the scheduler runs only on nodes in that version (via ancestor inheritance) and any dependencies that cross the version boundary are reported in crossVersionDependencies. Personal leave (#664) of the people who do the work (update_map workers, node assignees; add_leave) is already in the dates; the report names it and lists the leave days per track.',
+  'Get computed schedule and critical path for a map, plus every node whose projected end lands after its due date (a due date is a deadline: it never moves or stretches the bar). The critical path is capacity-aware: the chain that decides the projected end under the map\'s workerCount — a task is on it when it waited for a dependency OR for a free worker. Pass versionId to scope the schedule to a single release — the scheduler runs only on nodes in that version (via ancestor inheritance) and any dependencies that cross the version boundary are reported in crossVersionDependencies. Personal leave (#664) of the people who do the work (update_map workers, node assignees; add_leave) is already in the dates; the report names it and lists the leave days per track. A dependency on a node in another map of the product is a fixed date — that node\'s projected finish (or close date) from its own map\'s schedule, with the dependency\'s type and lag — so a slip there moves the dates here; the report lists them under "Waiting on other maps".',
   {
     mapId: z.string().describe('The map ID'),
     versionId: z
@@ -3522,6 +3540,18 @@ server.tool(
         lines.push('', `## Missed due dates (${late.length})`);
         for (const v of late) {
           lines.push(`  - "${v.text}" [${v.nodeId}]: due ${v.dueDate}, projected ${v.projectedEnd} — ${v.lateDays} day(s) late`);
+        }
+      }
+      // Products 6/7: predecessors in other maps are fixed dates from their own schedule.
+      const foreign = scheduleData.foreignPredecessors ?? [];
+      if (foreign.length > 0) {
+        const textOf = new Map(mapData.nodes.map((n) => [n.id, n.text]));
+        lines.push('', `## Waiting on other maps (${foreign.length}) — fixed dates from their own schedule`);
+        for (const f of foreign) {
+          const what = f.mapName ? `${f.mapName}: "${f.text}"` : 'a ticket in another map';
+          const when = f.done ? `done ${f.end}` : `projected finish ${f.end}`;
+          const waiting = f.dependents.map((d) => `"${textOf.get(d.nodeId) ?? d.nodeId}" (${d.type}${d.lag ? ` +${d.lag}` : ''})`).join(', ');
+          lines.push(`  - ${what} [${f.nodeId}] — ${when}${f.behind ? ', BEHIND' : ''} → ${waiting}`);
         }
       }
       if (versionId && scheduleData.crossVersionDependencies && scheduleData.crossVersionDependencies.length > 0) {

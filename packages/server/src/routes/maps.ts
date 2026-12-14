@@ -19,7 +19,8 @@ import { loadForeignPredecessors, foreignPredecessorsFor } from '../db/foreignDe
 import * as versionDb from '../db/versions.js';
 import * as cycleDb from '../db/cycles.js';
 import { computeReleaseForecast } from '../lib/releaseForecast.js';
-import { computeMapSchedule } from '../lib/mapSchedule.js';
+import { computeMapSchedule, foreignBarsOnAxis } from '../lib/mapSchedule.js';
+import { withForeignSchedule } from '../lib/foreignSchedule.js';
 import * as leaveDb from '../db/leave.js';
 import { getMapForgeKind } from '../lib/githubContext.js';
 import { forgeProblemForMap } from '../lib/forgeProblem.js';
@@ -456,7 +457,7 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
       }
       let markdown: string;
       try {
-        markdown = buildTimelineMarkdown(await leaveDb.withMapLeave(await visibleMapData(data, req.userId)), { rootNodeId: req.query.root, detail: req.query.detail, timeZone: req.query.tz });
+        markdown = buildTimelineMarkdown(await withForeignSchedule(await leaveDb.withMapLeave(await visibleMapData(data, req.userId))), { rootNodeId: req.query.root, detail: req.query.detail, timeZone: req.query.tz });
       } catch (err) {
         if (err instanceof TimelineOptionError) {
           return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: err.message } });
@@ -792,7 +793,18 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
     }
 
     // Personal leave (#664): the workers' and assignees' days off. Spam proposals left out below edit.
-    const { barDates: _barDates, barSpan: _barSpan, ...result } = computeMapSchedule(await leaveDb.withMapLeave(await visibleMapData(data, req.userId)), req.query);
+    // Predecessors in other maps of the product (Products 6/7) are fixed
+    // dates from their own map's schedule.
+    const withDates = await withForeignSchedule(await leaveDb.withMapLeave(await visibleMapData(data, req.userId)));
+    const { barDates: _barDates, barSpan: _barSpan, ...result } = computeMapSchedule(withDates, req.query);
+    // Their map and text only for a caller who can view that map (as GET /api/maps/:id).
+    const canView = new Map<string, boolean>();
+    for (const mapId of new Set(result.foreignPredecessors.map((f) => f.mapId!))) {
+      canView.set(mapId, await checkMapAccess(req.userId, mapId, 'view').then((d) => d === null, () => false));
+    }
+    result.foreignPredecessors = result.foreignPredecessors.map((f) =>
+      canView.get(f.mapId!) ? f : { ...f, mapId: null, mapName: null, text: null },
+    );
     return reply.send(result);
   });
 
@@ -957,7 +969,11 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
         }
       } else {
         // Whole map: the critical-path scheduler IS the right answer.
-        const scheduled = schedule(withoutParked(data.nodes), 0, constraints, undefined, workers);
+        // A predecessor in another map of the product is a fixed date from
+        // its own map's schedule (Products 6/7) — the same as the Gantt.
+        const { foreign } = await withForeignSchedule(await leaveDb.withMapLeave(data));
+        const foreignBars = foreignBarsOnAxis(foreign, mapper, unitsPerDay);
+        const scheduled = schedule(withoutParked(data.nodes), 0, constraints, foreignBars.size > 0 ? { foreignBars } : undefined, workers);
         const scopedIds = new Set(leaves.map((l) => l.id));
         maxScopedEnd = scheduled
           .filter((s) => scopedIds.has(s.nodeId))
