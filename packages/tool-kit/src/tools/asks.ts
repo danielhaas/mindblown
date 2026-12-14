@@ -4,10 +4,11 @@
  * `leidang-asks-apply` writes it, and sum a round up.
  */
 import { z } from 'zod';
-import { digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, obsoleteHintText, planAskWrites, sortAsks } from '@mindblown/core';
+import { countAsks, digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, obsoleteHintText, planAskWrites, sortAsks } from '@mindblown/core';
 import type { AskHelpItem, AskRouteView, AskRow } from '@mindblown/core';
 import { defineTool } from '../spec.js';
-import type { AskListResult } from '../backend.js';
+import type { AskListOptions, AskListResult, ToolBackend } from '../backend.js';
+import { productIdSchema, productMaps } from './productScope.js';
 
 const HINTS = ['decision', 'ops-task', 'waiting-external', 'already-decided', 'parked-plan'] as const;
 const STATUSES = ['open', 'answered', 'later', 'delegated', 'all'] as const;
@@ -99,6 +100,43 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
   return lines.join('\n');
 }
 
+/**
+ * Products 3/7: the asks of a product — one map read per map of the product
+ * (they may sit in different fleets), merged; every row names its map.
+ */
+export async function productAsks(backend: ToolBackend, productId: string, opts: AskListOptions): Promise<AskListResult> {
+  const { maps } = await productMaps(backend, productId);
+  const { limit, ...perMap } = opts;
+  const reads = await Promise.all(maps.map(async (m) => ({ m, res: await backend.listAsks(m.id, perMap) })));
+  const sorted = sortAsks(reads.flatMap(({ m, res }) => res.items.map((r) => ({ ...r, mapId: r.mapId ?? m.id }))));
+  const items = limit ? sorted.slice(0, limit) : sorted;
+  const pushes = reads.map(({ res }) => res.pushedAt).filter((p): p is string => !!p).sort();
+  return {
+    items,
+    counts: countAsks(items),
+    pushedAt: pushes.at(-1) ?? null,
+    meta: null,
+    now: new Date().toISOString(),
+    maps,
+  };
+}
+
+/** One read for list_asks / asks_digest: a map, a fleet (optionally cut to a product), or a product. */
+async function readAsks(
+  backend: ToolBackend,
+  scope: { mapId?: string; fleetId?: string; productId?: string },
+  opts: AskListOptions,
+): Promise<{ res: AskListResult; label: string }> {
+  const { mapId, fleetId, productId } = scope;
+  if (mapId ? fleetId || productId : !fleetId && !productId) throw new Error('Pass mapId, or fleetId and/or productId');
+  if (fleetId) {
+    const res = await backend.listAsksForFleet(fleetId, productId ? { ...opts, productId } : opts);
+    return { res, label: `fleet ${fleetId}${productId ? ` (product ${productId})` : ''}` };
+  }
+  if (productId) return { res: await productAsks(backend, productId, opts), label: `product ${productId}` };
+  return { res: await backend.listAsks(mapId!, opts), label: `map ${mapId}` };
+}
+
 export const listAsksTool = defineTool({
   name: 'list_asks',
   description: [
@@ -112,21 +150,22 @@ export const listAsksTool = defineTool({
     'as "no question"). MindBlown never invents an ask — wording, options and',
     'answerer come from the collector. Read-only; answer with answer_ask.',
     'Pass `mapId` for one project, or `fleetId` for every project of a fleet',
-    '(each row then names its map; [fleet] = a fleet-level ask).',
+    '(each row then names its map; [fleet] = a fleet-level ask), or `productId`',
+    'for every map of a product you can view, across fleets (with `fleetId`:',
+    'that fleet\'s maps of the product; no fleet-level asks).',
   ].join('\n'),
   schema: {
-    mapId: z.string().optional().describe('The map ID the fleet pulls from — one of mapId / fleetId'),
+    mapId: z.string().optional().describe('The map ID the fleet pulls from — or fleetId / productId'),
     fleetId: z.string().optional().describe('A fleet ID (list_fleets): the asks of all its maps you can view'),
+    productId: productIdSchema,
     status: z.enum(STATUSES).optional().describe('Default open. all = including answered/later/delegated rows'),
     hint: z.enum(HINTS).optional().describe('Only one kind of ask'),
     answerer: z.string().min(1).max(100).optional().describe('Only questions whose primary answerer is this person — any answerer name on the card (e.g. "Dan", "Rita"; case-insensitive)'),
     limit: z.number().int().min(1).max(500).optional(),
   },
-  handler: async (backend, { mapId, fleetId, status, hint, answerer, limit }) => {
-    if (!mapId === !fleetId) throw new Error('Pass exactly one of mapId or fleetId');
-    const opts = { status, hint, answerer, limit };
-    const res = fleetId ? await backend.listAsksForFleet(fleetId, opts) : await backend.listAsks(mapId!, opts);
-    return renderAskList(res, fleetId ? `fleet ${fleetId}` : `map ${mapId}`);
+  handler: async (backend, { mapId, fleetId, productId, status, hint, answerer, limit }) => {
+    const { res, label } = await readAsks(backend, { mapId, fleetId, productId }, { status, hint, answerer, limit });
+    return renderAskList(res, label);
   },
 });
 
@@ -223,17 +262,17 @@ export const asksDigestTool = defineTool({
     'Sum up a /leidang-asks round: how many answered / deferred / delegated',
     'since a timestamp, which tickets got a decision, which nodes are pullable',
     'again, which worker notes still wait for the next tick. Read-only.',
+    'Scope: `mapId`, `fleetId`, or `productId` (every map of a product you can view).',
   ].join('\n'),
   schema: {
-    mapId: z.string().optional().describe('One project — one of mapId / fleetId'),
+    mapId: z.string().optional().describe('One project — or fleetId / productId'),
     fleetId: z.string().optional().describe('Every project of the fleet you can view'),
+    productId: productIdSchema,
     since: z.string().optional().describe('ISO 8601 — default: today 00:00 UTC'),
   },
-  handler: async (backend, { mapId, fleetId, since }) => {
-    if (!mapId === !fleetId) throw new Error('Pass exactly one of mapId or fleetId');
+  handler: async (backend, { mapId, fleetId, productId, since }) => {
     const from = since ?? `${new Date().toISOString().slice(0, 10)}T00:00:00Z`;
-    const opts = { status: 'all' as const, since: from };
-    const res = fleetId ? await backend.listAsksForFleet(fleetId, opts) : await backend.listAsks(mapId!, opts);
+    const { res } = await readAsks(backend, { mapId, fleetId, productId }, { status: 'all', since: from });
     const d = digestAsks(res.items, from);
     return formatAskDigest(d, from.slice(0, 10));
   },
@@ -314,11 +353,21 @@ export const listMyAsksTool = defineTool({
     'context (ticket, wiki page, proposal). View access is enough; answer one',
     'with answer_ask (action "answered") — it is recorded with your name and',
     'written where the fleet picks it up. Read-only.',
+    'With `productId` instead of `mapId`: every map of the product you can view, one section per map.',
   ].join('\n'),
   schema: {
-    mapId: z.string().describe('The map'),
+    mapId: z.string().optional().describe('The map — or productId'),
+    productId: productIdSchema,
   },
-  handler: async (backend, { mapId }) => renderHelpItems((await backend.listAsksForMe(mapId)).items),
+  handler: async (backend, { mapId, productId }) => {
+    if (!mapId === !productId) throw new Error('Pass exactly one of mapId or productId');
+    if (mapId) return renderHelpItems((await backend.listAsksForMe(mapId)).items);
+    const product = await productMaps(backend, productId!);
+    const reads = await Promise.all(product.maps.map(async (m) => ({ m, items: (await backend.listAsksForMe(m.id)).items })));
+    const withItems = reads.filter((r) => r.items.length > 0);
+    if (withItems.length === 0) return `Nothing routed to you on the maps of ${product.name} — no open ask needs your help.`;
+    return withItems.map(({ m, items }) => `## ${m.name} (mapId: ${m.id})\n${renderHelpItems(items)}`).join('\n\n');
+  },
 });
 
 /** Exposed so a caller can preview what an answer would write without writing. */

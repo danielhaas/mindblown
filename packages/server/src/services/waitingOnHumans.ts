@@ -39,6 +39,7 @@ import * as showcaseDb from '../db/showcase.js';
 import { inbox } from './asksInbox.js';
 import { getFleetForUser, listFleetsForUser, type FleetAccessError } from './fleets.js';
 import { waitingMaps } from '../lib/waitingMaps.js';
+import { productMapIds, type ProductAccessError } from './products.js';
 import { overThreshold, probeDrifts } from './deployProbe.js';
 
 export interface WaitingScope {
@@ -169,7 +170,14 @@ export async function readFleetWaiting(scope: WaitingScope, now: Date = new Date
 }
 
 /** One fleet (or every fleet the user can see) as this reader may see it. */
-export async function waitingOnHumansForUser(userId: string, fleetId?: string): Promise<FleetWaitingOnHumans[] | FleetAccessError> {
+export async function waitingOnHumansForUser(userId: string, fleetId?: string, productId?: string): Promise<FleetWaitingOnHumans[] | FleetAccessError | ProductAccessError> {
+  // Products 3/7: only the product's maps — fleets without one drop out, fleet-level asks too.
+  let productMaps: Set<string> | null = null;
+  if (productId) {
+    const ids = await productMapIds(userId, productId);
+    if ('status' in ids) return ids;
+    productMaps = ids;
+  }
   let fleets;
   if (fleetId) {
     const view = await getFleetForUser(userId, fleetId);
@@ -180,8 +188,9 @@ export async function waitingOnHumansForUser(userId: string, fleetId?: string): 
   }
   const out: FleetWaitingOnHumans[] = [];
   for (const f of fleets) {
-    const mapIds = waitingMaps(f.maps).map((m) => m.id);
-    const { summary } = await readFleetWaiting({ fleetId: f.id, fleetName: f.name, mapIds, fleetLevel: f.isOwner || f.hiddenMapCount === 0 });
+    const mapIds = waitingMaps(f.maps).map((m) => m.id).filter((id) => !productMaps || productMaps.has(id));
+    if (productMaps && mapIds.length === 0) continue;
+    const { summary } = await readFleetWaiting({ fleetId: f.id, fleetName: f.name, mapIds, fleetLevel: !productMaps && (f.isOwner || f.hiddenMapCount === 0) });
     out.push(summary);
   }
   return out;

@@ -2020,6 +2020,7 @@ function askQuery(opts: AskListOptions): string {
   if (opts.answerer) params.set('answerer', opts.answerer);
   if (opts.since) params.set('since', opts.since);
   if (opts.limit !== undefined) params.set('limit', String(opts.limit));
+  if (opts.productId) params.set('productId', opts.productId);
   const qs = params.toString();
   return qs ? `?${qs}` : '';
 }
@@ -2073,10 +2074,15 @@ export function fleetCheckBlockers(fleetId: string, by?: string): Promise<FleetC
   return request<FleetCheckResult>(`/api/fleets/${fleetId}/asks/fleet-check`, { method: 'POST', body: JSON.stringify(by ? { by } : {}) });
 }
 
+/** `?productId=` (Products 3/7) — nothing without one. */
+function productQuery(productId: string | undefined): string {
+  return productId ? `?productId=${encodeURIComponent(productId)}` : '';
+}
+
 /** list_pending_approvals (#494): one map, a fleet, or every map the key can view. */
-export function listPendingApprovals(scope: { mapId?: string; fleetId?: string }): Promise<PendingApprovalList> {
+export function listPendingApprovals(scope: { mapId?: string; fleetId?: string; productId?: string }): Promise<PendingApprovalList> {
   const base = scope.mapId ? `/api/maps/${scope.mapId}` : scope.fleetId ? `/api/fleets/${scope.fleetId}` : '/api';
-  return request<PendingApprovalList>(`${base}/approvals`);
+  return request<PendingApprovalList>(`${base}/approvals${productQuery(scope.productId)}`);
 }
 
 // ── Proposals (Contributions 1/5) ───────────────────────────────
@@ -2106,8 +2112,8 @@ export function decideProposal(mapId: string, nodeId: string, input: DecidePropo
 }
 
 /** waiting_on_humans: one fleet, or every fleet the key can see. */
-export function waitingOnHumans(fleetId?: string): Promise<WaitingOnHumansResult> {
-  return request<WaitingOnHumansResult>(fleetId ? `/api/fleets/${fleetId}/waiting-on-humans` : '/api/waiting-on-humans');
+export function waitingOnHumans(fleetId?: string, productId?: string): Promise<WaitingOnHumansResult> {
+  return request<WaitingOnHumansResult>(`${fleetId ? `/api/fleets/${fleetId}/waiting-on-humans` : '/api/waiting-on-humans'}${productQuery(productId)}`);
 }
 
 /** list_reporter_checks: one map, a fleet, or every map the key can view. */

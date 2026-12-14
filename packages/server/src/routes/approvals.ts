@@ -5,6 +5,7 @@
  *   GET  /api/approvals                              — every map the reader can view
  *   GET  /api/maps/:id/approvals                     — one map
  *   GET  /api/fleets/:id/approvals                   — a fleet's maps the reader can view
+ *        ?productId= on the two above (Products 3/7)  — only that product's maps (404 for a product the reader can't see)
  *   POST /api/maps/:id/nodes/:nodeId/approve         — { merge?, description?, expectedRevision?, askQuestions? }
  *   POST /api/maps/:id/nodes/:nodeId/reject          — { note?, closeIssue? }
  *   POST /api/maps/:id/nodes/:nodeId/ask-reporter    — { questions, expectedRevision? } → comment on the issue
@@ -57,13 +58,21 @@ function sendOutcome(reply: FastifyReply, out: ApprovalOutcome | ApprovalError) 
   return 'status' in out ? fail(reply, out) : reply.send(announceApproval(out));
 }
 
+type ProductQuery = { productId?: string };
+
+/** `?productId=` (Products 3/7): only that product's maps the reader can view. */
+function productScope(q: ProductQuery | undefined): { productId?: string } {
+  const id = typeof q?.productId === 'string' ? q.productId.trim() : '';
+  return id ? { productId: id } : {};
+}
+
 export async function approvalsRoutes(app: FastifyInstance): Promise<void> {
   // View on the map for the list, edit for a decision, :nodeId on that map (#403).
   guardMapRoutes(app, { nodeMapId: nodeDb.getNodeMapId });
 
-  app.get('/api/approvals', async (req, reply) => {
+  app.get<{ Querystring: ProductQuery }>('/api/approvals', async (req, reply) => {
     if (!req.userId) return unauthorized(reply);
-    const out = await listPendingApprovals(req.userId, {});
+    const out = await listPendingApprovals(req.userId, productScope(req.query));
     return 'status' in out ? fail(reply, out) : reply.send(out);
   });
 
@@ -73,9 +82,9 @@ export async function approvalsRoutes(app: FastifyInstance): Promise<void> {
     return 'status' in out ? fail(reply, out) : reply.send(out);
   });
 
-  app.get<{ Params: { id: string } }>('/api/fleets/:id/approvals', async (req, reply) => {
+  app.get<{ Params: { id: string }; Querystring: ProductQuery }>('/api/fleets/:id/approvals', async (req, reply) => {
     if (!req.userId) return unauthorized(reply);
-    const out = await listPendingApprovals(req.userId, { fleetId: req.params.id });
+    const out = await listPendingApprovals(req.userId, { fleetId: req.params.id, ...productScope(req.query) });
     return 'status' in out ? fail(reply, out) : reply.send(out);
   });
 

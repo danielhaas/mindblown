@@ -96,7 +96,7 @@ export const httpBackend: ToolBackend = {
   listAsksForMe: (mapId) => api.listAsksForMe(mapId),
   // ── Approvals (#494) ────────────────────────────────────────────
   listPendingApprovals: (scope) => api.listPendingApprovals(scope),
-  waitingOnHumans: (fleetId) => api.waitingOnHumans(fleetId),
+  waitingOnHumans: (fleetId, productId) => api.waitingOnHumans(fleetId, productId),
   // ── Proposals (Contributions 1/5) ───────────────────────────────
   listProposals: (mapId) => api.listProposals(mapId),
   getProposal: (mapId, nodeId) => api.getProposal(mapId, nodeId),

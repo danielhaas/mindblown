@@ -22,6 +22,7 @@ vi.mock('../api.js', async (importOriginal) => {
     fetchWaitingDocPrs: vi.fn(),
     decideDocPr: vi.fn(),
     decideProposals: vi.fn(),
+    listProducts: vi.fn(),
   };
 });
 
@@ -51,6 +52,7 @@ beforeEach(() => {
   m.fetchAllApprovals.mockResolvedValue(list([BETA_1, ALPHA_1, ALPHA_2]));
   m.fetchOpenProposals.mockResolvedValue({ items: [] });
   m.fetchWaitingDocPrs.mockResolvedValue({ items: [] });
+  m.listProducts.mockResolvedValue([]);
   useMindmapStore.setState({ currentMapId: null });
 });
 afterEach(cleanup);
@@ -418,5 +420,37 @@ describe('Docs changes waiting for a person', () => {
     const badge = await screen.findByTestId('approvals-badge');
     await waitFor(() => expect(badge.textContent).toBe('3 to approve'));
     expect(badge.style.flexShrink).toBe('0');
+  });
+});
+
+describe('ApprovalsPage: Product filter (Products 3/7)', () => {
+  const product = (id: string, name: string, mapIds: string[]) =>
+    ({ id, name, ownerId: 'u1', workspaceId: 'w', createdAt: 'x', isOwner: true, maps: mapIds.map((mid) => ({ id: mid, name: mid, computedProgress: 0, healthSignal: 'on_track', archivedAt: null })) }) as never;
+
+  it('no dropdown without products', async () => {
+    render(<ApprovalsPage />);
+    await screen.findAllByTestId('approval-group');
+    expect(screen.queryByTestId('product-filter')).toBeNull();
+  });
+
+  it('picking a product asks the server for it and hides the other product\'s projects', async () => {
+    m.listProducts.mockResolvedValue([product('pA', 'Shop', ['ma']), product('pB', 'Billing', ['mb'])]);
+    m.fetchOpenProposals.mockResolvedValue({ items: [proposal('pr1', { mapId: 'mb', mapName: 'Beta' })] });
+    render(<ApprovalsPage />);
+    const select = (await screen.findByTestId('product-filter')) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['All products', 'Billing', 'Shop']);
+    expect((await screen.findAllByTestId('approval-group')).map((g) => g.getAttribute('data-map-id'))).toEqual(['ma', 'mb']);
+    expect(await screen.findByTestId('proposal-group')).toBeTruthy();
+    expect(m.fetchAllApprovals).toHaveBeenLastCalledWith(null);
+
+    // Even before the server's answer lands, the other product's rows are gone.
+    fireEvent.change(select, { target: { value: 'pA' } });
+    await waitFor(() => expect(m.fetchAllApprovals).toHaveBeenLastCalledWith('pA'));
+    await waitFor(() => expect(screen.getAllByTestId('approval-group').map((g) => g.getAttribute('data-map-id'))).toEqual(['ma']));
+    // Proposals on the other product's map leave too.
+    expect(screen.queryByTestId('proposal-group')).toBeNull();
+
+    fireEvent.change(select, { target: { value: '' } });
+    await waitFor(() => expect(m.fetchAllApprovals).toHaveBeenLastCalledWith(null));
   });
 });

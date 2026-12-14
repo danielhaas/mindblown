@@ -7,15 +7,20 @@
 import { z } from 'zod';
 import type { FleetWaitingOnHumans, WaitingItem, WaitingOnHumansResult } from '@mindblown/core';
 import { defineTool } from '../spec.js';
+import { productIdSchema, productMaps } from './productScope.js';
 
 const LABEL = { decisions: 'decisions', steps: 'steps', prs: 'PRs to merge', approvals: 'approvals' } as const;
 
-function item(i: WaitingItem): string {
+/** `names` (a product read): map id → name, printed in front of each item. */
+type MapNames = ReadonlyMap<string, string> | null;
+
+function item(i: WaitingItem, names: MapNames): string {
   const node = i.nodeId && i.nodeId !== i.ref ? ` · node ${i.nodeId}` : '';
-  return `${i.ref} ${i.title.slice(0, 80)}${node}${i.since ? ` · since ${i.since.slice(0, 10)}` : ''}`;
+  const map = names && i.mapId ? `[${names.get(i.mapId) ?? i.mapId.slice(0, 8)}] ` : '';
+  return `${map}${i.ref} ${i.title.slice(0, 80)}${node}${i.since ? ` · since ${i.since.slice(0, 10)}` : ''}`;
 }
 
-function renderFleet(f: FleetWaitingOnHumans): string[] {
+function renderFleet(f: FleetWaitingOnHumans, names: MapNames): string[] {
   const w = f.workers;
   const state = f.idle
     ? `IDLE${f.idleSince ? ` since ${f.idleSince.slice(0, 16).replace('T', ' ')}` : ''}`
@@ -37,17 +42,17 @@ function renderFleet(f: FleetWaitingOnHumans): string[] {
     for (const k of ['decisions', 'steps', 'prs', 'approvals'] as const) {
       if (p.top[k].length === 0) continue;
       lines.push(`    ${LABEL[k]}:`);
-      for (const i of p.top[k]) lines.push(`    - ${item(i)}`);
+      for (const i of p.top[k]) lines.push(`    - ${item(i, names)}`);
     }
   }
   return lines;
 }
 
-export function renderWaitingOnHumans(res: WaitingOnHumansResult): string {
-  if (res.fleets.length === 0) return 'No fleets you can see.';
+export function renderWaitingOnHumans(res: WaitingOnHumansResult, names: MapNames = null): string {
+  if (res.fleets.length === 0) return names ? 'No fleet you can see works on this product.' : 'No fleets you can see.';
   const idle = res.fleets.filter((f) => f.idle && f.people.length > 0).length;
   const head = idle > 0 ? `${idle} of ${res.fleets.length} fleet(s) idle and waiting on a person.` : `${res.fleets.length} fleet(s); none idle waiting on a person.`;
-  return [head, ...res.fleets.flatMap((f) => ['', ...renderFleet(f)])].join('\n');
+  return [head, ...res.fleets.flatMap((f) => ['', ...renderFleet(f, names)])].join('\n');
 }
 
 export const waitingOnHumansTool = defineTool({
@@ -59,18 +64,21 @@ export const waitingOnHumansTool = defineTool({
     'PRs waiting for a human merge and proposed tickets waiting for approval',
     '(both the map owner\'s, or Dan\'s), the oldest 3 of each with ids (ask id,',
     'node id, PR owner/repo#n), and how many tickets they would unblock.',
-    'Read-only. Without fleetId: every fleet you can see. Act with answer_ask,',
+    'Read-only. Without fleetId: every fleet you can see; `productId` keeps that',
+    'product\'s maps (items list their map). Act with answer_ask,',
     'list_pending_approvals (approve on /?approvals), or merge the PR.',
   ].join('\n'),
   schema: {
     fleetId: z.string().optional().describe('One fleet (list_fleets); omit for every fleet you can see'),
+    productId: productIdSchema.describe('A product ID (list_products): count only its maps you can view; fleets without one are left out, fleet-level asks too'),
     person: z.string().min(1).max(100).optional().describe('Only this person\'s section — any name on the card (e.g. "Dan"; a map owner goes by their answerer_name), case-insensitive'),
   },
-  handler: async (backend, { fleetId, person }) => {
-    const res = await backend.waitingOnHumans(fleetId);
-    if (!person) return renderWaitingOnHumans(res);
+  handler: async (backend, { fleetId, productId, person }) => {
+    const res = productId ? await backend.waitingOnHumans(fleetId, productId) : await backend.waitingOnHumans(fleetId);
+    const names = productId ? new Map((await productMaps(backend, productId)).maps.map((m) => [m.id, m.name])) : null;
+    if (!person) return renderWaitingOnHumans(res, names);
     const who = person.trim().toLowerCase();
-    return renderWaitingOnHumans({ ...res, fleets: res.fleets.map((f) => ({ ...f, people: f.people.filter((p) => p.person.toLowerCase() === who) })) });
+    return renderWaitingOnHumans({ ...res, fleets: res.fleets.map((f) => ({ ...f, people: f.people.filter((p) => p.person.toLowerCase() === who) })) }, names);
   },
 });
 
