@@ -296,6 +296,23 @@ export interface ScheduleResult {
     toText: string;
     type: string;
   }>;
+  /**
+   * Products 6/7 — predecessors in another map of the product: their bar
+   * from their own map's schedule (first and last day), a fixed constraint
+   * here. mapId/mapName/text are null for a caller who cannot view that map.
+   * `behind`: health behind in its map, or projected past its due date.
+   */
+  foreignPredecessors?: Array<{
+    nodeId: string;
+    mapId: string | null;
+    mapName: string | null;
+    text: string | null;
+    done: boolean;
+    start: string;
+    end: string;
+    behind: boolean;
+    dependents: Array<{ nodeId: string; type: string; lag: number }>;
+  }>;
 }
 
 export interface VersionInfo {

@@ -2019,6 +2019,25 @@ export function restoreNode(
 
 // ── Schedule ─────────────────────────────────────────────────────
 
+/**
+ * Products 6/7 — a predecessor in another map of the product, as its own map
+ * schedules it: a fixed date here. mapId/mapName/text are null for a viewer
+ * who cannot view that map.
+ */
+export interface ForeignPredecessorBar {
+  nodeId: string;
+  mapId: string | null;
+  mapName: string | null;
+  text: string | null;
+  done: boolean;
+  /** First and last day (inclusive) of its bar. */
+  start: string;
+  end: string;
+  /** Behind in its own map (health, or projected past its due date). */
+  behind: boolean;
+  dependents: Array<{ nodeId: string; type: string; lag: number }>;
+}
+
 export interface ScheduleResponse {
   schedule: ScheduledNode[];
   criticalPath: CriticalPathResult;
@@ -2037,6 +2056,8 @@ export interface ScheduleResponse {
   workingCalendar?: { jurisdiction: string | null; holidays: string[] } | null;
   /** #664 — personal leave inside the projected work, per person / track. */
   leave?: ScheduleLeave[];
+  /** Products 6/7 — predecessors in other maps of the product, with their dates. */
+  foreignPredecessors?: ForeignPredecessorBar[];
   /** #664 — open leaves whose dates follow a person's leave: nodeId → userId. */
   nodeLeave?: Record<string, string>;
 }

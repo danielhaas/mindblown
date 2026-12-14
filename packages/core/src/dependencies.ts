@@ -159,7 +159,9 @@ function expandParentDependencies(nodes: Node[]): Node[] {
       if (!sourceIsParent && !targetIsParent) continue; // both leaves, nothing to expand
 
       const sourceLeaves = leafsOf(node.id);
-      const targetLeaves = leafsOf(dep.targetNodeId);
+      // A target outside this node list (another map's node, Products 6/7)
+      // stands for itself: the scheduler reads its bar from foreignBars.
+      const targetLeaves = nodeMap.has(dep.targetNodeId) ? leafsOf(dep.targetNodeId) : [dep.targetNodeId];
 
       if (sourceLeaves.length === 0 || targetLeaves.length === 0) continue;
 
@@ -231,6 +233,18 @@ export interface ScheduleConstraint {
 export interface ScheduleContext {
   effortUnit?: EffortUnit;
   hoursPerDay?: number;
+  /**
+   * Predecessors in another map (Products 6/7): their bar from their own
+   * map's schedule, in THIS schedule's units. A dependency on one is a
+   * fixed constraint (type and lag as usual); one not listed is ignored.
+   */
+  foreignBars?: Map<NodeId, ForeignBar>;
+}
+
+/** A node of another map as a fixed bar on this schedule's axis. */
+export interface ForeignBar {
+  computedStart: number;
+  computedEnd: number;
 }
 
 /** Days off as sorted, non-overlapping [start, end) intervals in scheduler units. */
@@ -657,7 +671,7 @@ export function schedule(
 
     // Dep constraints first — these don't depend on which track we pick.
     for (const dep of node.dependencies) {
-      const target = scheduled.get(dep.targetNodeId);
+      const target = scheduled.get(dep.targetNodeId) ?? context?.foreignBars?.get(dep.targetNodeId);
       if (!target) continue;
       let constraint: number;
       switch (dep.type) {

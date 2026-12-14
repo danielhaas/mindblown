@@ -9,6 +9,7 @@ import { recordMapFieldChanges } from './events.js';
 import { FLEET_RETIRED, FleetUserForbiddenError, isFleetUser } from './fleets.js';
 import type { MindMap, Node as CoreNode, StatusDef, PhaseDef, CustomFieldDef, LayoutMode, EffortUnit, Baseline, ProfilePolicy, AiPolicy, TrustPolicy, LintAutoFix, MergeRiskPolicy } from '@mindblown/core';
 import { capOnFleetConnect, clampFleetShare, clampFocusFactor, isAiPolicy, sanitizeLintAutoFix } from '@mindblown/core';
+import { withForeignSchedule } from '../lib/foreignSchedule.js';
 
 // ── Create ─────────────────────────────────────────────────────────
 
@@ -429,7 +430,8 @@ export async function createBaseline(mapId: string, name: string): Promise<{ map
   const data = await getMap(mapId);
   if (!data) return null;
 
-  const baseline = buildBaseline(await withMapLeave(data), name);
+  // The Gantt's dates, other maps' predecessors included (Products 6/7).
+  const baseline = buildBaseline(await withForeignSchedule(await withMapLeave(data)), name);
 
   const { kept, dropped } = capBaselines([...(data.map.baselines ?? []), baseline]);
 

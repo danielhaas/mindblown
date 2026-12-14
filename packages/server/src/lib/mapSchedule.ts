@@ -4,7 +4,7 @@
  * exactly what the Gantt shows.
  */
 import { schedule, criticalPath, capacityCriticalPath, clampFocusFactor, nodesInVersion, withoutParked, latestAskDates, leaveDaysOff, isFleetBuilt } from '@mindblown/core';
-import type { Baseline, ScheduleConstraint, ScheduleCalendars, DaysOff, NodeId, Node as CoreNode, MindMap, PersonLeave } from '@mindblown/core';
+import type { Baseline, ScheduleConstraint, ScheduleCalendars, DaysOff, NodeId, Node as CoreNode, MindMap, PersonLeave, ForeignBar, HealthSignal } from '@mindblown/core';
 import { mapDayMapper } from './holidays.js';
 
 export interface MapScheduleOptions {
@@ -25,8 +25,65 @@ export interface ScheduleLeave {
   days: string[];
 }
 
-/** `leave`: the people's leave (db/leave withMapLeave) — absent = nobody's leave applies. */
-export function computeMapSchedule(data: { map: MindMap; nodes: CoreNode[]; leave?: PersonLeave[] }, opts: MapScheduleOptions = {}) {
+/**
+ * A predecessor in another map of the product, as its own map schedules it
+ * (Products 6/7; lib/foreignSchedule): the bar's first and last day.
+ */
+export interface ForeignScheduled {
+  id: string;
+  mapId: string;
+  mapName: string;
+  text: string;
+  done: boolean;
+  /** First day of its bar. */
+  start: string;
+  /** Last day of its bar (inclusive) — its projected finish, or its close date when done. */
+  end: string;
+  health: HealthSignal;
+  /** Days its projection lands after its own due date (0 = not late). */
+  lateDays: number;
+}
+
+/**
+ * Other maps' bars on this map's axis (scheduler units): the first day → its
+ * offset, the last day → the boundary after it, through this map's calendar.
+ */
+export function foreignBarsOnAxis(
+  foreign: ForeignScheduled[],
+  mapper: { toOffset(date: Date | string): number },
+  unitsPerDay: number,
+): Map<NodeId, ForeignBar> {
+  const bars = new Map<NodeId, ForeignBar>();
+  for (const f of foreign) {
+    bars.set(f.id, {
+      computedStart: mapper.toOffset(f.start) * unitsPerDay,
+      computedEnd: mapper.toOffset(new Date(Date.parse(f.end) + 86_400_000)) * unitsPerDay,
+    });
+  }
+  return bars;
+}
+
+/** What get_schedule and the Gantt show of a predecessor in another map. */
+export interface ForeignPredecessorBar {
+  nodeId: string;
+  /** Null for a caller who cannot view that map (Products 5/7). */
+  mapId: string | null;
+  mapName: string | null;
+  text: string | null;
+  done: boolean;
+  start: string;
+  end: string;
+  /** Behind in its own map: health "behind", or projected past its due date. */
+  behind: boolean;
+  /** This map's nodes that wait on it. */
+  dependents: Array<{ nodeId: string; type: string; lag: number }>;
+}
+
+/**
+ * `leave`: the people's leave (db/leave withMapLeave) — absent = nobody's leave applies.
+ * `foreign`: predecessors in other maps with their dates (lib/foreignSchedule withForeignSchedule) — absent = none constrain.
+ */
+export function computeMapSchedule(data: { map: MindMap; nodes: CoreNode[]; leave?: PersonLeave[]; foreign?: ForeignScheduled[] }, opts: MapScheduleOptions = {}) {
   // Anchor day 0 of the schedule to the map's projectStartDate (or today).
   const projectStartDate = data.map.projectStartDate
     ? new Date(data.map.projectStartDate)
@@ -73,7 +130,9 @@ export function computeMapSchedule(data: { map: MindMap; nodes: CoreNode[]; leav
       .map((n) => {
         const kept: typeof n.dependencies = [];
         for (const dep of n.dependencies) {
-          if (inScope.has(dep.targetNodeId)) {
+          // A predecessor in another map (Products 6/7) is not in any
+          // version of this map — it stays, as a fixed date.
+          if (inScope.has(dep.targetNodeId) || !nodeById.has(dep.targetNodeId)) {
             kept.push(dep);
           } else {
             const target = nodeById.get(dep.targetNodeId);
@@ -188,8 +247,26 @@ export function computeMapSchedule(data: { map: MindMap; nodes: CoreNode[]; leav
     calendars = { tracks: workerIds.map(offOf), nodes: nodesOff, pinnedTrack };
   }
 
+  // ── Predecessors in other maps (Products 6/7) ─────────────
+  // Their bar from their own map's schedule, on this map's axis: first day
+  // → its offset, last day → the boundary after it.
+  const foreignBars = foreignBarsOnAxis(data.foreign ?? [], mapper, unitsPerDay);
+  const foreignPredecessors: ForeignPredecessorBar[] = (data.foreign ?? []).map((f) => ({
+    nodeId: f.id,
+    mapId: f.mapId,
+    mapName: f.mapName,
+    text: f.text,
+    done: f.done,
+    start: f.start,
+    end: f.end,
+    behind: !f.done && (f.health === 'behind' || f.lateDays > 0),
+    dependents: scopedNodes.flatMap((n) =>
+      n.dependencies.filter((d) => d.targetNodeId === f.id).map((d) => ({ nodeId: n.id, type: d.type, lag: d.lag })),
+    ),
+  })).filter((f) => f.dependents.length > 0);
+
   const tracks = new Map<NodeId, number>();
-  const scheduled = schedule(scopedNodes, 0, constraints, undefined, effectiveWorkers, todayDay, completedAtByNodeId, tracks, calendars);
+  const scheduled = schedule(scopedNodes, 0, constraints, foreignBars.size > 0 ? { foreignBars } : undefined, effectiveWorkers, todayDay, completedAtByNodeId, tracks, calendars);
   // The critical path is the chain that decides the projected end UNDER
   // the worker count (#112); the dependency-only CPM stays available for
   // callers that want the plan's logical chain regardless of capacity.
@@ -308,6 +385,7 @@ export function computeMapSchedule(data: { map: MindMap; nodes: CoreNode[]; leav
     focusFactor: clampFocusFactor(data.map.focusFactor),
     versionId: versionId ?? null,
     crossVersionDependencies: versionId ? crossVersionDependencies : [],
+    foreignPredecessors,
     dueViolations,
     // Null = offsets are calendar days. Otherwise offsets are working days
     // (Mon–Fri minus these dates) — build the same mapper with
@@ -333,7 +411,7 @@ export function computeMapSchedule(data: { map: MindMap; nodes: CoreNode[]; leav
  * fields plus its projected bar, so the ghost bars carry the whole committed
  * plan, not only the nodes someone pinned by hand.
  */
-export function buildBaseline(data: { map: MindMap; nodes: CoreNode[]; leave?: PersonLeave[] }, name: string, now: Date = new Date()): Baseline {
+export function buildBaseline(data: Parameters<typeof computeMapSchedule>[0], name: string, now: Date = new Date()): Baseline {
   const projection = computeMapSchedule(data);
   const projected = new Map(projection.schedule.map((s) => [s.nodeId, s]));
   const nodes: Baseline['nodes'] = {};

@@ -89,7 +89,7 @@ export {
   foreignPredecessorLabel,
   dependencyTargetText,
 } from './dependencies.js';
-export type { ScheduleConstraint, ScheduleContext, ScheduleCalendars, DaysOff, ForeignDone, ForeignPredecessor } from './dependencies.js';
+export type { ScheduleConstraint, ScheduleContext, ForeignBar, ScheduleCalendars, DaysOff, ForeignDone, ForeignPredecessor } from './dependencies.js';
 export { endOverDaysOff } from './dependencies.js';
 
 // Personal leave (#664)
