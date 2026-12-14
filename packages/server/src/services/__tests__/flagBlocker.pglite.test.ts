@@ -15,7 +15,7 @@ vi.mock('../../routes/nodes.js', () => ({ syncNodeToGitHub: vi.fn(async () => {}
 vi.mock('../../lib/githubContext.js', () => ({ getGitHubContextForMap: vi.fn(async () => null) }));
 
 import { db } from '../../db/connection.js';
-import { users, workspaces, maps, nodes, fleets } from '../../db/schema.js';
+import { users, workspaces, maps, nodes, fleets, products } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import * as nodeDb from '../../db/nodes.js';
 import { flagBlocker, classifyUnkindedBlockers, FlagBlockerError, mapOwnerAnswerer } from '../flagBlocker.js';
@@ -197,6 +197,70 @@ describe('a blocker without a kind', () => {
     const after = await row(ticket.id);
     expect(after.blockedReason).toBeNull();
     expect(after.dependencies).toEqual([{ targetNodeId: api.id, type: 'FS', lag: 0 }]);
+  });
+
+  describe('naming a ticket of a sibling map of the product (Products 7/7)', () => {
+    /** A second map "api" (acme/api) in a product with the seeded map: #42 open, #9 done. */
+    async function seedSibling() {
+      const base = await seed();
+      const [product] = await db.insert(products).values({ workspaceId: base.map.workspaceId, name: 'P', ownerId: base.user.id }).returning();
+      await db.update(maps).set({ productId: product.id, githubRepoOwner: 'o', githubRepoName: 'r' }).where(eq(maps.id, base.map.id));
+      const [apiMap] = await db
+        .insert(maps)
+        .values({ workspaceId: base.map.workspaceId, name: 'API', createdBy: base.user.id, productId: product.id, githubRepoOwner: 'acme', githubRepoName: 'api' })
+        .returning();
+      const [root] = await db.insert(nodes).values({ mapId: apiMap.id, text: 'root', createdBy: base.user.id }).returning();
+      const ext = (n: number, pr = false) => [
+        { provider: 'github', externalId: `acme/api#${n}`, url: `https://github.com/acme/api/${pr ? 'pull' : 'issues'}/${n}`, syncEnabled: false, lastSyncedAt: null, isPullRequest: pr },
+      ];
+      const add = async (text: string, extra: Partial<typeof nodes.$inferInsert>) =>
+        (await db.insert(nodes).values({ mapId: apiMap.id, parentId: root.id, text, createdBy: base.user.id, status: 'todo', ...extra }).returning())[0];
+      const open = await add('Add the refund endpoint', { externalLinks: ext(42) });
+      const pr = await add('Refund endpoint PR', { externalLinks: ext(17, true), status: 'in_progress' });
+      const done = await add('Old endpoint', { externalLinks: ext(9), status: 'done', percentComplete: 100 });
+      return { ...base, apiMap, open, pr, done };
+    }
+
+    it('"api#42" / "api PR #17" → a dependency on that map\'s node, the blocker goes', async () => {
+      const { map, ticket, api, open, pr } = await seedSibling();
+      await nodeDb.updateNode(ticket.id, { blockedReason: 'waiting for api#42' });
+      await nodeDb.updateNode(api.id, { blockedReason: 'needs the API change in api PR #17' });
+      const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: new Date(Date.now() + 2 * HOUR) });
+      expect(m.items.find((i) => i.nodeId === ticket.id)?.plan).toEqual({ kind: 'waits-on', targetNodeId: open.id, targetText: 'Add the refund endpoint' });
+      expect(m.items.find((i) => i.nodeId === api.id)?.plan).toEqual({ kind: 'waits-on', targetNodeId: pr.id, targetText: 'Refund endpoint PR' });
+      expect(m.items.every((i) => !i.error)).toBe(true);
+      const after = await row(ticket.id);
+      expect(after.blockedReason).toBeNull();
+      expect(after.blockerInfo).toBeNull();
+      expect(after.dependencies).toEqual([{ targetNodeId: open.id, type: 'FS', lag: 0 }]);
+      expect((await row(api.id)).dependencies).toEqual([{ targetNodeId: pr.id, type: 'FS', lag: 0 }]);
+    });
+
+    it('a repo outside the product → a question to the owner, as before', async () => {
+      const { map, ticket } = await seedSibling();
+      await nodeDb.updateNode(ticket.id, { blockedReason: 'waiting for other/api#42 — still needed?' });
+      const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: new Date(Date.now() + 2 * HOUR) });
+      expect(m.items[0].plan).toEqual({ kind: 'question', answerer: 'Dan' });
+      const after = await row(ticket.id);
+      expect(after.dependencies).toEqual([]);
+      expect(after.blockerInfo).toEqual({ kind: 'question', answerer: 'Dan', auto: true });
+    });
+
+    it('a closed/done target → no dependency', async () => {
+      const { map, ticket } = await seedSibling();
+      await nodeDb.updateNode(ticket.id, { blockedReason: 'acme/api#9 — still needed?' });
+      const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: new Date(Date.now() + 2 * HOUR) });
+      expect(m.items[0].plan.kind).toBe('question');
+      expect((await row(ticket.id)).dependencies).toEqual([]);
+    });
+
+    it('a map in no product: the sibling repo is not looked at', async () => {
+      const { map, ticket } = await seedSibling();
+      await db.update(maps).set({ productId: null }).where(eq(maps.id, map.id));
+      await nodeDb.updateNode(ticket.id, { blockedReason: 'waiting for api#42?' });
+      const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: new Date(Date.now() + 2 * HOUR) });
+      expect(m.items[0].plan.kind).toBe('question');
+    });
   });
 
   it('naming only a finished ticket: a question only when the text asks one', async () => {
