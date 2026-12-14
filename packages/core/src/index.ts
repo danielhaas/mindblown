@@ -539,6 +539,7 @@ export {
   blockerRefs,
   waitedOnNode,
   classifyUnkinded,
+  readsAsQuestion,
   buildQuestionAsk,
   buildExternalAsk,
   externalAnswerAction,

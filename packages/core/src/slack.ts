@@ -109,6 +109,8 @@ export interface SlackItem {
   nodeIds?: string[];
   /** The AI check's badge on an ask, "Probably obsolete: <reason>" — a context line next to the buttons. */
   obsoleteHint?: string | null;
+  /** A person's step (a needs-human ticket, an ops task), not a question: headed "Step for you" (#853). */
+  step?: boolean;
 }
 
 /**
@@ -191,6 +193,7 @@ export function askSlackItems(
     out.push({
       ...(nodeId ? { nodeIds: [nodeId] } : {}),
       ...(r.obsoleteHint ? { obsoleteHint: obsoleteHintText(r.obsoleteHint) } : {}),
+      ...(r.ask.hint === 'ops-task' || r.ask.id.startsWith(STEP_ASK_PREFIX) ? { step: true } : {}),
       key: `ask:${mapId ?? `fleet:${fleet.id}`}:${r.ask.id}`,
       kind: 'ask',
       ref: { kind: 'ask', fleetId: fleet.id, mapId, askId: r.ask.id },
@@ -559,21 +562,23 @@ export function slackItemMessage(
   opts: { interactive?: boolean; channel?: { sub: string; answerer: string | null; mention?: string[] } } = {},
 ): SlackMessage {
   // In a team channel (#692) the question is for someone named, not "you"; an approval (#714) for whoever may decide.
+  // A person's step is headed as one (#853): "Question for you" over a to-do read as if something were asked.
+  const noun = item.step ? 'Step' : 'Question';
   const head =
     item.kind === 'approval'
       ? opts.channel
         ? 'Ticket waiting for approval'
         : 'Ticket waiting for your approval'
       : opts.channel
-        ? `Question${opts.channel.answerer ? ` for ${opts.channel.answerer}` : ''}`
+        ? `${noun}${opts.channel.answerer ? ` for ${opts.channel.answerer}` : ''}`
         : item.kind === 'pr'
           ? 'PR waiting for you'
           : item.kind === 'deploy'
             ? 'Deploy'
-          : 'Question for you';
+          : `${noun} for you`;
   // The answerer in the channel (#855): an @-mention, so Slack notifies them as a DM would.
   const mention = item.kind === 'ask' ? (opts.channel?.mention ?? []).filter((u) => /^[UW][A-Z0-9]+$/.test(u)) : [];
-  const at = mention.length > 0 ? `Question for ${mention.map((u) => `<@${u}>`).join(' ')}` : null;
+  const at = mention.length > 0 ? `${noun} for ${mention.map((u) => `<@${u}>`).join(' ')}` : null;
   const lines = [`${at ? `*${at}*` : `*${slackEscape(head)}*`} · ${slackEscape(item.groupName)}`];
   if (item.title) lines.push(`*${slackEscape(item.title)}*`);
   if (item.kind === 'ask' || item.kind === 'pr' || item.kind === 'deploy') lines.push(slackEscape(item.question));
