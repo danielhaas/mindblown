@@ -179,7 +179,39 @@ async function findNodeInMapByExternalId(
       return { id: row.id, parentId: (row.parentId as string | null) ?? null };
     }
   }
-  return null;
+  return findNodeMovedAwayFromMap(tx, mapId, externalId);
+}
+
+/**
+ * A node moved out of this map by move_node_to_map keeps its issue link
+ * with sync off (moveToMap.ts) — the issue is still planned, only in
+ * another map of the workspace. Without this, the catch-up re-imported
+ * the issue every round (12.12.2026: "#N #N … title" copies). A synced
+ * link in another map is not a match: that map plans the repo too and
+ * keeps its own node.
+ */
+async function findNodeMovedAwayFromMap(
+  tx: { select: typeof db.select },
+  mapId: string,
+  externalId: string,
+): Promise<{ id: string; parentId: string | null } | null> {
+  const rows = await tx
+    .select({ id: nodes.id, mapId: nodes.mapId, parentId: nodes.parentId, externalLinks: nodes.externalLinks })
+    .from(nodes)
+    .where(and(ne(nodes.mapId, mapId), nodeDb.notDeleted, linksAnyExternalId([externalId])));
+  const candidates = rows.filter((row) =>
+    ((row.externalLinks as ExternalLink[]) ?? []).some(
+      (l) => isForgeLink(l) && l.externalId === externalId && l.syncEnabled === false,
+    ),
+  );
+  if (candidates.length === 0) return null;
+  const [source] = await tx.select({ workspaceId: maps.workspaceId }).from(maps).where(eq(maps.id, mapId));
+  if (!source) return null;
+  const sameWorkspace = new Set(
+    (await tx.select({ id: maps.id }).from(maps).where(eq(maps.workspaceId, source.workspaceId))).map((m) => m.id as string),
+  );
+  const hit = candidates.find((row) => sameWorkspace.has(row.mapId as string));
+  return hit ? { id: hit.id as string, parentId: (hit.parentId as string | null) ?? null } : null;
 }
 
 /**
@@ -1813,6 +1845,20 @@ export async function ingestNewIssuesForRepo(
   const targets = await findIngestTargetMaps(target.owner, target.repo);
   if (targets.length === 0) return summary;
 
+  // No Inbox for a slice that cannot make a node (only PRs, or closed
+  // issues outside the window — or nothing at all, a newly connected
+  // repo's first catch-up): an empty Inbox node only raised a
+  // "needs a brief" ask.
+  const window = opts.allowClosedWithinDays ?? 0;
+  const importable = issues.some(
+    (i) => !i.pull_request && (i.state !== 'closed' || (window > 0 && isClosedWithinWindow(i, window))),
+  );
+  if (!importable) {
+    summary.skipped += issues.length * targets.length;
+    for (const t of targets) summary.perMap[t.mapId] = 0;
+    return summary;
+  }
+
   for (const t of targets) {
     summary.perMap[t.mapId] = 0;
     let inboxId: string;
@@ -2019,6 +2065,8 @@ export async function backfillMap(
   const total = candidates.length;
   const slice = candidates.slice(0, maxToImport);
   const createdBy = opts.createdBy ?? (mapRow.createdBy as string);
+  // Nothing to import: no empty Inbox node.
+  if (slice.length === 0) return { imported: 0, total, capped: false, errored: 0 };
 
   const inboxId = await ensureInboxNode(mapId, createdBy);
 

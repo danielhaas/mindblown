@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import type { ExternalLink, LinkedPrState, Node } from '@mindblown/core';
 import {
   updateGitHubIssue,
+  issueTitleFromNodeText,
   reopenGitHubIssue,
   findClosingPrsForIssue,
   probeIssueLanded,
@@ -155,6 +156,23 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('updateGitHubIssue — title', () => {
+  // 12.12.2026: the pushed `#N title` came back on the next ingest as
+  // `#N #N title`, one more prefix per round.
+  it('strips the leading "#<issue number> " from the node text', async () => {
+    await updateGitHubIssue(node({ text: '#6096 Foo' }), LINK, FORGE);
+    expect(sentPatch().title).toBe('Foo');
+  });
+
+  it('strips a repeated prefix, but not another number or a mid-text one', async () => {
+    expect(issueTitleFromNodeText('#42 #42 #42 Foo', 42)).toBe('Foo');
+    expect(issueTitleFromNodeText('#420 Foo', 42)).toBe('#420 Foo');
+    expect(issueTitleFromNodeText('#7 Foo', 42)).toBe('#7 Foo');
+    expect(issueTitleFromNodeText('Fix #42 Foo', 42)).toBe('Fix #42 Foo');
+    expect(issueTitleFromNodeText('#42', 42)).toBe('#42');
+  });
+});
+
 describe('updateGitHubIssue — issue state vs. linked PR', () => {
   it('does not touch the issue state while the linked PR is still open', async () => {
     await updateGitHubIssue(
@@ -184,7 +202,8 @@ describe('updateGitHubIssue — issue state vs. linked PR', () => {
     );
 
     const patch = sentPatch();
-    expect(patch.title).toBe('#6096 Upward multi-hop controlling-person look-through');
+    // The `#6096 ` display prefix is MindBlown's, not the issue's title.
+    expect(patch.title).toBe('Upward multi-hop controlling-person look-through');
     expect(patch.labels).toEqual(['compliance']);
   });
 

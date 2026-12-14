@@ -41,13 +41,14 @@ type DbState = {
     triageEnabled?: boolean;
     name?: string;
     description?: string | null;
+    workspaceId?: string;
   }>;
   // nodeId → row{id, mapId, parentId, externalLinks, text?, description?, childrenOrder?}
   nodes: Map<string, {
     id: string;
     mapId: string;
     parentId: string | null;
-    externalLinks: Array<{ provider: string; externalId: string }>;
+    externalLinks: Array<{ provider: string; externalId: string; syncEnabled?: boolean }>;
     text?: string;
     description?: unknown;
     childrenOrder?: string[];
@@ -125,7 +126,7 @@ function buildChain(): {
         githubRepoOwner: 'owner',
         githubRepoName: 'repo',
         autoImportNewIssues: true,
-        workspaceId: 'ws',
+        workspaceId: m.workspaceId ?? 'ws',
         // Triage (#92, #93): default false unless the test fixture
         // opts in. Map name/description default to empty so the
         // mapContext builder has something to render.
@@ -901,6 +902,48 @@ describe('ensureNodeForIssue', () => {
     expect(createNodeCalls.length).toBe(1);
   });
 
+  // 12.12.2026: move_node_to_map took the node away, the catch-up found no
+  // node in the source map and re-imported the issue every round.
+  it('an issue whose node was moved to another map counts as present: skipped_exists, no new node', async () => {
+    dbState.maps.set('m1', { rootNodeId: 'root-1', inboxId: 'inbox-1', createdBy: 'u1' });
+    dbState.maps.set('m2', { rootNodeId: 'root-2', inboxId: null, createdBy: 'u1' });
+    dbState.nodes.set('inbox-1', { id: 'inbox-1', mapId: 'm1', parentId: 'root-1', externalLinks: [] });
+    const ctx = { owner: 'owner', repo: 'repo', createdBy: 'u1' };
+
+    const first = await ensureNodeForIssue('m1', 'inbox-1', issue(42, { title: 'Foo' }), ctx);
+    expect(first.status).toBe('created');
+    // What moveNodeToMap does to a node whose link is not in the target's repo.
+    const moved = dbState.nodes.get(first.nodeId!)!;
+    moved.mapId = 'm2';
+    moved.parentId = 'root-2';
+    moved.externalLinks = moved.externalLinks.map((l) => ({ ...l, syncEnabled: false }));
+
+    const edited = issue(42, { title: '#42 Foo', updated_at: new Date(Date.now() + 60_000).toISOString() });
+    const again = await ensureNodeForIssue('m1', 'inbox-1', edited, ctx);
+    expect(again).toMatchObject({ status: 'skipped_exists', nodeId: first.nodeId });
+    expect(createNodeCalls.length).toBe(1);
+  });
+
+  it('a synced link in another map is that map\'s own node: this map still imports', async () => {
+    dbState.maps.set('m1', { rootNodeId: 'root-1', inboxId: 'inbox-1', createdBy: 'u1' });
+    dbState.maps.set('m2', { rootNodeId: 'root-2', inboxId: null, createdBy: 'u1' });
+    dbState.nodes.set('inbox-1', { id: 'inbox-1', mapId: 'm1', parentId: 'root-1', externalLinks: [] });
+    dbState.nodes.set('other', { id: 'other', mapId: 'm2', parentId: 'root-2', externalLinks: [{ provider: 'github', externalId: 'owner/repo#42', syncEnabled: true }] });
+
+    const result = await ensureNodeForIssue('m1', 'inbox-1', issue(42), { owner: 'owner', repo: 'repo', createdBy: 'u1' });
+    expect(result.status).toBe('created');
+  });
+
+  it("a sync-off link in another workspace's map does not count", async () => {
+    dbState.maps.set('m1', { rootNodeId: 'root-1', inboxId: 'inbox-1', createdBy: 'u1' });
+    dbState.maps.set('elsewhere', { rootNodeId: 'root-x', inboxId: null, createdBy: 'u9', workspaceId: 'ws-other' });
+    dbState.nodes.set('inbox-1', { id: 'inbox-1', mapId: 'm1', parentId: 'root-1', externalLinks: [] });
+    dbState.nodes.set('foreign', { id: 'foreign', mapId: 'elsewhere', parentId: 'root-x', externalLinks: [{ provider: 'github', externalId: 'owner/repo#42', syncEnabled: false }] });
+
+    const result = await ensureNodeForIssue('m1', 'inbox-1', issue(42), { owner: 'owner', repo: 'repo', createdBy: 'u1' });
+    expect(result.status).toBe('created');
+  });
+
   it('with allowClosedWithinDays=30, closed-recent issue → status=done, pct=100', async () => {
     dbState.maps.set('m1', { rootNodeId: 'root-1', inboxId: 'inbox-1', createdBy: 'u1' });
     dbState.nodes.set('inbox-1', { id: 'inbox-1', mapId: 'm1', parentId: 'root-1', externalLinks: [] });
@@ -1132,6 +1175,20 @@ describe('ingestNewIssuesForRepo', () => {
     expect(summary.created).toBe(4);
     // Inbox creation also runs through createNode.
     expect(createNodeCalls.length).toBe(2 /* inboxes */ + 4 /* issues */);
+  });
+
+  it('a first catch-up with nothing to import creates no Inbox node', async () => {
+    dbState.maps.set('m1', { rootNodeId: 'root-1', inboxId: null, createdBy: 'u1' });
+
+    const empty = await ingestNewIssuesForRepo({ owner: 'owner', repo: 'repo' }, []);
+    const closedOnly = await ingestNewIssuesForRepo(
+      { owner: 'owner', repo: 'repo' },
+      [issue(10, { state: 'closed', closed_at: new Date().toISOString() }), issue(11, { pull_request: { merged_at: null } })],
+    );
+
+    expect(empty.created).toBe(0);
+    expect(closedOnly).toMatchObject({ created: 0, skipped: 2, errored: 0 });
+    expect(createNodeCalls.length).toBe(0);
   });
 
   it('returns zero work when no map is opted in', async () => {
@@ -1445,6 +1502,24 @@ describe('ensureNodeForIssue — triage fork', () => {
     // LLM tokens.
     expect(triageMockCalls.length).toBe(0);
     expect(dbState.triageDecisions.size).toBe(0);
+  });
+
+  it('triage: a node moved to another map (link kept, sync off) short-circuits to skipped_exists, no LLM call', async () => {
+    dbState.maps.set('m1', { rootNodeId: 'root-1', inboxId: 'inbox-1', createdBy: 'u1', triageEnabled: true });
+    dbState.maps.set('m2', { rootNodeId: 'root-2', inboxId: null, createdBy: 'u1' });
+    dbState.nodes.set('inbox-1', { id: 'inbox-1', mapId: 'm1', parentId: 'root-1', externalLinks: [] });
+    dbState.nodes.set('moved', {
+      id: 'moved',
+      mapId: 'm2',
+      parentId: 'root-2',
+      externalLinks: [{ provider: 'github', externalId: 'owner/repo#105', syncEnabled: false }],
+    });
+
+    const result = await ensureNodeForIssue('m1', 'inbox-1', issue(105, { title: '#105 Edited' }), ctx);
+
+    expect(result).toMatchObject({ status: 'skipped_exists', nodeId: 'moved' });
+    expect(triageMockCalls.length).toBe(0);
+    expect(createNodeCalls.length).toBe(0);
   });
 
   // mindblown#99 fix 2 — `issues.edited` (or any re-triage trigger)
