@@ -9,6 +9,9 @@
  *     released ("became a container") and a fleet worker's blocker on it
  *     goes; a person's stays. The claimer adding a child keeps its claim,
  *     and a session that is not a fleet worker keeps it whoever adds one.
+ *   - a worker note written after the release (15.12.2026: the worker's
+ *     write raced it) is refused on the container; a person's blocker is
+ *     stored. update_node / PUT and flag_blocker alike.
  *
  * Real createNode / getNextTicket / readyNodes on PGlite; only the
  * websocket fan-out is stubbed.
@@ -24,7 +27,8 @@ import { BLOCKED_TAG, JUST_FILED_GRACE_MS } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { users, workspaces, maps, nodes, changeEvents } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
-import { createNode, getNode, releasedParentOf, updateNode } from '../../db/nodes.js';
+import { createNode, getNode, releasedParentOf, updateNode, WorkerNoteOnContainerError } from '../../db/nodes.js';
+import { flagBlocker } from '../flagBlocker.js';
 import { getNextTicket, readyNodes } from '../orchestration.js';
 
 const brief = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Build it.' }] }] };
@@ -150,5 +154,42 @@ describe('just filed: the fleet waits 2 minutes (PGlite)', () => {
     const child = await file(parent.id, 'CSV export');
     expect(releasedParentOf(child)).toBeNull();
     expect((await getNode(parent.id))!.blockedReason).toBe('Fleet worker host:worker-4:default: CI failed on PR #9');
+  });
+
+  it('a worker note written after the release does not come back on the container (15.12.2026)', async () => {
+    const { map, root, file } = await seed();
+    const session = 'gamora-loke:slot1:fleet-worker';
+    const note = `Fleet worker ${session}: no CI reported on PR #734 … Merge it by hand.`;
+    const ticket = await file(root.id, 'Ship the operator');
+    await updateNode(ticket.id, { claimedBySession: session, claimedAt: new Date().toISOString(), blockedReason: note, tags: [BLOCKED_TAG] });
+
+    await file(ticket.id, 'Audit action scripts');
+    expect((await getNode(ticket.id))!.blockedReason).toBeNull();
+
+    // The worker, still running, writes its note again: update_node / PUT …
+    await expect(updateNode(ticket.id, { blockedReason: note, tagsAppend: [BLOCKED_TAG] })).rejects.toBeInstanceOf(WorkerNoteOnContainerError);
+    // … and flag_blocker.
+    await expect(flagBlocker(map.id, ticket.id, { reason: note }, null)).rejects.toBeInstanceOf(WorkerNoteOnContainerError);
+    const after = (await getNode(ticket.id))!;
+    expect(after.blockedReason).toBeNull();
+    expect(after.tags).not.toContain(BLOCKED_TAG);
+
+    // A person's blocker on the same container is stored.
+    await updateNode(ticket.id, { blockedReason: 'Waiting on the LOKE contract' });
+    expect((await getNode(ticket.id))!.blockedReason).toBe('Waiting on the LOKE contract');
+    const flagged = await flagBlocker(map.id, ticket.id, { reason: 'Legal has to sign off first' }, null);
+    expect(flagged.node.blockedReason).toBe('Legal has to sign off first');
+  });
+
+  it('a worker note still goes onto a leaf, and onto a container its worker holds the claim on', async () => {
+    const { root, file } = await seed();
+    const leaf = await file(root.id, 'Leaf');
+    const note = 'Fleet worker host:slot1:fleet-worker: CI failed on PR #9';
+    expect((await updateNode(leaf.id, { blockedReason: note }))!.blockedReason).toBe(note);
+
+    const own = await file(root.id, 'Own breakdown');
+    await updateNode(own.id, { claimedBySession: 'host:slot1:fleet-worker', claimedAt: new Date().toISOString() });
+    await file(own.id, 'Part 1', 'host:slot1:fleet-worker');
+    expect((await updateNode(own.id, { blockedReason: note }))!.blockedReason).toBe(note);
   });
 });

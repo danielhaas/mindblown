@@ -32,7 +32,7 @@ vi.mock('@mindblown/integrations', () => ({ updateGitHubIssue: vi.fn(), getGitHu
 vi.mock('../integrations.js', () => ({ getGitHubContextForMap: vi.fn(async () => null) }));
 
 import { nodeRoutes } from '../nodes.js';
-import { DoneProgressConflictError, RevisionConflictError } from '../../db/nodes.js';
+import { DoneProgressConflictError, RevisionConflictError, WorkerNoteOnContainerError } from '../../db/nodes.js';
 
 async function patch(payload: unknown) {
   const app: FastifyInstance = Fastify({ logger: false });
@@ -102,5 +102,11 @@ describe('PATCH /nodes/bulk (#115)', () => {
     mocks.updateNode.mockRejectedValueOnce(new DoneProgressConflictError('done', 50));
     const res = await patch({ updates: [{ id: 'a', fields: { status: 'done', percentComplete: 50 } }] });
     expect(res.json().results[0]).toMatchObject({ ok: false, status: 400, error: { code: 'DONE_PROGRESS_CONFLICT' } });
+  });
+  it('a worker note refused on a container is that item\'s 409 WORKER_NOTE_ON_CONTAINER (PUT shares the path)', async () => {
+    mocks.updateNode.mockRejectedValueOnce(new WorkerNoteOnContainerError('a'));
+    const res = await patch({ updates: [{ id: 'a', fields: { blockedReason: 'Fleet worker h:slot1:fleet-worker: merge PR #734 by hand' } }] });
+    expect(res.json().results[0]).toMatchObject({ ok: false, status: 409, error: { code: 'WORKER_NOTE_ON_CONTAINER' } });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 });

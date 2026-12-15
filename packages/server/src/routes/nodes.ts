@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import * as nodeDb from '../db/nodes.js';
-import { DependencyValidationError, DoneProgressConflictError, ParentValidationError, PhaseIdValidationError, RequirementIdConflictError, RevisionConflictError, TagsModeConflictError } from '../db/nodes.js';
+import { DependencyValidationError, DoneProgressConflictError, ParentValidationError, PhaseIdValidationError, RequirementIdConflictError, RevisionConflictError, TagsModeConflictError, WorkerNoteOnContainerError } from '../db/nodes.js';
 import * as mapDb from '../db/maps.js';
 import * as events from '../db/events.js';
 import { unblockNode, UnblockNotFoundError } from '../services/unblock.js';
@@ -1015,6 +1015,9 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
         if (err instanceof DependencyValidationError) {
           return reply.status(400).send({ error: { code: 'DEPENDENCY_INVALID', message: await dependencyErrorForUser(err, req.userId) } });
         }
+        if (err instanceof WorkerNoteOnContainerError) {
+          return reply.status(409).send({ error: { code: 'WORKER_NOTE_ON_CONTAINER', message: err.message } });
+        }
         throw err;
       }
     },
@@ -1181,6 +1184,9 @@ async function applyNodeUpdate(
     }
     if (err instanceof DoneProgressConflictError) {
       return { ok: false, status: 400, error: { code: 'DONE_PROGRESS_CONFLICT', message: err.message } };
+    }
+    if (err instanceof WorkerNoteOnContainerError) {
+      return { ok: false, status: 409, error: { code: 'WORKER_NOTE_ON_CONTAINER', message: err.message } };
     }
     if (err instanceof RevisionConflictError) {
       return {

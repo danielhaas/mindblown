@@ -182,6 +182,24 @@ export function isWorkerNote(blockedReason: string | null | undefined): boolean 
   return WORKER_WAIT_NOTE.test((blockedReason ?? '').trim());
 }
 
+/**
+ * A fleet worker's note sent to a node that has children and no claim — a
+ * container (`releaseNewContainer`). On it the note would hold the whole
+ * subtree; the write that raced the release (15.12.2026, loke-support#733)
+ * brought it back. Refused (→ 409) so the worker sees it was not applied.
+ * A blocker a person writes is not a worker note and goes through.
+ */
+export class WorkerNoteOnContainerError extends Error {
+  constructor(nodeId: string) {
+    super(
+      `Node ${nodeId} has children and no claim: a fleet worker's blocker note is not stored on a container — ` +
+        `it would hold every ticket below it. The write was not applied. The children are the work; ` +
+        `flag the blocker on the child it concerns, or have a person set it on the container.`,
+    );
+    this.name = 'WorkerNoteOnContainerError';
+  }
+}
+
 // ── Phase reference validation ────────────────────────────────────
 //
 // `nodes.phase_id` references a PhaseDef.id in `maps.phases` (jsonb,
@@ -803,6 +821,22 @@ export async function updateNode(
   // Validate dependencies if provided
   if (input.dependencies !== undefined) {
     await validateDependencies(nodeId, input.dependencies, handle);
+  }
+
+  // A worker note does not go onto a container (WorkerNoteOnContainerError).
+  if (isWorkerNote(input.blockedReason)) {
+    const [cur] = await handle
+      .select({ claimedBySession: nodes.claimedBySession })
+      .from(nodes)
+      .where(and(eq(nodes.id, nodeId), notDeleted));
+    if (cur && cur.claimedBySession == null) {
+      const [child] = await handle
+        .select({ id: nodes.id })
+        .from(nodes)
+        .where(and(eq(nodes.parentId, nodeId), notDeleted))
+        .limit(1);
+      if (child) throw new WorkerNoteOnContainerError(nodeId);
+    }
   }
 
   // Resolve tags merge (append/remove) into a concrete `tags` write.
