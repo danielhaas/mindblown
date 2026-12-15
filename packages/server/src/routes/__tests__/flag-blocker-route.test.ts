@@ -29,7 +29,7 @@ vi.mock('../../services/flagBlocker.js', async (importOriginal) => ({
 
 import { nodeRoutes } from '../nodes.js';
 import { FlagBlockerError } from '../../services/flagBlocker.js';
-import { DependencyValidationError } from '../../db/nodes.js';
+import { DependencyValidationError, WorkerNoteOnContainerError } from '../../db/nodes.js';
 
 const MAP_ID = 'mmmm-mmmm-mmmm-mmmm';
 const NODE_ID = 'nnnn-nnnn-nnnn-nnnn';
@@ -104,5 +104,12 @@ describe('POST /api/maps/:id/nodes/:nodeId/flag-blocker', () => {
     expect(noTarget.json().error.code).toBe('NO_TARGET');
     flagBlockerMock.mockRejectedValueOnce(new DependencyValidationError('cycle'));
     expect((await post({ kind: 'waits-on', waitsOn: '#9' })).json().error.code).toBe('DEPENDENCY_INVALID');
+  });
+
+  it('a worker note refused on a container is a 409 WORKER_NOTE_ON_CONTAINER, not a silent success', async () => {
+    flagBlockerMock.mockRejectedValueOnce(new WorkerNoteOnContainerError(NODE_ID));
+    const res = await post({ reason: 'Fleet worker h:slot1:fleet-worker: merge PR #734 by hand' });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('WORKER_NOTE_ON_CONTAINER');
   });
 });
