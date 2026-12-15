@@ -58,7 +58,7 @@ import { ApprovalsBadge, ApprovalsPage, isApprovalsPage } from './ApprovalsView.
 import type { ViewRole, PanelKey } from './roles.js';
 import { useHomeWidgetSync } from './homeWidget.js';
 import { useMapDocumentTitle } from './useDocumentTitle.js';
-import { byMapName, groupByProduct, productHref } from './mapOrder.js';
+import { byMapName, mapListRows, productHref, type MapListHeading } from './mapOrder.js';
 import { ProductPage } from './ProductView.js';
 
 // ── Health badge colors ────────────────────────────────────────
@@ -592,8 +592,8 @@ export function MapList({
       live = false;
     };
   }, [inProducts]);
-  const listed: Array<{ map: MapSummary; header: { id: string; name: string } | null }> = [
-    ...groupByProduct(activeMaps, productNames).flatMap((g) => g.maps.map((map, i) => ({ map, header: i === 0 ? g.product : null }))),
+  const listed: Array<{ map: MapSummary; header: MapListHeading | null }> = [
+    ...mapListRows(activeMaps, productNames),
     ...(showArchived ? archivedMaps.map((map) => ({ map, header: null })) : []),
   ];
   return (
@@ -749,7 +749,7 @@ export function MapList({
                 : HEALTH_LABEL[map.healthSignal] ?? HEALTH_LABEL.on_track;
               return (
                 <Fragment key={map.id}>
-                {header && (
+                {header?.id && (
                   <a
                     href={productHref(header.id)}
                     data-testid="map-list-product"
@@ -758,6 +758,14 @@ export function MapList({
                   >
                     {header.name} ›
                   </a>
+                )}
+                {header && !header.id && (
+                  <div
+                    data-testid="map-list-other-maps"
+                    style={{ padding: '14px 16px 2px', fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5 }}
+                  >
+                    {header.name}
+                  </div>
                 )}
                 <button
                   onClick={() => onSelect(map.id)}
