@@ -2,15 +2,18 @@
  * Playwright harness (#610): the real Kanban board + detail view, desktop
  * (`?shell=desktop`: KanbanView + PropertyPanel off the store's loadMap)
  * or phone (`?shell=phone`: MobileViewer, as the app renders it), or the
- * mindmap canvas (`?shell=mindmap`: MindmapEditor). Not the whole App shell — no login, map list or routing — so the check needs no
+ * mindmap canvas (`?shell=mindmap`: MindmapEditor), or the new-project
+ * wizard (`?shell=setup`: ProjectSetupWizard from the describe step). Not the whole App shell — no login, map list or routing — so the check needs no
  * server: the spec answers /api and the socket with page.route.
  */
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useMindmapStore } from '../src/store.js';
 import { KanbanView } from '../src/KanbanView.js';
 import { PropertyPanel } from '../src/PropertyPanel.js';
 import { MobileViewer } from '../src/mobile/MobileViewer.js';
 import { MindmapEditor } from '../src/MindmapEditor.js';
+import { ProjectSetupWizard, type SetupWizardStep } from '../src/ProjectSetupWizard.js';
 import type { MapSummary } from '../src/api.js';
 import '../src/mobile/mobile.css';
 
@@ -21,7 +24,15 @@ useMindmapStore.setState({ user: { id: 'u1', name: 'Daniel Haas', email: 'dan@ex
 (window as unknown as { __store: typeof useMindmapStore }).__store = useMindmapStore;
 
 const root = createRoot(document.getElementById('root')!);
-if (shell === 'mindmap') {
+
+function SetupShell() {
+  const [step, setStep] = useState<SetupWizardStep | null>('new');
+  return step ? <ProjectSetupWizard step={step} onStep={setStep} onClose={() => setStep(null)} /> : <div data-testid="setup-closed" />;
+}
+
+if (shell === 'setup') {
+  root.render(<SetupShell />);
+} else if (shell === 'mindmap') {
   await useMindmapStore.getState().loadMap(mapId);
   root.render(
     <div style={{ height: '100vh' }}>
