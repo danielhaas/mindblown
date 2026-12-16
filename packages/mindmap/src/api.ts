@@ -2761,31 +2761,6 @@ export function aiEstimate(
   });
 }
 
-/** A prior-art run on a node (server ai/priorArt.ts). In memory on the server: gone after a restart. */
-export interface PriorArtRun {
-  runId: string;
-  nodeId: string;
-  mapId: string;
-  state: 'running' | 'done' | 'failed';
-  startedAt: string;
-  finishedAt?: string;
-  attachmentId?: string;
-  error?: string;
-}
-
-/** Start a web-search prior-art run on a node; the report lands as an attachment. */
-export function startPriorArt(mapId: string, nodeId: string, hint?: string): Promise<{ run: PriorArtRun }> {
-  return request(`/api/maps/${mapId}/nodes/${nodeId}/prior-art`, {
-    method: 'POST',
-    body: JSON.stringify(hint?.trim() ? { hint: hint.trim() } : {}),
-  });
-}
-
-/** The node's latest prior-art run, or null when none since the server started. */
-export function getPriorArt(mapId: string, nodeId: string): Promise<{ run: PriorArtRun | null }> {
-  return request(`/api/maps/${mapId}/nodes/${nodeId}/prior-art`);
-}
-
 export interface SemanticMatch {
   nodeId: string;
   text: string;
