@@ -1508,17 +1508,19 @@ export function aiBraindump(
   prose: string,
   maxDepth?: number,
   answers?: Array<{ question: string; answer: string }>,
+  /** A prior-art report (markdown); the tree is planned around its verdict. */
+  priorArt?: string,
 ): Promise<{ tree: BraindumpNode[] }> {
   return request<{ tree: BraindumpNode[] }>('/api/ai/braindump', {
     method: 'POST',
-    body: JSON.stringify({ mapId, parentId, prose, maxDepth, answers }),
+    body: JSON.stringify({ mapId, parentId, prose, maxDepth, answers, ...(priorArt ? { priorArt } : {}) }),
   });
 }
 
-export function aiPlanQuestions(mapId: string, prose: string): Promise<{ questions: string[] }> {
+export function aiPlanQuestions(mapId: string, prose: string, priorArt?: string): Promise<{ questions: string[] }> {
   return request<{ questions: string[] }>('/api/ai/braindump/questions', {
     method: 'POST',
-    body: JSON.stringify({ mapId, prose }),
+    body: JSON.stringify({ mapId, prose, ...(priorArt ? { priorArt } : {}) }),
   });
 }
 

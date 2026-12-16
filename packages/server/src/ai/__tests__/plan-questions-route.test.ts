@@ -108,3 +108,49 @@ describe('POST /api/ai/braindump with answers', () => {
     expect(text).not.toContain('ignored');
   });
 });
+
+const REPORT = `# Prior art: online bread orders
+
+## Findings
+- **Bakesy** — order pages for bakeries; close. [Bakesy](https://bakesy.example)
+
+## Verdict
+**Adapt existing** — fork Bakesy and add pickup slots.`;
+
+describe('priorArt on the plan draft', () => {
+  it('braindump plans around the report: rule in the system prompt, report in the user prompt', async () => {
+    llm.complete.mockResolvedValue('{"tree":[{"text":"Fork Bakesy","estimate":1,"children":[]}]}');
+    const res = await post('/api/ai/braindump', { mapId: 'm1', parentId: 'root', prose: 'Bread to order online.', priorArt: REPORT });
+    expect(res.statusCode).toBe(200);
+    const call = lastCall();
+    expect(call.systemPrompt).toContain('Plan around its verdict');
+    expect(call.systemPrompt).toContain('"Adapt existing" — tasks to fork');
+    expect(call.parts[0].text).toContain('Prior-art report');
+    expect(call.parts[0].text).toContain('**Adapt existing** — fork Bakesy');
+  });
+
+  it('caps the report at 20 000 characters', async () => {
+    llm.complete.mockResolvedValue('{"tree":[{"text":"x","estimate":null,"children":[]}]}');
+    await post('/api/ai/braindump', { mapId: 'm1', parentId: 'root', prose: 'p', priorArt: `${'a'.repeat(20_000)}TAIL` });
+    const text = lastCall().parts[0].text;
+    expect(text).toContain('a'.repeat(20_000));
+    expect(text).not.toContain('TAIL');
+  });
+
+  it('without a report (or a non-string one) the prompt is as before', async () => {
+    llm.complete.mockResolvedValue('{"tree":[{"text":"x","estimate":null,"children":[]}]}');
+    for (const priorArt of [undefined, 42, '   ']) {
+      await post('/api/ai/braindump', { mapId: 'm1', parentId: 'root', prose: 'p', ...(priorArt !== undefined ? { priorArt } : {}) });
+      expect(lastCall().systemPrompt).not.toContain('prior-art');
+      expect(lastCall().parts[0].text).not.toContain('Prior-art report');
+    }
+  });
+
+  it('questions read the report too', async () => {
+    llm.complete.mockResolvedValue('{"questions":["Fork Bakesy or BreadCo?"]}');
+    const res = await post('/api/ai/braindump/questions', { mapId: 'm1', prose: 'Bread to order online.', priorArt: REPORT });
+    expect(res.json()).toEqual({ questions: ['Fork Bakesy or BreadCo?'] });
+    expect(lastCall().parts[0].text).toContain('**Adapt existing** — fork Bakesy');
+    expect(lastCall().parts[0].text).toContain("Don't ask what it already settles");
+  });
+});

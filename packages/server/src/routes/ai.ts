@@ -40,7 +40,10 @@ import { withProviderFallback, providerAfterFailure, bothFailedError, claudeOuta
 import {
   MAX_PLAN_QUESTIONS,
   PLAN_QUESTIONS_SYSTEM_PROMPT,
+  PRIOR_ART_PLAN_RULE,
+  capPriorArt,
   planQuestionsUserPrompt,
+  priorArtSection,
   proseWithAnswers,
   sanitizePlanQuestions,
 } from '../ai/planQuestions.js';
@@ -1088,7 +1091,8 @@ Rules:
 
   // ── POST /api/ai/braindump/questions — ask before drafting ─────
   //
-  // Request:  { mapId, prose }
+  // Request:  { mapId, prose, priorArt? }
+  //           priorArt: the root's prior-art report (markdown), capped
   // Response: { questions: string[] }   (0–3; none when the prose covers it)
   //
   // The setup wizard asks these before "Draft the plan with AI"; the
@@ -1096,7 +1100,7 @@ Rules:
 
   app.post('/api/ai/braindump/questions', async (req, reply) => {
     if (!requireStructured(reply)) return;
-    const body = req.body as { mapId?: string; prose?: string };
+    const body = req.body as { mapId?: string; prose?: string; priorArt?: unknown };
     if (!body.mapId || typeof body.prose !== 'string' || !body.prose.trim()) {
       return reply.status(400).send({
         error: { code: 'VALIDATION_ERROR', message: 'mapId and non-empty prose are required' },
@@ -1111,6 +1115,7 @@ Rules:
       projectName: mapDetail.map.name,
       prose: body.prose.slice(0, 8000),
       existingAreas: root ? childrenTexts(root.id, mapDetail.nodes) : [],
+      priorArt: capPriorArt(body.priorArt),
     });
     try {
       const raw = await withProviderFallback(
@@ -1138,9 +1143,11 @@ Rules:
 
   // ── POST /api/ai/braindump — prose → nested tree preview ───────
   //
-  // Request:  { mapId, parentId, prose, maxDepth?, answers? }
+  // Request:  { mapId, parentId, prose, maxDepth?, answers?, priorArt? }
   //           answers: [{ question, answer }] from /braindump/questions,
   //           appended to the prose
+  //           priorArt: a prior-art report (markdown, capped at 20 000
+  //           chars); the tree is planned around its verdict
   // Response: { tree: BraindumpNode[] }
   //
   // The model receives a blob of freeform prose and the current ancestor
@@ -1155,6 +1162,7 @@ Rules:
       prose: string;
       maxDepth?: number;
       answers?: Array<{ question?: unknown; answer?: unknown }>;
+      priorArt?: unknown;
     };
 
     if (!body.mapId || !body.parentId || !body.prose?.trim()) {
@@ -1183,6 +1191,7 @@ Rules:
     const path = ancestorPath(body.parentId, nodeMap);
     const existingChildren = childrenTexts(body.parentId, mapDetail.nodes);
     const effortUnit = mapDetail.map.effortUnit ?? 'days';
+    const priorArt = capPriorArt(body.priorArt);
 
     const systemPrompt = `You are a project planning assistant. Convert a brain-dump of prose into a structured tree of tasks that will be attached under an existing parent node.
 
@@ -1194,7 +1203,7 @@ Rules:
 - Maximum nesting depth: ${maxDepth}
 - Estimates are in ${effortUnit}. Use null when you can't estimate confidently
 - Do not duplicate any of the existing children listed below
-- No preamble, no markdown fences, no explanation — just the JSON`;
+${priorArt ? `${PRIOR_ART_PLAN_RULE}\n` : ''}- No preamble, no markdown fences, no explanation — just the JSON`;
 
     let userPrompt = `Project: ${mapDetail.map.name}
 Path: ${path.join(' → ')}
@@ -1208,6 +1217,7 @@ Parent node: "${parentNode.text}"`;
       .slice(0, MAX_PLAN_QUESTIONS)
       .map((a) => ({ question: (a.question as string).slice(0, 300), answer: (a.answer as string).slice(0, 2000) }));
     userPrompt += `\n\nBrain dump:\n${proseWithAnswers(body.prose, answers)}`;
+    if (priorArt) userPrompt += `\n\n${priorArtSection(priorArt)}`;
 
     try {
       const raw = await withProviderFallback(

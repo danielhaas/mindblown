@@ -3665,10 +3665,14 @@ server.tool(
   {
     mapId: z.string().describe('The map ID'),
     prose: z.string().describe('The project description / brain dump the plan will be drafted from'),
+    priorArt: z
+      .string()
+      .optional()
+      .describe('A prior-art report (markdown, e.g. the "Prior art — …" attachment research_prior_art put on the root); the plan builds on its verdict. Capped at 20 000 characters'),
   },
-  async ({ mapId, prose }) => {
+  async ({ mapId, prose, priorArt }) => {
     try {
-      const { questions } = await api.aiPlanQuestions(mapId, prose);
+      const { questions } = await api.aiPlanQuestions(mapId, prose, priorArt);
       if (questions.length === 0) return toolResult('No questions — the description covers what the plan needs. Draft with ai_braindump.');
       return toolResult(`Ask the person, then pass the answers to ai_braindump as answers:\n${questions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`);
     } catch (err) {
@@ -3691,10 +3695,14 @@ server.tool(
       .max(3)
       .optional()
       .describe("The person's answers to ai_plan_questions; added to the prose the tree is drafted from"),
+    priorArt: z
+      .string()
+      .optional()
+      .describe('A prior-art report (markdown, e.g. the "Prior art — …" attachment research_prior_art put on the root); the tree is planned around its verdict (fork / use the named project instead of rebuilding it). Capped at 20 000 characters'),
   },
-  async ({ mapId, parentId, prose, maxDepth, apply, answers }) => {
+  async ({ mapId, parentId, prose, maxDepth, apply, answers, priorArt }) => {
     try {
-      const { tree } = await api.aiBraindump(mapId, parentId, prose, maxDepth, answers);
+      const { tree } = await api.aiBraindump(mapId, parentId, prose, maxDepth, answers, priorArt);
       if (tree.length === 0) {
         return toolResult('Model returned no usable tasks.');
       }

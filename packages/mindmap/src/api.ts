@@ -2475,19 +2475,56 @@ export function aiBraindump(
   maxDepth?: number,
   /** Answers to /braindump/questions, appended to the prose by the server. */
   answers?: Array<{ question: string; answer: string }>,
+  /** A prior-art report (markdown); the server plans the tree around its verdict. */
+  priorArt?: string,
 ): Promise<{ tree: BraindumpNode[] }> {
   return request('/api/ai/braindump', {
     method: 'POST',
-    body: JSON.stringify({ mapId, parentId, prose, maxDepth, answers }),
+    body: JSON.stringify({ mapId, parentId, prose, maxDepth, answers, ...(priorArt ? { priorArt } : {}) }),
   });
 }
 
 /** Up to three questions to ask before drafting a plan from `prose` (none when it covers what matters). */
-export function aiBraindumpQuestions(mapId: string, prose: string): Promise<{ questions: string[] }> {
+export function aiBraindumpQuestions(mapId: string, prose: string, priorArt?: string): Promise<{ questions: string[] }> {
   return request('/api/ai/braindump/questions', {
     method: 'POST',
-    body: JSON.stringify({ mapId, prose }),
+    body: JSON.stringify({ mapId, prose, ...(priorArt ? { priorArt } : {}) }),
   });
+}
+
+// ── Prior art (server ai/priorArt.ts) ────────────────────────────
+
+export interface PriorArtRun {
+  runId: string;
+  nodeId: string;
+  mapId: string;
+  state: 'running' | 'done' | 'failed';
+  startedAt: string;
+  finishedAt?: string;
+  /** The report's attachment on the node, once done. */
+  attachmentId?: string;
+  error?: string;
+}
+
+/** Start a prior-art run on a node (202). Refusals throw ApiError: 403 AI_POLICY, 503 AI_UNAVAILABLE, 409 already running. */
+export function startPriorArt(mapId: string, nodeId: string, hint?: string): Promise<{ run: PriorArtRun }> {
+  return request(`/api/maps/${encodeURIComponent(mapId)}/nodes/${encodeURIComponent(nodeId)}/prior-art`, {
+    method: 'POST',
+    body: JSON.stringify(hint?.trim() ? { hint } : {}),
+  });
+}
+
+/** The node's latest run, or null when none since the server started. */
+export function getPriorArt(mapId: string, nodeId: string): Promise<{ run: PriorArtRun | null }> {
+  return request(`/api/maps/${encodeURIComponent(mapId)}/nodes/${encodeURIComponent(nodeId)}/prior-art`);
+}
+
+/** A stored document (e.g. a markdown report) as text, fetched with the session — documents need a signed-in caller. */
+export async function fetchMediaText(url: string): Promise<string> {
+  const token = getToken();
+  const res = await fetch(url.startsWith('/') ? `${BASE_URL}${url}` : url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new ApiError(res.status, `Could not read the file (${res.status}).`);
+  return res.text();
 }
 
 export function aiBraindumpAccept(

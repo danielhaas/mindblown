@@ -1720,6 +1720,12 @@ function handleWsMessage(
     return;
   }
 
+  // A prior-art run finished (Prior art 1/3) — the setup wizard's status line reads it.
+  if (msg.type === 'prior-art:updated') {
+    window.dispatchEvent(new CustomEvent('ws:prior-art', { detail: msg }));
+    return;
+  }
+
   // A push landed on the repo's default branch (#550) — the Docs tab re-lists.
   if (msg.type === 'docs:updated') {
     window.dispatchEvent(new CustomEvent('ws:docs', { detail: msg }));

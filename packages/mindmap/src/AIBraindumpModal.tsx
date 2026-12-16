@@ -11,6 +11,8 @@ interface Props {
   initialProse?: string;
   /** Ask the model's questions about `initialProse` first; the answers go into the draft. */
   askFirst?: boolean;
+  /** A prior-art report (markdown) the questions and the draft build on. */
+  priorArt?: string;
   onClose: () => void;
 }
 
@@ -53,7 +55,7 @@ function countNodes(tree: BraindumpNode[]): number {
   return tree.reduce((acc, n) => acc + 1 + countNodes(n.children), 0);
 }
 
-export function AIBraindumpModal({ mapId, parentId, parentText, initialProse, askFirst, onClose }: Props) {
+export function AIBraindumpModal({ mapId, parentId, parentText, initialProse, askFirst, priorArt, onClose }: Props) {
   const [prose, setProse] = useState(initialProse ?? '');
   // Read once: the wizard re-derives the description on every render, and a
   // change arriving while the dialog is open must not refetch and wipe answers.
@@ -80,7 +82,7 @@ export function AIBraindumpModal({ mapId, parentId, parentText, initialProse, as
     if (!asking) return;
     let alive = true;
     api
-      .aiBraindumpQuestions(mapId, startProse)
+      .aiBraindumpQuestions(mapId, startProse, priorArt)
       .then((r) => {
         if (!alive || skippedRef.current) return;
         setQuestions(r.questions);
@@ -99,6 +101,7 @@ export function AIBraindumpModal({ mapId, parentId, parentText, initialProse, as
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked once, like startProse
   }, [asking, mapId, startProse]);
 
   const generate = useCallback(async (withAnswers = useAnswers) => {
@@ -109,7 +112,7 @@ export function AIBraindumpModal({ mapId, parentId, parentText, initialProse, as
       const answered = withAnswers
         ? (questions ?? []).map((question, i) => ({ question, answer: answers[i] ?? '' })).filter((a) => a.answer.trim())
         : [];
-      const res = await api.aiBraindump(mapId, parentId, prose, undefined, answered.length ? answered : undefined);
+      const res = await api.aiBraindump(mapId, parentId, prose, undefined, answered.length ? answered : undefined, priorArt);
       setTree(res.tree);
       setGenerated(true);
       setQuestioning(false);
@@ -118,7 +121,7 @@ export function AIBraindumpModal({ mapId, parentId, parentText, initialProse, as
     } finally {
       setLoading(false);
     }
-  }, [mapId, parentId, prose, questions, answers, useAnswers]);
+  }, [mapId, parentId, prose, questions, answers, useAnswers, priorArt]);
 
   const accept = useCallback(async () => {
     if (tree.length === 0) return;

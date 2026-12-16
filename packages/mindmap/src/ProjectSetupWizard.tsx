@@ -10,6 +10,11 @@
  * an agent. The repo comes before the plan so the plan can build on the
  * imported issues. A connected fleet stays on hold (cap 0) until Start.
  *
+ * The describe step can start a prior-art search on the root (Claude web
+ * search, runs in the background, ai/priorArt.ts on the server); later
+ * steps show how it goes and the plan draft builds on its report. It is
+ * optional and no setup step: nothing waits on it.
+ *
  * GitHub / Gitea sign-in leaves the page; `rememberSetupResume` keeps the
  * map in sessionStorage so the app reopens the wizard on the way back.
  */
@@ -21,6 +26,8 @@ import { useAiCapabilities } from './aiCapabilities.js';
 import { AIBraindumpModal } from './AIBraindumpModal.js';
 import { PairMachine } from './PairMachine.js';
 import { RepoCombobox } from './RepoCombobox.js';
+import { attachmentClick } from './mediaDownload.js';
+import { priorArtDoneText, priorArtUnavailable, startPriorArtSearch, usePriorArt } from './priorArt.js';
 
 /** 'new' = the describe step before the map exists. */
 export type SetupWizardStep = SetupStepId | 'new';
@@ -128,6 +135,7 @@ export function ProjectSetupWizard({
         </ol>
 
         {current === 'describe' && <DescribeStep isNew={isNew} onDone={() => onStep('repo')} />}
+        {map && current !== 'describe' && <PriorArtLine />}
         {map && current === 'repo' && <RepoStep onNext={next} />}
         {map && current === 'plan' && <PlanStep onNext={next} />}
         {map && current === 'fleet' && <FleetStep onNext={next} />}
@@ -152,6 +160,18 @@ function DescribeStep({ isNew, onDone }: { isNew: boolean; onDone: () => void })
   const [policy, setPolicy] = useState<AiPolicy>('any');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Prior art: on by default for a new project; re-saving an existing one
+  // only searches again when asked.
+  const [search, setSearch] = useState(isNew);
+  const [aiCfg, setAiCfg] = useState<api.AiConfigResponse | null | undefined>(undefined);
+  const mapId = isNew ? undefined : map?.id;
+  useEffect(() => {
+    let alive = true;
+    api.aiConfig(mapId).then((c) => { if (alive) setAiCfg(c); }, () => { if (alive) setAiCfg(null); });
+    return () => { alive = false; };
+  }, [mapId]);
+  const searchBlocked = aiCfg === undefined ? null : priorArtUnavailable(aiCfg, isNew ? policy : aiCfg?.policy);
+  const willSearch = search && aiCfg !== undefined && !searchBlocked;
 
   const submit = async () => {
     const n = name.trim();
@@ -161,6 +181,8 @@ function DescribeStep({ isNew, onDone }: { isNew: boolean; onDone: () => void })
     if (isNew) {
       try {
         const { map: created } = await api.createMap(n, { aiPolicy: policy, ...(description.trim() ? { description: description.trim() } : {}) });
+        // In the background: the wizard moves on at once.
+        if (willSearch && created.rootNodeId) void startPriorArtSearch(created.id, created.rootNodeId, description.trim());
         // Step on before the map opens: opening swaps the map list for the
         // editor, which mounts the wizard anew at whatever step is set.
         onDone();
@@ -175,8 +197,13 @@ function DescribeStep({ isNew, onDone }: { isNew: boolean; onDone: () => void })
     const changed = description !== initialDescription;
     const ok = await updateMapSettings(changed ? { name: n, description: description.trim() || null } : { name: n });
     setBusy(false);
-    if (ok) onDone();
-    else setError('Saving failed.');
+    if (!ok) {
+      setError('Saving failed.');
+      return;
+    }
+    const rootId = useMindmapStore.getState().rootNodeId;
+    if (willSearch && map && rootId) void startPriorArtSearch(map.id, rootId, description.trim());
+    onDone();
   };
 
   return (
@@ -224,6 +251,17 @@ function DescribeStep({ isNew, onDone }: { isNew: boolean; onDone: () => void })
           </div>
         </details>
       )}
+      {aiCfg !== undefined && (searchBlocked ? (
+        <div style={{ ...hint, marginBottom: 12 }} data-testid="setup-prior-art-unavailable">{searchBlocked}</div>
+      ) : (
+        <label style={{ ...hint, display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 12 }}>
+          <input type="checkbox" data-testid="setup-prior-art" checked={search} onChange={(e) => setSearch(e.target.checked)} style={{ marginTop: 2 }} />
+          <span>
+            <span style={{ color: '#334155', fontWeight: 600 }}>Search for existing projects like this</span>
+            {' — '}Claude searches the web in the background and attaches a report; the plan draft builds on it.
+          </span>
+        </label>
+      ))}
       {error && <div style={errorBox}>{error}</div>}
       <Footer>
         <button type="submit" data-testid="new-map-create" disabled={!name.trim() || busy} style={primary(!!name.trim() && !busy)}>
@@ -531,6 +569,12 @@ function PlanStep({ onNext }: { onNext: () => void }) {
   const loadMap = useMindmapStore((s) => s.loadMap);
   const ai = useAiCapabilities(map.id);
   const [drafting, setDrafting] = useState(false);
+  const priorArt = usePriorArt(map.id, rootNodeId);
+  /** The report the open draft builds on. */
+  const [draftReport, setDraftReport] = useState<string | undefined>(undefined);
+  /** Draft clicked while the search runs: "Wait for it" / "Draft without it". */
+  const [askWait, setAskWait] = useState(false);
+  const [waiting, setWaiting] = useState(false);
   const [lines, setLines] = useState('');
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -539,6 +583,22 @@ function PlanStep({ onNext }: { onNext: () => void }) {
   const topLevel = all.filter((n) => n.parentId === rootNodeId);
   const imported = all.filter((n) => (n.externalLinks ?? []).length > 0).length;
   const description = plainText(map.description ?? '');
+
+  const finishedReport = priorArt?.phase === 'done' && priorArt.report ? priorArt.report.slice(0, PRIOR_ART_MAX) : undefined;
+  const openDraft = (report: string | undefined) => {
+    setAskWait(false);
+    setWaiting(false);
+    setDraftReport(report);
+    setDrafting(true);
+  };
+  const draft = () => {
+    if (priorArt?.phase === 'running') setAskWait(true);
+    else openDraft(finishedReport);
+  };
+  // "Wait for it": the draft opens when the search ends, with the report if there is one.
+  useEffect(() => {
+    if (waiting && priorArt?.phase !== 'running') openDraft(finishedReport);
+  }, [waiting, priorArt, finishedReport]);
 
   // One at a time: parallel creates race on the root's child order.
   const addLines = async () => {
@@ -568,11 +628,18 @@ function PlanStep({ onNext }: { onNext: () => void }) {
 
       {ai.structured && rootNodeId && (
         <div style={{ marginBottom: 14 }}>
-          <button type="button" data-testid="setup-plan-draft" onClick={() => setDrafting(true)} style={secondary}>
-            Draft the plan with AI
+          <button type="button" data-testid="setup-plan-draft" onClick={draft} disabled={waiting} style={secondary}>
+            {waiting ? 'Waiting for the search…' : 'Draft the plan with AI'}
           </button>
+          {askWait && !waiting && (
+            <div data-testid="setup-plan-prior-art-wait" style={{ ...hint, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+              The search for existing projects is still running.
+              <button type="button" data-testid="setup-plan-wait" onClick={() => setWaiting(true)} style={secondary}>Wait for it</button>
+              <button type="button" data-testid="setup-plan-no-wait" onClick={() => openDraft(undefined)} style={secondary}>Draft without it</button>
+            </div>
+          )}
           <div style={{ ...hint, marginTop: 4 }}>
-            Starts from your description; you review and edit the tree before anything is added.
+            Starts from your description{finishedReport ? ' and builds on the prior-art report' : ''}; you review and edit the tree before anything is added.
             {imported > 0 && ' Imported issues are left as they are.'}
           </div>
         </div>
@@ -605,10 +672,43 @@ function PlanStep({ onNext }: { onNext: () => void }) {
           parentText={nodes[rootNodeId]?.text ?? map.name}
           initialProse={description}
           askFirst
+          {...(draftReport ? { priorArt: draftReport } : {})}
           onClose={() => setDrafting(false)}
         />
       )}
     </>
+  );
+}
+
+/** The report as the brain dump takes it (the server caps it the same). */
+const PRIOR_ART_MAX = 20_000;
+
+// ── Prior art status ─────────────────────────────────────────────
+
+/** One line under the step tabs while (and after) the root's prior-art search runs. Hidden when there is none. */
+function PriorArtLine() {
+  const map = useMindmapStore((s) => s.currentMap)!;
+  const rootNodeId = useMindmapStore((s) => s.rootNodeId);
+  const view = usePriorArt(map.id, rootNodeId);
+  if (!view) return null;
+  return (
+    <div data-testid="setup-prior-art-status" style={{ ...hint, marginBottom: 12 }}>
+      {view.phase === 'running' && 'Searching for existing projects…'}
+      {view.phase === 'failed' && <span style={{ color: '#b91c1c' }}>The search for existing projects failed: {view.error}</span>}
+      {view.phase === 'done' && (
+        <>
+          {priorArtDoneText(view.summary)}
+          {view.url && (
+            <>
+              {' · '}
+              <a href={view.url} onClick={attachmentClick(view.url)} target="_blank" rel="noreferrer" data-testid="setup-prior-art-report">
+                report
+              </a>
+            </>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
