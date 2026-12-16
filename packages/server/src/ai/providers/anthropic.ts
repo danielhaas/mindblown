@@ -29,6 +29,10 @@ const ANTHROPIC_MODEL = process.env.ANTHROPIC_MODEL ?? 'claude-opus-4-7';
 export const anthropicAvailable = ANTHROPIC_API_KEY.length > 0;
 
 let _client: Anthropic | null = null;
+/** The shared client — for callers that need Claude itself (server tools), not a provider. */
+export function anthropicClient(): Anthropic {
+  return getClient();
+}
 function getClient(): Anthropic {
   if (!_client) {
     if (!anthropicAvailable) {

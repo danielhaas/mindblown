@@ -69,6 +69,7 @@ import { auditClosedIssues } from '../sync/closedIssueAudit.js';
 import { getGitHubContextForMap, getMapForgeKind } from '../lib/githubContext.js';
 import { forgeProblemForMap } from '../lib/forgeProblem.js';
 import { discardStoredMedia, mediaDir, storeMediaBytes } from '../lib/media.js';
+import { priorArtStatus } from './priorArt.js';
 import { readAttachmentText } from '../lib/attachmentText.js';
 import { checkMapAccess } from '../lib/mapAccess.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
@@ -875,6 +876,14 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       const r = await startDocDriftRun(mapId);
       if ('status' in r) throw new Error(r.message);
     },
+    // Prior art: over REST / MCP only — the tools are not in the chat's set.
+    researchPriorArt: async () => {
+      throw new Error('Prior-art search runs over the API or MCP (research_prior_art), not from the in-app chat');
+    },
+    priorArtStatus: async (mapId, nodeId) => {
+      const run = priorArtStatus(nodeId);
+      return run && run.mapId === mapId ? run : null;
+    },
 
     // ── Outgoing webhooks ─────────────────────────────────────────
     //
@@ -933,6 +942,7 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'readRepoFile',
   'searchRepo',
   'listDocDriftRuns',
+  'priorArtStatus',
   'prSummary',
   'listComments',
   'webhookStats',
