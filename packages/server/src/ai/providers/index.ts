@@ -18,7 +18,8 @@ import { aiEnabled } from '../client.js';
 import { ollamaProvider } from './ollama.js';
 import { anthropicProvider, anthropicAvailable } from './anthropic.js';
 import { getAiProviderSettings, type AiProviderPreference } from '../../db/settings.js';
-import { claudeOutage, type ClaudeOutage } from './fallback.js';
+import { claudeOutage, claudeRefusals, type ClaudeOutage } from './fallback.js';
+import type { ClaudeRefusalView } from '@mindblown/core';
 import type { ChatProvider, ProviderName } from './types.js';
 
 export type { ChatProvider, ProviderName, NormalizedMessage, ProviderEvent } from './types.js';
@@ -62,6 +63,8 @@ export interface ProviderStatus {
   models: { ollama: string | null; anthropic: string | null };
   /** Claude is being skipped for the local model until `until` (fallback.ts). */
   claudeOutage: { reason: string; until: string } | null;
+  /** Refusals that keep coming back (fallback.ts) — shown between windows too, until Claude answers again. */
+  claudeRefusals: ClaudeRefusalView[];
 }
 
 export async function providerStatus(): Promise<ProviderStatus> {
@@ -81,6 +84,7 @@ export async function providerStatus(): Promise<ProviderStatus> {
       anthropic: anthropicAvailable ? anthropicProvider.model : null,
     },
     claudeOutage: outageJson(claudeOutage()),
+    claudeRefusals: claudeRefusals(),
   };
 }
 

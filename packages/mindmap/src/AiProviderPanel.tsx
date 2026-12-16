@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { claudeRefusalLine } from '@mindblown/core';
 import {
   aiConfig,
   setAiProvider,
@@ -200,6 +201,11 @@ export function AiProviderPanel() {
                 {new Date(config.claudeOutage.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, then Claude is tried again.
               </div>
             )}
+            {(config.claudeRefusals ?? []).map((r) => (
+              <div key={r.reason} style={{ marginTop: 8, color: '#b91c1c' }} data-testid="ai-claude-refusal" title={r.lastMessage}>
+                {claudeRefusalLine(r)}. Last error: {r.lastMessage}
+              </div>
+            ))}
             {!config.preferenceHonored && (
               <div style={{ marginTop: 8, color: '#b45309' }}>
                 Selected backend isn’t configured — falling back to{' '}

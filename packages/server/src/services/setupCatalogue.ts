@@ -22,6 +22,7 @@ import { slackConfigured } from '../lib/slack.js';
 import * as trustService from './trustPolicy.js';
 import * as webhookService from './webhooks.js';
 import * as slackService from './slack.js';
+import { claudeRefusals } from '../ai/providers/fallback.js';
 
 /** The map's catalogue; null when the map does not exist. */
 export async function mapSetup(mapId: string): Promise<MapSetupView | null> {
@@ -56,7 +57,7 @@ export async function mapSetup(mapId: string): Promise<MapSetupView | null> {
     lastDocDrift: docDriftRuns[0] ?? null,
     docsFillStarted: nodes.some((n) => !n.deletedAt && (n.tags ?? []).includes(DOCS_FILL_TAG)),
   });
-  return { mapId, mapName: map.name, entries };
+  return { mapId, mapName: map.name, entries, claudeRefusals: claudeRefusals() };
 }
 
 export interface SetupError {
@@ -84,5 +85,5 @@ export async function personSetup(userId: string): Promise<PersonSetupView | Set
     answerer,
     mapNames: Object.fromEntries(maps.map((m) => [m.id, m.name])),
   });
-  return { entries };
+  return { entries, claudeRefusals: claudeRefusals() };
 }

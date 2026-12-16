@@ -22,7 +22,7 @@ vi.mock('../../client.js', () => ({
 }));
 vi.mock('../../../db/settings.js', () => ({ getAiProviderSettings: async () => ({ preference: 'auto' }) }));
 
-import { classifyClaudeError, claudeOutage, withProviderFallback, providerAfterFailure, __resetClaudeOutage } from '../fallback.js';
+import { classifyClaudeError, claudeOutage, claudeRefusals, noteClaudeSuccess, withProviderFallback, providerAfterFailure, __resetClaudeOutage } from '../fallback.js';
 import { pickProvider, providerStatus, resolveProvider } from '../index.js';
 
 const apiError = (status: number, type: string, message: string) =>
@@ -135,5 +135,81 @@ describe('pickProvider during an outage', () => {
     vi.advanceTimersByTime(61_000);
     expect(pickProvider('auto')).toBe(fake.claude);
     expect((await providerStatus()).claudeOutage).toBeNull();
+  });
+});
+
+describe('a refusal that keeps coming back', () => {
+  const ACCESS = apiError(403, 'permission_error', 'Request not allowed');
+  const OVERLOADED = apiError(529, 'overloaded_error', 'Overloaded');
+  const T0 = Date.parse('2026-12-09T01:12:00Z');
+  /** One refusal `minutes` after T0 — each after the previous window closed unless they are close. */
+  const refuseAt = async (minutes: number, err: unknown = ACCESS) => {
+    vi.setSystemTime(T0 + minutes * 60_000);
+    await providerAfterFailure(err, fake.claude, resolveProvider);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: T0 });
+  });
+
+  it('3 access refusals within 6 h turn recurring — and stay shown between windows', async () => {
+    await refuseAt(0);
+    await refuseAt(60);
+    expect(claudeRefusals()).toEqual([]);
+    await refuseAt(120);
+    vi.setSystemTime(T0 + 140 * 60_000);
+    // The window is closed: no outage, the refusal still shows.
+    expect(claudeOutage()).toBeNull();
+    expect(claudeRefusals()).toEqual([
+      {
+        reason: 'Claude: access refused',
+        firstAt: '2026-12-09T01:12:00.000Z',
+        lastAt: '2026-12-09T03:12:00.000Z',
+        count: 3,
+        lastMessage: 'Request not allowed',
+      },
+    ]);
+    const status = await providerStatus();
+    expect(status.claudeOutage).toBeNull();
+    expect(status.claudeRefusals.map((r) => r.count)).toEqual([3]);
+  });
+
+  it('3 spread over more than 6 h on one day are not recurring; a window on a second day is', async () => {
+    await refuseAt(0);
+    await refuseAt(7 * 60);
+    await refuseAt(14 * 60);
+    expect(claudeRefusals()).toEqual([]);
+    // 09.12 01:12 + 23 h = 10.12 00:12 — a second day.
+    await refuseAt(23 * 60);
+    expect(claudeRefusals()[0]?.count).toBe(4);
+  });
+
+  it('calls already in flight when the window opened count as refusals, not as windows', async () => {
+    await refuseAt(0);
+    await refuseAt(1);
+    await refuseAt(2);
+    expect(claudeRefusals()).toEqual([]);
+  });
+
+  it('overload never turns recurring, however often', async () => {
+    for (let i = 0; i < 10; i++) await refuseAt(i * 5, OVERLOADED);
+    await refuseAt(24 * 60, OVERLOADED);
+    expect(claudeRefusals()).toEqual([]);
+  });
+
+  it('the next successful Claude call ends it', async () => {
+    await refuseAt(0);
+    await refuseAt(30);
+    await refuseAt(60);
+    expect(claudeRefusals()).toHaveLength(1);
+    noteClaudeSuccess();
+    expect(claudeRefusals()).toEqual([]);
+    expect((await providerStatus()).claudeRefusals).toEqual([]);
+  });
+
+  it('without a local model nothing is kept (the error reaches the caller as it is)', async () => {
+    fake.aiEnabled = false;
+    for (const m of [0, 30, 60]) await refuseAt(m);
+    expect(claudeRefusals()).toEqual([]);
   });
 });

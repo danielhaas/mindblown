@@ -43,6 +43,17 @@ export async function getFleet(id: string): Promise<Fleet | null> {
   return row ? dbFleetToCore(row as unknown as Record<string, unknown>) : null;
 }
 
+/** The fleet's owner when they are an instance admin (users.is_admin); null otherwise. */
+export async function instanceAdminOwner(fleetId: string): Promise<string | null> {
+  if (!isFleetId(fleetId)) return null;
+  const [row] = await db
+    .select({ ownerId: fleets.ownerId })
+    .from(fleets)
+    .innerJoin(users, eq(users.id, fleets.ownerId))
+    .where(and(eq(fleets.id, fleetId), eq(users.isAdmin, true)));
+  return row?.ownerId ?? null;
+}
+
 /** Fleets with the automatic blocker check on — the auto-check timer's work list. */
 export async function listAutoCheckFleets(): Promise<Fleet[]> {
   const rows = await db.select().from(fleets).where(eq(fleets.autoCheckBlockers, true)).orderBy(asc(fleets.createdAt));

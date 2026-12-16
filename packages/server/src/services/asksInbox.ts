@@ -9,7 +9,7 @@
  * project, like a tick's prose. A fleet-wide push's meta (counts across
  * projects) is cut the same way.
  */
-import { countAsks, deployProbeAskMapId, mayAnswerRouted, derivedAskNodeId, gateAskMapId, sortAsks } from '@mindblown/core';
+import { countAsks, deployProbeAskMapId, isClaudeRefusalAskId, mayAnswerRouted, derivedAskNodeId, gateAskMapId, sortAsks } from '@mindblown/core';
 import type { AskDocumentMeta, AskRow } from '@mindblown/core';
 import * as asksDb from '../db/asks.js';
 import * as routesDb from '../db/askRoutes.js';
@@ -139,6 +139,8 @@ export async function resolveFleetAnswer(userId: string, fleetId: string, askId:
   // A deploy-probe row names its map in its id too.
   const probeMap = deployProbeAskMapId(askId);
   if (probeMap && rows.length === 0 && view.maps.some((m) => m.id === probeMap)) rows = [{ mapId: probeMap }];
+  // A Claude refusal's row is fleet-level (services/derivedAsks.ts claudeRefusalRows).
+  if (isClaudeRefusalAskId(askId) && rows.length === 0 && full) rows = [{ mapId: null }];
   if (mapId !== undefined) rows = rows.filter((r) => (r.mapId ?? '') === mapId);
   if (rows.length === 0) return { status: 404, code: 'ASK_NOT_FOUND', message: `Ask ${askId} not found` };
   if (rows.length > 1) {

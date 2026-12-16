@@ -680,6 +680,8 @@ export {
   buildDeployProbeAsk,
   deployProbeFromAnswer,
 } from './deployProbe.js';
+export { CLAUDE_REFUSAL_ASK_PREFIX, claudeRefusalLine, claudeRefusalAskId, isClaudeRefusalAskId, buildClaudeRefusalAsk } from './claudeRefusal.js';
+export type { ClaudeRefusalView } from './claudeRefusal.js';
 export type { SlackLinkView, SlackSettings, SlackItem, SlackItemRef, SlackSentRow, SlackRoundPlan, SlackMessage, SlackActionValue, SlackAnswerContext, SlackMergeContext, DeployState } from './slack.js';
 export {
   validateSlackUserId,

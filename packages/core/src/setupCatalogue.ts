@@ -22,6 +22,7 @@ import type { SlackSettings } from './slack.js';
 import type { AnswererSetting } from './blockerKinds.js';
 import type { TrustDispatch } from './trust.js';
 import type { DocDriftRun } from './docDrift.js';
+import type { ClaudeRefusalView } from './claudeRefusal.js';
 
 export type SetupScope = 'map' | 'person';
 
@@ -110,11 +111,15 @@ export interface MapSetupView {
   mapId: string;
   mapName: string;
   entries: SetupEntry<MapSetupEntryId>[];
+  /** Claude refusals that keep coming back while the local model stands in (server ai/providers/fallback.ts). */
+  claudeRefusals?: ClaudeRefusalView[];
 }
 
 /** GET /api/me/setup — the `setup_status` tool's person half. */
 export interface PersonSetupView {
   entries: SetupEntry<PersonSetupEntryId>[];
+  /** Claude refusals that keep coming back while the local model stands in (server ai/providers/fallback.ts). */
+  claudeRefusals?: ClaudeRefusalView[];
 }
 
 /** A Slack channel subscription of the map (webhooks with `slackChannel`). */

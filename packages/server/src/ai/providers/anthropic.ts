@@ -15,6 +15,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { specToAnthropicTool } from '@mindblown/tool-kit';
 import { aiEnabled } from '../client.js';
+import { noteClaudeSuccess } from './fallback.js';
 import type {
   ChatProvider,
   CompletionOptions,
@@ -184,6 +185,7 @@ export const anthropicProvider: ChatProvider = {
           : stopReason === 'max_tokens'
             ? 'max_tokens'
             : 'other';
+    noteClaudeSuccess();
     yield { type: 'turn_end', reason };
   },
 
@@ -216,6 +218,7 @@ export const anthropicProvider: ChatProvider = {
       },
       opts.signal ? { signal: opts.signal } : undefined,
     );
+    noteClaudeSuccess();
     // Concatenate every text block defensively; a JSON reply should be one.
     const parts: string[] = [];
     for (const block of response.content ?? []) {
