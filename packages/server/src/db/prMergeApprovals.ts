@@ -22,12 +22,15 @@ export interface NewApproval {
   method: string | null;
   approvedAt: Date;
   expiresAt: Date;
+  /** Set when the approval follows a branch update from the base (services/prMerge.ts). */
+  baseUpdatedAt?: Date | null;
 }
 
 /** Store (or replace) the ticket's approval — a ticket has at most one. */
 export async function upsertApproval(a: NewApproval): Promise<ApprovalRow> {
-  const set = { ...a, claimedAt: null, slackChannel: null, slackTs: null, slackSummary: null };
-  const [row] = await db.insert(prMergeApprovals).values(a).onConflictDoUpdate({ target: prMergeApprovals.nodeId, set }).returning();
+  const values = { ...a, baseUpdatedAt: a.baseUpdatedAt ?? null };
+  const set = { ...values, claimedAt: null, slackChannel: null, slackTs: null, slackSummary: null };
+  const [row] = await db.insert(prMergeApprovals).values(values).onConflictDoUpdate({ target: prMergeApprovals.nodeId, set }).returning();
   return row;
 }
 
@@ -88,6 +91,30 @@ export async function claim(a: { id: string; headSha: string }, now: Date = new 
   return rows.length > 0;
 }
 
+/**
+ * This approval now follows a branch update from the base: who merges, how,
+ * from when, until when. The row keeps its id, head and DM; the claim ends
+ * (the sweep merges it once the new head's checks pass). Null when it was
+ * replaced or dropped meanwhile.
+ */
+export async function markBaseUpdate(
+  a: { id: string; headSha: string },
+  set: { userId: string; method: string | null; baseUpdatedAt: Date; expiresAt: Date },
+): Promise<ApprovalRow | null> {
+  const [row] = await db.update(prMergeApprovals).set({ ...set, claimedAt: null }).where(thisApproval(a)).returning();
+  return row ?? null;
+}
+
+/**
+ * The branch update landed: the approval moves from the head it was given
+ * for to the update's merge commit. Same id, DM and claim. Null when it was
+ * replaced or dropped meanwhile.
+ */
+export async function followBaseUpdate(a: { id: string; headSha: string }, newHeadSha: string): Promise<ApprovalRow | null> {
+  const [row] = await db.update(prMergeApprovals).set({ headSha: newHeadSha.toLowerCase() }).where(thisApproval(a)).returning();
+  return row ?? null;
+}
+
 /** The attempt ended without a decision (forge unreachable): the next sweep tries again. */
 export async function release(a: { id: string; headSha: string }): Promise<void> {
   await db.update(prMergeApprovals).set({ claimedAt: null }).where(thisApproval(a));
@@ -132,5 +159,6 @@ export function toCore(a: ApprovalRow, by: string | null): PrMergeApproval {
     approvedAt: a.approvedAt.toISOString(),
     expiresAt: a.expiresAt.toISOString(),
     method: (a.method as PrMergeApproval['method']) ?? null,
+    ...(a.baseUpdatedAt ? { baseUpdatedAt: a.baseUpdatedAt.toISOString() } : {}),
   };
 }

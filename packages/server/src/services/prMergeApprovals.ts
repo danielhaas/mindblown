@@ -19,6 +19,11 @@
  *       PR waits on a person again: prs_waiting and the Slack round offer it
  *       afresh, for its new state.
  *
+ * When the base moved on since the approved head's checks ran, mergePr
+ * updates the branch from the base instead of merging (baseUpdatedAt): the
+ * approval then follows the update's merge commit — and only it — and
+ * merges once that head's checks are green.
+ *
  * Triggers: GitHub's check_suite.completed webhook (routes/integrations.ts)
  * and a sweep every MERGE_APPROVAL_SWEEP_MS (index.ts) for missed webhooks
  * and Gitea maps. A claim on the row keeps the two from merging twice.
@@ -37,6 +42,8 @@ import { getGitHubContextForMap, getMapForgeKind } from '../lib/githubContext.js
 import { mergePr } from './prMerge.js';
 import { noteHoldInput } from './noteHold.js';
 import { editApprovalDm, tellApprovalsMerged } from './prMergeApprovalDm.js';
+
+const sameSha = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** How often the sweep looks at standing approvals. */
 export const MERGE_APPROVAL_SWEEP_MS = 2 * 60 * 1000;
@@ -109,6 +116,17 @@ async function carryOut(a: approvalDb.ApprovalRow, now: Date): Promise<ApprovalO
     let detail, checks;
     try {
       detail = await ctx.forge.getPullRequestDetail(ctx.owner, ctx.repo, a.prNumber);
+      // mergePr updated the branch from its base: the approval follows the update's merge commit
+      // (first parent = the approved head) — never another push.
+      if (a.baseUpdatedAt && !detail.merged && !sameSha(detail.headSha, a.headSha)) {
+        const parents = await ctx.forge.getCommitParents(ctx.owner, ctx.repo, detail.headSha);
+        if (parents.length === 2 && sameSha(parents[0], a.headSha)) {
+          const moved = await approvalDb.followBaseUpdate(a, detail.headSha);
+          if (!moved) return { ...base, outcome: 'busy' }; // replaced meanwhile: that approval runs on its own
+          console.info(`[merge-when-ci] ${a.repo}#${a.prNumber}: approval follows the update from the base, ${a.headSha.slice(0, 10)} → ${moved.headSha.slice(0, 10)}`);
+          a = moved;
+        }
+      }
       checks = await ctx.forge.listCommitChecks(ctx.owner, ctx.repo, detail.headSha);
     } catch (err) {
       if (expired) return await lapse(a, EXPIRED);
@@ -142,7 +160,8 @@ async function carryOut(a: approvalDb.ApprovalRow, now: Date): Promise<ApprovalO
       console.info(`[merge-when-ci] ${a.repo}#${a.prNumber} merged as ${a.userId} at ${a.headSha.slice(0, 10)} (approved ${a.approvedAt.toISOString()})`);
       return { ...base, outcome: 'merged' };
     }
-    if (res.approved) return { ...base, outcome: 'waiting' }; // not asked for; unreachable
+    // The base moved on since the checks ran: mergePr updated the branch; the next pass follows it.
+    if (res.approved) return await wait(res.baseUpdated ? 'BASE_UPDATED' : 'APPROVED');
     if (res.code === 'CI_RUNNING' || res.code === 'MERGEABLE_UNKNOWN') return await wait(res.code);
     if (res.code === 'NOT_OPEN') {
       // Merged between the read above and mergePr's own: say how, not "not merged".

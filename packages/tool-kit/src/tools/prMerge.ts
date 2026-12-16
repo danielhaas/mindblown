@@ -6,7 +6,7 @@
  * decision; a fleet key is refused by the server.
  */
 import { z } from 'zod';
-import type { MergePrResult, PrMergeApproval, PrSummary, PrsWaitingList } from '@mindblown/core';
+import { BASE_MOVED_NOTE, type MergePrResult, type PrMergeApproval, type PrSummary, type PrsWaitingList } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
 const CHECK_MARK: Record<string, string> = { success: '✓', failure: '✗', pending: '…', neutral: '○' };
@@ -22,6 +22,9 @@ const at = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 
 /** A standing "merge when CI passes": who, when, which head, until when. */
 function approvalLine(a: PrMergeApproval): string {
+  if (a.baseUpdatedAt) {
+    return `Updating: ${BASE_MOVED_NOTE} (branch updated from its base at ${at(a.baseUpdatedAt)}) — merges as ${a.by ?? a.userId} once the checks on the new head pass (lapses ${at(a.expiresAt)})`;
+  }
   return `Approved by ${a.by ?? a.userId} at ${at(a.approvedAt)} for head ${a.headSha.slice(0, 10)} — merges when CI passes (lapses ${at(a.expiresAt)})`;
 }
 
@@ -62,6 +65,14 @@ export function renderPrSummary(s: PrSummary): string {
 }
 
 export function renderMergeResult(r: MergePrResult): string {
+  if (r.approved && r.baseUpdated) {
+    return [
+      `Not merged yet — updating, will merge after checks: PR #${r.number} in ${r.repo} is behind its base (${BASE_MOVED_NOTE}).`,
+      `MindBlown updated its branch from the base (from head ${r.headSha.slice(0, 10)}) and merges it as you once the checks on the new head pass.`,
+      `If those checks fail it is a normal red PR for its worker; it lapses (not merged) if someone else pushes, it conflicts or closes, or it has not merged by ${at(r.expiresAt)}.`,
+      r.url,
+    ].join('\n');
+  }
   if (r.approved) {
     return [
       `Approved PR #${r.number} in ${r.repo} at head ${r.headSha.slice(0, 10)} — MindBlown merges it as you once CI passes.`,
@@ -152,7 +163,10 @@ export const mergePrTool = defineTool({
     'the head moves, CI turns red, it conflicts or closes, or after 24 h (also',
     'when no CI ran). A conflicted PR, a head with no CI past the start-up',
     'grace (merge that by hand), and a PR on an archived map cannot be',
-    'approved. Afterwards',
+    'approved. When the base branch moved on since the checks ran, it does',
+    'not merge: MindBlown updates the PR branch from the base and answers',
+    '"updating, will merge after checks" — it merges as the person once the',
+    "new head's checks pass (red: a normal red PR for its worker). Afterwards",
     'the ticket goes done and its claim is released, as for a merge on the',
     'forge, and change_history records who merged.',
   ].join('\n'),

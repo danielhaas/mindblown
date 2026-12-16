@@ -39,6 +39,7 @@ import {
   slackAnswerView,
   slackDoneMessage,
   slackItemMessage,
+  BASE_MOVED_NOTE,
   type AskAnswerInput,
   type SlackActionValue,
   type SlackAnswerContext,
@@ -398,8 +399,8 @@ async function performMerge(
       const by = await userAnswerer(userId);
       const at = slackTime(out.approvedAt);
       const head = `${by} approved PR #${out.number} at `;
-      const tail = ' — merges when CI passes';
-      await tell(`✅ Approved — PR #${out.number} merges when CI passes`, false);
+      const tail = out.baseUpdated ? ` — ${BASE_MOVED_NOTE}; merges when they pass` : ' — merges when CI passes';
+      await tell(out.baseUpdated ? `✅ Approved — PR #${out.number}: ${BASE_MOVED_NOTE}; merges when they pass` : `✅ Approved — PR #${out.number} merges when CI passes`, false);
       // The DM says "approved" first, then is recorded on the approval: a run that carries it out (or lets
       // it lapse) from then on rewrites it after us. Not recorded = the approval already ended in between
       // (a check_suite webhook was quicker) with no DM to tell — so this says how it ended, not "approved".

@@ -596,6 +596,35 @@ export class GiteaForge implements ForgeClient {
     });
   }
 
+  /**
+   * Gitea's compare has no behind count: the PR's `merge_base` (kept current
+   * by Gitea's PR checker) against the base branch's tip. Different = the
+   * base moved on (the exact count is not known: 1). The PR itself must
+   * still be at `headSha`, else its merge_base is of another head.
+   */
+  async pullRequestBehindBy(owner: string, repo: string, pr: { number: number; base: string; headSha: string }): Promise<number | null> {
+    const [raw, branch] = await Promise.all([
+      this.requestJson<{ merge_base?: string | null; head?: { sha?: string | null } | null } | null>(`/repos/${owner}/${repo}/pulls/${pr.number}`),
+      this.requestJson<{ commit?: { id?: string | null } | null } | null>(`/repos/${owner}/${repo}/branches/${encodeURIComponent(pr.base)}`),
+    ]);
+    const mergeBase = raw?.merge_base?.toLowerCase();
+    const tip = branch?.commit?.id?.toLowerCase();
+    if (!mergeBase || !tip || raw?.head?.sha?.toLowerCase() !== pr.headSha.toLowerCase()) return null;
+    return mergeBase === tip ? 0 : 1;
+  }
+
+  /** `POST …/update?style=merge` (Gitea ≥ 1.13): merges the base into the head branch; 409 on a conflict. */
+  async updatePullRequestBranch(owner: string, repo: string, prNumber: number, _input: { headSha: string }): Promise<void> {
+    // 200 with an empty body: not read as JSON.
+    const res = await this.request(`/repos/${owner}/${repo}/pulls/${prNumber}/update?style=merge`, { method: 'POST' });
+    if (!isOk(res)) throw new ForgeApiError(res.status, await res.text(), 'gitea');
+  }
+
+  async getCommitParents(owner: string, repo: string, sha: string): Promise<string[]> {
+    const raw = await this.requestJson<{ parents?: Array<{ sha: string }> | null } | null>(`/repos/${owner}/${repo}/git/commits/${sha}`);
+    return (raw?.parents ?? []).map((p) => p.sha);
+  }
+
   // ── Repo contents ───────────────────────────────────────────────
 
   /**

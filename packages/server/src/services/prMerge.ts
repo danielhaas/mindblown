@@ -21,7 +21,10 @@
  *                 out by services/prMergeApprovals.ts once CI is green.
  *                 Not on an archived map, and not when no CI ran on the
  *                 head past NO_CI_GRACE_MS (merge that by hand). A merge
- *                 ends any standing approval of the PR. A note to the
+ *                 ends any standing approval of the PR. When the base moved
+ *                 on since the head's checks ran, no merge: the branch is
+ *                 updated from the base and an approval of the head merges
+ *                 it once the new head's checks pass (updateFromBase). A note to the
  *                 agent newer than the head holds it (NOTE_PENDING, core
  *                 noteHold.ts) — no merge, no approval — until the fleet
  *                 pushes after it or a person withdraws the note.
@@ -347,6 +350,11 @@ export async function mergePr(userId: string, mapId: string, nodeId: string, inp
   }
   if (no) return refused(no);
 
+  // Green checks ran on this head; a base that moved on since was not in them (two PRs green
+  // on their own can break the base together). Update the branch instead; merge after its checks.
+  const behind = await updateFromBase(userId, mapId, node, repo, detail, input.method ?? null, ctx);
+  if (behind) return behind;
+
   const method = input.method ?? settings.defaultMethod;
   try {
     await ctx.forge.mergePullRequest(ctx.owner, ctx.repo, number, { method, headSha: detail.headSha });
@@ -385,6 +393,89 @@ export async function mergePr(userId: string, mapId: string, nodeId: string, inp
   }
   const fresh = await nodeDb.getNode(node.id);
   return { merged: true, repo, number, url: detail.url, method, mergeCommitSha, nodeStatus: fresh?.status ?? null, landedOnDefault };
+}
+
+/** A branch update asked for less than this ago is still landing (GitHub runs it in the background): not asked again. */
+export const BASE_UPDATE_SETTLE_MS = 5 * 60 * 1000;
+
+/** The forge's "no" to updating the PR branch from its base. A conflict is the usual merge conflict. */
+function updateRefusal(err: ForgeApiError, number: number, base: string): MergeRefusal | null {
+  const said = err.body.slice(0, 200);
+  if ((err.status === 409 || err.status === 422) && /conflict/i.test(err.body)) {
+    return { code: 'CONFLICTS', message: `PR #${number} has merge conflicts with ${base}, which moved on since its checks ran — resolve them first (${said}).` };
+  }
+  if (err.status === 422 && /head|sha/i.test(err.body)) return { code: 'HEAD_MOVED', message: `PR #${number}'s head moved while updating it from ${base} — read pr_summary again. (${said})` };
+  if (err.status === 403) return { code: 'PROTECTED', message: `The forge does not let MindBlown's connection update PR #${number}'s branch from ${base} (${said}).` };
+  return forgeRefusal(err, number, base);
+}
+
+/**
+ * The merge waits when the base branch moved on since the commit the PR's
+ * checks ran on: the forge merges the base into the PR branch ("update
+ * branch"), and a standing approval of the head (services/prMergeApprovals.ts)
+ * follows that update to its merge commit and merges it once its checks are
+ * green — red, it is a red PR like any other. The result says so
+ * (`baseUpdated`, BASE_MOVED_NOTE). Null = up to date (or the forge does not
+ * say): merge now. Every merge path goes through here: merge_pr, the Slack
+ * DM, and the "merge when CI passes" sweep.
+ */
+async function updateFromBase(
+  userId: string,
+  mapId: string,
+  node: CoreNode,
+  repo: string,
+  detail: { number: number; base: string; headSha: string; url: string },
+  method: MergeMethod | null,
+  ctx: ForgeMapContext,
+): Promise<MergePrResult | PrMergeError | null> {
+  const { number } = detail;
+  let behind: number | null;
+  try {
+    behind = await ctx.forge.pullRequestBehindBy(ctx.owner, ctx.repo, { number, base: detail.base, headSha: detail.headSha });
+  } catch (err) {
+    return forgeError(err, `compare PR #${number} with ${detail.base}`);
+  }
+  if (!behind) return null;
+  if (await isMapArchived(mapId)) {
+    return refused({
+      code: 'MAP_ARCHIVED',
+      message: `${detail.base} moved on since PR #${number}'s checks ran, and this map is archived (on hold) — nothing merges by itself there. Unarchive it, or update the branch and merge by hand once its checks pass.`,
+    });
+  }
+  const head = detail.headSha.toLowerCase();
+  const now = new Date();
+  const standing = (await approvalDb.approvalsOfNode(node.id)).find((r) => r.prNumber === number && r.headSha === head);
+  // GitHub's update lands a moment later: a second pass before that must not update twice.
+  const settling = !!standing?.baseUpdatedAt && now.getTime() - standing.baseUpdatedAt.getTime() < BASE_UPDATE_SETTLE_MS;
+  if (!settling) {
+    try {
+      await ctx.forge.updatePullRequestBranch(ctx.owner, ctx.repo, number, { headSha: detail.headSha });
+    } catch (err) {
+      const r = err instanceof ForgeApiError ? updateRefusal(err, number, detail.base) : null;
+      return r ? refused(r) : forgeError(err, `update PR #${number} from ${detail.base}`);
+    }
+  }
+  const expiresAt = new Date(now.getTime() + MERGE_APPROVAL_TTL_MS);
+  let row = standing ?? null;
+  if (standing && !settling) {
+    // Keeps the approval's DM: the sweep (or a later person) rewrites it when it merges or lapses.
+    row = await approvalDb.markBaseUpdate(standing, { userId, method: method ?? standing.method ?? null, baseUpdatedAt: now, expiresAt });
+  }
+  if (!row) {
+    row = await approvalDb.upsertApproval({ mapId, nodeId: node.id, repo, prNumber: number, headSha: head, userId, method, approvedAt: now, expiresAt, baseUpdatedAt: now });
+  }
+  console.info(`[merge-pr] ${repo}#${number}: ${detail.base} moved on since the checks of ${head.slice(0, 10)} — ${settling ? 'branch update still landing' : 'branch updated from it'}; merges once the new head's checks pass`);
+  return {
+    merged: false,
+    approved: true,
+    baseUpdated: true,
+    repo,
+    number,
+    url: detail.url,
+    headSha: row.headSha,
+    approvedAt: row.approvedAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+  };
 }
 
 /**

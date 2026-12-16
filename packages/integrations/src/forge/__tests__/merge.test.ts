@@ -104,6 +104,28 @@ describe('GitHubForge — a person merges', () => {
     t.respond({ status: 409, body: { message: 'Head branch was modified' } });
     await expect(forge.mergePullRequest('o', 'r', 7, { method: 'squash', headSha: 'old' })).rejects.toMatchObject({ status: 409 });
   });
+
+  it('behind its base: compare base...head, behind_by', async () => {
+    const { t, forge } = make();
+    t.respond({ status: 200, body: { status: 'diverged', ahead_by: 2, behind_by: 3 } });
+    expect(await forge.pullRequestBehindBy('o', 'r', { number: 7, base: 'main', headSha: 'abc123' })).toBe(3);
+    expect(t.calls[0].url).toBe('https://api.github.com/repos/o/r/compare/main...abc123');
+  });
+
+  it('updates the branch with PUT update-branch, pinned to the head', async () => {
+    const { t, forge } = make();
+    t.respond({ status: 202, body: { message: 'Updating pull request branch.' } });
+    await forge.updatePullRequestBranch('o', 'r', 7, { headSha: 'abc123' });
+    expect(t.calls[0].method).toBe('PUT');
+    expect(t.calls[0].url).toBe('https://api.github.com/repos/o/r/pulls/7/update-branch');
+    expect(JSON.parse(t.calls[0].body!)).toEqual({ expected_head_sha: 'abc123' });
+  });
+
+  it('commit parents, first parent first', async () => {
+    const { t, forge } = make();
+    t.respond({ status: 200, body: { sha: 'm', parents: [{ sha: 'abc123' }, { sha: 'b1' }] } });
+    expect(await forge.getCommitParents('o', 'r', 'm')).toEqual(['abc123', 'b1']);
+  });
 });
 
 describe('GiteaForge — a person merges', () => {
@@ -163,6 +185,33 @@ describe('GiteaForge — a person merges', () => {
     expect(t.calls[0].method).toBe('POST');
     expect(t.calls[0].url).toBe('https://git.example/api/v1/repos/dan/r/pulls/4/merge');
     expect(JSON.parse(t.calls[0].body!)).toEqual({ Do: 'merge', head_commit_id: 'abc' });
+  });
+
+  it("behind its base: the PR's merge_base is not the base branch's tip", async () => {
+    const { t, forge } = make();
+    t.respond({ status: 200, body: { merge_base: 'b0', head: { sha: 'abc' } } }, { status: 200, body: { name: 'main', commit: { id: 'b1' } } });
+    expect(await forge.pullRequestBehindBy('dan', 'r', { number: 4, base: 'main', headSha: 'abc' })).toBe(1);
+    expect(t.calls.map((c) => c.url)).toEqual(['https://git.example/api/v1/repos/dan/r/pulls/4', 'https://git.example/api/v1/repos/dan/r/branches/main']);
+  });
+
+  it('up to date: merge_base is the tip', async () => {
+    const { t, forge } = make();
+    t.respond({ status: 200, body: { merge_base: 'B1', head: { sha: 'abc' } } }, { status: 200, body: { commit: { id: 'b1' } } });
+    expect(await forge.pullRequestBehindBy('dan', 'r', { number: 4, base: 'main', headSha: 'abc' })).toBe(0);
+  });
+
+  it('updates the branch with POST update?style=merge (empty 200)', async () => {
+    const { t, forge } = make();
+    t.respond({ status: 200 });
+    await forge.updatePullRequestBranch('dan', 'r', 4, { headSha: 'abc' });
+    expect(t.calls[0].method).toBe('POST');
+    expect(t.calls[0].url).toBe('https://git.example/api/v1/repos/dan/r/pulls/4/update?style=merge');
+  });
+
+  it('a conflicting update is a 409 ForgeApiError', async () => {
+    const { t, forge } = make();
+    t.respond({ status: 409, body: { message: 'merge conflict' } });
+    await expect(forge.updatePullRequestBranch('dan', 'r', 4, { headSha: 'abc' })).rejects.toMatchObject({ status: 409 });
   });
 });
 

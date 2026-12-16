@@ -290,6 +290,19 @@ describe('merge_pr — whenCiPasses ("merge when CI passes")', () => {
     expect(out).toContain('CI has not passed by 2026-11-19 09:00 UTC');
   });
 
+  it('behind its base: merge_pr says "updating, will merge after checks"; pr_summary and prs_waiting say the base moved', async () => {
+    const updating = { ...approved, baseUpdated: true as const } as MergePrResult;
+    const backend = { mergePr: vi.fn(async () => updating) } as unknown as ToolBackend;
+    const out = await mergePrTool.handler(backend, { mapId: 'm1', nodeId: 'n1', expectedHeadSha: SHA } as never);
+    expect(out).toContain('Not merged yet — updating, will merge after checks: PR #12 in dan/avatar is behind its base (base moved, re-running checks).');
+    expect(out).toContain("once the checks on the new head pass");
+    expect(out).not.toContain('Merged PR');
+    const approval = { userId: 'u1', by: 'Dan', headSha: SHA, approvedAt: '2026-11-18T09:00:00.000Z', expiresAt: '2026-11-19T09:00:00.000Z', method: null, baseUpdatedAt: '2026-11-18T09:00:00.000Z' };
+    expect(renderPrSummary(summary({ approval }))).toContain('Updating: base moved, re-running checks (branch updated from its base at 2026-11-18 09:00 UTC) — merges as Dan once the checks on the new head pass');
+    const list = renderPrsWaiting({ now: 'x', items: [{ mapId: 'm1', mapName: 'M', nodeId: 'n1', ticket: 'T', repo: 'o/r', number: 12, url: null, title: null, ci: 'pending', waits: 'Needs a human merge', approval, since: null }] });
+    expect(list).toContain('  Updating: base moved, re-running checks');
+  });
+
   it('without the flag nothing extra goes to the server', async () => {
     const backend = { mergePr: vi.fn(async () => ({ merged: false, code: 'CI_RUNNING', message: 'running' })) } as unknown as ToolBackend;
     await mergePrTool.handler(backend, { mapId: 'm1', nodeId: 'n1', expectedHeadSha: SHA } as never);
