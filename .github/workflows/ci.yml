@@ -1,5 +1,5 @@
-# The gate CLAUDE.md asks for before every PR: typecheck, tests, and the
-# build prod deploys with. Fleet workers merge a trusted PR once this is
+# Every package: typecheck, tests, and the build prod deploys with. Locally, agents run only the packages
+# they touched (CLAUDE.md, Sanity check); this is where the whole set runs. Fleet workers merge a trusted PR once this is
 # green (claude-fleet#74); without CI they leave it for a person.
 # DB-backed tests skip themselves without a database URL, as they do locally.
 name: CI
