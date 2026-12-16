@@ -1726,6 +1726,12 @@ function handleWsMessage(
     return;
   }
 
+  // A prior-art run on a node finished (done or failed) — the property panel re-reads it.
+  if (msg.type === 'prior-art:updated') {
+    window.dispatchEvent(new CustomEvent('ws:prior-art', { detail: msg }));
+    return;
+  }
+
   // Viewport / focus presence (follow mode)
   if (msg.type === 'presence:viewport' && msg.userId) {
     const cur = get().presence;
