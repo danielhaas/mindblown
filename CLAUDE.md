@@ -91,8 +91,10 @@ If you are tempted to file an "expose X in the MCP" follow-up issue: stop. That 
 
 ### Sanity check before opening a PR
 
-- `pnpm turbo typecheck` clean across all packages
-- `pnpm turbo test` clean across all packages
+- Typecheck and tests clean for the packages you changed and the packages that depend on them. CI runs every package on the PR, so locally run only those:
+  `pnpm turbo typecheck --filter='...[origin/master]' --concurrency=2`
+  `pnpm turbo test --filter='...[origin/master]' --concurrency=2 -- --maxWorkers=4`
+  (the filter counts uncommitted changes too; a change in `core` still runs everything). Not plain `pnpm turbo test`: it starts every package at once, each vitest on every core, and the dev machine runs several agents side by side (fleet slots, a replay, other sessions). A whole run there pushed its load past 20.
 - The new behavior is reachable through `packages/tool-kit` (the MCP surface), not only through direct HTTP calls
 - A user invoking the relevant tool gets the new field on the round trip
 
