@@ -46,7 +46,8 @@ export function embeddingSourceText(node: {
   return parts.join('\n').trim();
 }
 
-function extractProseMirrorText(value: unknown): string {
+/** The plain text of a ProseMirror document (a node description). */
+export function extractProseMirrorText(value: unknown): string {
   if (typeof value === 'string') return value;
   if (!value || typeof value !== 'object') return '';
   const v = value as Record<string, unknown>;

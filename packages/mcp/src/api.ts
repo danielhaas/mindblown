@@ -15,7 +15,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk } from '@mindblown/core';
-import type { FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
+import type { PriorArtRunView, FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
 /**
@@ -2288,6 +2288,19 @@ export function listDocDriftRuns(mapId: string, limit?: number): Promise<{ runs:
 
 export async function runDocDriftNow(mapId: string): Promise<void> {
   await request<{ started: true }>(`/api/maps/${mapId}/doc-drift/runs`, { method: 'POST', body: '{}' });
+}
+
+export async function researchPriorArt(mapId: string, nodeId: string, hint?: string): Promise<PriorArtRunView> {
+  const res = await request<{ run: PriorArtRunView }>(`/api/maps/${mapId}/nodes/${nodeId}/prior-art`, {
+    method: 'POST',
+    body: JSON.stringify(hint ? { hint } : {}),
+  });
+  return res.run;
+}
+
+export async function priorArtStatus(mapId: string, nodeId: string): Promise<PriorArtRunView | null> {
+  const res = await request<{ run: PriorArtRunView | null }>(`/api/maps/${mapId}/nodes/${nodeId}/prior-art`);
+  return res.run;
 }
 
 export function proposeRepoDocEdit(mapId: string, input: ProposeDocEditInput): Promise<ProposeDocEditResult> {

@@ -1,5 +1,6 @@
 export type { ToolBackend } from './backend.js';
 export type {
+  PriorArtRunView,
   TriageDecisionKind,
   TriageDecisionRow,
   TriageListFilters,
@@ -87,6 +88,7 @@ import { productTools } from './tools/products.js';
 import { docsTools } from './tools/docs.js';
 import { repoCodeTools } from './tools/repoCode.js';
 import { docDriftTools } from './tools/docDrift.js';
+import { priorArtTools } from './tools/priorArt.js';
 import { approvalTools } from './tools/approvals.js';
 import { proposalTools } from './tools/proposals.js';
 import { decisionTools } from './tools/decisions.js';
@@ -103,7 +105,7 @@ import { setupTools } from './tools/setup.js';
 import { suggestionTools } from './tools/suggestions.js';
 import { showcaseTools } from './tools/showcase.js';
 import { wikiSetupTools } from './tools/wikiSetup.js';
-export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, productTools, docsTools, repoCodeTools, docDriftTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools, wikiSetupTools };
+export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, productTools, docsTools, repoCodeTools, docDriftTools, priorArtTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools, wikiSetupTools };
 export { renderAskList } from './tools/asks.js';
 export { renderPendingApprovals } from './tools/approvals.js';
 
@@ -129,6 +131,7 @@ export const allTools = [
   ...docsTools,
   ...repoCodeTools,
   ...docDriftTools,
+  ...priorArtTools,
   ...webhookTools,
   ...commentTools,
   ...leaveTools,

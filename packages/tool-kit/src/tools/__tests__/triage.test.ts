@@ -179,6 +179,8 @@ function makeRecorder(): Recorder {
     setReaderVisibility: async () => { throw new Error('not used'); },
     listDocDriftRuns: async () => { throw new Error('not used'); },
     runDocDriftNow: async () => { throw new Error('not used'); },
+    researchPriorArt: async () => { throw new Error('not used'); },
+    priorArtStatus: async () => { throw new Error('not used'); },
     listWebhooks: async () => { throw new Error('not used'); },
     webhookStats: async () => { throw new Error('not used'); },
     createWebhook: async () => { throw new Error('not used'); },

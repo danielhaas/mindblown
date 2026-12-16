@@ -543,6 +543,19 @@ export interface FrozenBaseline {
   dropped?: string[];
 }
 
+/** A prior-art run on a node (`GET/POST /api/maps/:id/nodes/:nodeId/prior-art`). */
+export interface PriorArtRunView {
+  runId: string;
+  nodeId: string;
+  mapId: string;
+  state: 'running' | 'done' | 'failed';
+  startedAt: string;
+  finishedAt?: string;
+  /** When done: the attached report — pass to `read_attachment`. */
+  attachmentId?: string;
+  error?: string;
+}
+
 export interface ToolBackend {
   listMaps(): Promise<MapSummary[]>;
   getMap(mapId: string): Promise<MapDetail>;
@@ -930,6 +943,12 @@ export interface ToolBackend {
   listDocDriftRuns(mapId: string, limit?: number): Promise<{ runs: DocDriftRun[]; running: boolean }>;
   /** Start a run now — `POST /api/maps/:id/doc-drift/runs` (edit; refused while the setting is off or a run is going). */
   runDocDriftNow(mapId: string): Promise<void>;
+
+  // ── Prior art (Claude web search → markdown report on the node) ──
+  /** Start a run — `POST /api/maps/:id/nodes/:nodeId/prior-art` (edit). Throws the refusal (running, no Claude, AI policy). */
+  researchPriorArt(mapId: string, nodeId: string, hint?: string): Promise<PriorArtRunView>;
+  /** The node's latest run, or null — `GET …/prior-art` (view). */
+  priorArtStatus(mapId: string, nodeId: string): Promise<PriorArtRunView | null>;
 
   // ── Outgoing webhooks ───────────────────────────────────────────
   /** The map's subscriptions and its workspace's — `GET /api/maps/:id/webhooks`. Never the secret. */

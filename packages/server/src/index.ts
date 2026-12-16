@@ -27,6 +27,7 @@ import { docPrRoutes } from './routes/docPrs.js';
 import { docsFillRoutes } from './routes/docsFill.js';
 import { wikiSetupRoutes } from './routes/wikiSetup.js';
 import { docDriftRoutes } from './routes/docDrift.js';
+import { priorArtRoutes } from './routes/priorArt.js';
 import { runEstimateDrafts } from './sync/estimateDrafts.js';
 import { runTriageLifecycle } from './sync/triageLifecycle.js';
 import { sdNotifyReady, sdNotifyWatchdog } from './sync/sdNotify.js';
@@ -181,6 +182,7 @@ async function main(): Promise<void> {
   await app.register(mapRoutes);
   await app.register(lintRoutes);
   await app.register(docDriftRoutes);
+  await app.register(priorArtRoutes);
   await app.register(boardRoutes);
   await app.register(nodeRoutes);
   await app.register(cycleRoutes);

@@ -158,6 +158,8 @@ function makeRecordingBackend(): {
     setReaderVisibility: async () => { throw new Error('not implemented'); },
     listDocDriftRuns: async () => { throw new Error('not implemented'); },
     runDocDriftNow: async () => { throw new Error('not implemented'); },
+    researchPriorArt: async () => { throw new Error('not implemented'); },
+    priorArtStatus: async () => { throw new Error('not implemented'); },
     listWebhooks: async () => { throw new Error('not implemented'); },
     webhookStats: async () => { throw new Error('not implemented'); },
     createWebhook: async () => { throw new Error('not implemented'); },

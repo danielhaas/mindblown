@@ -139,6 +139,9 @@ export const httpBackend: ToolBackend = {
   // ── Doc-drift sweep ─────────────────────────────────────────────
   listDocDriftRuns: (mapId, limit) => api.listDocDriftRuns(mapId, limit),
   runDocDriftNow: (mapId) => api.runDocDriftNow(mapId),
+  // ── Prior art ───────────────────────────────────────────────────
+  researchPriorArt: (mapId, nodeId, hint) => api.researchPriorArt(mapId, nodeId, hint),
+  priorArtStatus: (mapId, nodeId) => api.priorArtStatus(mapId, nodeId),
   // ── Outgoing webhooks ───────────────────────────────────────────
   listWebhooks: (mapId) => api.listWebhooks(mapId),
   webhookStats: (mapId) => api.webhookStats(mapId),
