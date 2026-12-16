@@ -19,6 +19,7 @@ import { BlockedParentSection } from './BlockedParentSection.js';
 import { BlockerKindChoices } from './BlockerKindChoices.js';
 import { parentStepWaitsOn } from './kanban.js';
 import { useIsViewOnly } from './useCanEditMap.js';
+import { PriorArtSection } from './PriorArtSection.js';
 
 // ── Styles ───────────────────────────────────────────────────────
 
@@ -948,6 +949,13 @@ function PropertyPanelInner({
             </div>
           )}
         </Field>
+
+        {/* Prior art (Prior art 2/3) — on every node, leaf or parent; editors only. */}
+        {!viewOnly && (
+          <Field label="Prior art">
+            <PriorArtSection node={node} />
+          </Field>
+        )}
 
         {/* % Complete */}
         <Field label="% Complete" computed={hasChildren}>
