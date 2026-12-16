@@ -111,4 +111,33 @@ describe('setup_status', () => {
     expect(out).not.toContain('Map "Shop"');
     expect(out.startsWith('You: 2/5 on.')).toBe(true);
   });
+
+  it('a Claude refusal that keeps coming back leads the output, from either half, once', async () => {
+    const refusal = {
+      reason: 'Claude: access refused',
+      firstAt: '2026-12-09T01:12:00.000Z',
+      lastAt: '2026-12-16T08:00:00.000Z',
+      count: 31,
+      lastMessage: 'Request not allowed',
+    };
+    const line = 'AI: Claude refused 31× since 09.12 — running on local model (Claude: access refused). Last error: Request not allowed';
+    const b = {
+      getMapSetup: vi.fn(async () => ({ ...mapView, claudeRefusals: [refusal] })),
+      getPersonSetup: vi.fn(async () => ({ ...personView, claudeRefusals: [refusal] })),
+    } as unknown as ToolBackend;
+    const out = await setupStatusTool.handler(b, { mapId: 'm1' });
+    expect(out.startsWith(line)).toBe(true);
+    expect(out.split(line)).toHaveLength(2);
+    // A fleet user (no person half) still sees it through the map half.
+    const fleetUser = {
+      getMapSetup: vi.fn(async () => ({ ...mapView, claudeRefusals: [refusal] })),
+      getPersonSetup: vi.fn(async () => {
+        throw new Error('Fleet service users have no personal settings');
+      }),
+    } as unknown as ToolBackend;
+    expect(await setupStatusTool.handler(fleetUser, { mapId: 'm1' })).toContain(line);
+    // None: nothing extra.
+    const { b: plain } = backend();
+    expect(await setupStatusTool.handler(plain, {})).not.toContain('Claude refused');
+  });
 });

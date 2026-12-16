@@ -5,7 +5,7 @@
  * derived on read, snoozed by Later / Delegate, answered through the lint
  * fixes and recorded so the answered fold shows the round.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const NOW = Date.now();
 const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
@@ -102,8 +102,15 @@ vi.mock('../../db/asks.js', () => ({
   recordAnswer: (...a: unknown[]) => recordAnswer(...(a as [never, never, never])),
 }));
 vi.mock('../asks.js', () => ({ AskNotFoundError: class AskNotFoundError extends Error {}, AskValidationError: class AskValidationError extends Error {} }));
+// Whose fleet the Claude-refusal row goes to: f1's owner is the instance admin.
+const instanceAdmin = vi.hoisted(() => ({ owner: 'u-owner' as string | null }));
+vi.mock('../../db/fleets.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  instanceAdminOwner: vi.fn(async (fleetId: string) => (fleetId === 'f1' ? instanceAdmin.owner : null)),
+}));
 
 import { setLatestDeployDrift } from '../deployDrift.js';
+import { providerAfterFailure, noteClaudeSuccess, __resetClaudeOutage } from '../../ai/providers/fallback.js';
 import { answerDerivedAsk, autoCheckBlockers, openDerivedAsks, derivedAskRows, requeueOrphans, sendBlockersToFleet } from '../derivedAsks.js';
 
 const key = { fleetId: 'f1', mapId: 'm1', askId: 'stalled-old' };
@@ -789,5 +796,74 @@ describe('Obsolete on a derived row', () => {
     expect(updateNode).toHaveBeenCalledWith('vendor', { blockedReason: null, description: `**Obsolete — Rita, ${today}**\n\nbody`, tagsRemove: ['blocked'] });
     expect(out.changedFields).toEqual(['blockedReason', 'description', 'tags']);
     expect(recordAnswer).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), expect.objectContaining({ status: 'answered', answer: expect.objectContaining({ action: 'obsolete' }) }));
+  });
+});
+
+describe('a Claude refusal that keeps coming back', () => {
+  const T0 = Date.parse('2026-12-09T01:12:00Z');
+  const fleetScope = { fleetId: 'f1', visibleMapIds: [] as string[], fleetLevel: true };
+  const local = async () => ({ name: 'ollama' }) as never;
+  const refuse = async (minutes: number, status = 403, type = 'permission_error', message = 'Request not allowed') => {
+    vi.setSystemTime(T0 + minutes * 60_000);
+    await providerAfterFailure({ status, error: { type: 'error', error: { type, message } } }, { name: 'anthropic' }, local);
+  };
+  const refusalRows = async () => (await openDerivedAsks(fleetScope, [], new Date())).filter((r) => r.ask.id.startsWith('claude-refused-'));
+
+  beforeEach(() => {
+    __resetClaudeOutage();
+    instanceAdmin.owner = 'u-owner';
+    vi.useFakeTimers({ now: T0 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('3 access refusals within 6 h raise exactly one ops-task to the instance admin, fleet-level', async () => {
+    await refuse(0);
+    await refuse(60);
+    expect(await refusalRows()).toEqual([]);
+    await refuse(120);
+    await refuse(180);
+    vi.setSystemTime(T0 + 200 * 60_000); // between windows
+    const rows = await refusalRows();
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    expect(row.mapId).toBeNull();
+    expect(row.status).toBe('open');
+    expect(row.firstSeenAt).toBe('2026-12-09T01:12:00.000Z');
+    expect(row.ask).toMatchObject({ id: `claude-refused-access-refused-${T0}`, hint: 'ops-task', answerer: 'Dan' });
+    expect(row.ask.question).toContain('Claude refused 4× since 09.12 — running on local model (Claude: access refused)');
+    expect(row.ask.question).toContain('2026-12-09 01:12 UTC');
+    expect(row.ask.question).toContain('"Request not allowed"');
+  });
+
+  it('a successful Claude call afterwards resolves it', async () => {
+    for (const m of [0, 30, 60]) await refuse(m);
+    expect(await refusalRows()).toHaveLength(1);
+    noteClaudeSuccess();
+    expect(await refusalRows()).toEqual([]);
+  });
+
+  it('overload errors never raise one', async () => {
+    for (let i = 0; i < 12; i++) await refuse(i * 5, 529, 'overloaded_error', 'Overloaded');
+    expect(await refusalRows()).toEqual([]);
+  });
+
+  it('only on a fleet-level read of a fleet the instance admin owns', async () => {
+    for (const m of [0, 30, 60]) await refuse(m);
+    expect((await openDerivedAsks({ fleetId: 'f1', mapId: 'm1' }, ['m1'], new Date())).filter((r) => r.ask.id.startsWith('claude-refused-'))).toEqual([]);
+    expect((await openDerivedAsks({ ...fleetScope, fleetLevel: false }, [], new Date())).length).toBe(0);
+    instanceAdmin.owner = null;
+    expect(await refusalRows()).toEqual([]);
+  });
+
+  it('an answer is recorded and settles the row for this run', async () => {
+    for (const m of [0, 30, 60]) await refuse(m);
+    const [row] = await refusalRows();
+    const k = { fleetId: 'f1', mapId: null, askId: row.ask.id };
+    await answerDerivedAsk(k, { action: 'answered', decision: 'Egress proxy set up', by: 'Dan' }, 'u-owner');
+    expect(recordAnswer).toHaveBeenCalledWith(k, row.ask, expect.objectContaining({ status: 'answered' }));
+    state.stored = [{ ...row, status: 'answered', answeredAt: new Date().toISOString() }];
+    expect(await refusalRows()).toEqual([]);
   });
 });

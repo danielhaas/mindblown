@@ -21,6 +21,7 @@ import { showcaseQuestionAskMapId } from './showcaseDraft.js';
 import { missedNoteAskCommentId, stuckNoteAskCommentId } from './noteHold.js';
 import { externalAnswerAction, externalAskNodeId, questionAskNodeId } from './blockerKinds.js';
 import { lintAskNodeId } from './lint.js';
+import { isClaudeRefusalAskId } from './claudeRefusal.js';
 import { computeProgress } from './compute.js';
 import type { Node, NodeMap } from './types.js';
 
@@ -119,7 +120,8 @@ export function isDerivedAsk(a: Pick<Ask, 'id'>): boolean {
     deployProbeAskMapId(a.id) !== null ||
     showcaseQuestionAskMapId(a.id) !== null ||
     missedNoteAskCommentId(a.id) !== null ||
-    stuckNoteAskCommentId(a.id) !== null
+    stuckNoteAskCommentId(a.id) !== null ||
+    isClaudeRefusalAskId(a.id)
   );
 }
 

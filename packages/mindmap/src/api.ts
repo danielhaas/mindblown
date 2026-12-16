@@ -86,7 +86,7 @@ import type {
   ShowcaseWrongOutcome,
   DocChange,
 } from '@mindblown/core';
-import type { DocDriftRun, ForeignPredecessor } from '@mindblown/core';
+import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
@@ -2819,6 +2819,8 @@ export interface AiConfigResponse {
   health?: { chat: AiBackendHealth; embeddings: AiBackendHealth };
   /** Claude refused (credit, key, overload…): the local model takes its calls until `until`. */
   claudeOutage?: { reason: string; until: string } | null;
+  /** Claude refusals that keep coming back (credit, key, access) — shown between windows too, until Claude answers again. */
+  claudeRefusals?: ClaudeRefusalView[];
 }
 
 export interface AiBackendHealth {

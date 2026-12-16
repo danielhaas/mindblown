@@ -46,6 +46,12 @@
  *                   a finding that no longer holds, or a node with any
  *                   other ask answered since the run, shows no row
  *
+ *   claude-refused-<reason>-<first> a Claude refusal (credit, key,
+ *                   access) that keeps coming back (ai/providers/fallback.ts)
+ *                   — fleet-level, to the fleet's owner when they are the
+ *                   instance admin, ops-task. Gone by itself after the next
+ *                   successful Claude call; an answer settles it for this run
+ *
  * A node in a parked branch (#655, itself or an ancestor parked) gets no
  * stalled, step, blocker, question or external row: it is "later".
  *
@@ -160,6 +166,8 @@ import {
   missedNoteAskCommentId,
   buildStuckNoteAsk,
   stuckNoteAskCommentId,
+  buildClaudeRefusalAsk,
+  isClaudeRefusalAskId,
 } from '@mindblown/core';
 import type { AskAnswerInput, AskRow, AskWrite, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, Version } from '@mindblown/core';
 import { commentOnGitHubIssue } from '@mindblown/integrations';
@@ -182,10 +190,12 @@ import { briefRowState } from './briefDrafts.js';
 import * as showcaseDb from '../db/showcase.js';
 import * as commentDb from '../db/comments.js';
 import { userAnswerer } from '../db/answerer.js';
+import { instanceAdminOwner } from '../db/fleets.js';
+import { claudeRefusals } from '../ai/providers/fallback.js';
 
 const rowKey = (r: { mapId?: string | null; ask: { id: string } }) => `${r.mapId ?? ''}|${r.ask.id}`;
 
-function openRow(ask: AskRow['ask'], mapId: string, now: Date, firstSeenAt: string): AskRow {
+function openRow(ask: AskRow['ask'], mapId: string | null, now: Date, firstSeenAt: string): AskRow {
   return {
     ask,
     mapId,
@@ -325,6 +335,21 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
 }
 
 /**
+ * The fleet-level rows of a Claude refusal that keeps coming back: only in
+ * a read that includes the fleet-level asks, of a fleet the instance admin
+ * owns — the one who can fix an account, a key or an egress IP.
+ */
+async function claudeRefusalRows(scope: asksDb.AskScope, now: Date): Promise<AskRow[]> {
+  if ('mapId' in scope || !scope.fleetLevel) return [];
+  const refusals = claudeRefusals();
+  if (refusals.length === 0) return [];
+  const owner = await instanceAdminOwner(scope.fleetId);
+  if (!owner) return [];
+  const answerer = await userAnswerer(owner);
+  return refusals.map((r) => openRow(buildClaudeRefusalAsk(r, answerer), null, now, r.firstAt));
+}
+
+/**
  * Whether a stored daily-check finding still holds for the node as it is
  * now — the rule's cheap per-node condition (lint/engine.ts), re-checked
  * live so an answer or edit since the run drops the row without a new run.
@@ -382,7 +407,7 @@ function activeVersionOf(versions: Version[]): Version | null {
  * per node or map, so this only guards the merge — two never stand at once).
  */
 export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], now: Date = new Date()): Promise<AskRow[]> {
-  const derived = await derivedAskRows(mapIds, now);
+  const derived = [...(await derivedAskRows(mapIds, now)), ...(await claudeRefusalRows(scope, now))];
   if (derived.length === 0) return derived;
   const stored = await asksDb.listAsks(scope, { status: 'all' });
   const { snoozed, asked, obsolete } = storedFilters(stored, now);
@@ -398,7 +423,8 @@ export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], 
       .filter(
         (r) =>
           (r.status !== 'open' && gateAskMapId(r.ask.id)) ||
-          (r.status === 'answered' && (showcaseQuestionAskMapId(r.ask.id) || missedNoteAskCommentId(r.ask.id) || stuckNoteAskCommentId(r.ask.id))),
+          (r.status === 'answered' &&
+            (showcaseQuestionAskMapId(r.ask.id) || missedNoteAskCommentId(r.ask.id) || stuckNoteAskCommentId(r.ask.id) || isClaudeRefusalAskId(r.ask.id))),
       )
       .map(rowKey),
   );
@@ -545,6 +571,7 @@ export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput
   if (gateAskMapId(key.askId)) return answerGateAsk(key, input, userId);
   if (deployProbeAskMapId(key.askId)) return answerDeployProbeAsk(key, input, userId);
   if (showcaseQuestionAskMapId(key.askId) || missedNoteAskCommentId(key.askId) || stuckNoteAskCommentId(key.askId)) return answerShowcaseQuestion(key, input);
+  if (isClaudeRefusalAskId(key.askId)) return answerClaudeRefusal(key, input);
   const nodeId = derivedAskNodeId(key.askId);
   if (!nodeId || !key.mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
@@ -753,6 +780,20 @@ async function answerShowcaseQuestion(key: asksDb.AskKey, input: AskAnswerInput)
   const writes: AskWrite[] = [{ kind: 'ledger-only', target: row.ask.id, detail, done: true }];
   const status = answeredStatus(input);
   const saved = await asksDb.recordAnswer(key, row.ask, { status, answer, answeredBy: by, answeredAt: now, writes, workerPending: false });
+  return { row: saved, plan: planAskWrites(row.ask, answer, null, now.toISOString().slice(0, 10)), ok: true, node: null, changedFields: [] };
+}
+
+/** A Claude refusal's ask: the answer is recorded only — the next successful Claude call ends the refusal. */
+async function answerClaudeRefusal(key: asksDb.AskKey, input: AskAnswerInput): Promise<AnswerAskOutcome> {
+  if (key.mapId) throw new AskNotFoundError(key.askId);
+  const now = new Date();
+  const [row] = (await claudeRefusalRows({ fleetId: key.fleetId, visibleMapIds: [], fleetLevel: true }, now)).filter((r) => r.ask.id === key.askId);
+  if (!row) throw new AskNotFoundError(key.askId);
+  const by = input.by?.trim() || 'Dan';
+  const answer: AskAnswerInput = { ...input, by };
+  const detail = input.action === 'answered' || input.action === 'obsolete' ? (input.decision ?? input.action).trim() : input.action + (input.delegateTo ? ` → ${input.delegateTo}` : '');
+  const writes: AskWrite[] = [{ kind: 'ledger-only', target: row.ask.id, detail, done: true }];
+  const saved = await asksDb.recordAnswer(key, row.ask, { status: answeredStatus(input), answer, answeredBy: by, answeredAt: now, writes, workerPending: false });
   return { row: saved, plan: planAskWrites(row.ask, answer, null, now.toISOString().slice(0, 10)), ok: true, node: null, changedFields: [] };
 }
 

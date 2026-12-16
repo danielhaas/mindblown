@@ -209,6 +209,7 @@ export async function aiRoutes(app: FastifyInstance): Promise<void> {
       health: { chat: view(health.chat), embeddings: view(health.embeddings) },
       // Names the account's state (credit, key) — signed-in callers only.
       claudeOutage: signedIn ? status.claudeOutage : null,
+      claudeRefusals: signedIn ? status.claudeRefusals : [],
       ...(policy ? { policy } : {}),
     };
   });

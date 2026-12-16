@@ -9,9 +9,13 @@
  * Each half is read on its own: a fleet user reads the map half without a
  * person half, a member who is not a map admin their own half — the output
  * names the half that could not be read and why.
+ *
+ * A Claude refusal that keeps coming back (the server runs on its local
+ * model meanwhile) leads the output, whichever half carried it.
  */
 import { z } from 'zod';
-import type { SetupEntry } from '@mindblown/core';
+import { claudeRefusalLine } from '@mindblown/core';
+import type { ClaudeRefusalView, SetupEntry } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 
 const MARK = { on: 'x', off: ' ', unavailable: '-' } as const;
@@ -39,16 +43,18 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export const setupStatusTool = defineTool({
   name: 'setup_status',
   description:
-    "The setup catalogue: every capability MindBlown offers, each on, off or not available yet (with the reason) by its rule, read from the real state — for a map (description, repository, fleet, trusted people, versions + active-version gate, estimates, fleet auto-check, deploy probe, Slack channel, approvals in the channel; needs admin on the map) and for you (Slack link, daily digest in Slack, daily mail, answerer name, muted maps). Each open one says why it matters, how a person switches it on (the click path) and the deep link (/?map=<mapId>&settings=<anchor> for a map's Settings panel, /?settings=<anchor> for yours — prefix the app's URL). Without mapId: only your own. With a mapId, each half you may read is returned; one you may not is named with the reason. Use it to find what a project or a person has not set up yet — project_setup_status is the first-run checklist, this keeps going.",
+    "The setup catalogue: every capability MindBlown offers, each on, off or not available yet (with the reason) by its rule, read from the real state — for a map (description, repository, fleet, trusted people, versions + active-version gate, estimates, fleet auto-check, deploy probe, Slack channel, approvals in the channel; needs admin on the map) and for you (Slack link, daily digest in Slack, daily mail, answerer name, muted maps). Each open one says why it matters, how a person switches it on (the click path) and the deep link (/?map=<mapId>&settings=<anchor> for a map's Settings panel, /?settings=<anchor> for yours — prefix the app's URL). Without mapId: only your own. With a mapId, each half you may read is returned; one you may not is named with the reason. A Claude refusal that keeps coming back (credit, API key, access — the AI runs on the local model meanwhile) is listed first. Use it to find what a project or a person has not set up yet — project_setup_status is the first-run checklist, this keeps going.",
   schema: {
     mapId: z.string().optional().describe('The map ID. Omit for your personal settings only.'),
   },
   handler: async (backend, { mapId }) => {
     const out: string[] = [];
     let failures = 0;
+    let refusals: ClaudeRefusalView[] | undefined;
     if (mapId) {
       try {
         const m = await backend.getMapSetup(mapId);
+        refusals = m.claudeRefusals;
         out.push(`Map "${m.mapName}" (Settings act on this map): ${count(m.entries)}.`, ...renderEntries(m.entries), '');
       } catch (e) {
         failures++;
@@ -57,6 +63,7 @@ export const setupStatusTool = defineTool({
     }
     try {
       const p = await backend.getPersonSetup();
+      refusals ??= p.claudeRefusals;
       out.push(`You: ${count(p.entries)}.`, ...renderEntries(p.entries));
     } catch (e) {
       failures++;
@@ -64,6 +71,9 @@ export const setupStatusTool = defineTool({
     }
     // Nothing readable at all is an error, not an answer.
     if (failures === (mapId ? 2 : 1)) throw new Error(out.filter(Boolean).join(' '));
+    if (refusals?.length) {
+      out.unshift(...refusals.map((r) => `AI: ${claudeRefusalLine(r)}. Last error: ${r.lastMessage}`), '');
+    }
     return out.join('\n').trimEnd();
   },
 });

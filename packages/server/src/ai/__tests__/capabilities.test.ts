@@ -200,4 +200,31 @@ describe('aiRoutes in no-LLM mode', () => {
     expect(body.active).toEqual({ name: 'ollama', model: 'qwen2.5:14b' });
     await app.close();
   });
+
+  it('shows a Claude refusal that keeps coming back between windows, until Claude answers again', async () => {
+    const app = await buildApp({ ollama: true, anthropic: true });
+    const fallback = await import('../providers/fallback.js');
+    const T0 = Date.parse('2026-12-09T01:12:00Z');
+    vi.useFakeTimers({ now: T0 });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const resolve = async () => ({ name: 'ollama' }) as never;
+      for (const m of [0, 30, 60]) {
+        vi.setSystemTime(T0 + m * 60_000);
+        await fallback.providerAfterFailure({ status: 403, error: { type: 'error', error: { type: 'permission_error', message: 'Request not allowed' } } }, { name: 'anthropic' }, resolve);
+      }
+      vi.setSystemTime(T0 + 90 * 60_000); // the last window has closed
+      const body = (await app.inject({ method: 'GET', url: '/api/ai/config' })).json();
+      expect(body.claudeOutage).toBeNull();
+      expect(body.claudeRefusals).toEqual([
+        { reason: 'Claude: access refused', firstAt: '2026-12-09T01:12:00.000Z', lastAt: '2026-12-09T02:12:00.000Z', count: 3, lastMessage: 'Request not allowed' },
+      ]);
+      fallback.noteClaudeSuccess();
+      expect((await app.inject({ method: 'GET', url: '/api/ai/config' })).json().claudeRefusals).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+      await app.close();
+    }
+  });
 });
