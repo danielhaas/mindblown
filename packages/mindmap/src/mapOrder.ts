@@ -29,6 +29,28 @@ export function groupByProduct<M extends Pick<MapSummary, 'name' | 'productId'>>
   return out;
 }
 
+/** A heading in the map list: a product (links to its overview) or, with `id` null, "Other maps". */
+export type MapListHeading = { id: string | null; name: string };
+
+/**
+ * The map list's rows: each map, with the heading shown above it (the first
+ * map of a group only). Once any product is listed, the maps in no product
+ * get an "Other maps" heading — without it they read as the last product's.
+ */
+export function mapListRows<M extends Pick<MapSummary, 'name' | 'productId'>>(
+  maps: M[],
+  productNames: Record<string, string>,
+): Array<{ map: M; header: MapListHeading | null }> {
+  const groups = groupByProduct(maps, productNames);
+  const anyProduct = groups.some((g) => g.product !== null);
+  return groups.flatMap((g) =>
+    g.maps.map((map, i) => ({
+      map,
+      header: i !== 0 ? null : g.product ?? (anyProduct ? { id: null, name: 'Other maps' } : null),
+    })),
+  );
+}
+
 /** The product overview page's link. */
 export function productHref(productId: string): string {
   return `/?product=${encodeURIComponent(productId)}`;
