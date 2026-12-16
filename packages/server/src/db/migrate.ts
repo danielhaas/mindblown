@@ -2284,6 +2284,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS pr_merge_approvals_repo_idx ON pr_merge_approvals (repo, pr_number)`);
+  // The base moved since the PR's checks ran: MindBlown updated the branch and merges after the new head's checks.
+  await db.execute(sql`ALTER TABLE pr_merge_approvals ADD COLUMN IF NOT EXISTS base_updated_at TIMESTAMPTZ`);
 
   // ── Obsolete questions: the AI check (services/askObsoleteCheck.ts) ──
   // The verdict per ask, keyed to the ticket state it read. A badge only.

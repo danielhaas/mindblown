@@ -97,6 +97,7 @@ function github(over: { checks?: unknown[]; mergeStatus?: number } = {}) {
     'GET /repos/o/r/pulls/12/files': () => ({ status: 200, body: [{ filename: 'a.ts', additions: 2, deletions: 1 }, { filename: 'big.ts', additions: 10, deletions: 1 }] }),
     [`GET /repos/o/r/commits/${SHA}/check-runs`]: () => ({ status: 200, body: { check_runs: over.checks ?? [{ name: 'test', status: 'completed', conclusion: 'success' }] } }),
     [`GET /repos/o/r/commits/${SHA}/status`]: () => ({ status: 200, body: { statuses: [] } }),
+    [`GET /repos/o/r/compare/main...${SHA}`]: () => ({ status: 200, body: { behind_by: 0, ahead_by: 1 } }),
     'GET /repos/o/r': () => ({ status: 200, body: { default_branch: 'main' } }),
     'PUT /repos/o/r/pulls/12/merge': () => {
       if (over.mergeStatus && over.mergeStatus !== 200) return { status: over.mergeStatus, body: { message: 'Required status check "deploy" is expected.' } };
@@ -151,7 +152,8 @@ describe('merge_pr on PGlite', () => {
     }, s.map.id);
     let merged = false;
     const calls = forgeDouble('gitea', 'dan', 'avatar', {
-      'GET /repos/dan/avatar/pulls/7': () => ({ status: 200, body: prWire({ number: 7, body: 'Fleet ticket', html_url: 'https://git.example/dan/avatar/pulls/7', ...(merged ? { state: 'closed', merged: true, merge_commit_sha: 'g1' } : {}) }) }),
+      'GET /repos/dan/avatar/pulls/7': () => ({ status: 200, body: prWire({ number: 7, body: 'Fleet ticket', html_url: 'https://git.example/dan/avatar/pulls/7', merge_base: 'b1', ...(merged ? { state: 'closed', merged: true, merge_commit_sha: 'g1' } : {}) }) }),
+      'GET /repos/dan/avatar/branches/main': () => ({ status: 200, body: { name: 'main', commit: { id: 'b1' } } }),
       'GET /repos/dan/avatar/pulls/7/files': () => ({ status: 200, body: [{ filename: 'voice.ts', additions: 12, deletions: 2 }] }),
       [`GET /repos/dan/avatar/commits/${SHA}/status`]: () => ({ status: 200, body: { state: 'success', statuses: [{ context: 'ci / test', status: 'success' }] } }),
       'GET /repos/dan/avatar': () => ({ status: 200, body: { default_branch: 'main', default_merge_style: 'merge' } }),

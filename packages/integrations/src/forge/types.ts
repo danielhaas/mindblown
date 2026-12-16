@@ -411,6 +411,21 @@ export interface ForgeClient {
    * permission.
    */
   mergePullRequest(owner: string, repo: string, prNumber: number, input: MergePullRequestInput): Promise<void>;
+  /**
+   * How many commits the PR's base branch has that `headSha` lacks — 0 when
+   * the head is up to date with its base (its checks ran on what the merge
+   * would produce). null when the forge did not say.
+   */
+  pullRequestBehindBy(owner: string, repo: string, pr: { number: number; base: string; headSha: string }): Promise<number | null>;
+  /**
+   * Merge the base branch into the PR branch on the forge ("Update branch").
+   * GitHub finishes it in the background (202). Refusals are
+   * `ForgeApiError`s: 409 / 422 naming a conflict = merge conflict; a 422
+   * on GitHub also when the head moved past `headSha`.
+   */
+  updatePullRequestBranch(owner: string, repo: string, prNumber: number, input: { headSha: string }): Promise<void>;
+  /** A commit's parents, first parent first. */
+  getCommitParents(owner: string, repo: string, sha: string): Promise<string[]>;
 
   // Repo contents (#550)
   /** Every file under `ref` (a branch name or sha), recursively. */

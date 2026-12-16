@@ -79,7 +79,16 @@ export interface PrMergeApproval {
   approvedAt: string;
   expiresAt: string;
   method: 'merge' | 'squash' | 'rebase' | null;
+  /**
+   * Set when the PR's base moved on since its checks ran: MindBlown merged
+   * the base into the PR branch (forge "update branch") and merges once the
+   * checks on the new head pass. When that update was asked for.
+   */
+  baseUpdatedAt?: string | null;
 }
+
+/** What a PR waiting on its branch update says (merge_pr, pr_summary, prs_waiting). */
+export const BASE_MOVED_NOTE = 'base moved, re-running checks';
 
 /** A standing approval lapses this long after it was given. */
 export const MERGE_APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
@@ -146,6 +155,13 @@ export type MergePrResult =
       headSha: string;
       approvedAt: string;
       expiresAt: string;
+      /**
+       * The base moved since the PR's checks ran: MindBlown updated the PR
+       * branch from its base instead of merging, and merges once the checks
+       * on the new head pass (BASE_MOVED_NOTE). `headSha` is the head the
+       * update started from.
+       */
+      baseUpdated?: true;
     }
   | ({ merged: false; approved?: false } & MergeRefusal);
 

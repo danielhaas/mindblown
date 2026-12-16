@@ -1119,6 +1119,8 @@ export const prMergeApprovals = pgTable(
     slackChannel: text('slack_channel'),
     slackTs: text('slack_ts'),
     slackSummary: text('slack_summary'),
+    /** The base moved since the checks ran: the PR branch was updated from it then; the approval follows that update. */
+    baseUpdatedAt: timestamp('base_updated_at', { withTimezone: true }),
   },
   (t) => [unique('pr_merge_approvals_node_key').on(t.nodeId), index('pr_merge_approvals_repo_idx').on(t.repo, t.prNumber)],
 );

@@ -54,7 +54,11 @@ interface Call { method: string; path: string; body: unknown }
 
 /** A GitHub forge with PR #12 on o/r whose head, CI and mergeable the test moves. */
 function github() {
-  const pr = { headSha: SHA, ci: 'running' as 'running' | 'green' | 'red' | 'none', mergeable: true as boolean | null, merged: false, state: 'open' };
+  // behind = commits on main the head lacks; parents = each commit's parents (a branch update's merge commit).
+  const pr = {
+    headSha: SHA, ci: 'running' as 'running' | 'green' | 'red' | 'none', mergeable: true as boolean | null, merged: false, state: 'open',
+    behind: 0, updateStatus: 202, parents: {} as Record<string, string[]>,
+  };
   const calls: Call[] = [];
   const wire = () => ({
     number: 12, title: 'Dark mode', body: 'Closes #5', state: pr.state, merged: pr.merged, draft: false,
@@ -76,6 +80,10 @@ function github() {
       pr.state = 'closed';
       return { status: 200, body: { merged: true, sha: 'm1' } };
     },
+    'PUT /repos/o/r/pulls/12/update-branch': () =>
+      pr.updateStatus === 202
+        ? { status: 202, body: { message: 'Updating pull request branch.' } }
+        : { status: pr.updateStatus, body: { message: 'merge conflict between base and head' } },
   };
   const apiBaseUrl = 'https://api.github.com';
   const hooks = { beforePrRead: null as null | (() => Promise<void>) };
@@ -91,14 +99,22 @@ function github() {
     const h =
       routes[`${init.method} ${path}`] ??
       (path === `/repos/o/r/commits/${pr.headSha}/check-runs` ? () => ({ status: 200, body: { check_runs: pr.ci === 'none' ? [] : [run()] } }) : null) ??
-      (path === `/repos/o/r/commits/${pr.headSha}/status` ? () => ({ status: 200, body: { statuses: [] } }) : null);
+      (path === `/repos/o/r/commits/${pr.headSha}/status` ? () => ({ status: 200, body: { statuses: [] } }) : null) ??
+      (path === `/repos/o/r/compare/main...${pr.headSha}` ? () => ({ status: 200, body: { behind_by: pr.behind } }) : null) ??
+      (path.startsWith('/repos/o/r/commits/') && pr.parents[path.split('/').pop()!]
+        ? () => ({ status: 200, body: { parents: pr.parents[path.split('/').pop()!].map((sha) => ({ sha })) } })
+        : null);
     const res = h ? h(body) : { status: 404, body: { message: 'not found' } };
     const text = res.body === undefined ? '' : JSON.stringify(res.body);
     return { status: res.status, ok: res.status >= 200 && res.status < 300, headers: { get: () => null }, json: async () => JSON.parse(text || 'null'), text: async () => text };
   };
   const forge = createForgeClient({ kind: 'github', token: 't' }, fetchImpl);
   vi.mocked(getGitHubContextForMap).mockResolvedValue({ owner: 'o', repo: 'r', token: 't', forge });
-  return { pr, calls, forge, hooks, merges: () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/merge')) };
+  return {
+    pr, calls, forge, hooks,
+    merges: () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/merge')),
+    updates: () => calls.filter((c) => c.method === 'PUT' && c.path.endsWith('/update-branch')),
+  };
 }
 
 const snapshot = (): LinkedPrState => ({
@@ -452,5 +468,137 @@ describe('merge when CI passes', () => {
     forge.pr.ci = 'running';
     expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true })).toMatchObject({ merged: false, code: 'MAP_ARCHIVED' });
     expect(await approvals()).toHaveLength(0);
+  });
+});
+
+describe('the base moved on since the checks ran', () => {
+  const MERGE_SHA = '2222222222222222222222222222222222222222';
+  const BASE_TIP = '3333333333333333333333333333333333333333';
+
+  /** The post-merge trail is fire-and-forget: wait for it before the next test truncates. */
+  const mergedEvent = (nodeId: string) =>
+    vi.waitFor(async () => {
+      const ev = await db.select().from(changeEvents).where(and(eq(changeEvents.nodeId, nodeId), eq(changeEvents.eventType, 'node.pr_merged')));
+      expect(ev).toHaveLength(1);
+    });
+
+  beforeEach(async () => {
+    await truncateAll(db);
+    vi.mocked(getGitHubContextForMap).mockReset();
+    slack.updateMessage.mockReset().mockResolvedValue({ ok: true });
+    slack.forget.mockReset();
+  });
+
+  /** The forge's branch update lands: a merge commit of the head and the base tip, CI starts on it. */
+  const updateLands = (forge: ReturnType<typeof github>) => {
+    forge.pr.parents[MERGE_SHA] = [SHA, BASE_TIP];
+    forge.pr.headSha = MERGE_SHA;
+    forge.pr.behind = 0;
+    forge.pr.ci = 'running';
+  };
+
+  it('green but behind: the branch is updated, nothing merges; once the new head is green it merges there', async () => {
+    const s = await seed();
+    const forge = github();
+    forge.pr.ci = 'green';
+    forge.pr.behind = 2;
+
+    const out = await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA });
+    expect(out).toMatchObject({ merged: false, approved: true, baseUpdated: true, repo: 'o/r', number: 12, headSha: SHA });
+    expect(forge.updates()).toEqual([{ method: 'PUT', path: '/repos/o/r/pulls/12/update-branch', body: { expected_head_sha: SHA } }]);
+    expect(forge.merges()).toHaveLength(0);
+    // The PM sees why it waits.
+    const summary = await prSummary(s.map.id, s.node.id);
+    expect(summary).toMatchObject({ approval: { userId: s.owner.id, headSha: SHA, baseUpdatedAt: expect.any(String) } });
+
+    // GitHub has not finished the update yet: the sweep waits and does not update twice.
+    expect(await runMergeApprovals()).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'waiting', reason: 'BASE_UPDATED' }]);
+    expect(forge.updates()).toHaveLength(1);
+    expect(forge.merges()).toHaveLength(0);
+
+    // The update lands; its checks run: the approval follows it to the new head and waits.
+    updateLands(forge);
+    expect(await runMergeApprovals()).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'waiting', reason: 'CI_RUNNING' }]);
+    expect((await approvals())[0].headSha).toBe(MERGE_SHA);
+    expect(forge.merges()).toHaveLength(0);
+
+    // Green on the new head: merged, pinned to it.
+    forge.pr.ci = 'green';
+    expect(await runMergeApprovals({ repo: 'o/r', prNumbers: [12], headSha: MERGE_SHA })).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'merged' }]);
+    expect(forge.merges()).toEqual([{ method: 'PUT', path: '/repos/o/r/pulls/12/merge', body: { merge_method: 'squash', sha: MERGE_SHA } }]);
+    expect(forge.updates()).toHaveLength(1);
+    expect(await approvals()).toHaveLength(0);
+    const [after] = await db.select().from(nodes).where(eq(nodes.id, s.node.id));
+    expect(after.status).toBe('done');
+    await mergedEvent(s.node.id);
+  });
+
+  it('up to date: merges at once, no branch update', async () => {
+    const s = await seed();
+    const forge = github();
+    forge.pr.ci = 'green';
+    expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA })).toMatchObject({ merged: true });
+    expect(forge.updates()).toHaveLength(0);
+    expect(forge.calls.some((c) => c.path === `/repos/o/r/compare/main...${SHA}`)).toBe(true);
+    await mergedEvent(s.node.id);
+  });
+
+  it('the new head goes red: not merged, the approval lapses — a normal red PR', async () => {
+    const s = await seed();
+    const forge = github();
+    forge.pr.ci = 'green';
+    forge.pr.behind = 1;
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA });
+    updateLands(forge);
+    forge.pr.ci = 'red';
+    expect(await runMergeApprovals()).toMatchObject([{ outcome: 'lapsed', reason: expect.stringContaining('CI turned red') }]);
+    expect(forge.merges()).toHaveLength(0);
+    expect(await approvals()).toHaveLength(0);
+  });
+
+  it('another push than the update (first parent not the approved head): lapses as a moved head', async () => {
+    const s = await seed();
+    const forge = github();
+    forge.pr.ci = 'green';
+    forge.pr.behind = 1;
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA });
+    forge.pr.parents[NEW_SHA] = [SHA];
+    forge.pr.headSha = NEW_SHA;
+    forge.pr.behind = 0;
+    expect(await runMergeApprovals()).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'lapsed', reason: 'someone pushed to the PR since you approved it' }]);
+    expect(forge.merges()).toHaveLength(0);
+  });
+
+  it('the update conflicts: refused as a merge conflict, nothing stored', async () => {
+    const s = await seed();
+    const forge = github();
+    forge.pr.ci = 'green';
+    forge.pr.behind = 1;
+    forge.pr.updateStatus = 422;
+    expect(await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA })).toMatchObject({ merged: false, code: 'CONFLICTS' });
+    expect(forge.merges()).toHaveLength(0);
+    expect(await approvals()).toHaveLength(0);
+  });
+
+  it('an approval made while CI ran: the sweep updates the branch instead of merging, the DM stays on it', async () => {
+    const s = await seed();
+    const forge = github();
+    await mergePr(s.owner.id, s.map.id, s.node.id, { expectedHeadSha: SHA, whenCiPasses: true });
+    await setSlackMessage(s.node.id, SHA, { channel: 'D0DM', ts: '1.2', summary: 'Navy App: Dark mode' });
+    forge.pr.ci = 'green';
+    forge.pr.behind = 3;
+    expect(await runMergeApprovals()).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'waiting', reason: 'BASE_UPDATED' }]);
+    expect(forge.updates()).toHaveLength(1);
+    expect(forge.merges()).toHaveLength(0);
+    const [row] = await approvals();
+    expect(row).toMatchObject({ headSha: SHA, slackTs: '1.2', claimedAt: null });
+    expect(row.baseUpdatedAt).not.toBeNull();
+
+    updateLands(forge);
+    forge.pr.ci = 'green';
+    expect(await runMergeApprovals()).toEqual([{ nodeId: s.node.id, number: 12, outcome: 'merged' }]);
+    expect(forge.merges()).toEqual([{ method: 'PUT', path: '/repos/o/r/pulls/12/merge', body: { merge_method: 'squash', sha: MERGE_SHA } }]);
+    expect(slack.updateMessage.mock.calls[0].slice(0, 2)).toEqual(['D0DM', '1.2']);
+    await mergedEvent(s.node.id);
   });
 });

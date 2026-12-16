@@ -67,6 +67,7 @@ function github(opts: { commitAt: string; ci?: 'success' | 'pending'; branch?: s
       body: { check_runs: [opts.ci === 'pending' ? { name: 'test', status: 'in_progress', conclusion: null } : { name: 'test', status: 'completed', conclusion: 'success' }] },
     }),
     [`GET /repos/o/r/commits/${SHA}/status`]: () => ({ status: 200, body: { statuses: [] } }),
+    [`GET /repos/o/r/compare/main...${SHA}`]: () => ({ status: 200, body: { behind_by: 0 } }),
     'GET /repos/o/r': () => ({ status: 200, body: { default_branch: 'main' } }),
     'PUT /repos/o/r/pulls/12/merge': () => {
       merged = true;

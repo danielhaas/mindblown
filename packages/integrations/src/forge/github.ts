@@ -334,6 +334,25 @@ export class GitHubForge implements ForgeClient {
     });
   }
 
+  /** `compare/{base}...{head}`: `behind_by` = commits on the base the head lacks. */
+  async pullRequestBehindBy(owner: string, repo: string, pr: { number: number; base: string; headSha: string }): Promise<number | null> {
+    const raw = await this.requestJson<{ behind_by?: number | null } | null>(`/repos/${owner}/${repo}/compare/${encodeRef(pr.base)}...${pr.headSha}`);
+    return typeof raw?.behind_by === 'number' ? raw.behind_by : null;
+  }
+
+  /** `PUT …/update-branch` pinned to the head; 202 = queued, the new head follows shortly. */
+  async updatePullRequestBranch(owner: string, repo: string, prNumber: number, input: { headSha: string }): Promise<void> {
+    await this.requestJson(`/repos/${owner}/${repo}/pulls/${prNumber}/update-branch`, {
+      method: 'PUT',
+      body: { expected_head_sha: input.headSha },
+    });
+  }
+
+  async getCommitParents(owner: string, repo: string, sha: string): Promise<string[]> {
+    const raw = await this.requestJson<{ parents?: Array<{ sha: string }> | null } | null>(`/repos/${owner}/${repo}/commits/${sha}`);
+    return (raw?.parents ?? []).map((p) => p.sha);
+  }
+
   // ── Repo contents ───────────────────────────────────────────────
 
   async getRepoTree(owner: string, repo: string, ref: string): Promise<RepoTree> {
