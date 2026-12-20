@@ -7,7 +7,7 @@
  *   - the ticket panel: every field read-only for a viewer;
  *   - the map Settings: a viewer gets their own settings, never the map's
  *     admin panels (Archive, fleet, AI policy …);
- *   - the view tabs: Wiki, Overview, Kanban, Releases on the bar, the rest
+ *   - the view tabs: My page, Overview, Kanban, Releases, Wiki on the bar, the rest
  *     under "More" — for a viewer only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -147,11 +147,11 @@ describe('the map Settings', () => {
 });
 
 describe('the view tabs', () => {
-  it('view: Wiki, Overview, Kanban, Releases on the bar; the rest under More', () => {
+  it('view: My page, Overview, Kanban, Releases, Wiki on the bar; the rest under More', () => {
     const onChange = vi.fn();
     render(<ViewSwitcher active="digest" role="all" isMapAdmin={false} viewOnly onChange={onChange} />);
     const bar = screen.getByLabelText('Views');
-    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['Overview', 'Kanban', 'Releases', 'Wiki']);
+    expect(within(bar).getAllByRole('button').map((b) => b.textContent)).toEqual(['My page', 'Overview', 'Kanban', 'Releases', 'Wiki']);
     fireEvent.click(screen.getByTestId('view-more'));
     const menu = screen.getByRole('menu');
     const more = within(menu).getAllByRole('menuitem').map((b) => b.textContent);
@@ -180,6 +180,6 @@ describe('the view tabs', () => {
 
   it('splitTabs keeps the bar fixed for a viewer, whatever the lens', () => {
     expect(splitTabs(['mindmap', 'kanban', 'wiki'], false)).toEqual({ bar: ['mindmap', 'kanban', 'wiki'], more: [] });
-    expect(splitTabs(['mindmap', 'kanban', 'wiki'], true)).toEqual({ bar: ['digest', 'kanban', 'releases', 'wiki'], more: ['mindmap'] });
+    expect(splitTabs(['mindmap', 'kanban', 'wiki'], true)).toEqual({ bar: ['me', 'digest', 'kanban', 'releases', 'wiki'], more: ['mindmap'] });
   });
 });

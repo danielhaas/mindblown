@@ -21,6 +21,9 @@ import {
   paceRate,
   calendarAtPace,
   liveStalled,
+  firstSentence,
+  finishLineRelease,
+  finishLineText,
 } from '../landing.js';
 
 const TODAY = new Date('2026-08-26T09:00:00Z');
@@ -442,5 +445,31 @@ describe('collapseDuplicates', () => {
     const out = collapseDuplicates([b, plain, a, c]);
     expect(out.map((x) => [x.node.id, x.duplicates])).toEqual([['a', 1], ['p', 0], ['c', 0]]);
     expect(out[0].duplicateIds).toEqual(['b']);
+  });
+});
+
+describe('My page (1/7): the project in one line, its finish line', () => {
+  it('firstSentence keeps the first sentence and leaves version numbers whole', () => {
+    expect(firstSentence('A shop for bikes. It ships in spring.')).toBe('A shop for bikes.');
+    expect(firstSentence('Ship v1.2 to\n  everyone! Then rest.')).toBe('Ship v1.2 to everyone!');
+    expect(firstSentence('No full stop here')).toBe('No full stop here');
+    expect(firstSentence('   ')).toBeNull();
+    expect(firstSentence(null)).toBeNull();
+  });
+
+  it('finishLineRelease prefers the active version over a nearer planned one', () => {
+    const planned = row({ versionId: 'p', versionName: 'MVP', versionStatus: 'planning', targetDate: '2026-09-01' });
+    const active = row({ versionId: 'a', versionName: 'V1', versionStatus: 'active', targetDate: '2026-10-01' });
+    expect(finishLineRelease([planned, active], TODAY)?.versionId).toBe('a');
+    expect(finishLineRelease([planned], TODAY)?.versionId).toBe('p');
+    expect(finishLineRelease([], TODAY)).toBeNull();
+  });
+
+  it('finishLineText reads like the release forecast', () => {
+    expect(finishLineText(row({ versionName: 'V1', leaves: 18, remainingTickets: 6, velocityAdjustedFinishDate: '2027-03-14' })))
+      .toBe('V1: 12 of 18 done · forecast 14 Mar');
+    expect(finishLineText(row({ versionName: 'V1', leaves: 18, remainingTickets: 6, velocityAdjustedFinishDate: null, plannedFinishDate: null })))
+      .toBe('V1: 12 of 18 done · no forecast yet');
+    expect(finishLineText(row({ versionName: 'V1', leaves: 4, remainingTickets: 0 }))).toBe('V1: 4 of 4 done');
   });
 });

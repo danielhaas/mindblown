@@ -94,6 +94,7 @@ const VIEW_IDS: ReadonlySet<string> = new Set<ActiveView>([
   'files',
   'wiki',
   'setup',
+  'me',
 ]);
 
 /** Retired view ids that shared links may still carry → where that content lives now. */
@@ -327,7 +328,7 @@ export function resolveView(view: ActiveView | null, role: ViewRole = 'all'): Ac
 
 /**
  * The view a map opens on (Onboarding 1/6). A view the URL names always
- * wins; otherwise someone with view-only access lands on the Wiki — the
+ * wins; then an idea-giver (My page 1/7) lands on My page; then someone with view-only access lands on the Wiki — the
  * map's tour and docs, not a mindmap they can't change — and edit/admin
  * users get the role's default as before.
  */
@@ -335,8 +336,11 @@ export function landingView(
   view: ActiveView | null,
   permission: 'view' | 'edit' | 'admin' | null,
   role: ViewRole = 'all',
+  ideaGiver = false,
 ): ActiveView {
   if (view) return view;
+  // My page 1/7: the owner marked them as idea-giver — My page, whatever their access.
+  if (ideaGiver) return 'me';
   if (permission === 'view') return 'wiki';
   return resolveView(null, role);
 }

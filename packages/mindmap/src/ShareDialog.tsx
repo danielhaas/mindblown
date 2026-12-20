@@ -129,6 +129,18 @@ export function ShareDialog({
     }
   };
 
+  // My page 1/7: the map opens on My page for an idea-giver. Optimistic; rolled back on failure.
+  const handleIdeaGiver = async (userId: string, ideaGiver: boolean) => {
+    const flip = (v: boolean) => setPermissions((prev) => prev.map((p) => (p.userId === userId ? { ...p, ideaGiver: v } : p)));
+    flip(ideaGiver);
+    try {
+      await api.setIdeaGiver(mapId, userId, ideaGiver);
+    } catch (e: any) {
+      flip(!ideaGiver);
+      setError(e.message ?? 'Failed to change the idea-giver flag');
+    }
+  };
+
   const handleRevokeInvite = async (email: string) => {
     if (!confirm('Cancel this pending invite?')) return;
     try {
@@ -479,6 +491,21 @@ export function ShareDialog({
                             {perm.permission}
                             {perm.roleLabel && <span style={{ textTransform: 'none' }}> · {perm.roleLabel}</span>}
                           </span>
+                          {perm.userKind !== 'fleet' && (
+                            <label
+                              title="The map opens on My page for them — the project in one line, its finish line, the map one click away. Access does not change."
+                              style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 11, color: '#64748b', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                            >
+                              <input
+                                type="checkbox"
+                                aria-label={`Idea-giver: ${perm.userName ?? 'User'}`}
+                                checked={perm.ideaGiver === true}
+                                onChange={(e) => void handleIdeaGiver(perm.userId, e.target.checked)}
+                                style={{ margin: 0 }}
+                              />
+                              Idea-giver
+                            </label>
+                          )}
                           <button
                             onClick={() => handleRevoke(perm.userId)}
                             title="Revoke access"

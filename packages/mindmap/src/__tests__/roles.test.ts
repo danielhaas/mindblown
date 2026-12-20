@@ -8,6 +8,7 @@ import {
   VIEW_ROLE_STORAGE_KEY,
   defaultViewForRole,
   isPanelVisible,
+  isTabShown,
   isTabVisible,
   pickCurrentCycle,
   readStoredRole,
@@ -142,5 +143,17 @@ describe('pickCurrentCycle', () => {
   it('falls back to the active sprint, then null', () => {
     expect(pickCurrentCycle([c('a', '2026-01-01', '2026-01-10', 'active')], new Date('2026-08-26'))?.id).toBe('a');
     expect(pickCurrentCycle([c('a', '2026-01-01', '2026-01-10')], new Date('2026-08-26'))).toBeNull();
+  });
+});
+
+describe('My page (1/7)', () => {
+  it('the idea-giver lens lands on My page', () => {
+    expect(defaultViewForRole('ideaGiver')).toBe('me');
+  });
+  it('My page is in every lens and survives a lens change', () => {
+    for (const role of ROLE_ORDER) {
+      expect(isTabShown(role, 'me', 'mindmap', false)).toBe(true);
+      expect(reconcileView(role, 'me')).toBe('me');
+    }
   });
 });

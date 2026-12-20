@@ -46,6 +46,8 @@ export interface PeopleMember {
   roleLabel: string | null;
   /** Created the map. */
   owner: boolean;
+  /** My page 1/7: the owner marked them as idea-giver — the map opens on My page for them. */
+  ideaGiver?: boolean;
 }
 
 /** One thing a person contributed, with where to open it. */
@@ -87,6 +89,8 @@ export interface PersonEntry {
   role: string | null;
   permission: PeopleMember['permission'];
   owner: boolean;
+  /** My page 1/7: marked as the map's idea-giver (a landing default, not access). */
+  ideaGiver: boolean;
   knowsAbout: string | null;
   /** They hid their contribution list. */
   hidden: boolean;
@@ -275,6 +279,7 @@ export function peopleEntries(
         role: m.roleLabel?.trim() || (m.owner ? 'Owner' : null),
         permission: m.permission,
         owner: m.owner,
+        ideaGiver: m.ideaGiver === true,
         knowsAbout: prof?.knowsAbout ?? null,
         hidden,
         contributions: hidden && !you ? null : (contributions.get(m.userId) ?? null),

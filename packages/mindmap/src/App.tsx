@@ -51,6 +51,7 @@ import type { MapSummary } from './api.js';
 import { ROLE_CONFIG, ROLE_ORDER, isPanelVisible } from './roles.js';
 import { ViewSwitcher } from './ViewSwitcher.js';
 import { DigestView } from './DigestView.js';
+import { MyPage } from './MyPage.js';
 import { CockpitView } from './CockpitView.js';
 import { PaceStrip } from './PaceStrip.js';
 import { FleetPage, FleetView } from './FleetView.js';
@@ -2495,6 +2496,7 @@ export function App() {
       {/* Main content + Property/Sprint panel */}
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
         <div style={{ flex: 1, position: 'relative', overflow: 'hidden' }}>
+          {activeView === 'me' && <MyPage />}
           {activeView === 'digest' && <DigestView />}
           {activeView === 'cockpit' && <CockpitView />}
           {activeView === 'fleet' && <FleetView />}

@@ -546,3 +546,37 @@ export function collapseDuplicates(list: Node[]): Collapsed<Node>[] {
     return { node: g[0], duplicates: g.length - 1, duplicateIds: g.slice(1).map((n) => n.id) };
   });
 }
+
+// ── My page (1/7): the project in one line, its finish line ──────────
+
+/** The map description's first sentence — the project in one line. Null when there is none. */
+export function firstSentence(text: string | null | undefined): string | null {
+  const flat = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (!flat) return null;
+  // A sentence ends at . ! ? followed by a space (or the end): "v1.2" stays whole.
+  const m = flat.match(/^.*?[.!?](?=\s|$)/);
+  return (m ? m[0] : flat).trim();
+}
+
+/**
+ * The release an idea-giver means by "when is it done": the active version
+ * (the loudest one if several), else the next open release. Null = none planned.
+ */
+export function finishLineRelease(rows: ReleaseForecastRow[], today: Date = new Date()): ReleaseForecastRow | null {
+  const open = openReleases(rows, today);
+  return open.find((r) => r.versionStatus === 'active') ?? open[0] ?? null;
+}
+
+/** "V1: 12 of 18 done · forecast 14 Mar" — one line, the release forecast's numbers. */
+export function finishLineText(row: ReleaseForecastRow): string {
+  const done = Math.max(0, row.leaves - row.remainingTickets);
+  const parts = [`${row.versionName}: ${done} of ${row.leaves} done`];
+  const forecast = row.remainingTickets === 0 ? null : (row.velocityAdjustedFinishDate ?? row.plannedFinishDate);
+  if (forecast) {
+    const d = new Date(`${forecast.slice(0, 10)}T00:00:00Z`);
+    parts.push(`forecast ${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}`);
+  } else if (row.remainingTickets > 0) {
+    parts.push('no forecast yet');
+  }
+  return parts.join(' · ');
+}

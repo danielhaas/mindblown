@@ -1,0 +1,90 @@
+/**
+ * My page (1/7) — where an idea-giver lands on a map (roles.ts, the owner's
+ * flag on the Share dialog), and anyone's one click away in the view switcher.
+ *
+ * The project in one line (the map description's first sentence), its
+ * finish line (the active version from the same release forecast the
+ * Overview reads) and the map one click away. The empty slots below are
+ * where My page 2/7, 5/7 and 6/7 land.
+ */
+import { useEffect, useState } from 'react';
+import { useMindmapStore } from './store.js';
+import * as api from './api.js';
+import type { ReleaseForecastResponse } from './api.js';
+import { finishLineRelease, finishLineText, firstSentence } from './landing.js';
+import { Shell, Card, Muted } from './DigestView.js';
+
+export function MyPage() {
+  const currentMapId = useMindmapStore((s) => s.currentMapId);
+  const currentMap = useMindmapStore((s) => s.currentMap);
+  const setActiveView = useMindmapStore((s) => s.setActiveView);
+
+  const [forecast, setForecast] = useState<ReleaseForecastResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!currentMapId) return;
+    let cancelled = false;
+    setForecast(null);
+    setError(null);
+    api
+      .fetchReleaseForecast(currentMapId)
+      .then((f) => !cancelled && setForecast(f))
+      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : 'Failed to load'));
+    return () => {
+      cancelled = true;
+    };
+  }, [currentMapId]);
+
+  const oneLine = firstSentence(currentMap?.description);
+  const release = forecast ? finishLineRelease(forecast.releases) : null;
+
+  return (
+    <Shell>
+      <header style={{ marginBottom: 20 }}>
+        <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: '#0f172a' }}>{currentMap?.name ?? 'This map'}</h1>
+        {oneLine && <p style={{ margin: '6px 0 0', fontSize: 15, color: '#334155' }}>{oneLine}</p>}
+      </header>
+
+      <div style={{ display: 'grid', gap: 16 }}>
+        <Card title="Finish line">
+          {error ? (
+            <div style={{ fontSize: 13, color: '#b91c1c' }}>{error}</div>
+          ) : !forecast ? (
+            <Muted>Loading…</Muted>
+          ) : release ? (
+            <div data-testid="my-page-finish-line" style={{ fontSize: 16, fontWeight: 600, color: '#0f172a' }}>
+              {finishLineText(release)}
+            </div>
+          ) : (
+            <Muted>No release planned yet.</Muted>
+          )}
+        </Card>
+
+        {/* Slots for My page 2/7, 5/7 and 6/7 — empty until those land. */}
+        <section data-slot="my-page-2" />
+        <section data-slot="my-page-5" />
+        <section data-slot="my-page-6" />
+
+        <div>
+          <button
+            onClick={() => setActiveView('mindmap')}
+            style={{
+              background: '#2563eb',
+              color: '#fff',
+              border: 'none',
+              borderRadius: 8,
+              padding: '10px 18px',
+              fontSize: 14,
+              fontWeight: 600,
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+            }}
+          >
+            Open the map →
+          </button>
+        </div>
+      </div>
+    </Shell>
+  );
+}

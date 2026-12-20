@@ -11,6 +11,8 @@ import type { ViewRole } from './roles.js';
 import { isTabShown } from './roles.js';
 
 export const VIEW_TABS: { id: ActiveView; label: string; enabled: boolean }[] = [
+  // My page (1/7): the idea-giver's landing — and anyone's, one click away (roles.ts).
+  { id: 'me', label: 'My page', enabled: true },
   // Role landing pages (roles.ts): the stakeholder's one-screen digest and
   // the PM's Monday cockpit. Listed first so they lead when their role is on.
   { id: 'digest', label: 'Overview', enabled: true },
@@ -47,7 +49,7 @@ export const VIEW_TABS: { id: ActiveView; label: string; enabled: boolean }[] = 
  * A view-only reader's tabs on the bar (the rest under "More"): what they
  * read the project by. Search is the header's own button beside them.
  */
-export const VIEW_ONLY_TABS: ActiveView[] = ['wiki', 'digest', 'kanban', 'releases'];
+export const VIEW_ONLY_TABS: ActiveView[] = ['me', 'wiki', 'digest', 'kanban', 'releases'];
 
 /** Which shown tabs sit on the bar and which under "More". */
 export function splitTabs(shown: ActiveView[], viewOnly: boolean): { bar: ActiveView[]; more: ActiveView[] } {

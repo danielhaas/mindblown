@@ -207,6 +207,7 @@ function makeRecordingBackend(): {
     listDecisions: async () => { throw new Error('not implemented'); },
     listPeople: async () => { throw new Error('not implemented'); },
     setMyPeopleEntry: async () => { throw new Error('not implemented'); },
+    setIdeaGiver: async () => { throw new Error('not implemented'); },
   };
   return {
     backend,

@@ -59,6 +59,7 @@ import * as proposals from '../services/proposals.js';
 import { visibleMapData } from '../services/proposalSpam.js';
 import * as decisions from '../services/decisions.js';
 import * as people from '../services/people.js';
+import * as permDb from '../db/permissions.js';
 import { waitingOnHumansForUser } from '../services/waitingOnHumans.js';
 import * as reporterChecks from '../services/reporterCheck.js';
 import * as prMerge from '../services/prMerge.js';
@@ -719,6 +720,13 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if ('status' in r) throw new Error(r.message);
       return r;
     },
+    // My page 1/7: the same rules as PUT …/permissions/:userId/idea-giver.
+    async setIdeaGiver(mapId, memberId, ideaGiver) {
+      if (await isFleetUser(memberId)) throw new Error('A fleet is not a person — it has no My page');
+      const r = await permDb.setIdeaGiver(mapId, memberId, ideaGiver);
+      if (!r) throw new Error('Not a member of this map — share the map with them first');
+      return r;
+    },
 
     // ── Waiting on humans ─────────────────────────────────────────
     async waitingOnHumans(fleetId, productId) {
@@ -973,6 +981,8 @@ export const CHAT_BACKEND_VIEW_WRITE_METHODS: ReadonlySet<keyof ToolBackend> = n
 /** Backend methods that need admin on the map — what REST asks for the same action. */
 export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Set<keyof ToolBackend>([
   'deleteMap',
+  // My page 1/7: PUT /api/maps/:id/permissions/:userId/idea-giver asks admin.
+  'setIdeaGiver',
   // Outgoing webhooks: the REST routes ask admin on the map.
   'listWebhooks',
   'createWebhook',

@@ -110,6 +110,7 @@ export const httpBackend: ToolBackend = {
   // ── People (Onboarding 6/6) ─────────────────────────────────────
   listPeople: (mapId) => api.listPeople(mapId),
   setMyPeopleEntry: (mapId, input) => api.setMyPeopleEntry(mapId, input),
+  setIdeaGiver: (mapId, userId, ideaGiver) => api.setIdeaGiver(mapId, userId, ideaGiver),
   listReporterChecks: (scope) => api.listReporterChecks(scope),
   markDeployed: (mapId) => api.markDeployed(mapId),
   // ── A person merges a fleet PR ──────────────────────────────────

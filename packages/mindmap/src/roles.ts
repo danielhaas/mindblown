@@ -23,7 +23,7 @@
 import type { ActiveView } from './store.js';
 import { localDay } from './localTime.js';
 
-export type ViewRole = 'stakeholder' | 'pm' | 'developer' | 'all';
+export type ViewRole = 'stakeholder' | 'pm' | 'developer' | 'ideaGiver' | 'all';
 
 export type PanelKey =
   | 'sprint'
@@ -63,6 +63,7 @@ export const ALL_VIEWS: ActiveView[] = [
   'files',
   'wiki',
   'setup',
+  'me',
 ];
 
 export const ALL_PANELS: PanelKey[] = [
@@ -119,6 +120,16 @@ export const ROLE_CONFIG: Record<ViewRole, RoleConfig> = {
     tabs: ['list', 'kanban', 'mindmap', 'fleet', 'files', 'wiki'],
     panels: ['blocked', 'planHealth', 'property', 'mapChat'],
   },
+  ideaGiver: {
+    label: 'Idea-giver',
+    hint: 'Where does my idea stand, and when is it done?',
+    // My page 1/7: the person whose idea the map is. My page is the landing
+    // (tabs[0]); the owner marks them on the Share dialog (map_permissions.idea_giver),
+    // which makes My page their landing even before they pick this lens.
+    // A lens, not access: what they may read or write stays their membership.
+    tabs: ['me', 'digest', 'releases', 'mindmap', 'wiki'],
+    panels: ['property', 'mapChat'],
+  },
   all: {
     label: 'All',
     hint: 'Every tab and panel — no filtering.',
@@ -127,7 +138,7 @@ export const ROLE_CONFIG: Record<ViewRole, RoleConfig> = {
   },
 };
 
-export const ROLE_ORDER: ViewRole[] = ['stakeholder', 'pm', 'developer', 'all'];
+export const ROLE_ORDER: ViewRole[] = ['stakeholder', 'pm', 'developer', 'ideaGiver', 'all'];
 
 /** Existing users keep today's behaviour until they pick a role. */
 export const DEFAULT_ROLE: ViewRole = 'all';
@@ -152,6 +163,8 @@ export function isTabShown(role: ViewRole, view: ActiveView, active: ActiveView,
   // Every map has a tour (the showcase, Wiki 3/5), for every reader, and it
   // lives in the Wiki: in every lens.
   if (view === 'wiki') return true;
+  // My page (1/7) is anyone's, one click away — not only the idea-giver's.
+  if (view === 'me') return true;
   return isTabVisible(role, view) || view === active;
 }
 
@@ -170,7 +183,8 @@ export function defaultViewForRole(role: ViewRole): ActiveView {
 export function reconcileView(role: ViewRole, current: ActiveView): ActiveView {
   // Setup is in every lens (for the admins who can open it): a role change keeps it.
   // So is the Wiki, which carries the map's tour (for everyone).
-  if (current === 'setup' || current === 'wiki') return current;
+  // My page too: it is in every lens.
+  if (current === 'setup' || current === 'wiki' || current === 'me') return current;
   return isTabVisible(role, current) ? current : defaultViewForRole(role);
 }
 
