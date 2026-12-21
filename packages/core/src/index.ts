@@ -1171,5 +1171,5 @@ export { markdownToPlain, htmlImagesToMarkdown } from './markdownText.js';
 export { WIKI_SETUP_STEPS, WIKI_READER_FIX_TAG, WIKI_INVITE_STEPS, isWikiSetupStepId, wikiSetupSteps, wikiInviteGaps, checkWikiSetupDismissed, readWikiSetupDismissed } from './wikiSetup.js';
 export type { WikiSetupStepId, WikiSetupState, WikiSetupAction, WikiSetupTicket, WikiSetupStep, WikiCitationHit, WikiReaderSummary, WikiSetupInput, WikiSetupStatus } from './wikiSetup.js';
 // My page 2/7 — "Your ideas": every node credited to the viewer and what became of it
-export { myIdeas, personOutcomeNote, ideaPrs, IDEA_STATE_LABEL } from './myIdeas.js';
-export type { IdeaState, IdeaPr, MyIdeaRow, MyIdeasContext } from './myIdeas.js';
+export { myIdeas, personOutcomeNote, ideaPrs, outcomeDraftCandidates, IDEA_STATE_LABEL } from './myIdeas.js';
+export type { IdeaState, IdeaPr, MyIdeaRow, MyIdeasContext, OutcomeDraftCandidate, OutcomeDraft, OutcomeDraftRun } from './myIdeas.js';

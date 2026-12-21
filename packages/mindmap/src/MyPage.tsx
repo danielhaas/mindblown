@@ -8,6 +8,8 @@
  * YourIdeas.tsx) comes first. One box (6/7, MyPageOneBox.tsx): an idea
  * lands in later credited to the viewer, a question gets an answer from the
  * docs and the map. Below: what waits for the viewer (5/7, WaitingForYou.tsx).
+ * The owner/admins review the AI's "built differently" drafts under "Your
+ * ideas" (4/7, OutcomeDrafts.tsx).
  */
 import { useEffect, useState } from 'react';
 import { useMindmapStore } from './store.js';
@@ -18,11 +20,15 @@ import { Shell, Card, Muted } from './DigestView.js';
 import { YourIdeas } from './YourIdeas.js';
 import { MyPageOneBox } from './MyPageOneBox.js';
 import { WaitingForYou } from './WaitingForYou.js';
+import { OutcomeDrafts } from './OutcomeDrafts.js';
 
 export function MyPage() {
   const currentMapId = useMindmapStore((s) => s.currentMapId);
   const currentMap = useMindmapStore((s) => s.currentMap);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
+  const mapAccess = useMindmapStore((s) => s.mapAccess);
+  // My page 4/7: the owner/admins review the AI's outcome drafts here.
+  const viewerIsAdmin = mapAccess?.mapId === currentMapId && mapAccess?.permission === 'admin';
 
   const [forecast, setForecast] = useState<ReleaseForecastResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +59,7 @@ export function MyPage() {
 
       <div style={{ display: 'grid', gap: 16 }}>
         {currentMapId && <YourIdeas mapId={currentMapId} />}
+        {currentMapId && viewerIsAdmin && <OutcomeDrafts mapId={currentMapId} />}
 
         <Card title="Finish line">
           {error ? (

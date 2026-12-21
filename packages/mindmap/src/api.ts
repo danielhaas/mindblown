@@ -90,7 +90,7 @@ import type {
 } from '@mindblown/core';
 import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
-import type { MyIdeaRow } from '@mindblown/core';
+import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
@@ -3805,4 +3805,14 @@ export function markShowcaseSectionFresh(mapId: string, kind: 'chapter' | 'dive'
 /** Promote a reader's private dive into the showcase (map admins). */
 export function publishShowcaseDive(mapId: string, diveId: string): Promise<void> {
   return request(`/api/maps/${mapId}/showcase/dives/${diveId}/publish`, { method: 'POST' });
+}
+
+/** My page 4/7: the AI-drafted outcome notes waiting for the owner (admins). */
+export function fetchOutcomeDrafts(mapId: string): Promise<{ drafts: OutcomeDraft[] }> {
+  return request<{ drafts: OutcomeDraft[] }>(`/api/maps/${mapId}/outcome-drafts`);
+}
+
+/** My page 4/7: draft outcome notes now for the idea-givers' credited nodes (admins). */
+export function runOutcomeDrafts(mapId: string, userId?: string): Promise<OutcomeDraftRun> {
+  return request<OutcomeDraftRun>(`/api/maps/${mapId}/outcome-drafts/run`, { method: 'POST', body: JSON.stringify(userId ? { userId } : {}) });
 }

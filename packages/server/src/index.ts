@@ -25,6 +25,7 @@ import { runProposalShipping } from './services/proposalLoop.js';
 import { askDocsRoutes } from './routes/askDocs.js';
 import { myPageRoutes } from './routes/myPage.js';
 import { myIdeasRoutes } from './routes/myIdeas.js';
+import { ideaOutcomeRoutes } from './routes/ideaOutcome.js';
 import { docPrRoutes } from './routes/docPrs.js';
 import { docsFillRoutes } from './routes/docsFill.js';
 import { wikiSetupRoutes } from './routes/wikiSetup.js';
@@ -112,6 +113,7 @@ import { buildInfo } from './services/buildInfo.js';
 import { driftGit, runDeployDriftCheck, markDeployDriftFailed } from './services/deployDrift.js';
 import { runProbeChecks } from './services/deployProbe.js';
 import { handleBroadcast, startWebhooks } from './services/webhooks.js';
+import { handleBroadcastForOutcomes } from './services/ideaOutcome.js';
 
 const PORT = parseInt(process.env.PORT ?? '3001', 10);
 
@@ -235,6 +237,7 @@ async function main(): Promise<void> {
   await app.register(askDocsRoutes);
   await app.register(myPageRoutes);
   await app.register(myIdeasRoutes);
+  await app.register(ideaOutcomeRoutes);
   await app.register(docPrRoutes);
   await app.register(docsFillRoutes);
   await app.register(wikiSetupRoutes);
@@ -260,6 +263,8 @@ async function main(): Promise<void> {
     console.log(`[server] WebSocket available at ws://localhost:${PORT}/ws/maps/:id`);
     // Outgoing webhooks: every broadcast is a possible event; delivery on from here.
     onBroadcast((mapId, message) => void handleBroadcast(mapId, message));
+    // My page 4/7: a credited idea that just turned done gets an outcome draft.
+    onBroadcast(handleBroadcastForOutcomes);
     startWebhooks();
   } catch (err) {
     app.log.error(err);
