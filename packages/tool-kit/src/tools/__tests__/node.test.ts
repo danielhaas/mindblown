@@ -211,6 +211,8 @@ function makeRecordingBackend(): {
     setExternalDocsSource: async () => { throw new Error('not implemented'); },
     proposeIdeaCredits: async () => { throw new Error('not implemented'); },
     creditIdeas: async () => { throw new Error('not implemented'); },
+    draftOutcomeNotes: async () => { throw new Error('not implemented'); },
+    listOutcomeDrafts: async () => { throw new Error('not implemented'); },
   };
   return {
     backend,

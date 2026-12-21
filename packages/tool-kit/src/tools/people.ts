@@ -168,4 +168,51 @@ export const creditIdeasTool = defineTool({
   },
 });
 
-export const peopleTools = [listPeopleTool, setMyPeopleEntryTool, setIdeaGiverTool, setExternalDocsSourceTool, proposeIdeaCreditsTool, creditIdeasTool];
+export const draftOutcomeNotesTool = defineTool({
+  name: 'draft_outcome_notes',
+  description: [
+    'Have the AI draft the "built differently, because …" line for ideas credited',
+    "to the map's idea-givers (or to one person): for each credited node that is",
+    'done or being built and has no outcome note yet, it compares the idea (text,',
+    'description, early comments) with what was built (PRs, later comments, the',
+    "repo's code and docs). Where they differ in a way the idea-giver would notice,",
+    'it writes a one-sentence draft (ideaOutcomeNoteSource \'ai\'); otherwise nothing.',
+    'Drafts are hidden from the idea-giver until the owner approves them:',
+    'list_outcome_drafts, then update_node with ideaOutcomeNoteSource: null (approve),',
+    'ideaOutcomeNote: "<text>" (edit) or ideaOutcomeNote: null (drop).',
+    "Uses the map's AI policy. Map owners/admins only. A run drafts a few nodes; run again for the rest.",
+  ].join('\n'),
+  schema: {
+    mapId: z.string().describe('The map ID'),
+    userId: z.string().optional().describe("Only this person's ideas (user id from list_people); default: every idea-giver on the map"),
+  },
+  handler: async (backend, { mapId, userId }) => {
+    const r = await backend.draftOutcomeNotes(mapId, userId);
+    const head = `Outcome drafts: ${r.drafted.length} written, ${r.sameAsAsked} built as asked (nothing written)${r.failed ? `, ${r.failed} could not be checked` : ''}${r.remaining ? `, ${r.remaining} left for another run` : ''}.`;
+    const lines = r.drafted.map((d) => `- ${oneLine(d.text, 120)} [node ${d.nodeId}] · idea of ${oneLine(d.name, 80)}\n  draft (AI): ${oneLine(d.note, 300)}`);
+    return [head, ...lines, ...(r.drafted.length ? ['', 'Hidden from the idea-giver until approved (update_node ideaOutcomeNoteSource: null).'] : [])].join('\n');
+  },
+});
+
+export const listOutcomeDraftsTool = defineTool({
+  name: 'list_outcome_drafts',
+  description: [
+    'The AI-drafted "built differently, because …" lines waiting for the owner,',
+    'each with the idea and the idea-giver. Approve one with update_node',
+    'ideaOutcomeNoteSource: null, edit it with ideaOutcomeNote: "<text>", drop it',
+    'with ideaOutcomeNote: null. Map owners/admins only.',
+  ].join('\n'),
+  schema: {
+    mapId: z.string().describe('The map ID'),
+  },
+  handler: async (backend, { mapId }) => {
+    const drafts = await backend.listOutcomeDrafts(mapId);
+    if (drafts.length === 0) return 'No outcome drafts waiting.';
+    return [
+      `${drafts.length} outcome draft(s) waiting for approval:`,
+      ...drafts.map((d) => `- ${oneLine(d.text, 120)} [node ${d.nodeId}] · idea of ${oneLine(d.name, 80)}\n  draft (AI): ${oneLine(d.note, 300)}`),
+    ].join('\n');
+  },
+});
+
+export const peopleTools = [listPeopleTool, setMyPeopleEntryTool, setIdeaGiverTool, setExternalDocsSourceTool, proposeIdeaCreditsTool, creditIdeasTool, draftOutcomeNotesTool, listOutcomeDraftsTool];

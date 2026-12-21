@@ -103,8 +103,12 @@ export function ideaPrs(node: Pick<IdeaNode, 'linkedPr' | 'externalLinks'>): Ide
   return out;
 }
 
-/** Every node credited to `userId` on the map, with what became of it. */
-export function myIdeas(nodes: IdeaNode[], userId: string, ctx: MyIdeasContext): MyIdeaRow[] {
+/**
+ * How far the build of each idea got — from its leaves, as the states below
+ * read it: 'done' (every leaf done), 'started' (a leaf started or done),
+ * 'not_started'. Shared by `myIdeas` and the outcome drafts (4/7).
+ */
+function ideaClassifier(nodes: IdeaNode[], ctx: MyIdeasContext) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const isDone = buildIsDonePredicate(ctx.statusWorkflow);
   const inProgressIds = buildInProgressIds(ctx.statusWorkflow);
@@ -128,16 +132,55 @@ export function myIdeas(nodes: IdeaNode[], userId: string, ctx: MyIdeasContext):
     (l.status != null && (inProgressIds.has(l.status) || inProgressNames.has(l.status.toLowerCase()))) ||
     (l.percentComplete ?? 0) > 0;
 
+  const progressOf = (n: IdeaNode): 'done' | 'started' | 'not_started' => {
+    const ls = leaves(n);
+    if (ls.every(leafDone)) return 'done';
+    if (ls.some((l) => leafStarted(l) || leafDone(l))) return 'started';
+    return 'not_started';
+  };
+
   const stateOf = (n: IdeaNode): IdeaState => {
     if (n.deletedAt != null) return 'dropped';
-    const ls = leaves(n);
+    const progress = progressOf(n);
     const note = personOutcomeNote(n);
-    if (ls.every(leafDone)) return note ? 'built_differently' : 'built';
-    if (ls.some((l) => leafStarted(l) || leafDone(l))) return note ? 'built_differently' : 'in_progress';
+    if (progress === 'done') return note ? 'built_differently' : 'built';
+    if (progress === 'started') return note ? 'built_differently' : 'in_progress';
     if (isInParkedBranch(n, byId)) return 'later';
     if (activeVersionId && effectiveVersionId(n.id, byId) !== activeVersionId) return 'later';
     return 'in_progress';
   };
+  return { byId, kids, progressOf, stateOf };
+}
+
+/** A credited node the outcome-draft job (My page 4/7) may write a draft for. */
+export interface OutcomeDraftCandidate {
+  nodeId: string;
+  /** The idea-giver it is credited to. */
+  userId: string;
+  progress: 'done' | 'started';
+}
+
+/**
+ * My page 4/7 — the nodes credited to one of `userIds` that are done or
+ * being built (from their leaves), not in the trash, and carry no outcome
+ * note yet (neither a person's nor an AI draft: the job never overwrites).
+ */
+export function outcomeDraftCandidates(nodes: IdeaNode[], userIds: ReadonlySet<string>, ctx: MyIdeasContext): OutcomeDraftCandidate[] {
+  const { progressOf } = ideaClassifier(nodes, ctx);
+  const out: OutcomeDraftCandidate[] = [];
+  for (const n of nodes) {
+    if (n.deletedAt != null || n.reportedBy?.kind !== 'user' || !userIds.has(n.reportedBy.userId)) continue;
+    if (n.ideaOutcomeNote?.trim()) continue;
+    const progress = progressOf(n);
+    if (progress === 'not_started') continue;
+    out.push({ nodeId: n.id, userId: n.reportedBy.userId, progress });
+  }
+  return out;
+}
+
+/** Every node credited to `userId` on the map, with what became of it. */
+export function myIdeas(nodes: IdeaNode[], userId: string, ctx: MyIdeasContext): MyIdeaRow[] {
+  const { kids, stateOf } = ideaClassifier(nodes, ctx);
 
   return nodes
     .filter((n) => n.reportedBy?.kind === 'user' && n.reportedBy.userId === userId)
@@ -156,4 +199,30 @@ export function myIdeas(nodes: IdeaNode[], userId: string, ctx: MyIdeasContext):
         deletedAt: n.deletedAt,
       };
     });
+}
+
+/**
+ * My page 4/7 — one AI-drafted outcome note waiting for the owner
+ * (GET /api/maps/:id/outcome-drafts). The idea-giver does not see it until
+ * the owner approves it (source null) or writes their own.
+ */
+export interface OutcomeDraft {
+  nodeId: string;
+  text: string;
+  note: string;
+  /** Who the idea is credited to. */
+  userId: string;
+  name: string;
+}
+
+/** POST /api/maps/:id/outcome-drafts/run — what one pass did. */
+export interface OutcomeDraftRun {
+  /** Drafts written this run (each hidden until approved). */
+  drafted: OutcomeDraft[];
+  /** Nodes the model compared and found built as asked — nothing written. */
+  sameAsAsked: number;
+  /** Nodes it could not check (a model error, an answer not as asked). */
+  failed: number;
+  /** Candidates left for a next run (one run reads at most a few). */
+  remaining: number;
 }
