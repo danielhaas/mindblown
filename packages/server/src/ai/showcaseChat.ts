@@ -7,7 +7,7 @@
  * comes along (`page`): the model reads that page first; the reader's text
  * stays the question.
  */
-import { DOCS_COVERED_MARKER, SHOWCASE_TOPIC_RULE, STATUS_ANSWER_RULES, SHOWCASE_UNANSWERED_MARKER, type ShowcaseChapterView, type ShowcaseView } from '@mindblown/core';
+import { DOCS_COVERED_MARKER, SHOWCASE_TOPIC_RULE, STATUS_ANSWER_RULES, SHOWCASE_UNANSWERED_MARKER, WHERE_ANSWER_RULES, nodeLinkRule, type ShowcaseChapterView, type ShowcaseView } from '@mindblown/core';
 
 /** How much showcase text goes into the prompt; the rest is one get_showcase away. */
 const SHOWCASE_PROMPT_CHARS = 12_000;
@@ -97,6 +97,10 @@ export function showcaseSystemPrompt(opts: {
    * (core renderStatusContext). The map answers it, not the docs or code.
    */
   status?: string | null;
+  /** With `status`: a "Where is X?" from My page (6/7) — the tickets that ARE the thing, not a status verdict. */
+  where?: boolean;
+  /** Asked from My page (6/7): link every ticket the answer names. */
+  linkNodes?: boolean;
   /** The question follows earlier ones: the answer restates it (Topic line) for the docs. */
   followUp?: boolean;
 }): string {
@@ -120,7 +124,7 @@ export function showcaseSystemPrompt(opts: {
 
 mapId = "${mapId}"
 
-${STATUS_ANSWER_RULES}
+${opts.where ? WHERE_ANSWER_RULES : STATUS_ANSWER_RULES}
 
 The tickets on the map that match the question (links to use in the answer):
 ${opts.status}
@@ -150,12 +154,11 @@ How to answer:
 - When a picture helps (a flow, the parts and how they talk), add ONE \`\`\`mermaid block (flowchart or sequenceDiagram).
 - Docs first: before you read code, look whether one of the repo's docs (list_docs, read_doc) already covers the question. When one does, answer from it and say so: put a line
   ${DOCS_COVERED_MARKER} <doc path> § <the section heading>
-  right before the Sources line (e.g. "${DOCS_COVERED_MARKER} docs/api.md § Endpoints"). The reader gets a link to it. Leave the line out when no doc covers it.
-- When no doc covers it, the reader gets an "Add this to the docs" button under your answer: it writes your answer into the repo's docs, checked against the code. So never say only that you cannot edit or add to the docs — when it comes up (the reader asks you to document it, or to fix a doc), say exactly: "${ASK_CANT_EDIT_LINE}"
+  right before the Sources line (e.g. "${DOCS_COVERED_MARKER} docs/api.md § Endpoints"). The reader gets a link to it. Leave the line out when no doc covers it.${opts.linkNodes ? '' : `\n- When no doc covers it, the reader gets an "Add this to the docs" button under your answer: it writes your answer into the repo's docs, checked against the code. So never say only that you cannot edit or add to the docs — when it comes up (the reader asks you to document it, or to fix a doc), say exactly: "${ASK_CANT_EDIT_LINE}"`}
 - End with one line naming every source you used, separated by ";": chapters as chapter "<its title>", files by their repo path, e.g.
   Sources: chapter "${view.chapters[0]?.title ?? 'Overview'}"; docs/architecture.md; lib/push-core.ts
 - Only say what these sources show. If they do not answer the question, do not guess and do not answer from general knowledge: reply with exactly one line
   ${SHOWCASE_UNANSWERED_MARKER} <one short sentence on what is missing>
-  and nothing else. The reader can then send the question to the map's owner.${opts.followUp && !dive ? `\n${SHOWCASE_TOPIC_RULE}` : ''}${dive ? `
+  and nothing else. The reader can then send the question to the map's owner.${opts.linkNodes && !dive ? `\n${nodeLinkRule(mapId)}` : ''}${opts.followUp && !dive ? `\n${SHOWCASE_TOPIC_RULE}` : ''}${dive ? `
 ${diveInstructions(dive.topic, dive.chapter)}` : ''}`;
 }

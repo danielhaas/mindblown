@@ -4,8 +4,10 @@
  *
  * The project in one line (the map description's first sentence), its
  * finish line (the active version from the same release forecast the
- * Overview reads) and the map one click away. The empty slots below are
- * where My page 2/7, 5/7 and 6/7 land.
+ * Overview reads) and the map one click away. One box (6/7,
+ * MyPageOneBox.tsx): an idea lands in later credited to the viewer, a
+ * question gets an answer from the docs and the map. The empty slots below
+ * are where My page 2/7 and 5/7 land.
  */
 import { useEffect, useState } from 'react';
 import { useMindmapStore } from './store.js';
@@ -13,6 +15,7 @@ import * as api from './api.js';
 import type { ReleaseForecastResponse } from './api.js';
 import { finishLineRelease, finishLineText, firstSentence } from './landing.js';
 import { Shell, Card, Muted } from './DigestView.js';
+import { MyPageOneBox } from './MyPageOneBox.js';
 
 export function MyPage() {
   const currentMapId = useMindmapStore((s) => s.currentMapId);
@@ -61,10 +64,16 @@ export function MyPage() {
           )}
         </Card>
 
-        {/* Slots for My page 2/7, 5/7 and 6/7 — empty until those land. */}
+        {currentMapId && (
+          <Card title="An idea, or a question">
+            {/* Keyed by map: another map starts empty (a question asked here is never re-sent there). */}
+            <MyPageOneBox key={currentMapId} mapId={currentMapId} />
+          </Card>
+        )}
+
+        {/* Slots for My page 2/7 and 5/7 — empty until those land. */}
         <section data-slot="my-page-2" />
         <section data-slot="my-page-5" />
-        <section data-slot="my-page-6" />
 
         <div>
           <button

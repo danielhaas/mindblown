@@ -36,6 +36,12 @@
  *
  * Shown only when the map's AI policy lets the chat run (the parent asks
  * /api/ai/config?mapId=); `local` runs on the local model server-side.
+ *
+ * My page's one box (6/7) embeds it (`embedded`): no header and no box of
+ * its own — My page's box sends the question (`askRequest`), with origin
+ * 'my-page' (the answer links the tickets it names; nothing goes into the
+ * wiki). While it runs, `runningNote` says how long it takes here, next to
+ * the seconds so far.
  */
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -88,6 +94,8 @@ interface Turn {
   stepLimit?: boolean;
   /** The Ask as the server kept it (#811): what the thumbs (#819) rate. */
   askId?: string | null;
+  /** When it was sent (ms): the seconds so far, shown with `runningNote`. */
+  startedAt?: number;
   /** The reader's thumbs (#819): 'down-open' = the "what was wrong?" box is open. */
   rating?: { value: 'up' | 'down' | 'down-open'; sending?: boolean; sent?: boolean; error?: string | null };
 }
@@ -111,6 +119,16 @@ export interface ShowcaseAskPanelProps {
   placement?: 'side' | 'top';
   /** An "Add this to the docs" merged: the docs changed under the wiki. */
   onDocsChanged?: (change: api.DocChangeResult) => void;
+  /** Embedded in another box (My page 6/7): no header, no input — questions come from `askRequest`. */
+  embedded?: boolean;
+  /** A question to send, from the embedding box; a new `id` sends it. */
+  askRequest?: { id: number; text: string } | null;
+  /** Where the question is asked from (aiChat origin). */
+  origin?: 'my-page' | null;
+  /** Shown while an answer runs, next to the seconds so far ("This takes about 40 s here."). */
+  runningNote?: string | null;
+  /** An answer finished (or failed): the embedding box re-reads what depends on it. */
+  onTurnDone?: () => void;
 }
 
 /** Ctrl / ⌘ / Shift / middle click: the browser opens the wiki link in a new tab or window. */
@@ -129,6 +147,11 @@ export function ShowcaseAskPanel({
   page = null,
   placement = 'side',
   onDocsChanged,
+  embedded = false,
+  askRequest = null,
+  origin = null,
+  runningNote = null,
+  onTurnDone,
 }: ShowcaseAskPanelProps) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
@@ -166,7 +189,7 @@ export function ShowcaseAskPanel({
       { role: 'user', content: t.question },
       { role: 'assistant', content: t.answer, toolCalls: t.toolCalls.filter((tc) => tc.result !== undefined) },
     ]);
-    const turn: Turn = { question, answer: '', toolCalls: [], running: true, error: null };
+    const turn: Turn = { question, answer: '', toolCalls: [], running: true, error: null, startedAt: Date.now() };
     setTurns((prev) => [...prev, turn]);
 
     const controller = new AbortController();
@@ -183,6 +206,7 @@ export function ShowcaseAskPanel({
         surface: 'showcase',
         chapterId: currentChapter?.id ?? null,
         page,
+        origin,
         signal: controller.signal,
       })) {
         if (ev.type === 'delta') {
@@ -220,8 +244,18 @@ export function ShowcaseAskPanel({
       else patch(index, { running: false, error: errorText(err) });
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
+      onTurnDone?.();
     }
   };
+
+  // The embedding box sends a question: once per request id.
+  const sentRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (!askRequest || sentRequest.current === askRequest.id) return;
+    sentRequest.current = askRequest.id;
+    void send(askRequest.text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askRequest]);
 
   // The server is writing the answer into the wiki (#814): follow it until it is a doc change.
   const followDocs = (index: number, askId: string) => {
@@ -336,7 +370,11 @@ export function ShowcaseAskPanel({
   );
 
   return (
-    <aside className={top ? 'mb-showcase-ask mb-showcase-ask--top' : 'mb-showcase-ask'} aria-label="Ask about this project">
+    <aside
+      className={embedded ? 'mb-showcase-ask mb-showcase-ask--embedded' : top ? 'mb-showcase-ask mb-showcase-ask--top' : 'mb-showcase-ask'}
+      aria-label="Ask about this project"
+    >
+      {!embedded && (
       <div style={{ padding: top ? '10px 10px 0' : '12px 14px 10px', borderBottom: top ? 'none' : `1px solid ${HAIRLINE}` }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: INK }}>Ask about this project</div>
         <div style={{ fontSize: 11.5, color: MUTED, marginTop: 2, lineHeight: 1.5 }}>
@@ -345,11 +383,12 @@ export function ShowcaseAskPanel({
             : "Answers from the showcase, the repo's docs and code — with sources. Only you and the map's admins see your questions; an answer the docs lack is added to them."}
         </div>
       </div>
-      {top && form}
+      )}
+      {top && !embedded && form}
 
-      {(!top || turns.length > 0) && (
+      {((!top && !embedded) || turns.length > 0) && (
         <div className="mb-showcase-ask-log">
-          {!top && turns.length === 0 && (
+          {!top && !embedded && turns.length === 0 && (
             <div>
               <div style={{ fontSize: 12, color: MUTED, marginBottom: 8 }}>Try asking:</div>
               {starterQuestions().map((q) => (
@@ -369,6 +408,8 @@ export function ShowcaseAskPanel({
               canSuggest={canSuggest && chapters.length > 0}
               onOpenChapter={onOpenChapter}
               onOpenDoc={onOpenDoc}
+              runningNote={runningNote}
+              canAddToDocs={!origin}
               onAskOwner={(reason) => void askOwner(i, reason)}
               onSuggest={(body, sources) => void suggest(i, body, sources)}
               onAddToDocs={() => void addToDocs(i)}
@@ -381,7 +422,7 @@ export function ShowcaseAskPanel({
         </div>
       )}
 
-      {!top && form}
+      {!top && !embedded && form}
     </aside>
   );
 }
@@ -394,12 +435,17 @@ function TurnView({
   canSuggest,
   onOpenChapter,
   onOpenDoc,
+  runningNote = null,
+  canAddToDocs = true,
   onAskOwner,
   onSuggest,
   onAddToDocs,
   onRate,
 }: {
   turn: Turn;
+  runningNote?: string | null;
+  /** "Add this to the docs" — never from My page (6/7: no wiki writes from there). */
+  canAddToDocs?: boolean;
   mapId: string;
   chapters: ShowcaseChapterView[];
   repo: RepoInfo;
@@ -426,6 +472,11 @@ function TurnView({
             </div>
           ))}
           {turn.toolCalls.length === 0 && !turn.answer && <div>⋯ Thinking…</div>}
+          {runningNote && turn.startedAt !== undefined && (
+            <div data-testid="ask-running-note" style={{ color: FAINT }}>
+              <Elapsed since={turn.startedAt} /> so far. {runningNote}
+            </div>
+          )}
         </div>
       )}
 
@@ -523,7 +574,7 @@ function TurnView({
       )}
 
       {/* A status answer (#817) offers the button only for the lasting topic it named — never the status itself. */}
-      {done && !parsed.unanswered && parsed.body && !parsed.coveredBy && repo && (parsed.topic || !parsed.sources.some((s) => s.kind === 'map')) && (
+      {done && canAddToDocs && !parsed.unanswered && parsed.body && !parsed.coveredBy && repo && (parsed.topic || !parsed.sources.some((s) => s.kind === 'map')) && (
         <AddToDocs state={turn.documented} auto={!!turn.autoDocs} mapId={mapId} onAdd={onAddToDocs} onOpenDoc={onOpenDoc} />
       )}
 
@@ -532,6 +583,16 @@ function TurnView({
       {!turn.running && turn.askId && <Rating state={turn.rating} onRate={onRate} />}
     </div>
   );
+}
+
+/** Whole seconds since `since`, ticking once a second. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <>{Math.max(0, Math.floor((now - since) / 1000))} s</>;
 }
 
 /** Thumbs on an answer (#819): a thumbs down asks what was wrong (optional) and files a ticket to look into it. */
@@ -801,5 +862,7 @@ export const SHOWCASE_ASK_CSS = `
   .mb-showcase-ask-answer { font-size: 13px; }
   .mb-showcase-ask button:disabled { opacity: 0.5; cursor: default; }
   .mb-showcase-ask--top { border-left: none; border: 1px solid ${HAIRLINE}; border-radius: 10px; margin: 0 0 18px; max-width: 860px; }
+  .mb-showcase-ask--embedded { border-left: none; }
+  .mb-showcase-ask--embedded .mb-showcase-ask-log { padding: 12px 0 0; }
   .mb-showcase-ask--top .mb-showcase-ask-log { max-height: 45vh; border-top: 1px solid ${HAIRLINE}; }
 `;

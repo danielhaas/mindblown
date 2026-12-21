@@ -2904,6 +2904,8 @@ export async function* aiChat(
     page?: string | null;
     /** surface 'showcase': "Dive in more" — build a dive section on this topic of the chapter. */
     dive?: string | null;
+    /** surface 'showcase': asked from My page's one box (6/7) — tickets linked, nothing written into the wiki. */
+    origin?: 'my-page' | null;
   },
 ): AsyncGenerator<ChatSSEEvent> {
   const token = getToken();
@@ -2920,6 +2922,7 @@ export async function* aiChat(
       ...(options?.surface ? { surface: options.surface, chapterId: options.chapterId ?? null } : {}),
       ...(options?.surface && options.page ? { page: options.page } : {}),
       ...(options?.surface && options.dive ? { dive: options.dive } : {}),
+      ...(options?.surface && options.origin ? { origin: options.origin } : {}),
     }),
     signal: options?.signal,
   });
@@ -3650,6 +3653,16 @@ export interface ShowcaseQuestionOutcome {
 /** Send a question the showcase chat could not answer to the map owner (view is enough). */
 export function askShowcaseOwner(mapId: string, question: string, context?: string | null): Promise<ShowcaseQuestionOutcome> {
   return request(`/api/maps/${mapId}/showcase/questions`, { method: 'POST', body: JSON.stringify({ question, context: context ?? undefined }) });
+}
+
+/** My page 6/7: "I have an idea" — a parked (later) node under "Ideas", credited to the caller (view is enough). */
+export function addMyPageIdea(mapId: string, text: string): Promise<{ node: { id: string; text: string; parentId: string | null } }> {
+  return request(`/api/maps/${mapId}/my-page/ideas`, { method: 'POST', body: JSON.stringify({ text }) });
+}
+
+/** My page 6/7: how long a question takes on this map — the median of its answered Asks; null = none timed yet. */
+export function fetchMyPageAskTiming(mapId: string): Promise<{ policy: 'any' | 'local' | 'none'; typicalMs: number | null; samples: number }> {
+  return request(`/api/maps/${mapId}/my-page/ask-timing`);
 }
 
 /** "This is wrong" (Showcase 8/12): the map's AI says whether the reader wants a product change or a text fix (view is enough). */

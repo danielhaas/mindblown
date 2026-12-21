@@ -70,6 +70,7 @@ import {
   SHOWCASE_LAST_STEP_RULE,
   isToolCallText,
   isStatusQuestion,
+  isWhereQuestion,
   matchStatusNodes,
   renderStatusContext,
   parseShowcaseAnswer,
@@ -538,6 +539,12 @@ Node to break down: "${targetNode.text}"`;
       page?: string | null;
       /** surface 'showcase': "Dive in more" (Showcase 7/12) — build a dive section on this topic of the chapter. */
       dive?: string | null;
+      /**
+       * surface 'showcase': asked from the one box on My page (6/7) — a "Where is X?" gets the
+       * map's matching tickets up front, the answer links the tickets it names, and nothing
+       * goes into the wiki on its own (no proposals or wiki writes from My page).
+       */
+      origin?: 'my-page' | null;
     };
 
     if (!body.mapId || !Array.isArray(body.messages) || body.messages.length === 0) {
@@ -622,6 +629,9 @@ Node to break down: "${targetNode.text}"`;
     const askFollowUp = askedTurns.length > 1;
     // Where the work stands (#817): the map answers it, matched up front.
     const askStatus = body.surface === 'showcase' && !isDive && isStatusQuestion(askQuestion);
+    const fromMyPage = body.surface === 'showcase' && !isDive && body.origin === 'my-page';
+    // "Where is the export?" from My page: the map says where it is — its tickets, linked.
+    const askWhere = fromMyPage && !askStatus && isWhereQuestion(askQuestion);
     const saveAsk = async (end: { stepLimit?: boolean; stopped?: boolean; error?: string | null }): Promise<{ askId: string; docs: ReaderAskDocs | null; docsNote: string | null } | null> => {
       try {
         const question = askQuestion;
@@ -631,7 +641,7 @@ Node to break down: "${targetNode.text}"`;
         const topic = parseShowcaseAnswer(askAnswer, []).topic;
         let docs: ReaderAskDocs | null = null;
         let docsNote: string | null = null;
-        if (shouldAddAnswerToDocs(askAnswer, outcome, showcaseReadPaths(askCalls), { statusQuestion: askStatus })) {
+        if (!fromMyPage && shouldAddAnswerToDocs(askAnswer, outcome, showcaseReadPaths(askCalls), { statusQuestion: askStatus })) {
           docsNote = await autoDocsSkipReason(body.mapId, userId, topic ?? question, { followUp: askFollowUp && !topic });
           docs = docsNote ? 'skipped' : 'adding';
         }
@@ -696,7 +706,7 @@ Node to break down: "${targetNode.text}"`;
         : [null, null];
       // A status question (#817): the tickets it is about, with their rolled-up progress — no 12-step hunt through the code.
       let statusContext: string | null = null;
-      if (showcaseView && askStatus) {
+      if (showcaseView && (askStatus || askWhere)) {
         const [semantic, hidden] = await Promise.all([
           semanticSearch(body.mapId, askQuestion, 10).catch(() => []),
           hiddenSpamIds(body.mapId, viewer ?? undefined).catch(() => new Set<string>()),
@@ -740,7 +750,9 @@ Node to break down: "${targetNode.text}"`;
           pageText: pageDoc?.text ?? null,
           docPaths,
           status: statusContext,
-          followUp: askFollowUp,
+          where: askWhere,
+          linkNodes: fromMyPage,
+          followUp: askFollowUp && !fromMyPage,
           dive:
             typeof body.dive === 'string' && body.dive.trim()
               ? { topic: body.dive.trim().slice(0, 200), chapter: showcaseView.chapters.find((c) => c.id === body.chapterId) ?? null }
