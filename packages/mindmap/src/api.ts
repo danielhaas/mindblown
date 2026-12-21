@@ -91,6 +91,7 @@ import type {
 import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
+import type { WikiBookmark } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
@@ -3649,6 +3650,23 @@ export function setReaderVisibility(mapId: string, setting: ReaderVisibility | n
 /** The doc-drift sweep's runs, newest first (Wiki 5/5 reads them for the pages' freshness). */
 export function listDocDriftRuns(mapId: string, limit = 50): Promise<{ runs: DocDriftRun[]; running: boolean }> {
   return request(`/api/maps/${mapId}/doc-drift/runs?limit=${limit}`);
+}
+
+// ── Wiki bookmarks (Wiki bookmarks 2/3) — view on the map is enough ──
+
+/** Your own bookmarks on the map and the team ones (`scope` on each), in list order. */
+export async function listWikiBookmarks(mapId: string): Promise<WikiBookmark[]> {
+  return (await request<{ bookmarks: WikiBookmark[] }>(`/api/maps/${mapId}/wiki/bookmarks`)).bookmarks;
+}
+
+/** Bookmark a page (no headingId) or a section; already bookmarked → that one. */
+export async function addWikiBookmark(mapId: string, input: { docPath: string; headingId?: string | null; label?: string }): Promise<WikiBookmark> {
+  return (await request<{ bookmark: WikiBookmark }>(`/api/maps/${mapId}/wiki/bookmarks`, { method: 'POST', body: JSON.stringify(input) })).bookmark;
+}
+
+/** Remove one of your own. */
+export async function removeWikiBookmark(mapId: string, bookmarkId: string): Promise<void> {
+  await request<void>(`/api/maps/${mapId}/wiki/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'DELETE' });
 }
 
 export function readRepoDoc(mapId: string, path: string): Promise<RepoDocText> {

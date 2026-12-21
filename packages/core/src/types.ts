@@ -1337,6 +1337,27 @@ export interface CriticalPathResult {
   float: Record<NodeId, number>;
 }
 
+// ── Wiki bookmarks (Wiki bookmarks 2/3) ─────────────────────────
+
+/**
+ * A saved wiki page or section. `mine` = the reader's own list (per user,
+ * per map); `team` = the map's shared list (Wiki bookmarks 3/3). Opened
+ * through the 1/3 section link: `?page=<docPath>&at=<headingId>`.
+ */
+export interface WikiBookmark {
+  id: string;
+  mapId: string;
+  scope: 'mine' | 'team';
+  /** Repo path of the doc, as list_docs prints it. */
+  docPath: string;
+  /** The heading's anchor id; null = the page itself. */
+  headingId: string | null;
+  label: string;
+  position: number;
+  createdBy: string | null;
+  createdAt: string;
+}
+
 // ── Convenience: a lookup map ───────────────────────────────────
 
 export type NodeMap = Map<NodeId, Node>;
