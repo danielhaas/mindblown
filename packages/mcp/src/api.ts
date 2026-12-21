@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk } from '@mindblown/core';
 import type { PriorArtRunView, FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
@@ -2483,4 +2483,14 @@ export function proposeIdeaCredits(mapId: string, userId: string): Promise<IdeaC
 /** My page 3/7: credit the confirmed nodes to the person (admin). */
 export function creditIdeas(mapId: string, userId: string, nodeIds: string[]): Promise<IdeaCreditResult> {
   return request(`/api/maps/${mapId}/people/${encodeURIComponent(userId)}/credit-ideas`, { method: 'POST', body: JSON.stringify({ nodeIds }) });
+}
+
+/** My page 4/7: AI drafts of the "built differently" line (admin). */
+export function draftOutcomeNotes(mapId: string, userId?: string): Promise<OutcomeDraftRun> {
+  return request(`/api/maps/${mapId}/outcome-drafts/run`, { method: 'POST', body: JSON.stringify(userId ? { userId } : {}) });
+}
+
+/** My page 4/7: the AI-drafted outcome notes waiting for the owner (admin). */
+export async function listOutcomeDrafts(mapId: string): Promise<OutcomeDraft[]> {
+  return (await request<{ drafts: OutcomeDraft[] }>(`/api/maps/${mapId}/outcome-drafts`)).drafts;
 }

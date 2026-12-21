@@ -6,7 +6,8 @@
  * finish line (the active version from the same release forecast the
  * Overview reads) and the map one click away. "Your ideas" (2/7,
  * YourIdeas.tsx) comes first; below: what waits for the viewer (5/7,
- * WaitingForYou.tsx). The empty slot is where 6/7 lands.
+ * WaitingForYou.tsx). The owner/admins review the AI's "built differently"
+ * drafts under "Your ideas" (4/7, OutcomeDrafts.tsx). The empty slot is where 6/7 lands.
  */
 import { useEffect, useState } from 'react';
 import { useMindmapStore } from './store.js';
@@ -16,11 +17,15 @@ import { finishLineRelease, finishLineText, firstSentence } from './landing.js';
 import { Shell, Card, Muted } from './DigestView.js';
 import { YourIdeas } from './YourIdeas.js';
 import { WaitingForYou } from './WaitingForYou.js';
+import { OutcomeDrafts } from './OutcomeDrafts.js';
 
 export function MyPage() {
   const currentMapId = useMindmapStore((s) => s.currentMapId);
   const currentMap = useMindmapStore((s) => s.currentMap);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
+  const mapAccess = useMindmapStore((s) => s.mapAccess);
+  // My page 4/7: the owner/admins review the AI's outcome drafts here.
+  const viewerIsAdmin = mapAccess?.mapId === currentMapId && mapAccess?.permission === 'admin';
 
   const [forecast, setForecast] = useState<ReleaseForecastResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,6 +56,7 @@ export function MyPage() {
 
       <div style={{ display: 'grid', gap: 16 }}>
         {currentMapId && <YourIdeas mapId={currentMapId} />}
+        {currentMapId && viewerIsAdmin && <OutcomeDrafts mapId={currentMapId} />}
 
         <Card title="Finish line">
           {error ? (
