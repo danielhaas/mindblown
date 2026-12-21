@@ -6,8 +6,8 @@
  * finish line (the active version from the same release forecast the
  * Overview reads) and the map one click away. One box (6/7,
  * MyPageOneBox.tsx): an idea lands in later credited to the viewer, a
- * question gets an answer from the docs and the map. The empty slots below
- * are where My page 2/7 and 5/7 land.
+ * question gets an answer from the docs and the map. Below: what waits for
+ * the viewer (5/7, WaitingForYou.tsx); the empty slot is where 2/7 lands.
  */
 import { useEffect, useState } from 'react';
 import { useMindmapStore } from './store.js';
@@ -16,6 +16,7 @@ import type { ReleaseForecastResponse } from './api.js';
 import { finishLineRelease, finishLineText, firstSentence } from './landing.js';
 import { Shell, Card, Muted } from './DigestView.js';
 import { MyPageOneBox } from './MyPageOneBox.js';
+import { WaitingForYou } from './WaitingForYou.js';
 
 export function MyPage() {
   const currentMapId = useMindmapStore((s) => s.currentMapId);
@@ -71,9 +72,9 @@ export function MyPage() {
           </Card>
         )}
 
-        {/* Slots for My page 2/7 and 5/7 — empty until those land. */}
+        {/* Slot for My page 2/7 — empty until it lands. */}
         <section data-slot="my-page-2" />
-        <section data-slot="my-page-5" />
+        {currentMapId && <WaitingForYou mapId={currentMapId} />}
 
         <div>
           <button
