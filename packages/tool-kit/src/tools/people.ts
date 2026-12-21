@@ -22,6 +22,7 @@ export function renderPerson(p: PersonEntry): string {
     const c = p.contributions;
     const ref = (title: string, x: { proposalId: string | null; docPath: string | null; nodeId: string | null; url: string | null }) =>
       `${oneLine(title, 100)}${x.proposalId ? ` [proposal ${x.proposalId}]` : x.nodeId ? ` [node ${x.nodeId}]` : ''}${x.docPath ? ` [page ${x.docPath}]` : ''}${x.url ? ` ${x.url}` : ''}`;
+    if (c.ideasCredited.length) lines.push(`    ideas credited: ${c.ideasCredited.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);
     if (c.proposalsShipped.length) lines.push(`    shipped: ${c.proposalsShipped.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);
     if (c.proposalsAccepted.length) lines.push(`    accepted: ${c.proposalsAccepted.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);
     if (c.proposalsMerged.length) lines.push(`    merged: ${c.proposalsMerged.slice(0, 5).map((x) => ref(x.title, x)).join('; ')}`);
@@ -44,7 +45,8 @@ export const listPeopleTool = defineTool({
   description: [
     "A map's People page: each person on the project with their role (the",
     'invite\'s label), access, what they say they know about, and what they',
-    'contributed — proposals accepted / shipped, wiki pages credited to them,',
+    'contributed — ideas credited to them (nodes, by id), proposals accepted /',
+    'shipped, wiki pages credited to them,',
     'asks answered, decisions made (hidden when they chose so). Fleets are',
     'listed apart under Agents with what they built lately. No emails.',
     'Use it to find who knows about something. View access is enough.',

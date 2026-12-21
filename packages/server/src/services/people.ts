@@ -5,7 +5,8 @@
  *
  *   people         — the map's creator and members (fleet identities left
  *                    out), their invite's role label, what they know about
- *   contributions  — their proposals taken up / shipped and the wiki pages
+ *   contributions  — the ideas credited to them (live nodes they are the
+ *                    reporter of, proposals aside), their proposals taken up / shipped and the wiki pages
  *                    those credited them on (Contributions), the asks they
  *                    answered and the decisions they made (the Decisions
  *                    page, as this viewer may see it)
@@ -28,6 +29,7 @@ import {
 import * as peopleDb from '../db/people.js';
 import * as fleetDb from '../db/fleets.js';
 import * as permDb from '../db/permissions.js';
+import * as proposalDb from '../db/proposals.js';
 import { listDecisions } from './decisions.js';
 import { listProposals } from './proposals.js';
 import { isReader } from './readerVisibility.js';
@@ -41,7 +43,7 @@ export interface PeopleError {
 
 /** The People page as `viewer` sees it (the caller checked view on the map). */
 export async function peoplePage(mapId: string, viewer: string, now: Date = new Date()): Promise<PeoplePage> {
-  const [members, profiles, proposals, decisions, mapFleetId, finished] = await Promise.all([
+  const [members, profiles, proposals, decisions, mapFleetId, finished, credited] = await Promise.all([
     peopleDb.listPeople(mapId),
     peopleDb.listProfiles(mapId),
     listProposals(mapId),
@@ -50,9 +52,12 @@ export async function peoplePage(mapId: string, viewer: string, now: Date = new 
       .then(() => fleetDb.getMapFleetId(mapId))
       .catch(() => null),
     peopleDb.finishedClaims(mapId, new Date(now.getTime() - AGENT_RECENT_DAYS * 86_400_000)),
+    peopleDb.creditedNodes(mapId),
   ]);
+  // Every proposal node, the ones hidden from this viewer (spam) too: none of them is a credited idea.
+  const proposalIds = await proposalDb.proposalNodeIds(credited.map((n) => n.id));
 
-  const contributions = buildContributions(members, proposals, decisions);
+  const contributions = buildContributions(members, proposals, decisions, credited, proposalIds);
   if (await isReader(mapId, viewer)) {
     const paths = [...new Set([...contributions.values()].flatMap((c) => c.wikiPages.map((w) => w.docPath!)))];
     if (paths.length > 0) {

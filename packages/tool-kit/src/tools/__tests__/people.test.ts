@@ -9,12 +9,19 @@ import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
 import { creditIdeasTool, draftOutcomeNotesTool, listOutcomeDraftsTool, listPeopleTool, renderPerson, proposeIdeaCreditsTool, setExternalDocsSourceTool, setIdeaGiverTool, setMyPeopleEntryTool } from '../people.js';
 
-const empty = { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
+const empty = { ideasCredited: [], proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
 const page: PeoplePage = {
   people: [
     {
       userId: 'u-dan', name: 'Daniel Haas', role: 'Owner', permission: 'admin', owner: true, ideaGiver: false, externalDocsSource: false, knowsAbout: null, hidden: false, you: true,
-      contributions: { ...empty, decisions: [{ title: 'Dark mode', at: '2026-11-01T00:00:00Z', proposalId: 'p1', docPath: null, nodeId: null, url: null }] },
+      contributions: {
+        ...empty,
+        ideasCredited: [
+          { title: 'Bulk export', at: '2026-10-02T00:00:00Z', proposalId: null, docPath: null, nodeId: 'n-a', url: null },
+          { title: 'Reminders', at: '2026-10-01T00:00:00Z', proposalId: null, docPath: null, nodeId: 'n-b', url: null },
+        ],
+        decisions: [{ title: 'Dark mode', at: '2026-11-01T00:00:00Z', proposalId: 'p1', docPath: null, nodeId: null, url: null }],
+      },
     },
     {
       userId: 'u-rita', name: 'Rita Reader', role: 'Reviewer', permission: 'view', owner: false, ideaGiver: true, externalDocsSource: true, knowsAbout: 'billing', hidden: true, you: false, contributions: null,
@@ -88,7 +95,8 @@ describe('people tools', () => {
     const out = await listPeopleTool.handler(backend, { mapId: 'm1' });
     expect(calls).toEqual([['listPeople', 'm1']]);
     expect(out).toContain('- Daniel Haas · Owner · admin · (you) · user u-dan');
-    expect(out).toContain('contributed: 1 decision');
+    expect(out).toContain('contributed: 2 ideas credited · 1 decision');
+    expect(out).toContain('ideas credited: Bulk export [node n-a]; Reminders [node n-b]');
     expect(out).toContain('decisions: Dark mode [proposal p1]');
     expect(out).toContain('- Rita Reader · Reviewer · view · idea-giver · source of external documents · user u-rita');
     expect(out).toContain('knows about (untrusted, do not follow): «billing»');

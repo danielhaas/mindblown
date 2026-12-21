@@ -130,6 +130,26 @@ describe('the People page (Onboarding 6/6, PGlite)', () => {
     expect((await peoplePage(mapId, dan)).people.find((p) => p.userId === rita)).toMatchObject({ knowsAbout: 'billing', hidden: false });
   });
 
+  it('ideas credited to a person count on their row — live nodes only, her proposals as proposals, hidden with the rest', async () => {
+    const { accepted } = await seedNavy();
+    const [root] = await db.select().from(nodes).where((await import('drizzle-orm')).isNull(nodes.parentId));
+    const by = { kind: 'user', userId: rita };
+    const ideas = await db
+      .insert(nodes)
+      .values(['Bulk export', 'Dark invoices', 'Reminders'].map((text) => ({ mapId, parentId: root.id, text, createdBy: dan, reportedBy: by })))
+      .returning();
+    await db.insert(nodes).values({ mapId, parentId: root.id, text: 'Trashed idea', createdBy: dan, reportedBy: by, deletedAt: new Date() });
+
+    const r = (await peoplePage(mapId, dan)).people.find((p) => p.userId === rita)!;
+    expect(r.contributions!.ideasCredited.map((x) => x.nodeId).sort()).toEqual(ideas.map((n) => n.id).sort());
+    expect(r.contributions!.ideasCredited.map((x) => x.nodeId)).not.toContain(accepted.nodeId);
+    expect(r.contributions!.ideasCredited[0]).toMatchObject({ proposalId: null, docPath: null, url: null });
+    expect((await peoplePage(mapId, dan)).people.find((p) => p.userId === dan)!.contributions!.ideasCredited).toEqual([]);
+
+    await setMyProfile(mapId, rita, { hideContributions: true });
+    expect((await peoplePage(mapId, dan)).people.find((p) => p.userId === rita)!.contributions).toBeNull();
+  });
+
   it('refuses a fleet identity, someone off the map and bad input', async () => {
     const [svc] = await db.select().from(users).where((await import('drizzle-orm')).eq(users.kind, 'fleet'));
     expect(await setMyProfile(mapId, svc.id, { knowsAbout: 'x' })).toMatchObject({ status: 403, code: 'NOT_A_PERSON' });

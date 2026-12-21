@@ -4,8 +4,8 @@
  * claims fleet workers finished. Everything else on the page comes from
  * proposals and decisions (services/people.ts).
  */
-import { and, eq, gte, inArray, isNull } from 'drizzle-orm';
-import type { AgentBuild, ExternalLink, FinishedClaim, PeopleMember, PersonProfile, PrMergedEvent, ReleasedEvent } from '@mindblown/core';
+import { and, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
+import type { AgentBuild, ExternalLink, FinishedClaim, Node, NodeReporter, PeopleMember, PersonProfile, PrMergedEvent, ReleasedEvent } from '@mindblown/core';
 import { db } from './connection.js';
 import { changeEvents, fleets, mapMemberProfiles, mapPermissions, maps, nodes, users } from './schema.js';
 
@@ -89,6 +89,15 @@ export async function builtTickets(mapId: string, ids: string[]): Promise<Map<st
     out.set(r.id, { title: r.text, pr });
   }
   return out;
+}
+
+/** The map's live nodes credited to a person (reported_by a user) — the "ideas credited" on People; proposals among them are left out by the caller. */
+export async function creditedNodes(mapId: string): Promise<Array<Pick<Node, 'id' | 'text' | 'reportedBy' | 'deletedAt' | 'createdAt'>>> {
+  const rows = await db
+    .select({ id: nodes.id, text: nodes.text, reportedBy: nodes.reportedBy, createdAt: nodes.createdAt })
+    .from(nodes)
+    .where(and(eq(nodes.mapId, mapId), isNull(nodes.deletedAt), sql`${nodes.reportedBy}->>'kind' = 'user'`));
+  return rows.map((r) => ({ id: r.id, text: r.text, reportedBy: r.reportedBy as NodeReporter, deletedAt: null, createdAt: r.createdAt.toISOString() }));
 }
 
 export async function fleetNames(ids: string[]): Promise<Array<{ id: string; name: string }>> {

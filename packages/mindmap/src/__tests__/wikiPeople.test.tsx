@@ -31,7 +31,7 @@ import { useMindmapStore } from '../store.js';
 
 const PAGE = 'docs/api.md';
 const TEXT = '# API\n\nThe API answers with JSON only.\n';
-const empty = { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
+const empty = { ideasCredited: [], proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
 
 const PEOPLE: PeoplePage = {
   people: [
@@ -188,6 +188,29 @@ describe('people in the wiki', () => {
     expect(within(ida).getByTestId('contrib-proposalsDeclined').textContent).toBe('1 proposal declined');
     expect(ida.textContent).toContain('Hidden from the People page.');
     expect(ida.textContent).not.toContain('Only you see');
+  });
+
+  it('ideas credited to a person count first and each opens its node; none = the empty state', async () => {
+    const idea = (nodeId: string, title: string) => ({ title, at: '2026-03-10T00:00:00Z', proposalId: null, docPath: null, nodeId, url: null });
+    const selectNode = vi.fn();
+    useMindmapStore.setState({ selectNode: selectNode as never });
+    api.listPeople.mockResolvedValue({
+      people: [
+        { ...PEOPLE.people[0], contributions: { ...empty, ideasCredited: [idea('n-a', 'Bulk export'), idea('n-b', 'Dark invoices'), idea('n-c', 'Reminders')] } },
+        { ...PEOPLE.people[1], contributions: empty },
+        PEOPLE.people[2],
+      ],
+      agents: [],
+    } satisfies PeoplePage);
+    const pane = await openPeople();
+    const [dan, rita, maren] = within(pane).getAllByTestId('person-row');
+    expect(within(dan).getByTestId('contrib-ideasCredited').textContent).toBe('3 ideas credited');
+    fireEvent.click(within(dan).getByTestId('contrib-ideasCredited'));
+    expect(within(dan).getAllByRole('listitem').map((li) => li.textContent?.split(' · ')[0])).toEqual(['Bulk export', 'Dark invoices', 'Reminders']);
+    fireEvent.click(within(dan).getByRole('button', { name: 'Dark invoices' }));
+    expect(selectNode).toHaveBeenCalledWith('n-b');
+    expect(rita.textContent).toContain('No contributions yet.');
+    expect(maren.textContent).toContain('Contributions hidden.');
   });
 
   it('the fleet shows apart under Agents with what it built', async () => {

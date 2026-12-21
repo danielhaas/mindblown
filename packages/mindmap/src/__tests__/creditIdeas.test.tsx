@@ -18,7 +18,7 @@ vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeo
 
 import { PeoplePane } from '../WikiPeople.js';
 
-const empty = { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
+const empty = { ideasCredited: [], proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
 const person = (p: Partial<PersonEntry>): PersonEntry => ({
   userId: 'u', name: 'X', role: null, permission: 'view', owner: false, ideaGiver: false, externalDocsSource: false,
   knowsAbout: null, hidden: false, you: false, contributions: empty, ...p,
