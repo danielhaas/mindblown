@@ -698,13 +698,15 @@ export interface ToolBackend {
    * "Fill the docs" ticket for the map's fleet (none when every page is covered; an open one comes back as it is).
    */
   startDocsFill(mapId: string): Promise<DocsFillStart>;
-  // ── Wiki bookmarks (Wiki bookmarks 2/3) — view on the map is enough ──
-  /** The caller's own bookmarks on the map and the team ones — `GET /api/maps/:id/wiki/bookmarks`. */
+  // ── Wiki bookmarks (2/3 own list, 3/3 team "Start here") — view for your own, edit for the team's ──
+  /** The map's team bookmarks, then the caller's own, each by position — `GET /api/maps/:id/wiki/bookmarks`. */
   listWikiBookmarks(mapId: string): Promise<WikiBookmark[]>;
-  /** Bookmark a page (no headingId) or one of its sections — `POST …/wiki/bookmarks`. Already bookmarked → that one, `created: false`. */
-  bookmarkWikiPage(mapId: string, input: { docPath: string; headingId?: string; label?: string }): Promise<{ bookmark: WikiBookmark; created: boolean }>;
-  /** Remove one of the caller's own — `DELETE …/wiki/bookmarks/:bookmarkId`. */
+  /** Bookmark a page (no headingId) or one of its sections, to your own list or the team's (edit) — `POST …/wiki/bookmarks`. Already there → that one, `created: false`. */
+  bookmarkWikiPage(mapId: string, input: { docPath: string; headingId?: string; label?: string; scope?: 'mine' | 'team' }): Promise<{ bookmark: WikiBookmark; created: boolean }>;
+  /** Remove one of the caller's own, or a team one (edit) — `DELETE …/wiki/bookmarks/:bookmarkId`. */
   removeWikiBookmark(mapId: string, bookmarkId: string): Promise<void>;
+  /** Rename and/or move one of the caller's own, or a team one (edit) — `PATCH …/wiki/bookmarks/:bookmarkId`. */
+  updateWikiBookmark(mapId: string, bookmarkId: string, input: { label?: string; position?: number }): Promise<WikiBookmark>;
   /** The Wiki setup card — map admins (REST GET /api/maps/:id/wiki-setup): every step before the wiki is ready for readers. */
   getWikiSetup(mapId: string): Promise<WikiSetupStatus>;
   /**

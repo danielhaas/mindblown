@@ -90,6 +90,7 @@ import {
   type ShowcaseView as ShowcaseData,
   type WikiFreshness,
   type WikiPageLink,
+  type WikiBookmark,
 } from '@mindblown/core';
 import {
   clearQueuedDoc,
@@ -107,7 +108,7 @@ import { isOpenTour, pickAudience, readStoredAudience, tourEntries } from './sho
 import { TOUR_DEFAULT, serializeUrlState } from './urlState.js';
 import { readStoreUrlState } from './useUrlState.js';
 import { showToast } from './toast.js';
-import { BookmarkStar, MyBookmarks, useWikiBookmarks, WikiBookmarksContext, WIKI_BOOKMARKS_CSS } from './WikiBookmarks.js';
+import { BookmarkStar, MyBookmarks, PinButton, StartHere, StartHereLinks, useWikiBookmarks, WikiBookmarksContext, WIKI_BOOKMARKS_CSS } from './WikiBookmarks.js';
 import { DocsFillButton } from './DocsFillButton.js';
 import { WikiSetupCard } from './WikiSetupCard.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong, WaitingFixBadge } from './ShowcaseWrong.js';
@@ -281,7 +282,7 @@ export function DocsView() {
   const [list, setList] = useState<api.RepoDocsList | null>(null);
   const [listError, setListError] = useState<{ code?: string; message: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  // Wiki bookmarks 2/3: the reader's own "My bookmarks".
+  // Wiki bookmarks: the reader's own "My bookmarks" (2/3) and the team's "Start here" (3/3).
   const bookmarks = useWikiBookmarks(mapId);
   const [doc, setDoc] = useState<api.RepoDocText | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
@@ -1140,7 +1141,13 @@ export function DocsView() {
     };
   }, [components]);
   const docPathOnScreen = doc?.path ?? null;
-  const bookmarksCtx = useMemo(() => ({ ...bookmarks, docPath: docPathOnScreen }), [bookmarks, docPathOnScreen]);
+  const bookmarksCtx = useMemo(() => ({ ...bookmarks, docPath: docPathOnScreen, canEdit }), [bookmarks, docPathOnScreen, canEdit]);
+  const pageLabel = () => (doc ? titles.get(doc.path) ?? doc.path.split('/').pop()!.replace(/\.(md|markdown)$/i, '') : '');
+  const openBookmark = (b: WikiBookmark) => {
+    // A heading no longer there leaves the page at the top.
+    bodyRef.current?.scrollTo({ top: 0 });
+    void openFromAsk(b.docPath, b.headingId);
+  };
 
   if (listError) {
     const noRepo = listError.code === 'NO_REPO';
@@ -1280,15 +1287,20 @@ export function DocsView() {
               </button>
             )}
           </div>
+          <StartHere
+            bookmarks={bookmarks.bookmarks}
+            docExists={(path) => docPaths.has(path)}
+            current={selected}
+            canEdit={canEdit}
+            onOpen={openBookmark}
+            onRemove={bookmarks.remove}
+            onUpdate={bookmarks.update}
+          />
           <MyBookmarks
             bookmarks={bookmarks.bookmarks}
             docExists={(path) => docPaths.has(path)}
             current={selected}
-            onOpen={(b) => {
-              // A heading no longer there leaves the page at the top.
-              bodyRef.current?.scrollTo({ top: 0 });
-              void openFromAsk(b.docPath, b.headingId);
-            }}
+            onOpen={openBookmark}
             onRemove={bookmarks.remove}
           />
           {helpSection}
@@ -1461,7 +1473,8 @@ export function DocsView() {
                 </div>
               )}
               <div style={docHeaderStyle}>
-                <BookmarkStar docPath={doc.path} headingId={null} label={() => titles.get(doc.path) ?? doc.path.split('/').pop()!.replace(/\.(md|markdown)$/i, '')} />
+                <BookmarkStar docPath={doc.path} headingId={null} label={pageLabel} />
+                <PinButton docPath={doc.path} headingId={null} label={pageLabel} />
                 <span style={{ fontFamily: 'Menlo, Monaco, monospace', fontSize: 12, color: MUTED }}>{doc.path}</span>
                 <span style={{ fontSize: 11, color: FAINT }}>{formatSize(doc.size)}</span>
                 <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'baseline' }}>
@@ -1573,6 +1586,7 @@ export function DocsView() {
                 </div>
               ) : (
                 <>
+                  {doc.path === home && <StartHereLinks bookmarks={bookmarks.bookmarks} docExists={(path) => docPaths.has(path)} onOpen={openBookmark} />}
                   <article className="mb-md">
                     <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={readComponents}>
                       {doc.text}
@@ -1661,12 +1675,14 @@ function goToSection(container: HTMLElement | null, hash: string) {
   useMindmapStore.getState().setWikiAt(anchorId(hash) || null);
 }
 
-/** A heading's tools: the link icon (1/3) and the bookmark star (2/3), labelled with the heading's text. */
+/** A heading's tools: the link icon (1/3), the bookmark star (2/3) and "Pin for the team" (3/3, editors), labelled with the heading's text. */
 function SectionTools({ id }: { id: string }) {
+  const label = (button: HTMLElement) => button.closest('h1, h2, h3, h4')?.textContent?.trim() || id;
   return (
     <>
       <SectionLink id={id} />
-      <BookmarkStar headingId={id} label={(button) => button.closest('h1, h2, h3, h4')?.textContent?.trim() || id} />
+      <BookmarkStar headingId={id} label={label} />
+      <PinButton headingId={id} label={label} />
     </>
   );
 }

@@ -3652,21 +3652,26 @@ export function listDocDriftRuns(mapId: string, limit = 50): Promise<{ runs: Doc
   return request(`/api/maps/${mapId}/doc-drift/runs?limit=${limit}`);
 }
 
-// ── Wiki bookmarks (Wiki bookmarks 2/3) — view on the map is enough ──
+// ── Wiki bookmarks — your own (2/3, view is enough) and the team's "Start here" (3/3, edit to change) ──
 
-/** Your own bookmarks on the map and the team ones (`scope` on each), in list order. */
+/** The team's bookmarks, then your own (`scope` on each), each by position. */
 export async function listWikiBookmarks(mapId: string): Promise<WikiBookmark[]> {
   return (await request<{ bookmarks: WikiBookmark[] }>(`/api/maps/${mapId}/wiki/bookmarks`)).bookmarks;
 }
 
-/** Bookmark a page (no headingId) or a section; already bookmarked → that one. */
-export async function addWikiBookmark(mapId: string, input: { docPath: string; headingId?: string | null; label?: string }): Promise<WikiBookmark> {
+/** Bookmark a page (no headingId) or a section, to your own list or the team's (`scope: 'team'`, edit); already there → that one. */
+export async function addWikiBookmark(mapId: string, input: { docPath: string; headingId?: string | null; label?: string; scope?: 'mine' | 'team' }): Promise<WikiBookmark> {
   return (await request<{ bookmark: WikiBookmark }>(`/api/maps/${mapId}/wiki/bookmarks`, { method: 'POST', body: JSON.stringify(input) })).bookmark;
 }
 
-/** Remove one of your own. */
+/** Remove one of your own, or unpin a team one (edit). */
 export async function removeWikiBookmark(mapId: string, bookmarkId: string): Promise<void> {
   await request<void>(`/api/maps/${mapId}/wiki/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'DELETE' });
+}
+
+/** Rename and/or move one of your own, or a team one (edit). */
+export async function updateWikiBookmark(mapId: string, bookmarkId: string, patch: { label?: string; position?: number }): Promise<WikiBookmark> {
+  return (await request<{ bookmark: WikiBookmark }>(`/api/maps/${mapId}/wiki/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'PATCH', body: JSON.stringify(patch) })).bookmark;
 }
 
 export function readRepoDoc(mapId: string, path: string): Promise<RepoDocText> {
