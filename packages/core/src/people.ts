@@ -48,6 +48,8 @@ export interface PeopleMember {
   owner: boolean;
   /** My page 1/7: the owner marked them as idea-giver — the map opens on My page for them. */
   ideaGiver?: boolean;
+  /** My page 3/7: the map's external documents (attached files, imported specs) came from them. */
+  externalDocsSource?: boolean;
 }
 
 /** One thing a person contributed, with where to open it. */
@@ -91,6 +93,8 @@ export interface PersonEntry {
   owner: boolean;
   /** My page 1/7: marked as the map's idea-giver (a landing default, not access). */
   ideaGiver: boolean;
+  /** My page 3/7: the map's external documents came from them — ideas from those documents are theirs. */
+  externalDocsSource: boolean;
   knowsAbout: string | null;
   /** They hid their contribution list. */
   hidden: boolean;
@@ -129,6 +133,40 @@ export const AGENT_BUILDS_SHOWN = 10;
 export interface PeoplePage {
   people: PersonEntry[];
   agents: AgentEntry[];
+}
+
+/**
+ * My page 3/7 — "Credit ideas": one node the AI pass thinks came from a
+ * person, with a one-line reason ("from the attached spec, section 3").
+ * The owner ticks/unticks and confirms; nothing is written by the pass.
+ */
+export interface IdeaCreditProposal {
+  nodeId: string;
+  text: string;
+  reason: string;
+  /** Who the node is credited to now ("Dan", "GitHub @rita"); null = nobody. */
+  currentReporter: string | null;
+}
+
+/** POST /api/maps/:id/people/:userId/credit-ideas/propose */
+export interface IdeaCreditProposals {
+  userId: string;
+  name: string;
+  proposals: IdeaCreditProposal[];
+  /** Nodes the pass looked at. */
+  scanned: number;
+  /** The map had more nodes than one pass reads; the rest were not looked at. */
+  truncated: boolean;
+}
+
+/** POST /api/maps/:id/people/:userId/credit-ideas — the confirmed ones. */
+export interface IdeaCreditResult {
+  userId: string;
+  name: string;
+  /** Node ids now credited to them (already theirs included). */
+  credited: string[];
+  /** Node ids not on the map (or deleted) — nothing written for them. */
+  notFound: string[];
 }
 
 /** PUT /api/maps/:id/people/me */
@@ -280,6 +318,7 @@ export function peopleEntries(
         permission: m.permission,
         owner: m.owner,
         ideaGiver: m.ideaGiver === true,
+        externalDocsSource: m.externalDocsSource === true,
         knowsAbout: prof?.knowsAbout ?? null,
         hidden,
         contributions: hidden && !you ? null : (contributions.get(m.userId) ?? null),

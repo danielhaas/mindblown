@@ -275,6 +275,36 @@ export async function permissionRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  // ── PUT /api/maps/:mapId/permissions/:userId/external-docs-source — My page 3/7 ──
+  // { externalDocsSource: boolean }: the map's admins name the member its
+  // external documents came from (attached files, imported specs). At most
+  // one per map — naming one un-names the previous. Access does not change.
+  app.put<{ Params: { mapId: string; userId: string } }>(
+    '/api/maps/:mapId/permissions/:userId/external-docs-source',
+    async (req, reply) => {
+      const userId = req.userId;
+      if (!userId) {
+        return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
+      }
+      const callerPerm = await permDb.getPermission(req.params.mapId, userId);
+      if (!permDb.hasPermission(callerPerm, 'admin')) {
+        return reply.status(403).send({ error: { code: 'FORBIDDEN', message: 'Only admins can name the source of external documents' } });
+      }
+      const body = (req.body ?? {}) as { externalDocsSource?: unknown };
+      if (typeof body.externalDocsSource !== 'boolean') {
+        return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'externalDocsSource must be true or false' } });
+      }
+      if (await isFleetUser(req.params.userId)) {
+        return reply.status(400).send({ error: { code: 'FLEET_USER', message: 'A fleet is not a person — documents from outside come from people' } });
+      }
+      const updated = await permDb.setExternalDocsSource(req.params.mapId, req.params.userId, body.externalDocsSource);
+      if (!updated) {
+        return reply.status(404).send({ error: { code: 'PERMISSION_NOT_FOUND', message: 'Not a member of this map — share the map with them first' } });
+      }
+      return reply.send(updated);
+    },
+  );
+
   // ── DELETE /api/maps/:mapId/invites/:email — Cancel pending invite ──
   app.delete<{ Params: { mapId: string; email: string } }>(
     '/api/maps/:mapId/invites/:email',

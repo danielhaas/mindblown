@@ -315,6 +315,8 @@ export const nodes = pgTable('nodes', {
   effortEstimate: real('effort_estimate'),
   estimateSource: text('estimate_source'), // 'ai' = draft (#318); null = person
   descriptionSource: text('description_source'), // 'ai' = brief drafted by AI; null = person
+  ideaOutcomeNote: text('idea_outcome_note'), // how what was built differs from the idea (My page 2/7)
+  ideaOutcomeNoteSource: text('idea_outcome_note_source'), // 'ai' = AI draft; null = person
   actualEffort: real('actual_effort'),
   percentComplete: real('percent_complete'),
   status: text('status'),
@@ -453,6 +455,10 @@ export const mapPermissions = pgTable('map_permissions', {
   // My page 1/7: the owner marked them as an idea-giver — the map opens on
   // My page for them. A lens default (mindmap roles.ts), never an access level.
   ideaGiver: boolean('idea_giver').notNull().default(false),
+  // My page 3/7: the member the map's external documents came from (files
+  // attached or uploaded, imported specs). At most one per map — the write
+  // clears the others. Ideas from those documents are credited to them.
+  externalDocsSource: boolean('external_docs_source').notNull().default(false),
 }, (table) => [
   primaryKey({ columns: [table.mapId, table.userId] }),
 ]);

@@ -421,6 +421,8 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE pending_invites ADD COLUMN IF NOT EXISTS role_label TEXT`);
   // My page 1/7: the idea-giver flag — the map opens on My page for them (a lens, not access).
   await db.execute(sql`ALTER TABLE map_permissions ADD COLUMN IF NOT EXISTS idea_giver BOOLEAN NOT NULL DEFAULT false`);
+  // My page 3/7: the member the map's external documents came from (at most one per map).
+  await db.execute(sql`ALTER TABLE map_permissions ADD COLUMN IF NOT EXISTS external_docs_source BOOLEAN NOT NULL DEFAULT false`);
 
   // Create indexes (idempotent)
   await db.execute(sql`CREATE INDEX IF NOT EXISTS idx_nodes_map_id ON nodes(map_id)`);
@@ -1229,6 +1231,16 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   `);
   await db.execute(sql`
     ALTER TABLE maps ADD COLUMN IF NOT EXISTS ai_brief_drafts BOOLEAN NOT NULL DEFAULT TRUE
+  `);
+
+  // ── Idea outcome note (My page 2/7, 21.12.2026) ─────────────────
+  // One line on how what was built differs from the idea, and why;
+  // its source 'ai' = a draft a person has not approved yet.
+  await db.execute(sql`
+    ALTER TABLE nodes ADD COLUMN IF NOT EXISTS idea_outcome_note TEXT
+  `);
+  await db.execute(sql`
+    ALTER TABLE nodes ADD COLUMN IF NOT EXISTS idea_outcome_note_source TEXT
   `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS brief_drafts (

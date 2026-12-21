@@ -17,7 +17,7 @@ const { STAMP, approvalForNewNode } = vi.hoisted(() => {
 });
 vi.mock('../../services/trustPolicy.js', () => ({ approvalForNewNode }));
 
-import { createNode, descriptionSourceUpdate, estimateSourceUpdate, type DbHandle } from '../nodes.js';
+import { createNode, descriptionSourceUpdate, estimateSourceUpdate, ideaOutcomeNoteSourceUpdate, type DbHandle } from '../nodes.js';
 import { PARENT_ID, withLiveParent } from './liveParent.js';
 
 function stubHandle(): { handle: DbHandle; inserted: () => Record<string, unknown> | null } {
@@ -120,5 +120,23 @@ describe('AI brief drafts: the description source marker', () => {
     expect(descriptionSourceUpdate({ description: 'drafted', descriptionSource: 'ai' })).toBe('ai');
     expect(descriptionSourceUpdate({ descriptionSource: null })).toBeNull(); // "Accept" keeps the text
     expect(descriptionSourceUpdate({})).toBeUndefined();
+  });
+});
+
+describe('My page 2/7: the idea outcome note', () => {
+  it('create writes the note; an AI marker only alongside a note', async () => {
+    const a = stubHandle();
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1', ideaOutcomeNote: 'CSV, not PDF.', ideaOutcomeNoteSource: 'ai' }, withLiveParent(a.handle));
+    expect(a.inserted()).toMatchObject({ ideaOutcomeNote: 'CSV, not PDF.', ideaOutcomeNoteSource: 'ai' });
+    const b = stubHandle();
+    await createNode({ mapId: 'm1', parentId: PARENT_ID, text: 't', createdBy: 'u1', ideaOutcomeNoteSource: 'ai' }, withLiveParent(b.handle));
+    expect(b.inserted()).toMatchObject({ ideaOutcomeNote: null, ideaOutcomeNoteSource: null });
+  });
+
+  it("update: a note written without a source is a person's; explicit values win; untouched otherwise", () => {
+    expect(ideaOutcomeNoteSourceUpdate({ ideaOutcomeNote: 'edited' })).toBeNull();
+    expect(ideaOutcomeNoteSourceUpdate({ ideaOutcomeNote: 'drafted', ideaOutcomeNoteSource: 'ai' })).toBe('ai');
+    expect(ideaOutcomeNoteSourceUpdate({ ideaOutcomeNoteSource: null })).toBeNull();
+    expect(ideaOutcomeNoteSourceUpdate({})).toBeUndefined();
   });
 });

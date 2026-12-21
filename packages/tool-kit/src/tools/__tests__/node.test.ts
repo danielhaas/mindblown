@@ -208,6 +208,9 @@ function makeRecordingBackend(): {
     listPeople: async () => { throw new Error('not implemented'); },
     setMyPeopleEntry: async () => { throw new Error('not implemented'); },
     setIdeaGiver: async () => { throw new Error('not implemented'); },
+    setExternalDocsSource: async () => { throw new Error('not implemented'); },
+    proposeIdeaCredits: async () => { throw new Error('not implemented'); },
+    creditIdeas: async () => { throw new Error('not implemented'); },
   };
   return {
     backend,
@@ -246,6 +249,16 @@ describe('update_node tool', () => {
     const result = await updateNodeTool.handler(recorder.backend, { mapId: 'm1', nodeId: 'n1', clearLinkedPr: true } as never);
     expect(recorder.lastUpdate?.fields).toEqual({ linkedPr: null });
     expect(result).toContain('linkedPr');
+  });
+
+  it('reportedBy (My page 3/7): a user id in the schema, forwarded to the backend', async () => {
+    const schema = z.object(updateNodeTool.schema);
+    expect(schema.parse({ mapId: 'm1', nodeId: 'n1', reportedBy: 'u-rita' }).reportedBy).toBe('u-rita');
+    expect(() => schema.parse({ mapId: 'm1', nodeId: 'n1', reportedBy: { kind: 'user', userId: 'u' } })).toThrow();
+    const recorder = makeRecordingBackend();
+    const result = await updateNodeTool.handler(recorder.backend, { mapId: 'm1', nodeId: 'n1', reportedBy: 'u-rita' } as never);
+    expect(recorder.lastUpdate?.fields).toEqual({ reportedBy: 'u-rita' });
+    expect(result).toContain('reportedBy');
   });
 
   it('rejects unknown autoProgress values', () => {
@@ -471,6 +484,7 @@ describe('create_node tool — description and schema parity (#389)', () => {
       'tagsRemove',
       'blockedReason', // a node is blocked after it exists, not at birth
       'clearLinkedPr', // repairs an existing PR mirror; a new node has none
+      'reportedBy', // a new node's reporter is its caller (#490); crediting someone else is a later, admin-only rewrite (My page 3/7)
     ]);
     const createKeys = new Set(Object.keys(createNodeTool.schema));
     const missing = Object.keys(updateNodeTool.schema).filter(
@@ -1644,6 +1658,48 @@ describe('descriptionSource round trip (AI brief drafts)', () => {
     // "Accept" on an AI brief.
     await updateNodeTool.handler(recorder.backend, { mapId: 'm1', nodeId: 'n1', descriptionSource: null } as never);
     expect(recorder.lastUpdate?.fields).toEqual({ descriptionSource: null });
+  });
+});
+
+describe('ideaOutcomeNote round trip (My page 2/7)', () => {
+  it('create_node and update_node accept the note and its source', () => {
+    for (const tool of [createNodeTool, updateNodeTool]) {
+      const schema = z.object(tool.schema);
+      const base = { mapId: 'm', nodeId: 'n', parentId: 'p', text: 't' };
+      expect(schema.parse({ ...base, ideaOutcomeNote: 'CSV, not PDF.' }).ideaOutcomeNote).toBe('CSV, not PDF.');
+      expect(schema.parse({ ...base, ideaOutcomeNote: null }).ideaOutcomeNote).toBeNull();
+      expect(schema.parse({ ...base, ideaOutcomeNoteSource: 'ai' }).ideaOutcomeNoteSource).toBe('ai');
+      expect(schema.parse({ ...base, ideaOutcomeNoteSource: null }).ideaOutcomeNoteSource).toBeNull();
+      expect(() => schema.parse({ ...base, ideaOutcomeNoteSource: 'human' })).toThrow();
+    }
+  });
+
+  it('a note written through the tools comes back on the node', async () => {
+    // A backend that keeps what it is given, so the round trip is real.
+    const stored = new Map<string, Record<string, unknown>>();
+    const backend = {
+      createNode: async (_mapId: string, parentId: string, text: string, fields: Record<string, unknown> = {}) => {
+        const node = { id: `n${stored.size + 1}`, parentId, text, ...fields };
+        stored.set(node.id, node);
+        return node;
+      },
+      updateNode: async (_mapId: string, nodeId: string, fields: Record<string, unknown>) => {
+        const node = { ...stored.get(nodeId)!, ...fields };
+        stored.set(nodeId, node);
+        return node;
+      },
+    } as unknown as ToolBackend;
+
+    await createNodeTool.handler(backend, { mapId: 'm1', parentId: 'p1', text: 'Export', ideaOutcomeNote: 'Draft.', ideaOutcomeNoteSource: 'ai' } as never);
+    expect(stored.get('n1')).toMatchObject({ ideaOutcomeNote: 'Draft.', ideaOutcomeNoteSource: 'ai' });
+
+    // A person rewrites it and approves it — My page now shows "built differently".
+    const out = await updateNodeTool.handler(backend, { mapId: 'm1', nodeId: 'n1', ideaOutcomeNote: 'CSV, not PDF — the bank reads CSV.', ideaOutcomeNoteSource: null } as never);
+    expect(out).toContain('ideaOutcomeNote');
+    expect(stored.get('n1')).toMatchObject({ ideaOutcomeNote: 'CSV, not PDF — the bank reads CSV.', ideaOutcomeNoteSource: null });
+
+    await updateNodeTool.handler(backend, { mapId: 'm1', nodeId: 'n1', ideaOutcomeNote: null } as never);
+    expect(stored.get('n1')!.ideaOutcomeNote).toBeNull();
   });
 });
 

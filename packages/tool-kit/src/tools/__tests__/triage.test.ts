@@ -229,6 +229,9 @@ function makeRecorder(): Recorder {
     listPeople: async () => { throw new Error('not used'); },
     setMyPeopleEntry: async () => { throw new Error('not used'); },
     setIdeaGiver: async () => { throw new Error('not used'); },
+    setExternalDocsSource: async () => { throw new Error('not used'); },
+    proposeIdeaCredits: async () => { throw new Error('not used'); },
+    creditIdeas: async () => { throw new Error('not used'); },
   };
   return state;
 }

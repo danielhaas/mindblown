@@ -362,6 +362,18 @@ export interface Node {
    * description without this field clears it.
    */
   descriptionSource?: 'ai' | null;
+  /**
+   * How what was built differs from the idea, and why — one line for the
+   * idea-giver (My page 2/7). A done or in-progress node with a note reads
+   * "built differently". null / absent = built as asked (or not yet built).
+   */
+  ideaOutcomeNote?: string | null;
+  /**
+   * Who wrote the outcome note, same idiom as `descriptionSource`: 'ai' = a
+   * draft a person has not approved yet (My page hides it); null = a
+   * person's. Any write of the note without this field clears it.
+   */
+  ideaOutcomeNoteSource?: 'ai' | null;
   actualEffort: number | null; // leaf-only input; null = unrecorded. Same unit as effortEstimate. Used to compute estimation accuracy.
   percentComplete: number | null; // leaf-only input; 0–100; null = unset
   status: string | null; // references a status from Map.statusWorkflow
@@ -584,9 +596,11 @@ export interface Node {
   updatedAt: string; // ISO 8601
   createdBy: UserId;
   /**
-   * Who asked for this node (#490). Set once at creation, never changed by
-   * later edits, never accepted from callers. null = unknown (created
-   * before the column existed).
+   * Who asked for this node (#490). Set at creation from the caller, never
+   * changed by ordinary edits. The one later rewrite is a credit (My page
+   * 3/7): the map's owner/admins name the person the idea came from
+   * (`reportedBy: <userId>` on the node update, or "Credit ideas"); agents
+   * and editors cannot. null = unknown (created before the column existed).
    */
   reportedBy: NodeReporter | null;
   /**
