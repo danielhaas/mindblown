@@ -2217,6 +2217,20 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // My page 7/7: the idea-giver's short mail — their switch, the once-a-day round, the last check.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS idea_giver_mails (
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      last_sent_on DATE,
+      checked_at TIMESTAMPTZ,
+      failed_on DATE,
+      failures INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (user_id, map_id)
+    )
+  `);
+
   // Onboarding 6/6: what a person says they know about on a map, and whether they hide their contributions (People page).
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS map_member_profiles (

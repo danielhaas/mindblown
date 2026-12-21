@@ -439,6 +439,10 @@ export interface MyWeeklyMap {
   enabled: boolean;
   /** Where it goes now: a Slack DM or mail; null = neither reaches the person. */
   channel?: 'slack' | 'mail' | null;
+  /** My page 7/7: the person is this map's idea-giver — they get the short mail too. */
+  ideaGiver?: boolean;
+  /** Their switch for that short mail. */
+  ideaMail?: boolean;
 }
 
 export function getMyWeekly(): Promise<{ maps: MyWeeklyMap[] }> {
@@ -450,6 +454,27 @@ export function setMyWeekly(mapId: string, enabled: boolean): Promise<{ mapId: s
     method: 'PUT',
     body: JSON.stringify({ enabled }),
   });
+}
+
+/** My page 7/7: the idea-giver's short mail, on or off for one map. */
+export function setMyIdeaMail(mapId: string, ideaMail: boolean): Promise<{ mapId: string; ideaMail: boolean }> {
+  return request<{ mapId: string; ideaMail: boolean }>(`/api/me/weekly-digest/${mapId}`, {
+    method: 'PUT',
+    body: JSON.stringify({ ideaMail }),
+  });
+}
+
+export interface IdeaMailPreview {
+  optedOut: boolean;
+  wouldSend: boolean;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+/** The idea-giver's short mail as it would go now (yourself only). */
+export function previewMyIdeaMail(mapId: string): Promise<IdeaMailPreview> {
+  return request<IdeaMailPreview>(`/api/maps/${mapId}/idea-mail/preview`);
 }
 
 export interface MapWeekly {

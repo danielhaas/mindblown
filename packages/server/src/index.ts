@@ -100,6 +100,7 @@ import { runReporterChecks } from './services/reporterCheck.js';
 import { pinnedGit, setRunningGit, signalSelfDeploy } from './services/selfDeploy.js';
 import { digestConfig, runDigestMails } from './services/digestMail.js';
 import { runWeeklyDigests } from './services/weeklyDigest.js';
+import { runIdeaGiverMails } from './services/ideaGiverMail.js';
 import { dailyLintConfig, runDailyLint } from './lint/daily.js';
 import { localDay, localHour } from './lib/localDay.js';
 import { pushoverConfigured } from './lib/pushover.js';
@@ -892,6 +893,14 @@ async function main(): Promise<void> {
       for (const err of r.errors.slice(0, 5)) console.warn(`[weekly-digest] ${err}`);
     } catch (err) {
       console.error('[weekly-digest] tick caught unexpected error:', err);
+    }
+    // The idea-giver's short mail (My page 7/7): same hour, at most once a day per map, only with news.
+    try {
+      const r = await runIdeaGiverMails(new Date(), digestCfg);
+      if (r.checked > 0) console.log(`[idea-giver-mail] checked=${r.checked} sent=${r.sent} empty=${r.empty} errors=${r.errors.length}`);
+      for (const err of r.errors.slice(0, 5)) console.warn(`[idea-giver-mail] ${err}`);
+    } catch (err) {
+      console.error('[idea-giver-mail] tick caught unexpected error:', err);
     }
   };
   setInterval(digestMailTick, DIGEST_MAIL_INTERVAL_MS);

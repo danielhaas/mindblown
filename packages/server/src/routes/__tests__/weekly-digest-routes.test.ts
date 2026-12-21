@@ -8,7 +8,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 const MAP = 'mmmm-mmmm';
-const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null>, fleet: false }));
+const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null>, fleet: false, ideaGiver: false }));
+const idea = vi.hoisted(() => ({ setPerson: vi.fn(), preview: vi.fn() }));
 const svc = vi.hoisted(() => ({ preview: vi.fn(), member: vi.fn(), members: vi.fn(), mine: vi.fn() }));
 const db = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), setPerson: vi.fn() }));
 
@@ -23,9 +24,12 @@ vi.mock('../../db/weeklyDigests.js', () => ({
   setMapWeekly: (...a: unknown[]) => db.set(...a),
   setPersonEnabled: (...a: unknown[]) => db.setPerson(...a),
 }));
+vi.mock('../../db/ideaGiverMails.js', () => ({ setPersonEnabled: (...a: unknown[]) => idea.setPerson(...a) }));
+vi.mock('../../services/ideaGiverMail.js', () => ({ previewIdeaGiverMail: (...a: unknown[]) => idea.preview(...a) }));
 vi.mock('../../db/fleets.js', () => ({ isFleetUser: async () => state.fleet }));
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
+  getMyAccess: async () => ({ ideaGiver: state.ideaGiver }),
   hasPermission: (actual: string | null, required: string) => {
     const rank: Record<string, number> = { view: 1, edit: 2, admin: 3 };
     return actual != null && rank[actual] >= rank[required];
@@ -49,7 +53,9 @@ beforeEach(() => {
   userId = 'u1';
   state.perm = { [MAP]: 'view' };
   state.fleet = false;
-  for (const f of [...Object.values(svc), ...Object.values(db)]) f.mockReset();
+  state.ideaGiver = false;
+  for (const f of [...Object.values(svc), ...Object.values(db), ...Object.values(idea)]) f.mockReset();
+  idea.preview.mockResolvedValue({ wouldSend: true, subject: 'Navy: 1 decision waiting' });
   db.get.mockResolvedValue({ enabled: true, weekday: 5 });
   db.set.mockImplementation(async (_m: string, patch: object) => ({ enabled: true, weekday: 5, ...patch }));
   svc.preview.mockResolvedValue({ userId: 'x', wouldSend: true });
@@ -117,5 +123,28 @@ describe('preview', () => {
     state.perm = {};
     const app = await buildApp();
     expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/weekly-digest/preview` })).statusCode).toBe(403);
+  });
+});
+
+describe("the idea-giver's short mail (My page 7/7)", () => {
+  it('the person switches it off for one map, alone or with the weekly one', async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: 'PUT', url: `/api/me/weekly-digest/${MAP}`, payload: { ideaMail: false } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ mapId: MAP, ideaMail: false });
+    expect(idea.setPerson).toHaveBeenCalledWith('u1', MAP, false);
+    expect(db.setPerson).not.toHaveBeenCalled();
+    expect((await app.inject({ method: 'PUT', url: `/api/me/weekly-digest/${MAP}`, payload: { ideaMail: 'off' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: `/api/me/weekly-digest/${MAP}`, payload: {} })).statusCode).toBe(400);
+  });
+
+  it('previews their own, only as the map\'s idea-giver', async () => {
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/idea-mail/preview` })).statusCode).toBe(404);
+    state.ideaGiver = true;
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/idea-mail/preview` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().subject).toBe('Navy: 1 decision waiting');
+    expect(idea.preview).toHaveBeenCalledWith(MAP, 'u1');
   });
 });
