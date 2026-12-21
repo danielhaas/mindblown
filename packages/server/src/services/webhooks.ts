@@ -88,6 +88,7 @@ import {
   slackChannelAskKey,
   slackChannelOfTarget,
   validateSlackChannelId,
+  slackChannelName,
 } from '@mindblown/core';
 import type {
   Ask,
@@ -202,6 +203,16 @@ export function validateTarget(url: unknown, slackChannel: unknown): string {
   return `${SLACK_TARGET_PREFIX}${(slackChannel as string).trim()}`;
 }
 
+/** validateTarget, with a public channel name (`#mb_team`) looked up to its ID first (system admins only). */
+async function resolveTarget(url: unknown, slackChannel: unknown, userId: string | null): Promise<string> {
+  const name = slackChannel !== undefined && slackChannel !== null && validateSlackChannelId(slackChannel) ? slackChannelName(slackChannel) : null;
+  if (!name) return validateTarget(url, slackChannel);
+  if (url !== undefined && url !== null) throw new WebhookValidationError('Give either url or slackChannel, not both');
+  if (!slackConfigured()) throw new WebhookValidationError('Slack is not configured on this server (SLACK_BOT_TOKEN) — a Slack channel target cannot deliver');
+  const id = await (await import('./slackChannel.js')).resolveSlackChannelName(name, userId);
+  return validateTarget(undefined, id);
+}
+
 export function validateEvents(events: unknown): WebhookEvent[] {
   if (events === undefined || events === null) return [];
   if (!Array.isArray(events)) throw new WebhookValidationError('events must be an array');
@@ -239,7 +250,7 @@ export async function createWebhook(
   input: CreateWebhookInput,
   userId: string | null,
 ): Promise<WebhookSubscription & { secret: string }> {
-  const url = validateTarget(input.url, input.slackChannel);
+  const url = await resolveTarget(input.url, input.slackChannel, userId);
   if (slackChannelOfTarget(url)) await (await import('./slackChannel.js')).requireSlackChannelRight(url, userId);
   const events = validateEvents(input.events);
   if (input.groupByTicket !== undefined) validateGroupByTicket(input.groupByTicket);
@@ -294,7 +305,7 @@ export async function updateWebhook(
   if (sub.mapId === null) await requireWorkspaceOwner(sub.workspaceId, userId);
   const out: hookDb.UpdateSubscriptionPatch = {};
   if (patch.url !== undefined || patch.slackChannel !== undefined) {
-    out.url = validateTarget(patch.url, patch.slackChannel);
+    out.url = await resolveTarget(patch.url, patch.slackChannel, userId);
     if (slackChannelOfTarget(out.url)) await (await import('./slackChannel.js')).requireSlackChannelRight(out.url, userId);
   }
   if (patch.events !== undefined) out.events = validateEvents(patch.events);

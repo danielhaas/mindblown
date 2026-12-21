@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { slackChannelPost, slackDigestMessage, slackEventLine, slackTicketOf, slackTicketState } from '../slackChannel.js';
 import { decodeSlackAction, SLACK_ACTION } from '../slack.js';
-import { slackChannelOfTarget, validateSlackChannelId, type WebhookPayload } from '../webhooks.js';
+import { slackChannelName, slackChannelOfTarget, validateSlackChannelId, type WebhookPayload } from '../webhooks.js';
 
 const FE = 'https://mb.example';
 const ctx = { mapName: 'Navy & Co', fleetId: 'f1', frontendUrl: FE, interactive: true, subscriptionId: 'w1' };
@@ -17,6 +17,14 @@ describe('Slack channel target', () => {
     expect(validateSlackChannelId('G0123ABCD')).toBeNull();
     expect(validateSlackChannelId('#general')).not.toBeNull();
     expect(validateSlackChannelId('U0123ABCD')).not.toBeNull();
+  });
+  it('a channel name, with or without #; IDs and junk are not names', () => {
+    expect(slackChannelName('#mb_lokesupport')).toBe('mb_lokesupport');
+    expect(slackChannelName(' team-ops.eu ')).toBe('team-ops.eu');
+    expect(slackChannelName('C0123ABCD')).toBeNull();
+    expect(slackChannelName('#')).toBeNull();
+    expect(slackChannelName('two words')).toBeNull();
+    expect(slackChannelName(42)).toBeNull();
   });
 });
 

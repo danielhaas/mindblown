@@ -129,12 +129,39 @@ describe('Slack channel targets', () => {
     expect(sub).toMatchObject({ url: 'slack:C0123ABCD', slackChannel: 'C0123ABCD' });
     expect((await listWebhooks(map.id))[0]).toMatchObject({ slackChannel: 'C0123ABCD' });
 
-    await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: '#general' }, owner.id)).rejects.toThrow(WebhookValidationError);
+    await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: 'U0123ABCD' }, owner.id)).rejects.toThrow(WebhookValidationError);
     await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD', url: 'https://x.example' }, owner.id)).rejects.toThrow(/not both/);
     const moved = await updateWebhook(sub, { slackChannel: 'C0999ZZZZ' }, owner.id);
     expect(moved?.slackChannel).toBe('C0999ZZZZ');
     vi.stubEnv('SLACK_BOT_TOKEN', '');
     await expect(createWebhook(map.id, { groupByTicket: false, slackChannel: 'C0123ABCD' }, owner.id)).rejects.toThrow(/not configured/);
+  });
+
+  it('create by channel name: a system admin gets the name looked up to its ID, with nothing left in the channel', async () => {
+    const { owner, rita, map } = await seed();
+    replyFor = (method, body) =>
+      method === 'chat.scheduleMessage'
+        ? (body as { channel?: string }).channel === 'mb_team'
+          ? { ok: true, channel: 'C0TEAM0001', scheduled_message_id: 'Q1' }
+          : { ok: false, error: 'channel_not_found' }
+        : method === 'chat.deleteScheduledMessage'
+          ? { ok: true }
+          : undefined;
+    const sub = await createWebhook(map.id, { slackChannel: '#mb_team', events: ['node.done'] }, owner.id);
+    expect(sub).toMatchObject({ url: 'slack:C0TEAM0001', slackChannel: 'C0TEAM0001' });
+    expect(calls.find((c) => c.method === 'chat.scheduleMessage')!.body).toMatchObject({ channel: 'mb_team' });
+    expect(calls.find((c) => c.method === 'chat.deleteScheduledMessage')!.body).toMatchObject({ channel: 'C0TEAM0001', scheduled_message_id: 'Q1' });
+    expect(posts()).toHaveLength(0);
+
+    await expect(updateWebhook(sub, { slackChannel: 'mb_private' }, owner.id)).rejects.toThrow(/private channel .*channel ID/);
+    replyFor = (method) => (method === 'chat.scheduleMessage' ? { ok: false, error: 'not_in_channel' } : undefined);
+    await expect(createWebhook(map.id, { slackChannel: 'mb_team' }, owner.id)).rejects.toThrow(/\/invite @MindBlown/);
+
+    // Not a system admin: asked for the ID, and Slack is never asked.
+    await db.insert(mapPermissions).values({ mapId: map.id, userId: rita.id, permission: 'admin' });
+    calls = [];
+    await expect(createWebhook(map.id, { slackChannel: 'mb_team' }, rita.id)).rejects.toThrow(/needs a system admin/);
+    expect(calls).toHaveLength(0);
   });
 
   it('node.question posts once with answer buttons for the channel; edited once answered, from anywhere', async () => {

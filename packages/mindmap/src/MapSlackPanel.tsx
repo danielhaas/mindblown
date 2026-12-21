@@ -14,7 +14,7 @@
  * not an admin of the map (the list route answers 403).
  */
 import { useEffect, useState } from 'react';
-import { OPT_IN_WEBHOOK_EVENTS, validateSlackChannelId, WEBHOOK_EVENTS, webhookHears } from '@mindblown/core';
+import { OPT_IN_WEBHOOK_EVENTS, slackChannelName, validateSlackChannelId, WEBHOOK_EVENTS, webhookHears } from '@mindblown/core';
 import type { WebhookEvent, WebhookSubscription } from '@mindblown/core';
 import {
   connectSlackChannel,
@@ -146,8 +146,10 @@ export function MapSlackPanel() {
   const note = (id: string, text: string) => setNotes((n) => ({ ...n, [id]: text }));
 
   const connect = () => {
-    const id = channel.trim().toUpperCase();
-    const bad = validateSlackChannelId(id);
+    const upper = channel.trim().toUpperCase();
+    const name = validateSlackChannelId(upper) ? slackChannelName(channel) : null; // an ID typed in lower case stays an ID
+    const id = name ?? upper;
+    const bad = name ? null : validateSlackChannelId(id);
     if (bad) return setError(bad);
     if (events.length === 0) return setError('Pick at least one event');
     void run(async () => {
@@ -251,7 +253,7 @@ export function MapSlackPanel() {
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <input
             data-testid="map-slack-channel"
-            placeholder="Channel ID, e.g. C0123ABCD"
+            placeholder="Channel ID (C0123ABCD) or #name"
             value={channel}
             disabled={busy}
             onChange={(e) => setChannel(e.target.value)}
@@ -272,7 +274,8 @@ export function MapSlackPanel() {
         />
         <GroupByTicket testId="map-slack-new-group" checked={grouped} disabled={busy} onChange={setGrouped} />
         <div style={{ ...hint, marginTop: 6 }}>
-          In Slack: open the channel → its name → About → Channel ID at the bottom. Invite the bot first with{' '}
+          In Slack: open the channel → its name → About → Channel ID at the bottom. System admins may type a public
+          channel's name instead. Invite the bot first with{' '}
           <code>/invite @MindBlown</code>. Only a member of the channel (with Slack linked under Settings) or a system admin
           may connect it.
         </div>

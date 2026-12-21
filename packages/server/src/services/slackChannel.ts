@@ -67,7 +67,7 @@ import * as asksDb from '../db/asks.js';
 import { userAnswerer } from '../db/answerer.js';
 import { isChannelMember, slackCall, slackInteractive, updateMessage, type SlackResult } from '../lib/slack.js';
 import { channelMentions } from './slackChannelCover.js';
-import { DERIVED_GONE_MS, WebhookForbiddenError, type AttemptResult } from './webhooks.js';
+import { DERIVED_GONE_MS, WebhookForbiddenError, WebhookValidationError, type AttemptResult } from './webhooks.js';
 import * as slackDb from '../db/slack.js';
 import { db } from '../db/connection.js';
 import { users } from '../db/schema.js';
@@ -631,6 +631,37 @@ export async function sweepChannelPosts(now = new Date()): Promise<number> {
     console.warn(`[slack-channel] sweep failed: ${err instanceof Error ? err.message : err}`);
   }
   return closed;
+}
+
+/**
+ * A channel name (`mb_team`, no `#`) → its ID, so a person or an agent can
+ * connect a channel without digging the ID out of Slack. The bot lacks
+ * channels:read, so the name goes through chat.scheduleMessage — which
+ * takes a name and answers with the ID — and the scheduled message is
+ * deleted at once: nothing ever shows in the channel. Slack resolves only
+ * public channel names that way; a private channel needs its ID. System
+ * admins only: anyone else is checked for channel membership by ID
+ * (requireSlackChannelRight), so they give the ID.
+ */
+export async function resolveSlackChannelName(name: string, userId: string | null): Promise<string> {
+  const viaId = 'give its channel ID instead (Slack: open the channel → its name → About → Channel ID at the bottom)';
+  if (!userId) throw new WebhookForbiddenError('Sign in to connect a Slack channel');
+  const [u] = await db.select({ isAdmin: users.isAdmin }).from(users).where(eq(users.id, userId));
+  if (!u?.isAdmin) throw new WebhookValidationError(`Connecting by channel name needs a system admin — ${viaId}`);
+  const postAt = Math.floor(Date.now() / 1000) + 3600;
+  const r = await slackCall('chat.scheduleMessage', { channel: name, post_at: postAt, text: 'MindBlown channel check' });
+  const id = r.channel;
+  const scheduled = typeof r.data?.scheduled_message_id === 'string' ? r.data.scheduled_message_id : null;
+  if (id && scheduled) {
+    const del = await slackCall('chat.deleteScheduledMessage', { channel: id, scheduled_message_id: scheduled });
+    if (!del.ok) console.warn(`[slack-channel] could not delete the name check in ${id}: ${del.error}`);
+  }
+  if (r.ok && id && /^[CG][A-Z0-9]{8,20}$/.test(id)) return id;
+  if (r.error === 'not_in_channel') throw new WebhookValidationError(`Invite the bot to #${name} first (/invite @MindBlown in the channel)`);
+  if (r.error === 'channel_not_found') {
+    throw new WebhookValidationError(`Slack knows no public channel #${name} — check the name; for a private channel ${viaId}, and invite the bot (/invite @MindBlown)`);
+  }
+  throw new WebhookValidationError(`Slack could not look up #${name} (${r.error ?? 'no channel in its answer'}) — ${viaId}`);
 }
 
 /**
