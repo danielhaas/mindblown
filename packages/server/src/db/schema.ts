@@ -453,6 +453,10 @@ export const mapPermissions = pgTable('map_permissions', {
   // My page 1/7: the owner marked them as an idea-giver — the map opens on
   // My page for them. A lens default (mindmap roles.ts), never an access level.
   ideaGiver: boolean('idea_giver').notNull().default(false),
+  // My page 3/7: the member the map's external documents came from (files
+  // attached or uploaded, imported specs). At most one per map — the write
+  // clears the others. Ideas from those documents are credited to them.
+  externalDocsSource: boolean('external_docs_source').notNull().default(false),
 }, (table) => [
   primaryKey({ columns: [table.mapId, table.userId] }),
 ]);

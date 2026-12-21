@@ -584,9 +584,11 @@ export interface Node {
   updatedAt: string; // ISO 8601
   createdBy: UserId;
   /**
-   * Who asked for this node (#490). Set once at creation, never changed by
-   * later edits, never accepted from callers. null = unknown (created
-   * before the column existed).
+   * Who asked for this node (#490). Set at creation from the caller, never
+   * changed by ordinary edits. The one later rewrite is a credit (My page
+   * 3/7): the map's owner/admins name the person the idea came from
+   * (`reportedBy: <userId>` on the node update, or "Credit ideas"); agents
+   * and editors cannot. null = unknown (created before the column existed).
    */
   reportedBy: NodeReporter | null;
   /**

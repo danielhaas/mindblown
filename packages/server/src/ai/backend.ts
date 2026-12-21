@@ -60,6 +60,7 @@ import { visibleMapData } from '../services/proposalSpam.js';
 import * as decisions from '../services/decisions.js';
 import * as people from '../services/people.js';
 import * as permDb from '../db/permissions.js';
+import * as ideaCredit from '../services/ideaCredit.js';
 import { waitingOnHumansForUser } from '../services/waitingOnHumans.js';
 import * as reporterChecks from '../services/reporterCheck.js';
 import * as prMerge from '../services/prMerge.js';
@@ -446,16 +447,26 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       return { ...out, ...(misfiled ? { misfiled } : {}), ...(versionDefault ? { versionDefault } : {}) };
     },
 
-    async updateNode(mapId, nodeId, fields) {
+    async updateNode(mapId, nodeId, input) {
+      // My page 3/7: reportedBy goes through the credit gate (admins, never
+      // an agent) — the same rule as the PUT route — not the generic update.
+      const { reportedBy, ...fields } = input;
+      if (reportedBy !== undefined) {
+        const denied = await ideaCredit.creditDenied(mapId, userId, reportedBy);
+        if (denied) throw new Error(denied.message);
+      }
       // Snapshot for the change log — this path bypasses the PUT route,
       // which is where the history is otherwise written.
       const before = await nodeDb.getNode(nodeId);
-      const updated = await nodeDb.updateNode(nodeId, fields);
+      let updated = Object.keys(fields).length === 0 && reportedBy !== undefined ? before : await nodeDb.updateNode(nodeId, fields);
       if (!updated) throw new Error(`Node ${nodeId} not found`);
+      if (reportedBy !== undefined) {
+        updated = (await ideaCredit.creditNode(mapId, nodeId, reportedBy as string, userId, { broadcast: false })) ?? updated;
+      }
       broadcast(mapId, {
         type: 'node:updated',
         nodeId,
-        fields: Object.keys(fields),
+        fields: Object.keys(input),
         node: updated,
       });
       if ('text' in fields || 'description' in fields) {
@@ -727,6 +738,24 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if (!r) throw new Error('Not a member of this map — share the map with them first');
       return r;
     },
+    // My page 3/7: the same rules as PUT …/permissions/:userId/external-docs-source.
+    async setExternalDocsSource(mapId, memberId, externalDocsSource) {
+      if (await isFleetUser(memberId)) throw new Error('A fleet is not a person — documents from outside come from people');
+      const r = await permDb.setExternalDocsSource(mapId, memberId, externalDocsSource);
+      if (!r) throw new Error('Not a member of this map — share the map with them first');
+      return r;
+    },
+    // My page 3/7: the same service as POST …/people/:userId/credit-ideas(/propose).
+    async proposeIdeaCredits(mapId, memberId) {
+      const r = await ideaCredit.proposeIdeaCredits(mapId, userId, memberId);
+      if ('status' in r) throw new Error(r.message);
+      return r;
+    },
+    async creditIdeas(mapId, memberId, nodeIds) {
+      const r = await ideaCredit.creditIdeas(mapId, userId, memberId, nodeIds);
+      if ('status' in r) throw new Error(r.message);
+      return r;
+    },
 
     // ── Waiting on humans ─────────────────────────────────────────
     async waitingOnHumans(fleetId, productId) {
@@ -983,6 +1012,10 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   'deleteMap',
   // My page 1/7: PUT /api/maps/:id/permissions/:userId/idea-giver asks admin.
   'setIdeaGiver',
+  // My page 3/7: the external-docs source and "Credit ideas" ask admin (REST does too).
+  'setExternalDocsSource',
+  'proposeIdeaCredits',
+  'creditIdeas',
   // Outgoing webhooks: the REST routes ask admin on the map.
   'listWebhooks',
   'createWebhook',

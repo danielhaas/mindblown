@@ -1,6 +1,6 @@
 import { db } from './connection.js';
 import { mapPermissions, maps, pendingInvites, users } from './schema.js';
-import { eq, and, inArray, or } from 'drizzle-orm';
+import { eq, and, inArray, ne, or } from 'drizzle-orm';
 import { randomBytes } from 'node:crypto';
 
 export type PermissionLevel = 'view' | 'edit' | 'admin';
@@ -81,6 +81,43 @@ export async function setIdeaGiver(mapId: string, userId: string, ideaGiver: boo
     .where(and(eq(mapPermissions.mapId, mapId), eq(mapPermissions.userId, userId)))
     .returning({ mapId: mapPermissions.mapId, userId: mapPermissions.userId, ideaGiver: mapPermissions.ideaGiver });
   return row ?? null;
+}
+
+/**
+ * My page 3/7: name (or un-name) the member the map's external documents
+ * came from. At most one per map: setting it clears it on every other
+ * membership, in one transaction. null = no such member (nothing changed).
+ */
+export async function setExternalDocsSource(
+  mapId: string,
+  userId: string,
+  externalDocsSource: boolean,
+): Promise<{ mapId: string; userId: string; externalDocsSource: boolean } | null> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(mapPermissions)
+      .set({ externalDocsSource })
+      .where(and(eq(mapPermissions.mapId, mapId), eq(mapPermissions.userId, userId)))
+      .returning({ mapId: mapPermissions.mapId, userId: mapPermissions.userId, externalDocsSource: mapPermissions.externalDocsSource });
+    if (!row) return null;
+    if (externalDocsSource) {
+      await tx
+        .update(mapPermissions)
+        .set({ externalDocsSource: false })
+        .where(and(eq(mapPermissions.mapId, mapId), ne(mapPermissions.userId, userId), eq(mapPermissions.externalDocsSource, true)));
+    }
+    return row;
+  });
+}
+
+/** My page 3/7: the member the map's external documents came from, if one is named. */
+export async function getExternalDocsSource(mapId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ userId: mapPermissions.userId })
+    .from(mapPermissions)
+    .where(and(eq(mapPermissions.mapId, mapId), eq(mapPermissions.externalDocsSource, true)))
+    .limit(1);
+  return row?.userId ?? null;
 }
 
 /** The welcome was dismissed: never again for this person on this map. */
@@ -169,6 +206,7 @@ export async function listPermissions(mapId: string) {
       permission: mapPermissions.permission,
       roleLabel: mapPermissions.roleLabel,
       ideaGiver: mapPermissions.ideaGiver,
+      externalDocsSource: mapPermissions.externalDocsSource,
       userName: users.name,
       userEmail: users.email,
       userKind: users.kind,

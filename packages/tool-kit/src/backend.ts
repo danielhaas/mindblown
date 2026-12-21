@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
@@ -876,6 +876,15 @@ export interface ToolBackend {
    * opens on My page for them. Access does not change; people only, not a fleet.
    */
   setIdeaGiver(mapId: string, userId: string, ideaGiver: boolean): Promise<{ mapId: string; userId: string; ideaGiver: boolean }>;
+  /**
+   * My page 3/7 (admin): name the member the map's external documents came
+   * from (attached files, imported specs) — at most one per map.
+   */
+  setExternalDocsSource(mapId: string, userId: string, externalDocsSource: boolean): Promise<{ mapId: string; userId: string; externalDocsSource: boolean }>;
+  /** My page 3/7 (admin; never an agent): the AI pass — nodes that look like this person's ideas, a reason each. Writes nothing. */
+  proposeIdeaCredits(mapId: string, userId: string): Promise<IdeaCreditProposals>;
+  /** My page 3/7 (admin; never an agent): credit these nodes to the person in one go. */
+  creditIdeas(mapId: string, userId: string, nodeIds: string[]): Promise<IdeaCreditResult>;
 
   // ── Waiting on humans ───────────────────────────────────────────
   /** Is the fleet idle, and what waits on whom — one fleet, or (none) every fleet the caller can see; `productId` keeps that product's maps. */

@@ -1154,6 +1154,22 @@ export async function setApproval(nodeId: string, approval: NodeApproval, fromSt
 }
 
 /**
+ * Credit a node to whoever the idea came from (My page 3/7) — the one path
+ * that rewrites `reportedBy` after creation. Not through updateNode, so no
+ * generic writer that spreads a caller's fields can reach it; the gate
+ * (admins only, a person on the map) lives in services/ideaCredit. Like
+ * setApproval it does not bump `revision`: who asked is not the content.
+ */
+export async function setReportedBy(nodeId: string, reporter: NodeReporter): Promise<CoreNode | null> {
+  const [row] = await db
+    .update(nodes)
+    .set({ reportedBy: reporter, updatedAt: new Date() })
+    .where(and(eq(nodes.id, nodeId), notDeleted))
+    .returning();
+  return row ? dbNodeToCore(row as unknown as Record<string, unknown>) : null;
+}
+
+/**
  * Proposed nodes on these maps (#494), oldest first. Which maps count is
  * the caller's: lists over several maps pass live ones only
  * (lib/waitingMaps), a read naming an archived map still sees its
