@@ -810,12 +810,18 @@ export async function listWikiBookmarks(mapId: string): Promise<WikiBookmark[]> 
   return (await request<{ bookmarks: WikiBookmark[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/bookmarks`)).bookmarks;
 }
 
-export function bookmarkWikiPage(mapId: string, input: { docPath: string; headingId?: string; label?: string }): Promise<{ bookmark: WikiBookmark; created: boolean }> {
+export function bookmarkWikiPage(mapId: string, input: { docPath: string; headingId?: string; label?: string; scope?: 'mine' | 'team' }): Promise<{ bookmark: WikiBookmark; created: boolean }> {
   return request(`/api/maps/${encodeURIComponent(mapId)}/wiki/bookmarks`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 export async function removeWikiBookmark(mapId: string, bookmarkId: string): Promise<void> {
   await request<void>(`/api/maps/${encodeURIComponent(mapId)}/wiki/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'DELETE' });
+}
+
+export async function updateWikiBookmark(mapId: string, bookmarkId: string, input: { label?: string; position?: number }): Promise<WikiBookmark> {
+  return (
+    await request<{ bookmark: WikiBookmark }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'PATCH', body: JSON.stringify(input) })
+  ).bookmark;
 }
 
 export function getWikiSetup(mapId: string): Promise<WikiSetupStatus> {

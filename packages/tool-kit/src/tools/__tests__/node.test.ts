@@ -199,6 +199,7 @@ function makeRecordingBackend(): {
     listWikiBookmarks: async () => { throw new Error('not implemented'); },
     bookmarkWikiPage: async () => { throw new Error('not implemented'); },
     removeWikiBookmark: async () => { throw new Error('not implemented'); },
+    updateWikiBookmark: async () => { throw new Error('not implemented'); },
     getWikiSetup: async () => { throw new Error('not implemented'); },
     fileWikiReaderFix: async () => { throw new Error('not implemented'); },
     listProposals: async () => { throw new Error('not implemented'); },

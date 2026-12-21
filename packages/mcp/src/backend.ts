@@ -58,6 +58,7 @@ export const httpBackend: ToolBackend = {
   listWikiBookmarks: (mapId) => api.listWikiBookmarks(mapId),
   bookmarkWikiPage: (mapId, input) => api.bookmarkWikiPage(mapId, input),
   removeWikiBookmark: (mapId, bookmarkId) => api.removeWikiBookmark(mapId, bookmarkId),
+  updateWikiBookmark: (mapId, bookmarkId, input) => api.updateWikiBookmark(mapId, bookmarkId, input),
   getWikiSetup: (mapId) => api.getWikiSetup(mapId),
   fileWikiReaderFix: (mapId) => api.fileWikiReaderFix(mapId),
   createNode: (mapId, parentId, text, fields) => api.createNode(mapId, parentId, text, fields),
