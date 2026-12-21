@@ -3,7 +3,7 @@
  * project" — question, final answer, the tools it called (no results),
  * how it ended, and what became of it in the docs (#814).
  */
-import { and, desc, eq, gte } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import type { ReaderAsk, ReaderAskDocs, ReaderAskOutcome, ReaderAskRating } from '@mindblown/core';
 import { db } from './connection.js';
 import { readerAsks, users } from './schema.js';
@@ -90,6 +90,20 @@ export async function listReaderAsks(mapId: string, opts: { userId?: string; lim
   const where = opts.userId ? and(eq(readerAsks.mapId, mapId), eq(readerAsks.userId, opts.userId)) : eq(readerAsks.mapId, mapId);
   const rows = await withName().where(where).orderBy(desc(readerAsks.createdAt)).limit(opts.limit ?? 100);
   return rows.map((r) => toAsk(r.row, r.name ?? null));
+}
+
+/**
+ * How long the map's recent Asks took to their answer (My page 6/7), newest
+ * first: answered ones only (a stopped or failed run says nothing about the
+ * time to an answer), with the provider that ran each.
+ */
+export async function listAnswerDurations(mapId: string, limit = 20): Promise<Array<{ durationMs: number; provider: string | null }>> {
+  return db
+    .select({ durationMs: readerAsks.durationMs, provider: readerAsks.provider })
+    .from(readerAsks)
+    .where(and(eq(readerAsks.mapId, mapId), inArray(readerAsks.outcome, ['answered', 'covered'])))
+    .orderBy(desc(readerAsks.createdAt))
+    .limit(limit);
 }
 
 /** Questions on the map whose answer is being added to the docs right now (#814): a second run on the same topic waits. */

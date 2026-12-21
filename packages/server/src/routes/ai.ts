@@ -23,14 +23,13 @@ import {
   type IntakeContext,
 } from '../ai/intake.js';
 import { forgeLinkOf } from '../ai/intakeExisting.js';
-import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
+import { createIntakeNode } from '../services/ticketIntake.js';
 import {
   commentOnExisting,
   reopenExisting,
   ExistingNotFoundError,
   type ExistingActionResult,
 } from '../services/intakeActions.js';
-import * as events from '../db/events.js';
 import { createForgeIssueForNode, NoForgeIntegrationError, type IssueAuthor } from '../services/forgeIssue.js';
 import { getMapForgeKind } from '../lib/githubContext.js';
 import { guardMapIdInPayload } from '../lib/mapAccess.js';
@@ -70,6 +69,7 @@ import {
   SHOWCASE_LAST_STEP_RULE,
   isToolCallText,
   isStatusQuestion,
+  isWhereQuestion,
   matchStatusNodes,
   renderStatusContext,
   parseShowcaseAnswer,
@@ -538,6 +538,12 @@ Node to break down: "${targetNode.text}"`;
       page?: string | null;
       /** surface 'showcase': "Dive in more" (Showcase 7/12) — build a dive section on this topic of the chapter. */
       dive?: string | null;
+      /**
+       * surface 'showcase': asked from the one box on My page (6/7) — a "Where is X?" gets the
+       * map's matching tickets up front, the answer links the tickets it names, and nothing
+       * goes into the wiki on its own (no proposals or wiki writes from My page).
+       */
+      origin?: 'my-page' | null;
     };
 
     if (!body.mapId || !Array.isArray(body.messages) || body.messages.length === 0) {
@@ -622,6 +628,9 @@ Node to break down: "${targetNode.text}"`;
     const askFollowUp = askedTurns.length > 1;
     // Where the work stands (#817): the map answers it, matched up front.
     const askStatus = body.surface === 'showcase' && !isDive && isStatusQuestion(askQuestion);
+    const fromMyPage = body.surface === 'showcase' && !isDive && body.origin === 'my-page';
+    // "Where is the export?" from My page: the map says where it is — its tickets, linked.
+    const askWhere = fromMyPage && !askStatus && isWhereQuestion(askQuestion);
     const saveAsk = async (end: { stepLimit?: boolean; stopped?: boolean; error?: string | null }): Promise<{ askId: string; docs: ReaderAskDocs | null; docsNote: string | null } | null> => {
       try {
         const question = askQuestion;
@@ -631,7 +640,7 @@ Node to break down: "${targetNode.text}"`;
         const topic = parseShowcaseAnswer(askAnswer, []).topic;
         let docs: ReaderAskDocs | null = null;
         let docsNote: string | null = null;
-        if (shouldAddAnswerToDocs(askAnswer, outcome, showcaseReadPaths(askCalls), { statusQuestion: askStatus })) {
+        if (!fromMyPage && shouldAddAnswerToDocs(askAnswer, outcome, showcaseReadPaths(askCalls), { statusQuestion: askStatus })) {
           docsNote = await autoDocsSkipReason(body.mapId, userId, topic ?? question, { followUp: askFollowUp && !topic });
           docs = docsNote ? 'skipped' : 'adding';
         }
@@ -696,7 +705,7 @@ Node to break down: "${targetNode.text}"`;
         : [null, null];
       // A status question (#817): the tickets it is about, with their rolled-up progress — no 12-step hunt through the code.
       let statusContext: string | null = null;
-      if (showcaseView && askStatus) {
+      if (showcaseView && (askStatus || askWhere)) {
         const [semantic, hidden] = await Promise.all([
           semanticSearch(body.mapId, askQuestion, 10).catch(() => []),
           hiddenSpamIds(body.mapId, viewer ?? undefined).catch(() => new Set<string>()),
@@ -740,7 +749,9 @@ Node to break down: "${targetNode.text}"`;
           pageText: pageDoc?.text ?? null,
           docPaths,
           status: statusContext,
-          followUp: askFollowUp,
+          where: askWhere,
+          linkNodes: fromMyPage,
+          followUp: askFollowUp && !fromMyPage,
           dive:
             typeof body.dive === 'string' && body.dive.trim()
               ? { topic: body.dive.trim().slice(0, 200), chapter: showcaseView.chapters.find((c) => c.id === body.chapterId) ?? null }
@@ -1553,50 +1564,29 @@ Parent node: "${parentNode.text}"`;
       description = `${description}\n\n_Related: ${label}_`.trim();
     }
 
-    // Wrong-map guard: a draft naming another map's repo is still created,
-    // held from the fleet, and the answer says where it belongs.
+    // The intake's create step (services/ticketIntake): the wrong-map guard
+    // (a draft naming another map's repo is still created, held from the
+    // fleet, and the answer says where it belongs), the reporter, the event.
     const intakeTags = Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === 'string' && t.trim()) : undefined;
-    const misfiled = await detectMisfiled({ text: d.title, description }, body.mapId, (req as any).userId).catch(() => null);
     let node: CoreNode;
+    let misfiled: Awaited<ReturnType<typeof createIntakeNode>>['misfiled'];
+    let versionDefault: Awaited<ReturnType<typeof createIntakeNode>>['versionDefault'];
     try {
-      node = await nodeDb.createNode({
+      ({ node, misfiled, versionDefault } = await createIntakeNode({
         mapId: body.mapId,
         parentId: d.parentId,
-        text: d.title.trim(),
-        createdBy: userId,
-        // The user who accepted the intake draft (#490).
-        reportedBy: userReporter((req as any).userId),
+        title: d.title,
         description: description || undefined,
+        userId,
         priority: d.priority ?? undefined,
         versionId: d.versionId ?? undefined,
         phaseId: d.phaseId ?? undefined,
-        tags: misfiled ? withMisfiledHold(intakeTags) : intakeTags,
+        tags: intakeTags,
         effortEstimate,
-      });
+      }));
     } catch (err: any) {
       return reply.status(400).send({ error: { code: 'CREATE_FAILED', message: err.message } });
     }
-    // The gate default ("added to V1"), read before node is replaced below.
-    const versionDefault = nodeDb.versionDefaultOf(node);
-    broadcast(body.mapId, { type: 'node:created', node });
-    scheduleEmbedNode(node.id);
-    // Same change-history row the REST create writes (the lint sync pack
-    // flags nodes without one).
-    events
-      .recordEvent({
-        mapId: body.mapId,
-        nodeId: node.id,
-        userId,
-        eventType: 'node.created',
-        newValue: {
-          parentId: node.parentId,
-          text: node.text,
-          effortEstimate: node.effortEstimate ?? null,
-          priority: node.priority ?? null,
-          source: 'ticket_intake',
-        },
-      })
-      .catch(() => {});
 
     // Finish-to-start on each dependency the user kept. A bad id is the
     // user's edit, not a reason to lose the node — report and continue.

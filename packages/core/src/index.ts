@@ -844,6 +844,21 @@ export { ASK_RATING_PARENT, ASK_RATING_TAG, ASK_RATING_NOTE_MAX } from './showca
 // Status questions in the reader's chat (#817): the map answers them, matched up front
 export { isStatusQuestion, statusQueryTerms, matchStatusNodes, statusLabel, renderStatusContext, STATUS_ANSWER_RULES, MAP_SOURCE_ITEM } from './statusAsk.js';
 export type { StatusNode, StatusMatch } from './statusAsk.js';
+// My page 6/7: one box — an idea lands in later credited to the viewer, a question goes to the wiki Ask
+export {
+  IDEA_TAG,
+  IDEA_DAILY_LIMIT,
+  IDEA_MAX_CHARS,
+  IDEA_ADDED_TEXT,
+  WHERE_ANSWER_RULES,
+  guessOneBoxKind,
+  isWhereQuestion,
+  ideaTitle,
+  typicalAskMs,
+  aboutDurationText,
+  nodeLinkRule,
+} from './myPageBox.js';
+export type { OneBoxKind } from './myPageBox.js';
 
 // Showcase draft: the file a map's fleet writes, imported on merge (server services/showcaseDraft.ts)
 export {

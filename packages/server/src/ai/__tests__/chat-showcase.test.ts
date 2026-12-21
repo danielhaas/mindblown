@@ -351,6 +351,53 @@ describe('POST /api/ai/chat — surface showcase', () => {
     expect(autoDocsSkipReason).toHaveBeenLastCalledWith('m1', 'reader-1', 'explain more', { followUp: true });
   });
 
+  it('My page 6/7: "Where is the export?" — the map\'s matching tickets, as links, are in the prompt; the answer is not written into the wiki', async () => {
+    mapNodes.list = withChildren([
+      ticket('root', 'Push service', null, null, null, '2026-10-01T00:00:00Z'),
+      ticket('v', 'Views', 'root', null, null, '2026-10-01T00:00:00Z'),
+      ticket('n1', 'Export to CSV', 'v', 'done', 100, '2026-11-03T00:00:00Z'),
+      ticket('n3', 'Login page', 'root', 'done', 100, '2026-09-01T00:00:00Z'),
+    ]);
+    fake.turn.mockImplementationOnce(() => turn(say('[Export to CSV](/?map=m1&node=n1), under Views — done.\n\nSources: the map\nTopic: What is the export?')));
+    const res = await ask({ origin: 'my-page', chapterId: null, messages: [{ role: 'user', content: 'Where is the export?' }] });
+    expect(res.body).toContain('(/?map=m1&node=n1)');
+    const opts = fake.turn.mock.calls[0][0] as RunTurnOptions;
+    expect(opts.systemPrompt).toContain('LOOKING FOR something');
+    expect(opts.systemPrompt).not.toContain('WHERE THE WORK STANDS');
+    expect(opts.systemPrompt).toContain('- [Export to CSV](/?map=m1&node=n1) (under Views) — done, 100%');
+    expect(opts.systemPrompt).not.toContain('Login page');
+    // No wiki writes from My page — not even on a Topic line.
+    expect(recordReaderAsk).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'answered', docs: null }));
+    expect(autoDocsSkipReason).not.toHaveBeenCalled();
+    expect(addAskToDocs).not.toHaveBeenCalled();
+  });
+
+  it('My page 6/7: any other question — the usual order, tickets it names are linked, no "Add this to the docs" promise, nothing written', async () => {
+    fake.turn.mockImplementationOnce(() => turn(say('Via push().\n\nSources: lib/push-core.ts')));
+    await ask({ origin: 'my-page', chapterId: null });
+    const opts = fake.turn.mock.calls[0][0] as RunTurnOptions;
+    expect(opts.systemPrompt).toContain('Look for the answer in this order');
+    expect(opts.systemPrompt).toContain('[its title](/?map=m1&node=<its id>)');
+    expect(opts.systemPrompt).not.toContain('Add this to the docs');
+    expect(recordReaderAsk).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'answered', docs: null }));
+    expect(addAskToDocs).not.toHaveBeenCalled();
+
+    // The same question from the wiki keeps its docs promise and the auto-add.
+    fake.turn.mockImplementationOnce(() => turn(say('Via push().\n\nSources: lib/push-core.ts')));
+    await ask();
+    const wiki = fake.turn.mock.calls[1][0] as RunTurnOptions;
+    expect(wiki.systemPrompt).toContain('Add this to the docs');
+    expect(wiki.systemPrompt).not.toContain('&node=<its id>');
+    expect(addAskToDocs).toHaveBeenCalled();
+  });
+
+  it('a "Where is" from the wiki (no origin) keeps the usual prompt', async () => {
+    fake.turn.mockImplementationOnce(() => turn(say('ok')));
+    await ask({ messages: [{ role: 'user', content: 'Where is the export?' }] });
+    const opts = fake.turn.mock.calls[0][0] as RunTurnOptions;
+    expect(opts.systemPrompt).not.toContain('LOOKING FOR something');
+  });
+
   it('a dive is not kept as a reader question', async () => {
     fake.turn.mockImplementationOnce(() => turn(say('### Retries\n- Three tries.\nSources: README.md')));
     await ask({ chapterId: 'c0', dive: 'The retry queue', messages: [{ role: 'user', content: 'Dive into: The retry queue' }] });

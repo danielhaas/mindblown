@@ -11,7 +11,15 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 const { fetchReleaseForecast, fetchMyIdeas } = vi.hoisted(() => ({ fetchReleaseForecast: vi.fn(), fetchMyIdeas: vi.fn() }));
 vi.mock('../api.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api.js')>();
-  return { ...real, fetchReleaseForecast, fetchMyIdeas };
+  // The one box (6/7, its own test): stubbed so nothing reaches the network.
+  return {
+    ...real,
+    fetchReleaseForecast,
+    fetchMyIdeas,
+    aiConfig: vi.fn(async () => ({ capabilities: { chat: true }, policy: 'any' })),
+    listRepoDocs: vi.fn(async () => Promise.reject(new Error('no repo'))),
+    fetchMyPageAskTiming: vi.fn(async () => ({ policy: 'any', typicalMs: null, samples: 0 })),
+  };
 });
 
 import { MyPage } from '../MyPage.js';
