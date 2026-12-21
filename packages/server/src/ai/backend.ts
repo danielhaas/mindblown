@@ -61,6 +61,7 @@ import * as decisions from '../services/decisions.js';
 import * as people from '../services/people.js';
 import * as permDb from '../db/permissions.js';
 import * as ideaCredit from '../services/ideaCredit.js';
+import * as ideaOutcome from '../services/ideaOutcome.js';
 import { waitingOnHumansForUser } from '../services/waitingOnHumans.js';
 import * as reporterChecks from '../services/reporterCheck.js';
 import * as prMerge from '../services/prMerge.js';
@@ -756,6 +757,13 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if ('status' in r) throw new Error(r.message);
       return r;
     },
+    // My page 4/7: the same service as POST …/outcome-drafts/run and GET …/outcome-drafts.
+    async draftOutcomeNotes(mapId, memberId) {
+      return ideaOutcome.runOutcomeDrafts(mapId, memberId ? { userId: memberId } : {});
+    },
+    async listOutcomeDrafts(mapId) {
+      return ideaOutcome.listOutcomeDrafts(mapId);
+    },
 
     // ── Waiting on humans ─────────────────────────────────────────
     async waitingOnHumans(fleetId, productId) {
@@ -1016,6 +1024,9 @@ export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Se
   'setExternalDocsSource',
   'proposeIdeaCredits',
   'creditIdeas',
+  // My page 4/7: outcome drafts ask admin (REST does too).
+  'draftOutcomeNotes',
+  'listOutcomeDrafts',
   // Outgoing webhooks: the REST routes ask admin on the map.
   'listWebhooks',
   'createWebhook',

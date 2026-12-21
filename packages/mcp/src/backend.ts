@@ -114,6 +114,8 @@ export const httpBackend: ToolBackend = {
   setExternalDocsSource: (mapId, userId, v) => api.setExternalDocsSource(mapId, userId, v),
   proposeIdeaCredits: (mapId, userId) => api.proposeIdeaCredits(mapId, userId),
   creditIdeas: (mapId, userId, nodeIds) => api.creditIdeas(mapId, userId, nodeIds),
+  draftOutcomeNotes: (mapId, userId) => api.draftOutcomeNotes(mapId, userId),
+  listOutcomeDrafts: (mapId) => api.listOutcomeDrafts(mapId),
   listReporterChecks: (scope) => api.listReporterChecks(scope),
   markDeployed: (mapId) => api.markDeployed(mapId),
   // ── A person merges a fleet PR ──────────────────────────────────

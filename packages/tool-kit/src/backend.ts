@@ -9,7 +9,7 @@
  */
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
@@ -885,6 +885,14 @@ export interface ToolBackend {
   proposeIdeaCredits(mapId: string, userId: string): Promise<IdeaCreditProposals>;
   /** My page 3/7 (admin; never an agent): credit these nodes to the person in one go. */
   creditIdeas(mapId: string, userId: string, nodeIds: string[]): Promise<IdeaCreditResult>;
+  /**
+   * My page 4/7 (admin): AI drafts of the "built differently, because …" line
+   * for the idea-givers' (or one person's) credited nodes that are done or
+   * being built and have no note yet. Drafts stay hidden until approved.
+   */
+  draftOutcomeNotes(mapId: string, userId?: string): Promise<OutcomeDraftRun>;
+  /** My page 4/7 (admin): every AI-drafted outcome note waiting for the owner. */
+  listOutcomeDrafts(mapId: string): Promise<OutcomeDraft[]>;
 
   // ── Waiting on humans ───────────────────────────────────────────
   /** Is the fleet idle, and what waits on whom — one fleet, or (none) every fleet the caller can see; `productId` keeps that product's maps. */
