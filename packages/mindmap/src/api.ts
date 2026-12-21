@@ -2402,6 +2402,21 @@ export function fetchMyIdeas(mapId: string): Promise<{ ideas: MyIdeaRow[] }> {
   return request<{ ideas: MyIdeaRow[] }>(`/api/maps/${mapId}/my-ideas`);
 }
 
+/** Guided idea-giver setup, step 4: a person's My page as they get it, read only (admins). */
+export interface MyPagePreview {
+  person: { userId: string; name: string; ideaGiver: boolean; externalDocsSource: boolean };
+  /** The same rows as their own fetchMyIdeas. */
+  ideas: MyIdeaRow[];
+  /** Asks routed to them, proposals they may decide. */
+  waiting: { asks: AskHelpItem[]; proposals: Proposal[] };
+  /** The short idea-giver mail they would get now; null when it could not be built. */
+  mail: Omit<IdeaMailPreview, 'html'> | null;
+}
+
+export function fetchMyPagePreview(mapId: string, userId: string): Promise<MyPagePreview> {
+  return request<MyPagePreview>(`/api/maps/${mapId}/my-page/preview/${encodeURIComponent(userId)}`);
+}
+
 // ── Change history (landing pages; mirrors the MCP change_history tool) ──
 
 export interface ChangeEvent {

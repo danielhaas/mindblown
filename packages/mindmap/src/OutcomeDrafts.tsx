@@ -127,8 +127,10 @@ export function useOutcomeDrafts(mapId: string, enabled: boolean): OutcomeDrafts
   return { drafts, error, setError, setDrafts, load: () => load() };
 }
 
-export function OutcomeDrafts({ mapId, state }: { mapId: string; state: OutcomeDraftsState }) {
-  const { drafts, error, setError, setDrafts, load } = state;
+/** `userId`: only that person's drafts, and "Draft outcome notes" runs for them alone (the guided idea-giver setup). */
+export function OutcomeDrafts({ mapId, state, userId }: { mapId: string; state: OutcomeDraftsState; userId?: string }) {
+  const { error, setError, setDrafts, load } = state;
+  const drafts = userId ? (state.drafts?.filter((d) => d.userId === userId) ?? null) : state.drafts;
   const [running, setRunning] = useState(false);
   const [summary, setSummary] = useState<string | null>(null);
 
@@ -137,7 +139,7 @@ export function OutcomeDrafts({ mapId, state }: { mapId: string; state: OutcomeD
     setError(null);
     setSummary(null);
     try {
-      const r = await api.runOutcomeDrafts(mapId);
+      const r = await api.runOutcomeDrafts(mapId, userId);
       setSummary(
         `${r.drafted.length} drafted, ${r.sameAsAsked} built as asked${r.failed ? `, ${r.failed} could not be checked` : ''}${r.remaining ? `, ${r.remaining} left — run again` : ''}.`,
       );

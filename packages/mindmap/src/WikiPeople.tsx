@@ -193,7 +193,21 @@ function YourEntry({ mapId, person, onSaved }: { mapId: string; person: PersonEn
  * from this person; all ticked, the owner unticks what is wrong and
  * confirms in one go. Nothing is written before the confirm.
  */
-export function CreditIdeas({ mapId, person, links, onClose }: { mapId: string; person: Pick<PersonEntry, 'userId' | 'name'>; links: DecisionLinks; onClose: () => void }) {
+export function CreditIdeas({
+  mapId,
+  person,
+  links,
+  onClose,
+  onCredited,
+}: {
+  mapId: string;
+  person: Pick<PersonEntry, 'userId' | 'name'>;
+  links: Pick<DecisionLinks, 'onOpenNode'>;
+  /** Without it there is no Close link (the guided setup embeds the flow). */
+  onClose?: () => void;
+  /** After the confirm went through, with how many were credited. */
+  onCredited?: (n: number) => void;
+}) {
   const [result, setResult] = useState<IdeaCreditProposals | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -219,6 +233,7 @@ export function CreditIdeas({ mapId, person, links, onClose }: { mapId: string; 
     try {
       const r = await api.creditIdeas(mapId, person.userId, [...ticked]);
       setDone(r.credited.length);
+      onCredited?.(r.credited.length);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -236,9 +251,11 @@ export function CreditIdeas({ mapId, person, links, onClose }: { mapId: string; 
     <div data-testid="credit-ideas" style={{ marginTop: 8, padding: 10, border: `1px solid ${HAIRLINE}`, borderRadius: 8, background: '#f8fafc' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
         <strong style={{ fontSize: 13 }}>Ideas that came from {person.name}</strong>
-        <button type="button" onClick={onClose} style={linkButton}>
-          Close
-        </button>
+        {onClose && (
+          <button type="button" onClick={onClose} style={linkButton}>
+            Close
+          </button>
+        )}
       </div>
       {error && <div style={{ color: DANGER, fontSize: 12, marginTop: 4 }}>{error}</div>}
       {done !== null ? (
