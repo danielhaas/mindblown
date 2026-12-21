@@ -2,7 +2,8 @@
 /**
  * My page 4/7: the owner reviews the AI's "built differently" drafts on My
  * page — approve (source null), edit (their text), drop (no note) — and can
- * draft now. Not shown to a viewer below admin. Stub data only.
+ * draft now. One collapsed summary row, never in the headline; not shown to
+ * a viewer below admin. Stub data only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
@@ -10,6 +11,8 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 const m = vi.hoisted(() => ({
   fetchReleaseForecast: vi.fn(),
   fetchMyIdeas: vi.fn(),
+  fetchAsks: vi.fn(),
+  fetchOpenProposals: vi.fn(),
   fetchOutcomeDrafts: vi.fn(),
   runOutcomeDrafts: vi.fn(),
   updateNode: vi.fn(),
@@ -45,12 +48,24 @@ beforeEach(() => {
   m.fetchMyIdeas.mockResolvedValue({ ideas: [] });
   m.fetchOutcomeDrafts.mockResolvedValue({ drafts });
   m.updateNode.mockResolvedValue({});
+  m.fetchAsks.mockResolvedValue({ items: [] });
+  m.fetchOpenProposals.mockResolvedValue({ items: [] });
 });
+
+/** The row sits collapsed below the headline; a click opens it. */
+async function openRow(utils: { findByText: (t: string) => Promise<HTMLElement> }) {
+  fireEvent.click(await utils.findByText('Outcome notes to review'));
+}
 
 describe('My page — outcome notes to review (4/7)', () => {
   it('the owner approves, edits and drops drafts', async () => {
     as('admin');
-    const { findAllByTestId, getAllByText, getByLabelText, getByText, queryByText } = render(<MyPage />);
+    const utils = render(<MyPage />);
+    const { findAllByTestId, getAllByText, getByLabelText, getByText, queryByText, findByTestId } = utils;
+    expect((await findByTestId('my-page-headline-text')).textContent).not.toMatch(/draft|outcome/i);
+    expect((await findByTestId('my-page-row-drafts')).textContent).toContain('3 drafts to approve');
+    expect(queryByText('Live news feed')).toBeNull();
+    await openRow(utils);
     expect(await findAllByTestId('outcome-draft')).toHaveLength(3);
     expect(getByText(/Built as a weekly email/)).toBeTruthy();
 
@@ -72,7 +87,9 @@ describe('My page — outcome notes to review (4/7)', () => {
     as('admin');
     m.fetchOutcomeDrafts.mockResolvedValueOnce({ drafts: [] }).mockResolvedValueOnce({ drafts: [drafts[0]] });
     m.runOutcomeDrafts.mockResolvedValue({ drafted: [drafts[0]], sameAsAsked: 2, failed: 0, remaining: 0 });
-    const { findByText, findByTestId, getByText } = render(<MyPage />);
+    const utils = render(<MyPage />);
+    const { findByText, findByTestId, getByText } = utils;
+    await openRow(utils);
     await findByText('No drafts waiting.');
     fireEvent.click(getByText('Draft outcome notes'));
     expect((await findByTestId('outcome-draft-summary')).textContent).toBe('1 drafted, 2 built as asked.');
@@ -82,8 +99,8 @@ describe('My page — outcome notes to review (4/7)', () => {
 
   it('an idea-giver (view) does not see the review list', async () => {
     as('view');
-    const { findByText, queryByText } = render(<MyPage />);
-    await findByText('Your ideas');
+    const { findByTestId, queryByText } = render(<MyPage />);
+    await findByTestId('my-page-headline-text');
     expect(queryByText('Outcome notes to review')).toBeNull();
     expect(m.fetchOutcomeDrafts).not.toHaveBeenCalled();
   });
