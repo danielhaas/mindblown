@@ -1158,3 +1158,5 @@ export type { WikiSetupStepId, WikiSetupState, WikiSetupAction, WikiSetupTicket,
 // My page 2/7 — "Your ideas": every node credited to the viewer and what became of it
 export { myIdeas, personOutcomeNote, ideaPrs, IDEA_STATE_LABEL } from './myIdeas.js';
 export type { IdeaState, IdeaPr, MyIdeaRow, MyIdeasContext } from './myIdeas.js';
+export { finishedIdeasSince, ideaGiverHasNews, ideaGiverLine, ideaGiverSubject } from './ideaGiverMail.js';
+export type { FinishedIdea, IdeaGiverNews } from './ideaGiverMail.js';

@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 import { getDigestMail, getMyWeekly, setDigestMail, setMyWeekly, type MyWeeklyMap } from './api.js';
 import { useMindmapStore } from './store.js';
-import { weeklyWhere } from './WeeklyMail.js';
+import { IdeaMailSwitch, weeklyWhere } from './WeeklyMail.js';
 
 export function DigestMailPanel() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -132,6 +132,19 @@ export function WeeklySwitches() {
           </span>
         </label>
       ))}
+      {maps.some((m) => m.ideaGiver) && (
+        <div style={{ marginTop: 16 }} data-testid="idea-mail-switches">
+          <div style={{ fontSize: 13, fontWeight: 600, color: '#1e293b' }}>Your ideas and decisions</div>
+          {maps
+            .filter((m) => m.ideaGiver)
+            .map((m) => (
+              <div key={m.mapId} style={{ fontSize: 12, color: '#475569' }}>
+                <div style={{ fontSize: 13, color: '#1e293b', marginTop: 6 }}>{m.mapName}</div>
+                <IdeaMailSwitch mapId={m.mapId} on={m.ideaMail ?? true} email={email} />
+              </div>
+            ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -41,6 +41,7 @@ import * as routesDb from '../db/askRoutes.js';
 import * as slackDb from '../db/slack.js';
 import * as weeklyDb from '../db/weeklyDigests.js';
 import * as digestMailsDb from '../db/digestMails.js';
+import * as ideaDb from '../db/ideaGiverMails.js';
 import { emailConfigured, escapeHtml, sendEmail } from '../lib/email.js';
 import { postDm, slackConfigured } from '../lib/slack.js';
 import { localDay, localHour } from '../lib/localDay.js';
@@ -347,18 +348,37 @@ export interface MyWeeklyMap {
   enabled: boolean;
   /** Where it would go now (Slack DM or mail); null = neither is set up, or Slack is muted for this map. */
   channel: WeeklyChannel | null;
+  /** My page 7/7: the person is this map's idea-giver — they get the short mail too. */
+  ideaGiver: boolean;
+  /** Their switch for that short mail (only meaningful for an idea-giver). */
+  ideaMail: boolean;
 }
 
 /** The weekly message on each live map the person is on, with their switch. */
 export async function myWeekly(userId: string): Promise<MyWeeklyMap[]> {
   const live = (await mapDb.listMapsForUser(userId)).filter((m) => !m.archivedAt);
-  const [rows, brief] = await Promise.all([weeklyDb.personRows(userId, live.map((m) => m.id)), routesDb.getUserBrief(userId)]);
+  const ids = live.map((m) => m.id);
+  const [rows, brief, ideaGiverOn, ideaRows] = await Promise.all([
+    weeklyDb.personRows(userId, ids),
+    routesDb.getUserBrief(userId),
+    ideaDb.ideaGiverMapIds(userId, ids),
+    ideaDb.personRows(userId, ids),
+  ]);
   const out: MyWeeklyMap[] = [];
   for (const m of live) {
     const s = await weeklyDb.getMapWeekly(m.id);
     if (!s) continue;
     const ch = await weeklyChannel(userId, m.id, brief?.email ?? null);
-    out.push({ mapId: m.id, mapName: m.name, mapEnabled: s.enabled, weekday: s.weekday, enabled: rows.get(m.id)?.enabled ?? true, channel: ch?.channel ?? null });
+    out.push({
+      mapId: m.id,
+      mapName: m.name,
+      mapEnabled: s.enabled,
+      weekday: s.weekday,
+      enabled: rows.get(m.id)?.enabled ?? true,
+      channel: ch?.channel ?? null,
+      ideaGiver: ideaGiverOn.has(m.id),
+      ideaMail: ideaRows.get(m.id)?.enabled ?? true,
+    });
   }
   return out.sort((a, b) => a.mapName.localeCompare(b.mapName));
 }

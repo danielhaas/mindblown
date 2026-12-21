@@ -1047,6 +1047,25 @@ export const weeklyDigests = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.mapId] })],
 );
 
+// ── The idea-giver's short mail (My page 7/7) ──────────────────────
+// One row per (idea-giver, map): their own switch, the local day of the
+// last round (at most one mail a day), when the news was last looked at
+// (the next mail tells what came after), and failed sends that day.
+// No row = on, never checked.
+export const ideaGiverMails = pgTable(
+  'idea_giver_mails',
+  {
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    enabled: boolean('enabled').notNull().default(true),
+    lastSentOn: date('last_sent_on', { mode: 'string' }),
+    checkedAt: timestamp('checked_at', { withTimezone: true }),
+    failedOn: date('failed_on', { mode: 'string' }),
+    failures: integer('failures').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.mapId] })],
+);
+
 // ── Slack DMs (#690) ────────────────────────────────────────────────
 // slack_links: a person's Slack account. A code DM'd to that account
 // proves it is theirs (verified_at); only verified links get DMs, and one
