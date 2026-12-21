@@ -36,6 +36,10 @@ export interface NodeWithComputed {
   estimateSource?: 'ai' | null;
   /** 'ai' = the description is a brief drafted by AI; null/absent = a person's. */
   descriptionSource?: 'ai' | null;
+  /** How what was built differs from the idea, and why (My page 2/7). */
+  ideaOutcomeNote?: string | null;
+  /** 'ai' = the outcome note is an AI draft; null/absent = a person's. */
+  ideaOutcomeNoteSource?: 'ai' | null;
   actualEffort: number | null;
   percentComplete: number | null;
   status: string | null;

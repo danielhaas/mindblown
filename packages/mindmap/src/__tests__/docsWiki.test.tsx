@@ -231,5 +231,7 @@ describe('Wiki tab — what readers see (Team onboarding 2/6)', () => {
     // A loaded CI runner took over the default 1 s here (PR #805); the page does come.
     await screen.findByRole('heading', { name: 'Navy' }, { timeout: 5000 });
     expect(screen.queryByRole('note', { name: "Readers don't see this" })).toBeNull();
-  });
+    // The wait above is as long as vitest's default 5 s test budget, so the test
+    // itself must allow more or a slow runner times it out mid-wait (PR #876).
+  }, 15000);
 });

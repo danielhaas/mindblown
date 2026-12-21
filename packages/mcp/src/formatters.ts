@@ -485,6 +485,14 @@ export function formatNodeDetail(node: NodeWithComputed, mapData: MapDetail): st
     lines.push(node.description);
   }
 
+  // My page 2/7: how what was built differs from the idea, for its giver.
+  if (node.ideaOutcomeNote) {
+    lines.push('');
+    lines.push('## Idea outcome');
+    if (node.ideaOutcomeNoteSource === 'ai') lines.push('_Drafted by AI — edit it, or approve it with update_node ideaOutcomeNoteSource: null._', '');
+    lines.push(node.ideaOutcomeNote);
+  }
+
   lines.push('');
   lines.push('## Metadata');
   lines.push(`- **Created:** ${node.createdAt}`);

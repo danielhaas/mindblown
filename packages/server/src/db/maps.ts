@@ -118,6 +118,21 @@ export async function getMap(mapId: string): Promise<{ map: MindMap; nodes: Core
   };
 }
 
+/**
+ * The map with every node, the trash included (My page 2/7: a dropped idea
+ * is one that went to the trash). Callers must not treat the result as the
+ * live map — `deletedAt` is set on the trashed rows.
+ */
+export async function getMapIncludingTrash(mapId: string): Promise<{ map: MindMap; nodes: CoreNode[] } | null> {
+  const [mapRow] = await db.select().from(maps).where(eq(maps.id, mapId));
+  if (!mapRow) return null;
+  const nodeRows = await db.select().from(nodes).where(eq(nodes.mapId, mapId));
+  return {
+    map: dbMapToCore(mapRow as unknown as Record<string, unknown>),
+    nodes: nodeRows.map((r) => dbNodeToCore(r as unknown as Record<string, unknown>)),
+  };
+}
+
 // ── List ───────────────────────────────────────────────────────────
 
 export async function listMaps(): Promise<MindMap[]> {

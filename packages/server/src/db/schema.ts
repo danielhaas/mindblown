@@ -315,6 +315,8 @@ export const nodes = pgTable('nodes', {
   effortEstimate: real('effort_estimate'),
   estimateSource: text('estimate_source'), // 'ai' = draft (#318); null = person
   descriptionSource: text('description_source'), // 'ai' = brief drafted by AI; null = person
+  ideaOutcomeNote: text('idea_outcome_note'), // how what was built differs from the idea (My page 2/7)
+  ideaOutcomeNoteSource: text('idea_outcome_note_source'), // 'ai' = AI draft; null = person
   actualEffort: real('actual_effort'),
   percentComplete: real('percent_complete'),
   status: text('status'),

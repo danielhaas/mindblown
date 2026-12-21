@@ -362,6 +362,18 @@ export interface Node {
    * description without this field clears it.
    */
   descriptionSource?: 'ai' | null;
+  /**
+   * How what was built differs from the idea, and why — one line for the
+   * idea-giver (My page 2/7). A done or in-progress node with a note reads
+   * "built differently". null / absent = built as asked (or not yet built).
+   */
+  ideaOutcomeNote?: string | null;
+  /**
+   * Who wrote the outcome note, same idiom as `descriptionSource`: 'ai' = a
+   * draft a person has not approved yet (My page hides it); null = a
+   * person's. Any write of the note without this field clears it.
+   */
+  ideaOutcomeNoteSource?: 'ai' | null;
   actualEffort: number | null; // leaf-only input; null = unrecorded. Same unit as effortEstimate. Used to compute estimation accuracy.
   percentComplete: number | null; // leaf-only input; 0–100; null = unset
   status: string | null; // references a status from Map.statusWorkflow

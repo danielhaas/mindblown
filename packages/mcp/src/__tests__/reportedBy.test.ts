@@ -56,6 +56,14 @@ describe('reportedBy on MCP resources (#490)', () => {
     expect(formatNodeDetail(oldNode, data)).toContain('- **Reported by:** unknown');
   });
 
+  it('node detail shows the idea outcome note, an AI draft marked as one (My page 2/7)', () => {
+    const person = node('n1', { ideaOutcomeNote: 'CSV, not PDF.', ideaOutcomeNoteSource: null });
+    const draft = node('n2', { ideaOutcomeNote: 'Draft.', ideaOutcomeNoteSource: 'ai' });
+    expect(formatNodeDetail(person, data)).toContain('## Idea outcome\nCSV, not PDF.');
+    expect(formatNodeDetail(draft, data)).toContain('_Drafted by AI — edit it, or approve it with update_node ideaOutcomeNoteSource: null._');
+    expect(formatNodeDetail(node('n3'), data)).not.toContain('## Idea outcome');
+  });
+
   it('map tree line carries the reporter token', () => {
     const lines = formatMapTree(data).split('\n');
     expect(lines.find((l) => l.includes('from-issue  '))).toContain('reported: github:octocat');

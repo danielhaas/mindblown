@@ -49,6 +49,8 @@ export function dbNodeToCore(row: Record<string, unknown>): CoreNode {
     effortEstimate: (get('effortEstimate', 'effort_estimate') as number) ?? null,
     estimateSource: get('estimateSource', 'estimate_source') === 'ai' ? 'ai' : null,
     descriptionSource: get('descriptionSource', 'description_source') === 'ai' ? 'ai' : null,
+    ideaOutcomeNote: (get('ideaOutcomeNote', 'idea_outcome_note') as string) ?? null,
+    ideaOutcomeNoteSource: get('ideaOutcomeNoteSource', 'idea_outcome_note_source') === 'ai' ? 'ai' : null,
     actualEffort: (get('actualEffort', 'actual_effort') as number) ?? null,
     percentComplete: (get('percentComplete', 'percent_complete') as number) ?? null,
     status: (get('status', 'status') as string) ?? null,

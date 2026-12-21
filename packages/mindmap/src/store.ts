@@ -1209,6 +1209,8 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
       effortEstimate: null,
       estimateSource: null,
       descriptionSource: null,
+      ideaOutcomeNote: null,
+      ideaOutcomeNoteSource: null,
       actualEffort: null,
       percentComplete: null,
       status: null,

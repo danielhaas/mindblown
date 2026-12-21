@@ -225,6 +225,9 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       effortEstimate?: number;
       estimateSource?: 'ai' | null;
       descriptionSource?: 'ai' | null;
+      /** How what was built differs from the idea, and why (My page 2/7). */
+      ideaOutcomeNote?: string | null;
+      ideaOutcomeNoteSource?: 'ai' | null;
       percentComplete?: number;
       status?: string;
       priority?: 'P0' | 'P1' | 'P2' | 'P3';

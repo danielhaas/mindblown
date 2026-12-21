@@ -90,6 +90,7 @@ import type {
 } from '@mindblown/core';
 import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
+import type { MyIdeaRow } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
@@ -2367,6 +2368,12 @@ export function fetchReleaseForecast(
 ): Promise<ReleaseForecastResponse> {
   const suffix = opts.refresh ? '?refresh=1' : '';
   return request<ReleaseForecastResponse>(`/api/maps/${mapId}/release-forecast${suffix}`);
+}
+
+// ── My page 2/7: "Your ideas" — the caller's credited nodes, trash included ──
+
+export function fetchMyIdeas(mapId: string): Promise<{ ideas: MyIdeaRow[] }> {
+  return request<{ ideas: MyIdeaRow[] }>(`/api/maps/${mapId}/my-ideas`);
 }
 
 // ── Change history (landing pages; mirrors the MCP change_history tool) ──
