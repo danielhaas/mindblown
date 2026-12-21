@@ -10,7 +10,7 @@
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
 import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -698,6 +698,13 @@ export interface ToolBackend {
    * "Fill the docs" ticket for the map's fleet (none when every page is covered; an open one comes back as it is).
    */
   startDocsFill(mapId: string): Promise<DocsFillStart>;
+  // ── Wiki bookmarks (Wiki bookmarks 2/3) — view on the map is enough ──
+  /** The caller's own bookmarks on the map and the team ones — `GET /api/maps/:id/wiki/bookmarks`. */
+  listWikiBookmarks(mapId: string): Promise<WikiBookmark[]>;
+  /** Bookmark a page (no headingId) or one of its sections — `POST …/wiki/bookmarks`. Already bookmarked → that one, `created: false`. */
+  bookmarkWikiPage(mapId: string, input: { docPath: string; headingId?: string; label?: string }): Promise<{ bookmark: WikiBookmark; created: boolean }>;
+  /** Remove one of the caller's own — `DELETE …/wiki/bookmarks/:bookmarkId`. */
+  removeWikiBookmark(mapId: string, bookmarkId: string): Promise<void>;
   /** The Wiki setup card — map admins (REST GET /api/maps/:id/wiki-setup): every step before the wiki is ready for readers. */
   getWikiSetup(mapId: string): Promise<WikiSetupStatus>;
   /**

@@ -107,6 +107,7 @@ import { isOpenTour, pickAudience, readStoredAudience, tourEntries } from './sho
 import { TOUR_DEFAULT, serializeUrlState } from './urlState.js';
 import { readStoreUrlState } from './useUrlState.js';
 import { showToast } from './toast.js';
+import { BookmarkStar, MyBookmarks, useWikiBookmarks, WikiBookmarksContext, WIKI_BOOKMARKS_CSS } from './WikiBookmarks.js';
 import { DocsFillButton } from './DocsFillButton.js';
 import { WikiSetupCard } from './WikiSetupCard.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong, WaitingFixBadge } from './ShowcaseWrong.js';
@@ -280,6 +281,8 @@ export function DocsView() {
   const [list, setList] = useState<api.RepoDocsList | null>(null);
   const [listError, setListError] = useState<{ code?: string; message: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // Wiki bookmarks 2/3: the reader's own "My bookmarks".
+  const bookmarks = useWikiBookmarks(mapId);
   const [doc, setDoc] = useState<api.RepoDocText | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
@@ -1109,11 +1112,12 @@ export function DocsView() {
     };
     return {
       ...components,
-      // Every heading: a link icon that copies a link to its section (Wiki bookmarks 1/3).
-      h1: ({ node: _node, children, ...props }) => <h1 {...props}>{children}{props.id && <SectionLink id={props.id} />}</h1>,
-      h2: ({ node: _node, children, ...props }) => <h2 {...props}>{children}{props.id && <SectionLink id={props.id} />}</h2>,
-      h3: ({ node: _node, children, ...props }) => <h3 {...props}>{children}{props.id && <SectionLink id={props.id} />}</h3>,
-      h4: ({ node: _node, children, ...props }) => <h4 {...props}>{children}{props.id && <SectionLink id={props.id} />}</h4>,
+      // Every heading: a link icon that copies a link to its section (Wiki bookmarks 1/3)
+      // and a star that bookmarks it (2/3).
+      h1: ({ node: _node, children, ...props }) => <h1 {...props}>{children}{props.id && <SectionTools id={props.id} />}</h1>,
+      h2: ({ node: _node, children, ...props }) => <h2 {...props}>{children}{props.id && <SectionTools id={props.id} />}</h2>,
+      h3: ({ node: _node, children, ...props }) => <h3 {...props}>{children}{props.id && <SectionTools id={props.id} />}</h3>,
+      h4: ({ node: _node, children, ...props }) => <h4 {...props}>{children}{props.id && <SectionTools id={props.id} />}</h4>,
       p: ({ node, children, ...props }) => (
         <>
           <p {...props}>{children}</p>
@@ -1135,6 +1139,8 @@ export function DocsView() {
       ),
     };
   }, [components]);
+  const docPathOnScreen = doc?.path ?? null;
+  const bookmarksCtx = useMemo(() => ({ ...bookmarks, docPath: docPathOnScreen }), [bookmarks, docPathOnScreen]);
 
   if (listError) {
     const noRepo = listError.code === 'NO_REPO';
@@ -1218,6 +1224,7 @@ export function DocsView() {
   );
 
   return (
+    <WikiBookmarksContext.Provider value={bookmarksCtx}>
     <div style={containerStyle}>
       <style>{docsCss}</style>
       <div className="mb-docs-grid">
@@ -1273,6 +1280,17 @@ export function DocsView() {
               </button>
             )}
           </div>
+          <MyBookmarks
+            bookmarks={bookmarks.bookmarks}
+            docExists={(path) => docPaths.has(path)}
+            current={selected}
+            onOpen={(b) => {
+              // A heading no longer there leaves the page at the top.
+              bodyRef.current?.scrollTo({ top: 0 });
+              void openFromAsk(b.docPath, b.headingId);
+            }}
+            onRemove={bookmarks.remove}
+          />
           {helpSection}
           {toursSection}
           {proposalsSection}
@@ -1443,6 +1461,7 @@ export function DocsView() {
                 </div>
               )}
               <div style={docHeaderStyle}>
+                <BookmarkStar docPath={doc.path} headingId={null} label={() => titles.get(doc.path) ?? doc.path.split('/').pop()!.replace(/\.(md|markdown)$/i, '')} />
                 <span style={{ fontFamily: 'Menlo, Monaco, monospace', fontSize: 12, color: MUTED }}>{doc.path}</span>
                 <span style={{ fontSize: 11, color: FAINT }}>{formatSize(doc.size)}</span>
                 <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'baseline' }}>
@@ -1575,6 +1594,7 @@ export function DocsView() {
         )}
       </div>
     </div>
+    </WikiBookmarksContext.Provider>
   );
 }
 
@@ -1639,6 +1659,16 @@ function scrollToAnchor(container: HTMLElement | null, hash: string) {
 function goToSection(container: HTMLElement | null, hash: string) {
   scrollToAnchor(container, hash);
   useMindmapStore.getState().setWikiAt(anchorId(hash) || null);
+}
+
+/** A heading's tools: the link icon (1/3) and the bookmark star (2/3), labelled with the heading's text. */
+function SectionTools({ id }: { id: string }) {
+  return (
+    <>
+      <SectionLink id={id} />
+      <BookmarkStar headingId={id} label={(button) => button.closest('h1, h2, h3, h4')?.textContent?.trim() || id} />
+    </>
+  );
 }
 
 /** The absolute link to a section of the open wiki page. */
@@ -1822,6 +1852,7 @@ const docsCss = `
   ${SHOWCASE_WRONG_CSS}
   ${SHOWCASE_ASK_CSS}
   ${WIKI_PROPOSALS_CSS}
+  ${WIKI_BOOKMARKS_CSS}
   .mb-docs-section-link { margin-left: 6px; padding: 2px; border: none; background: none; color: ${FAINT}; cursor: pointer; vertical-align: middle; line-height: 0; border-radius: 4px; opacity: 0; user-select: none; -webkit-user-select: none; }
   .mb-md :is(h1, h2, h3, h4):hover .mb-docs-section-link, .mb-docs-section-link:focus-visible { opacity: 1; }
   .mb-docs-section-link:hover { color: ${ACCENT}; }
