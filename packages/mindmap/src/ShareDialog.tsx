@@ -3,6 +3,7 @@ import { wikiInviteGaps, type WikiSetupStep } from '@mindblown/core';
 import * as api from './api.js';
 import type { Permission, PendingInvite } from './api.js';
 import { useMindmapStore } from './store.js';
+import { openIdeaGiverSetup } from './IdeaGiverSetup.js';
 
 /**
  * Base for the shared links. A function rather than a module constant for
@@ -28,6 +29,7 @@ export function ShareDialog({
   const user = useMindmapStore((s) => s.user);
   const currentMap = useMindmapStore((s) => s.currentMap);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
+  const viewerIsAdmin = useMindmapStore((s) => s.mapAccess?.mapId === mapId && s.mapAccess?.permission === 'admin');
 
   // #812: is the wiki ready for someone invited now? The Wiki setup card's
   // status (admins only — anyone else gets no warning). Warns, never blocks.
@@ -517,6 +519,20 @@ export function ShareDialog({
                               />
                               Idea-giver
                             </label>
+                          )}
+                          {perm.userKind !== 'fleet' && viewerIsAdmin && perm.ideaGiver !== true && (
+                            <button
+                              type="button"
+                              title="A checklist on My page: credit their ideas, review the notes, preview their My page, then switch them on"
+                              onClick={() => {
+                                openIdeaGiverSetup(perm.userId);
+                                setActiveView('me');
+                                onClose();
+                              }}
+                              style={{ background: 'none', border: 'none', padding: 0, fontSize: 11, color: '#2563eb', cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'inherit' }}
+                            >
+                              Set up guided…
+                            </button>
                           )}
                           {perm.userKind !== 'fleet' && (
                             <label

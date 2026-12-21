@@ -94,7 +94,7 @@ describe('My page — outcome notes to review (4/7)', () => {
     fireEvent.click(getByText('Draft outcome notes'));
     expect((await findByTestId('outcome-draft-summary')).textContent).toBe('1 drafted, 2 built as asked.');
     expect(await findByText('Live news feed')).toBeTruthy();
-    expect(m.runOutcomeDrafts).toHaveBeenCalledWith('map-1');
+    expect(m.runOutcomeDrafts).toHaveBeenCalledWith('map-1', undefined);
   });
 
   it('an idea-giver (view) does not see the review list', async () => {

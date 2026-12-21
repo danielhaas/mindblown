@@ -3,6 +3,8 @@
  *
  *   POST /api/maps/:id/my-page/ideas        idea-giver or edit  { text } → 201 { node } — an idea, parked (later), reported by the caller; 429 after IDEA_DAILY_LIMIT a day
  *   GET  /api/maps/:id/my-page/ask-timing   view  → { policy, typicalMs, samples } — how long a question takes here
+ *   GET  /api/maps/:id/my-page/preview/:userId   admin → MyPagePreview — that person's My page, read only
+ *        (guided idea-giver setup, step 4; services/myPagePreview.ts); 404 for no such person
  *
  * The question half of the box is the wiki Ask (POST /api/ai/chat, surface
  * 'showcase', origin 'my-page'). Writing an idea is what an idea-giver
@@ -13,9 +15,11 @@ import type { FastifyInstance } from 'fastify';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { getMyAccess, hasPermission } from '../db/permissions.js';
 import { addIdea, askTiming, MyPageIdeaError } from '../services/myPageIdea.js';
+import { myPagePreview, MyPagePreviewError } from '../services/myPagePreview.js';
 
 type MapParams = { Params: { id: string } };
 const VIEW = { config: { mapAccess: 'view' as const } };
+const ADMIN = { config: { mapAccess: 'admin' as const } };
 
 export async function myPageRoutes(app: FastifyInstance): Promise<void> {
   guardMapRoutes(app);
@@ -37,4 +41,13 @@ export async function myPageRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get<MapParams>('/api/maps/:id/my-page/ask-timing', VIEW, async (req) => askTiming(req.params.id));
+
+  app.get<{ Params: { id: string; userId: string } }>('/api/maps/:id/my-page/preview/:userId', ADMIN, async (req, reply) => {
+    try {
+      return reply.send(await myPagePreview(req.params.id, req.params.userId));
+    } catch (err) {
+      if (err instanceof MyPagePreviewError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+      throw err;
+    }
+  });
 }

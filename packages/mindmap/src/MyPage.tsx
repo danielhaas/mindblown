@@ -15,10 +15,12 @@
  * (`?open=ideas,waiting` keeps it in a link): Waiting for you (5/7,
  * WaitingForYou.tsx), Your ideas (2/7, YourIdeas.tsx), the one box, and —
  * owner/admins only, never in the headline — Outcome notes to review (4/7,
- * OutcomeDrafts.tsx). A section with nothing in it is not shown.
+ * OutcomeDrafts.tsx) and Set up an idea-giver (IdeaGiverSetup.tsx; one line
+ * "Idea-giver set up ✓" once someone is). A section with nothing in it is
+ * not shown.
  */
-import { useEffect, useState, type ReactNode } from 'react';
-import type { MyIdeaRow } from '@mindblown/core';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import type { MyIdeaRow, PersonEntry } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import type { ReleaseForecastResponse } from './api.js';
@@ -28,9 +30,10 @@ import { YourIdeasList, ideaCounts, ideasSummary } from './YourIdeas.js';
 import { MyPageOneBox } from './MyPageOneBox.js';
 import { WaitingList, useWaiting } from './WaitingForYou.js';
 import { OutcomeDrafts, useOutcomeDrafts } from './OutcomeDrafts.js';
+import { IdeaGiverSetup, SETUP_EVENT, SETUP_PARAM } from './IdeaGiverSetup.js';
 
-export type MyPageSection = 'waiting' | 'ideas' | 'box' | 'drafts';
-const SECTIONS: readonly MyPageSection[] = ['waiting', 'ideas', 'box', 'drafts'];
+export type MyPageSection = 'waiting' | 'ideas' | 'box' | 'drafts' | 'setup';
+const SECTIONS: readonly MyPageSection[] = ['waiting', 'ideas', 'box', 'drafts', 'setup'];
 
 /** The query param that keeps the expanded rows in a link. */
 export const OPEN_PARAM = 'open';
@@ -45,6 +48,7 @@ function writeOpenSections(open: Set<MyPageSection>) {
   const value = SECTIONS.filter((s) => open.has(s)).join(',');
   if (value) url.searchParams.set(OPEN_PARAM, value);
   else url.searchParams.delete(OPEN_PARAM);
+  if (!open.has('setup')) url.searchParams.delete(SETUP_PARAM);
   window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
 }
 
@@ -183,6 +187,21 @@ function MyPageFor({ mapId }: { mapId: string }) {
   const waiting = useWaiting(mapId);
   const drafts = useOutcomeDrafts(mapId, viewerIsAdmin);
   const [open, setOpen] = useState<Set<MyPageSection>>(() => readOpenSections(window.location.search));
+  // The guided idea-giver setup (admins): the map's people, and who the Share dialog's link picked.
+  const [people, setPeople] = useState<PersonEntry[] | null>(null);
+  const [setupFor, setSetupFor] = useState<string | null>(() => new URLSearchParams(window.location.search).get(SETUP_PARAM));
+  const loadPeople = useCallback(() => api.listPeople(mapId).then((p) => setPeople(p.people), () => setPeople([])), [mapId]);
+  useEffect(() => {
+    if (viewerIsAdmin) void loadPeople();
+  }, [viewerIsAdmin, loadPeople]);
+  useEffect(() => {
+    const onSetup = (e: Event) => {
+      setSetupFor((e as CustomEvent<string>).detail);
+      setOpen((o) => new Set(o).add('setup'));
+    };
+    window.addEventListener(SETUP_EVENT, onSetup);
+    return () => window.removeEventListener(SETUP_EVENT, onSetup);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -226,6 +245,7 @@ function MyPageFor({ mapId }: { mapId: string }) {
   const release = forecast ? finishLineRelease(forecast.releases) : null;
   const loading = ideas === null || waiting.items === null;
   const waitingCount = waiting.items?.length ?? 0;
+  const ideaGivers = (people ?? []).filter((p) => p.ideaGiver && !p.you);
   const action = myPageAction(waitingCount, newOutcomes);
 
   const box = (
@@ -296,6 +316,24 @@ function MyPageFor({ mapId }: { mapId: string }) {
           {action !== 'box' && (
             <SummaryRow id="box" title="An idea, or a question" summary="share one, or ask where something is" open={open.has('box')} onToggle={() => toggle('box')}>
               <MyPageOneBox mapId={mapId} />
+            </SummaryRow>
+          )}
+          {viewerIsAdmin && people && (
+            <SummaryRow
+              id="setup"
+              title={ideaGivers.length > 0 ? 'Idea-giver set up ✓' : 'Set up an idea-giver'}
+              summary={ideaGivers.length > 0 ? ideaGivers.map((p) => p.name).join(', ') : 'pick the person, credit their ideas, preview, switch on'}
+              open={open.has('setup')}
+              onToggle={() => toggle('setup')}
+            >
+              <IdeaGiverSetup
+                mapId={mapId}
+                people={people}
+                reloadPeople={loadPeople}
+                drafts={drafts}
+                forecast={forecast}
+                initialUserId={setupFor ?? ideaGivers[0]?.userId ?? null}
+              />
             </SummaryRow>
           )}
           {viewerIsAdmin && (
