@@ -36,18 +36,18 @@ const empty = { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [
 const PEOPLE: PeoplePage = {
   people: [
     {
-      userId: 'u1', name: 'Daniel Haas', role: 'Owner', permission: 'admin', owner: true, knowsAbout: 'everything billing', hidden: false, you: false,
+      userId: 'u1', name: 'Daniel Haas', role: 'Owner', permission: 'admin', owner: true, ideaGiver: false, knowsAbout: 'everything billing', hidden: false, you: false,
       contributions: { ...empty, decisions: [{ title: 'Answer in CSV too', at: '2026-03-12T09:00:00Z', proposalId: 'p1', docPath: null, nodeId: null, url: null }] },
     },
     {
-      userId: 'u2', name: 'Rita Reader', role: 'Reviewer', permission: 'view', owner: false, knowsAbout: 'Stripe', hidden: false, you: true,
+      userId: 'u2', name: 'Rita Reader', role: 'Reviewer', permission: 'view', owner: false, ideaGiver: false, knowsAbout: 'Stripe', hidden: false, you: true,
       contributions: {
         ...empty,
         wikiPages: [{ title: PAGE, at: '2026-03-14T00:00:00Z', proposalId: null, docPath: PAGE, nodeId: null, url: null }],
         asksAnswered: [{ title: 'Billing import', at: '2026-03-14T00:00:00Z', proposalId: null, docPath: null, nodeId: 'n1', url: 'https://f/o/r/issues/42' }],
       },
     },
-    { userId: 'u3', name: 'Maren', role: 'Contributor', permission: 'edit', owner: false, knowsAbout: null, hidden: true, you: false, contributions: null },
+    { userId: 'u3', name: 'Maren', role: 'Contributor', permission: 'edit', owner: false, ideaGiver: false, knowsAbout: null, hidden: true, you: false, contributions: null },
   ],
   agents: [{ fleetId: 'f1', name: 'claudia', hosts: ['claudia'], builtCount: 1, built: [{ nodeId: 'n9', title: 'People page', at: '2026-11-28T00:00:00Z', pr: { label: 'PR #7', url: 'https://f/o/r/pull/7' } }] }],
 };

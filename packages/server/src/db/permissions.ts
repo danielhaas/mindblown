@@ -42,6 +42,8 @@ export interface MyMapAccess {
   invitedByName: string | null;
   /** True until they dismiss the one-line welcome — only for people someone invited. */
   welcome: boolean;
+  /** My page 1/7: the owner marked them as an idea-giver — the map lands on My page. */
+  ideaGiver: boolean;
 }
 
 export async function getMyAccess(mapId: string, userId: string): Promise<MyMapAccess> {
@@ -51,6 +53,7 @@ export async function getMyAccess(mapId: string, userId: string): Promise<MyMapA
       roleLabel: mapPermissions.roleLabel,
       invitedBy: mapPermissions.invitedBy,
       welcomeSeenAt: mapPermissions.welcomeSeenAt,
+      ideaGiver: mapPermissions.ideaGiver,
       inviterName: users.name,
     })
     .from(mapPermissions)
@@ -62,7 +65,22 @@ export async function getMyAccess(mapId: string, userId: string): Promise<MyMapA
     roleLabel: row?.roleLabel ?? null,
     invitedByName: row?.inviterName ?? null,
     welcome: !!row && !!row.invitedBy && row.welcomeSeenAt === null && row.invitedBy !== userId,
+    ideaGiver: row?.ideaGiver ?? false,
   };
+}
+
+/**
+ * My page 1/7: mark (or unmark) a member as the map's idea-giver. Only an
+ * existing membership row carries the flag; null = no such member. Access
+ * stays as it is — the flag only picks where the map opens for them.
+ */
+export async function setIdeaGiver(mapId: string, userId: string, ideaGiver: boolean): Promise<{ mapId: string; userId: string; ideaGiver: boolean } | null> {
+  const [row] = await db
+    .update(mapPermissions)
+    .set({ ideaGiver })
+    .where(and(eq(mapPermissions.mapId, mapId), eq(mapPermissions.userId, userId)))
+    .returning({ mapId: mapPermissions.mapId, userId: mapPermissions.userId, ideaGiver: mapPermissions.ideaGiver });
+  return row ?? null;
 }
 
 /** The welcome was dismissed: never again for this person on this map. */
@@ -150,6 +168,7 @@ export async function listPermissions(mapId: string) {
       userId: mapPermissions.userId,
       permission: mapPermissions.permission,
       roleLabel: mapPermissions.roleLabel,
+      ideaGiver: mapPermissions.ideaGiver,
       userName: users.name,
       userEmail: users.email,
       userKind: users.kind,

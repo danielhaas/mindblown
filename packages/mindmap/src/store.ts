@@ -71,7 +71,9 @@ export type ActiveView =
   | 'fleet'
   | 'files'
   | 'wiki'
-  | 'setup';
+  | 'setup'
+  // My page (1/7): the project in one line, its finish line, the map one click away.
+  | 'me';
 
 export interface VisibleNode {
   node: Node;
@@ -935,8 +937,8 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
     if (get().currentMapId !== mapId) return;
     const access = await get().loadMapAccess(mapId);
     if (get().currentMapId !== mapId) return;
-    const view = landingView(null, access?.permission ?? null, get().viewRole);
-    if (view === 'wiki') set({ activeView: view });
+    const view = landingView(null, access?.permission ?? null, get().viewRole, access?.ideaGiver === true);
+    if (view === 'wiki' || view === 'me') set({ activeView: view });
   },
   wikiTour: null,
   setWikiTour: (tour) => set({ wikiTour: tour }),

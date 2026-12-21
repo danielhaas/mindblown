@@ -871,6 +871,11 @@ export interface ToolBackend {
   listPeople(mapId: string): Promise<PeoplePage>;
   /** The caller's own entry: what they know about, whether their contributions are hidden (view; people only). */
   setMyPeopleEntry(mapId: string, input: PersonProfileInput): Promise<PersonProfile>;
+  /**
+   * My page 1/7 (admin): mark a member as the map's idea-giver — the map then
+   * opens on My page for them. Access does not change; people only, not a fleet.
+   */
+  setIdeaGiver(mapId: string, userId: string, ideaGiver: boolean): Promise<{ mapId: string; userId: string; ideaGiver: boolean }>;
 
   // ── Waiting on humans ───────────────────────────────────────────
   /** Is the fleet idle, and what waits on whom — one fleet, or (none) every fleet the caller can see; `productId` keeps that product's maps. */

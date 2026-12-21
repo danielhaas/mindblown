@@ -450,6 +450,9 @@ export const mapPermissions = pgTable('map_permissions', {
   roleLabel: text('role_label'),
   invitedBy: uuid('invited_by').references(() => users.id, { onDelete: 'set null' }),
   welcomeSeenAt: timestamp('welcome_seen_at', { withTimezone: true }),
+  // My page 1/7: the owner marked them as an idea-giver — the map opens on
+  // My page for them. A lens default (mindmap roles.ts), never an access level.
+  ideaGiver: boolean('idea_giver').notNull().default(false),
 }, (table) => [
   primaryKey({ columns: [table.mapId, table.userId] }),
 ]);

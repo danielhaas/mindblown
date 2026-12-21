@@ -40,6 +40,12 @@ describe('landingView — the default view per access level', () => {
     expect(landingView(null, null)).toBe('mindmap');
   });
 
+  it('an idea-giver opens on My page, whatever their access (My page 1/7)', () => {
+    expect(landingView(null, 'view', 'all', true)).toBe('me');
+    expect(landingView(null, 'admin', 'pm', true)).toBe('me');
+    expect(landingView('kanban', 'edit', 'all', true)).toBe('kanban');
+  });
+
   it('a view the URL names always wins', () => {
     expect(landingView('mindmap', 'view')).toBe('mindmap');
     expect(landingView('kanban', 'edit')).toBe('kanban');

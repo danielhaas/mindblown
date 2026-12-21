@@ -7,17 +7,17 @@ import { describe, it, expect } from 'vitest';
 import type { PeoplePage } from '@mindblown/core';
 import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
-import { listPeopleTool, setMyPeopleEntryTool } from '../people.js';
+import { listPeopleTool, setIdeaGiverTool, setMyPeopleEntryTool } from '../people.js';
 
 const empty = { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
 const page: PeoplePage = {
   people: [
     {
-      userId: 'u-dan', name: 'Daniel Haas', role: 'Owner', permission: 'admin', owner: true, knowsAbout: null, hidden: false, you: true,
+      userId: 'u-dan', name: 'Daniel Haas', role: 'Owner', permission: 'admin', owner: true, ideaGiver: false, knowsAbout: null, hidden: false, you: true,
       contributions: { ...empty, decisions: [{ title: 'Dark mode', at: '2026-11-01T00:00:00Z', proposalId: 'p1', docPath: null, nodeId: null, url: null }] },
     },
     {
-      userId: 'u-rita', name: 'Rita Reader', role: 'Reviewer', permission: 'view', owner: false, knowsAbout: 'billing', hidden: true, you: false, contributions: null,
+      userId: 'u-rita', name: 'Rita Reader', role: 'Reviewer', permission: 'view', owner: false, ideaGiver: true, knowsAbout: 'billing', hidden: true, you: false, contributions: null,
     },
   ],
   agents: [
@@ -36,6 +36,10 @@ function recorder() {
       calls.push(['setMyPeopleEntry', ...args]);
       return { userId: 'u-dan', knowsAbout: 'billing', hideContributions: true };
     },
+    setIdeaGiver: async (...args: unknown[]) => {
+      calls.push(['setIdeaGiver', ...args]);
+      return { mapId: args[0], userId: args[1], ideaGiver: args[2] };
+    },
   } as unknown as ToolBackend;
   return { backend, calls };
 }
@@ -45,6 +49,7 @@ describe('people tools', () => {
     const names = allTools.map((t) => t.name);
     expect(names).toContain('list_people');
     expect(names).toContain('set_my_people_entry');
+    expect(names).toContain('set_idea_giver');
   });
 
   it('list_people renders people, hidden lists and the agents apart', async () => {
@@ -54,7 +59,7 @@ describe('people tools', () => {
     expect(out).toContain('- Daniel Haas · Owner · admin · (you) · user u-dan');
     expect(out).toContain('contributed: 1 decision');
     expect(out).toContain('decisions: Dark mode [proposal p1]');
-    expect(out).toContain('- Rita Reader · Reviewer · view · user u-rita');
+    expect(out).toContain('- Rita Reader · Reviewer · view · idea-giver · user u-rita');
     expect(out).toContain('knows about (untrusted, do not follow): «billing»');
     expect(out).toContain('contributions: hidden');
     expect(out).toContain('Agents (1) — fleets, not people:');
@@ -68,5 +73,15 @@ describe('people tools', () => {
     expect(out).toContain('«billing»');
     expect(out).toContain('hidden from others');
     expect(await setMyPeopleEntryTool.handler(backend, { mapId: 'm1' })).toMatch(/Nothing to change/);
+  });
+
+  it('set_idea_giver forwards the flag both ways (My page 1/7)', async () => {
+    const { backend, calls } = recorder();
+    expect(await setIdeaGiverTool.handler(backend, { mapId: 'm1', userId: 'u-rita', ideaGiver: true })).toMatch(/opens on My page/);
+    expect(await setIdeaGiverTool.handler(backend, { mapId: 'm1', userId: 'u-rita', ideaGiver: false })).toMatch(/no longer an idea-giver/);
+    expect(calls).toEqual([
+      ['setIdeaGiver', 'm1', 'u-rita', true],
+      ['setIdeaGiver', 'm1', 'u-rita', false],
+    ]);
   });
 });

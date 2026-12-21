@@ -228,6 +228,7 @@ function makeRecorder(): Recorder {
     listDecisions: async () => { throw new Error('not used'); },
     listPeople: async () => { throw new Error('not used'); },
     setMyPeopleEntry: async () => { throw new Error('not used'); },
+    setIdeaGiver: async () => { throw new Error('not used'); },
   };
   return state;
 }

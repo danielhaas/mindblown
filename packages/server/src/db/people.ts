@@ -14,7 +14,7 @@ export async function listPeople(mapId: string): Promise<PeopleMember[]> {
   const [m] = await db.select({ createdBy: maps.createdBy }).from(maps).where(eq(maps.id, mapId));
   if (!m) return [];
   const granted = await db
-    .select({ userId: users.id, name: users.name, answererName: users.answererName, kind: users.kind, permission: mapPermissions.permission, roleLabel: mapPermissions.roleLabel })
+    .select({ userId: users.id, name: users.name, answererName: users.answererName, kind: users.kind, permission: mapPermissions.permission, roleLabel: mapPermissions.roleLabel, ideaGiver: mapPermissions.ideaGiver })
     .from(mapPermissions)
     .innerJoin(users, eq(users.id, mapPermissions.userId))
     .where(eq(mapPermissions.mapId, mapId));
@@ -22,12 +22,12 @@ export async function listPeople(mapId: string): Promise<PeopleMember[]> {
   const [owner] = await db.select({ userId: users.id, name: users.name, answererName: users.answererName, kind: users.kind }).from(users).where(eq(users.id, m.createdBy));
   if (owner && owner.kind !== 'fleet') {
     const own = granted.find((g) => g.userId === owner.userId);
-    out.push({ userId: owner.userId, name: owner.name, answererName: owner.answererName, permission: 'admin', roleLabel: own?.roleLabel ?? null, owner: true });
+    out.push({ userId: owner.userId, name: owner.name, answererName: owner.answererName, permission: 'admin', roleLabel: own?.roleLabel ?? null, owner: true, ideaGiver: own?.ideaGiver ?? false });
   }
   for (const g of granted) {
     if (g.kind === 'fleet' || g.userId === owner?.userId) continue;
     const permission = g.permission === 'admin' || g.permission === 'edit' ? g.permission : 'view';
-    out.push({ userId: g.userId, name: g.name, answererName: g.answererName, permission, roleLabel: g.roleLabel ?? null, owner: false });
+    out.push({ userId: g.userId, name: g.name, answererName: g.answererName, permission, roleLabel: g.roleLabel ?? null, owner: false, ideaGiver: g.ideaGiver ?? false });
   }
   return out;
 }

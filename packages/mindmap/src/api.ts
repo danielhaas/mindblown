@@ -234,6 +234,10 @@ export interface Permission {
   permission: 'view' | 'edit' | 'admin';
   /** Onboarding 1/6: the role named in the invite ("Contributor") — display only. */
   roleLabel?: string | null;
+  /** My page 1/7: the map opens on My page for them (a landing default, not access). */
+  ideaGiver?: boolean;
+  /** 'fleet' = a fleet's service user (#481). */
+  userKind?: 'person' | 'fleet';
   isOwner?: boolean;
 }
 
@@ -598,6 +602,8 @@ export interface MyMapAccess {
   invitedByName: string | null;
   /** True until they dismiss the one-line welcome — only for people someone invited. */
   welcome: boolean;
+  /** My page 1/7: the owner marked them as idea-giver — the map lands on My page. */
+  ideaGiver?: boolean;
 }
 
 export function fetchMyMapAccess(mapId: string): Promise<MyMapAccess> {
@@ -606,6 +612,14 @@ export function fetchMyMapAccess(mapId: string): Promise<MyMapAccess> {
 
 export function markWelcomeSeen(mapId: string): Promise<void> {
   return request<void>(`/api/maps/${mapId}/access/welcome-seen`, { method: 'POST' });
+}
+
+/** My page 1/7: mark a member as the map's idea-giver (admins). */
+export function setIdeaGiver(mapId: string, userId: string, ideaGiver: boolean): Promise<{ mapId: string; userId: string; ideaGiver: boolean }> {
+  return request(`/api/maps/${mapId}/permissions/${encodeURIComponent(userId)}/idea-giver`, {
+    method: 'PUT',
+    body: JSON.stringify({ ideaGiver }),
+  });
 }
 
 export function revokePermission(mapId: string, userId: string): Promise<void> {

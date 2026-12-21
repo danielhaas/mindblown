@@ -164,10 +164,11 @@ export function useUrlState(): boolean {
           // store — surface that rather than applying view state onto
           // nothing.
           if (useMindmapStore.getState().currentMapId === target.map) {
-            // No ?view=: the access level picks it — view-only opens on the Wiki (Onboarding 1/6).
+            // No ?view=: the access level picks it — view-only opens on the Wiki (Onboarding 1/6),
+            // an idea-giver on My page (My page 1/7).
             const access = target.view ? null : await useMindmapStore.getState().loadMapAccess(target.map);
             await loadScopeLists();
-            const view = landingView(target.view, access?.permission ?? null, useMindmapStore.getState().viewRole);
+            const view = landingView(target.view, access?.permission ?? null, useMindmapStore.getState().viewRole, access?.ideaGiver === true);
             applyToStore(validateUrlState({ ...target, view }, buildContext()));
           }
         } finally {

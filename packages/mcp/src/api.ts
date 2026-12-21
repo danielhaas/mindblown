@@ -2460,3 +2460,8 @@ export function listPeople(mapId: string): Promise<PeoplePage> {
 export function setMyPeopleEntry(mapId: string, input: PersonProfileInput): Promise<PersonProfile> {
   return request<PersonProfile>(`/api/maps/${mapId}/people/me`, { method: 'PUT', body: JSON.stringify(input) });
 }
+
+/** My page 1/7: mark a member as the map's idea-giver (admin). */
+export function setIdeaGiver(mapId: string, userId: string, ideaGiver: boolean): Promise<{ mapId: string; userId: string; ideaGiver: boolean }> {
+  return request(`/api/maps/${mapId}/permissions/${encodeURIComponent(userId)}/idea-giver`, { method: 'PUT', body: JSON.stringify({ ideaGiver }) });
+}
