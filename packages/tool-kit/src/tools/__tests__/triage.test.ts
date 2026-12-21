@@ -232,6 +232,8 @@ function makeRecorder(): Recorder {
     setExternalDocsSource: async () => { throw new Error('not used'); },
     proposeIdeaCredits: async () => { throw new Error('not used'); },
     creditIdeas: async () => { throw new Error('not used'); },
+    draftOutcomeNotes: async () => { throw new Error('not used'); },
+    listOutcomeDrafts: async () => { throw new Error('not used'); },
   };
   return state;
 }

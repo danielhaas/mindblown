@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest';
 import type { PeoplePage } from '@mindblown/core';
 import { allTools } from '../../index.js';
 import type { ToolBackend } from '../../backend.js';
-import { creditIdeasTool, listPeopleTool, renderPerson, proposeIdeaCreditsTool, setExternalDocsSourceTool, setIdeaGiverTool, setMyPeopleEntryTool } from '../people.js';
+import { creditIdeasTool, draftOutcomeNotesTool, listOutcomeDraftsTool, listPeopleTool, renderPerson, proposeIdeaCreditsTool, setExternalDocsSourceTool, setIdeaGiverTool, setMyPeopleEntryTool } from '../people.js';
 
 const empty = { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] };
 const page: PeoplePage = {
@@ -24,6 +24,8 @@ const page: PeoplePage = {
     { fleetId: 'f1', name: 'claudia', hosts: ['claudia'], builtCount: 1, built: [{ nodeId: 'n1', title: 'People page', at: '2026-11-28T00:00:00Z', pr: { label: 'PR #7', url: 'https://gh/pr/7' } }] },
   ],
 };
+
+const draft = { nodeId: 'n1', text: 'Live news feed', note: 'Built as a weekly email instead of a live feed.', userId: 'u-rita', name: 'Rita Reader' };
 
 function recorder() {
   const calls: unknown[][] = [];
@@ -60,6 +62,14 @@ function recorder() {
     creditIdeas: async (...args: unknown[]) => {
       calls.push(['creditIdeas', ...args]);
       return { userId: 'u-rita', name: 'Rita Reader', credited: ['n1'], notFound: ['n9'] };
+    },
+    draftOutcomeNotes: async (...args: unknown[]) => {
+      calls.push(['draftOutcomeNotes', ...args]);
+      return { drafted: [draft], sameAsAsked: 3, failed: 1, remaining: 2 };
+    },
+    listOutcomeDrafts: async (...args: unknown[]) => {
+      calls.push(['listOutcomeDrafts', ...args]);
+      return args[0] === 'empty' ? [] : [draft];
     },
   } as unknown as ToolBackend;
   return { backend, calls };
@@ -122,5 +132,24 @@ describe('people tools', () => {
       ['creditIdeas', 'm1', 'u-rita', ['n1', 'n9']],
     ]);
     expect(renderPerson({ ...page.people[1] })).toContain('source of external documents');
+  });
+
+  it('My page 4/7: draft_outcome_notes and list_outcome_drafts', async () => {
+    expect(allTools.map((t) => t.name)).toEqual(expect.arrayContaining(['draft_outcome_notes', 'list_outcome_drafts']));
+    const { backend, calls } = recorder();
+    const run = await draftOutcomeNotesTool.handler(backend, { mapId: 'm1' });
+    expect(run).toContain('1 written, 3 built as asked (nothing written), 1 could not be checked, 2 left for another run');
+    expect(run).toContain('- Live news feed [node n1] · idea of Rita Reader');
+    expect(run).toContain('draft (AI): Built as a weekly email instead of a live feed.');
+    expect(run).toContain('ideaOutcomeNoteSource: null');
+    await draftOutcomeNotesTool.handler(backend, { mapId: 'm1', userId: 'u-rita' });
+    expect(await listOutcomeDraftsTool.handler(backend, { mapId: 'm1' })).toContain('1 outcome draft(s) waiting for approval');
+    expect(await listOutcomeDraftsTool.handler(backend, { mapId: 'empty' })).toBe('No outcome drafts waiting.');
+    expect(calls).toEqual([
+      ['draftOutcomeNotes', 'm1', undefined],
+      ['draftOutcomeNotes', 'm1', 'u-rita'],
+      ['listOutcomeDrafts', 'm1'],
+      ['listOutcomeDrafts', 'empty'],
+    ]);
   });
 });
