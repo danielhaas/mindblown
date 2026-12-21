@@ -178,12 +178,17 @@ export function outcomeDraftCandidates(nodes: IdeaNode[], userIds: ReadonlySet<s
   return out;
 }
 
+/** The user a node is credited to (`reportedBy: {kind:'user'}`); null = nobody on the map (a forge login, unknown). */
+export function ideaCreditedTo(node: Pick<Node, 'reportedBy'>): string | null {
+  return node.reportedBy?.kind === 'user' ? node.reportedBy.userId : null;
+}
+
 /** Every node credited to `userId` on the map, with what became of it. */
 export function myIdeas(nodes: IdeaNode[], userId: string, ctx: MyIdeasContext): MyIdeaRow[] {
   const { kids, stateOf } = ideaClassifier(nodes, ctx);
 
   return nodes
-    .filter((n) => n.reportedBy?.kind === 'user' && n.reportedBy.userId === userId)
+    .filter((n) => ideaCreditedTo(n) === userId)
     .map((n) => {
       const description = proseMirrorToPlainText(n.description).trim();
       return {

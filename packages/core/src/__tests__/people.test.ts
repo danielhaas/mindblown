@@ -19,6 +19,7 @@ import {
 import { suggestAnswerers } from '../askRouting.js';
 import type { DecisionEntry } from '../decisions.js';
 import type { Proposal } from '../proposals.js';
+import type { Node } from '../types.js';
 
 const members: PeopleMember[] = [
   { userId: 'u-dan', name: 'Daniel Haas', answererName: 'Dan', permission: 'admin', roleLabel: null, owner: true },
@@ -107,6 +108,49 @@ describe('buildContributions', () => {
     expect(contributionSummary(c.get('u-rita')!)).toBe('2 proposals accepted · 2 proposals merged · 1 proposal declined · 2 proposals shipped · 1 wiki page credited · 1 ask answered');
     expect(contributionSummary(c.get('u-dan')!)).toBe('1 ask answered · 2 decisions');
     expect(contributionSummary(buildContributions(members, [], []).get('u-vik')!)).toBe('');
+  });
+});
+
+describe('buildContributions — ideas credited', () => {
+  const node = (id: string, reportedBy: Node['reportedBy'], deletedAt: string | null = null) => ({
+    id,
+    text: `Idea ${id}`,
+    reportedBy,
+    deletedAt,
+    createdAt: `2026-10-0${id.length}T00:00:00.000Z`,
+  });
+  const rita = { kind: 'user' as const, userId: 'u-rita' };
+  const nodes = [
+    node('i1', rita),
+    node('i22', rita),
+    node('i333', rita),
+    node('gone', rita, '2026-11-01T00:00:00.000Z'),
+    node('p1', rita), // her proposal: counted as a proposal, not twice
+    node('spam', rita), // a proposal this viewer does not see: still not an idea
+    node('fx', { kind: 'forge', provider: 'github', login: 'rita' }),
+    node('none', null),
+  ];
+  const c = buildContributions(members, [prop('p1', 'u-rita', 'accepted')], [], nodes, new Set(['spam']));
+
+  it('the live nodes credited to a member, each opening its node, newest first, first in the line', () => {
+    const r = c.get('u-rita')!;
+    expect(r.ideasCredited.map((x) => x.nodeId)).toEqual(['i333', 'i22', 'i1']);
+    expect(r.ideasCredited[0]).toEqual({ title: 'Idea i333', at: '2026-10-04T00:00:00.000Z', proposalId: null, docPath: null, nodeId: 'i333', url: null });
+    expect(contributionSummary(r)).toBe('3 ideas credited · 1 proposal accepted');
+  });
+
+  it('one idea reads singular; a member with none shows nothing', () => {
+    const one = buildContributions(members, [], [], [node('i1', { kind: 'user', userId: 'u-vik' })]);
+    expect(contributionSummary(one.get('u-vik')!)).toBe('1 idea credited');
+    expect(c.get('u-vik')!.ideasCredited).toEqual([]);
+    expect(contributionSummary(c.get('u-vik')!)).toBe('');
+  });
+
+  it('hidden contributions hide the credited ideas too', () => {
+    const entries = peopleEntries(members, [{ userId: 'u-rita', knowsAbout: null, hideContributions: true }], c, 'u-dan');
+    expect(entries.find((p) => p.userId === 'u-rita')!.contributions).toBeNull();
+    const own = peopleEntries(members, [{ userId: 'u-rita', knowsAbout: null, hideContributions: true }], c, 'u-rita');
+    expect(own.find((p) => p.userId === 'u-rita')!.contributions!.ideasCredited).toHaveLength(3);
   });
 });
 

@@ -7,7 +7,10 @@
  *                   creator is "Owner" unless a label says otherwise
  *   knows about   — free text each person sets for themselves on the map;
  *                   it also feeds "Who knows?" on an ask (Onboarding 3/6)
- *   contributed   — proposals accepted / merged / declined / shipped (Contributions), wiki
+ *   contributed   — ideas credited to them (the nodes they are the
+ *                   reporter of — My page's rule, core myIdeas —
+ *                   proposals aside), proposals accepted / merged /
+ *                   declined / shipped (Contributions), wiki
  *                   pages credited to them (a shipped proposal's docs
  *                   change), asks answered and decisions made (the
  *                   Decisions page's entries, matched to the person by
@@ -23,6 +26,8 @@ import type { AttributionSignal } from './askRouting.js';
 import type { DecisionEntry } from './decisions.js';
 import { parseSession } from './claimTrail.js';
 import type { Proposal } from './proposals.js';
+import { ideaCreditedTo } from './myIdeas.js';
+import type { Node } from './types.js';
 
 export const MAX_KNOWS_ABOUT = 500;
 
@@ -68,6 +73,8 @@ export interface ContributionLink {
 }
 
 export interface Contributions {
+  /** Live nodes on the map credited to them (reportedBy) — a proposal node counts as a proposal below instead. */
+  ideasCredited: ContributionLink[];
   /** Their proposals accepted onto the plan (and in progress), not merged. */
   proposalsAccepted: ContributionLink[];
   /** Their proposals merged into another ticket or proposal (a duplicate), not shipped yet. */
@@ -233,16 +240,29 @@ function decisionLink(e: DecisionEntry): ContributionLink {
  * proposer is the node's reporter) accepted, merged, declined and shipped
  * — each counted once, where it stands — the wiki pages
  * their shipped proposals changed, and the decisions — answered asks
- * apart from the rest — whose `by` names them.
+ * apart from the rest — whose `by` names them. Ahead of all that, the
+ * ideas credited to them: the live nodes of `credited` whose reporter
+ * they are (My page's rule, `ideaCreditedTo`), each opening its node. A
+ * proposal node (live or not, in `proposalNodeIds`) is left out there:
+ * it counts as a proposal.
  */
 export function buildContributions(
   members: readonly Pick<PeopleMember, 'userId' | 'name' | 'answererName'>[],
   proposals: readonly Pick<Proposal, 'nodeId' | 'title' | 'createdAt' | 'stage' | 'proposer' | 'shipped' | 'mergedInto'>[],
   decisions: readonly DecisionEntry[],
+  credited: readonly Pick<Node, 'id' | 'text' | 'reportedBy' | 'deletedAt' | 'createdAt'>[] = [],
+  proposalNodeIds: ReadonlySet<string> = new Set(),
 ): Map<string, Contributions> {
   const out = new Map<string, Contributions>();
   for (const m of members) {
-    out.set(m.userId, { proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] });
+    out.set(m.userId, { ideasCredited: [], proposalsAccepted: [], proposalsMerged: [], proposalsDeclined: [], proposalsShipped: [], wikiPages: [], asksAnswered: [], decisions: [] });
+  }
+
+  const isProposal = new Set([...proposalNodeIds, ...proposals.map((p) => p.nodeId)]);
+  for (const n of credited) {
+    const userId = ideaCreditedTo(n);
+    if (!userId || n.deletedAt != null || isProposal.has(n.id)) continue;
+    out.get(userId)?.ideasCredited.push({ title: n.text, at: n.createdAt, proposalId: null, docPath: null, nodeId: n.id, url: null });
   }
 
   for (const p of proposals) {
@@ -274,10 +294,11 @@ export function buildContributions(
   return out;
 }
 
-/** The counts line: "2 proposals accepted · 1 proposal merged · 1 proposal shipped · 1 wiki page credited · 3 asks answered · 2 decisions". Empty = nothing yet. */
+/** The counts line: "3 ideas credited · 2 proposals accepted · 1 proposal merged · 1 proposal shipped · 1 wiki page credited · 3 asks answered · 2 decisions". Empty = nothing yet. */
 export function contributionSummary(c: Contributions): string {
   const part = (n: number, one: string, many: string) => (n === 0 ? null : `${n} ${n === 1 ? one : many}`);
   return [
+    part(c.ideasCredited.length, 'idea credited', 'ideas credited'),
     part(c.proposalsAccepted.length, 'proposal accepted', 'proposals accepted'),
     part(c.proposalsMerged.length, 'proposal merged', 'proposals merged'),
     part(c.proposalsDeclined.length, 'proposal declined', 'proposals declined'),

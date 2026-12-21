@@ -4,7 +4,8 @@
  *
  *   People  — everyone on the project: name, the role from their invite,
  *             what they know about (their own words), and what they
- *             contributed — proposals accepted / merged / declined /
+ *             contributed — ideas credited to them (each opens its node),
+ *             proposals accepted / merged / declined /
  *             shipped, wiki pages
  *             credited to them, asks answered, decisions made — each a
  *             count that opens the list of links.
@@ -33,6 +34,7 @@ const ACCENT = '#4f46e5';
 const DANGER = '#b91c1c';
 
 const KINDS: Array<{ key: keyof Contributions; one: string; many: string }> = [
+  { key: 'ideasCredited', one: 'idea credited', many: 'ideas credited' },
   { key: 'proposalsAccepted', one: 'proposal accepted', many: 'proposals accepted' },
   { key: 'proposalsMerged', one: 'proposal merged', many: 'proposals merged' },
   { key: 'proposalsDeclined', one: 'proposal declined', many: 'proposals declined' },
