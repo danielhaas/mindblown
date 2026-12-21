@@ -11,12 +11,15 @@
  *   You     — your own row lets you say what you know about and hide your
  *             contribution list from the others.
  *   Agents  — the fleets, apart: they are not people. What they built lately.
+ *   Credit ideas (My page 3/7, admins) — on a person's row: an AI pass over
+ *             the map proposes the nodes that came from them, a reason
+ *             each; the owner ticks/unticks and confirms in one go.
  *
  * No one else's email address: the server never sends them. Your own row
  * names yours, where your weekly "what changed" goes (WeeklyMail.tsx).
  */
 import { useCallback, useEffect, useState } from 'react';
-import { MAX_KNOWS_ABOUT, type AgentEntry, type ContributionLink, type Contributions, type PeoplePage, type PersonEntry } from '@mindblown/core';
+import { MAX_KNOWS_ABOUT, type AgentEntry, type ContributionLink, type Contributions, type IdeaCreditProposals, type PeoplePage, type PersonEntry } from '@mindblown/core';
 import * as api from './api.js';
 import type { DecisionLinks } from './WikiDecisions.js';
 import { useMindmapStore } from './store.js';
@@ -183,14 +186,117 @@ function YourEntry({ mapId, person, onSaved }: { mapId: string; person: PersonEn
   );
 }
 
-function PersonRow({ mapId, person: p, links, onSaved }: { mapId: string; person: PersonEntry; links: DecisionLinks; onSaved: () => void }) {
+/**
+ * My page 3/7 — "Credit ideas": the AI pass proposes the nodes that came
+ * from this person; all ticked, the owner unticks what is wrong and
+ * confirms in one go. Nothing is written before the confirm.
+ */
+export function CreditIdeas({ mapId, person, links, onClose }: { mapId: string; person: Pick<PersonEntry, 'userId' | 'name'>; links: DecisionLinks; onClose: () => void }) {
+  const [result, setResult] = useState<IdeaCreditProposals | null>(null);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    api
+      .proposeIdeaCredits(mapId, person.userId)
+      .then((r) => {
+        if (!live) return;
+        setResult(r);
+        setTicked(new Set(r.proposals.map((p) => p.nodeId)));
+      })
+      .catch((e) => live && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      live = false;
+    };
+  }, [mapId, person.userId]);
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.creditIdeas(mapId, person.userId, [...ticked]);
+      setDone(r.credited.length);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggle = (id: string) =>
+    setTicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  return (
+    <div data-testid="credit-ideas" style={{ marginTop: 8, padding: 10, border: `1px solid ${HAIRLINE}`, borderRadius: 8, background: '#f8fafc' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+        <strong style={{ fontSize: 13 }}>Ideas that came from {person.name}</strong>
+        <button type="button" onClick={onClose} style={linkButton}>
+          Close
+        </button>
+      </div>
+      {error && <div style={{ color: DANGER, fontSize: 12, marginTop: 4 }}>{error}</div>}
+      {done !== null ? (
+        <div role="status" style={{ color: '#15803d', fontSize: 12.5, marginTop: 4 }}>
+          Credited {done} {done === 1 ? 'idea' : 'ideas'} to {person.name}.
+        </div>
+      ) : !result ? (
+        !error && <div style={{ color: MUTED, fontSize: 12.5, marginTop: 4 }}>Reading the map — text, comments, history and attached documents…</div>
+      ) : result.proposals.length === 0 ? (
+        <div style={{ color: MUTED, fontSize: 12.5, marginTop: 4 }}>Nothing on the map looks like {person.name}'s idea.</div>
+      ) : (
+        <>
+          <div style={{ color: MUTED, fontSize: 12, margin: '4px 0' }}>
+            The AI proposes {result.proposals.length} of {result.scanned} nodes{result.truncated ? ' (the map is larger than one pass; the rest were not read)' : ''}. Untick what is not theirs.
+          </div>
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {result.proposals.map((p) => (
+              <li key={p.nodeId} style={{ fontSize: 12.5, lineHeight: 1.5, padding: '3px 0' }}>
+                <label style={{ display: 'flex', gap: 6, alignItems: 'flex-start', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={ticked.has(p.nodeId)} onChange={() => toggle(p.nodeId)} aria-label={`Credit: ${p.text}`} style={{ marginTop: 3 }} />
+                  <span>
+                    {links.onOpenNode ? (
+                      <button type="button" onClick={() => links.onOpenNode!(p.nodeId)} style={{ ...linkButton, fontSize: 12.5 }}>
+                        {p.text}
+                      </button>
+                    ) : (
+                      <strong>{p.text}</strong>
+                    )}
+                    <span style={{ color: FAINT }}> · now: {p.currentReporter ?? 'nobody'}</span>
+                    <span style={{ display: 'block', color: MUTED }}>{p.reason}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <button type="button" disabled={busy || ticked.size === 0} onClick={() => void confirm()} style={{ ...smallButton, marginTop: 6 }}>
+            Credit {ticked.size} to {person.name}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PersonRow({ mapId, person: p, links, onSaved, canCredit }: { mapId: string; person: PersonEntry; links: DecisionLinks; onSaved: () => void; canCredit: boolean }) {
+  const [crediting, setCrediting] = useState(false);
   return (
     <li data-testid="person-row" style={{ padding: '10px 0', borderTop: `1px solid ${HAIRLINE}`, fontSize: 13, lineHeight: 1.5, color: INK }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
         <strong>{p.name}</strong>
         {p.role && <span style={{ fontSize: 11, fontWeight: 700, color: ACCENT, textTransform: 'uppercase', letterSpacing: 0.3 }}>{p.role}</span>}
         {p.you && <span style={{ fontSize: 12, color: FAINT }}>(you)</span>}
+        {p.externalDocsSource && <span style={{ fontSize: 12, color: MUTED }}>· source of the external documents</span>}
+        {canCredit && !crediting && (
+          <button type="button" onClick={() => setCrediting(true)} style={linkButton} title="An AI pass proposes the nodes that came from them; you confirm in one go">
+            Credit ideas
+          </button>
+        )}
       </div>
+      {crediting && <CreditIdeas mapId={mapId} person={p} links={links} onClose={() => setCrediting(false)} />}
       {p.knowsAbout && !p.you && (
         <div data-testid="knows-about">
           <span style={{ color: MUTED }}>Knows about: </span>
@@ -269,6 +375,8 @@ export function PeoplePane({ mapId, onBack, links }: { mapId: string; onBack: ()
     setPage(null);
     void load();
   }, [load]);
+  // My page 3/7: "Credit ideas" is the owner's / admins' tool.
+  const viewerIsAdmin = page?.people.some((p) => p.you && p.permission === 'admin') ?? false;
   return (
     <section aria-label="People" style={{ maxWidth: 860 }}>
       <button type="button" onClick={onBack} style={{ ...linkButton, marginBottom: 12 }}>
@@ -284,7 +392,7 @@ export function PeoplePane({ mapId, onBack, links }: { mapId: string; onBack: ()
         <>
           <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {page.people.map((p) => (
-              <PersonRow key={p.userId} mapId={mapId} person={p} links={links} onSaved={() => void load()} />
+              <PersonRow key={p.userId} mapId={mapId} person={p} links={links} onSaved={() => void load()} canCredit={viewerIsAdmin} />
             ))}
           </ul>
           {page.agents.length > 0 && (
