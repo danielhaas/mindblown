@@ -18,6 +18,7 @@ vi.mock('../api.js', async (importOriginal) => {
     fetchOpenProposals: vi.fn(),
     decideProposal: vi.fn(),
     fetchReleaseForecast: vi.fn(async () => ({ releases: [] })),
+    fetchMyIdeas: vi.fn(async () => ({ ideas: [] })),
   };
 });
 
@@ -171,10 +172,12 @@ describe('WaitingForYou', () => {
     expect(screen.queryByTestId('waiting-proposal')).toBeNull();
   });
 
-  it('sits on My page', async () => {
+  it('sits on My page: "Answer" opens it', async () => {
     asksOf([ask('a1', '2026-12-01T00:00:00Z')]);
     render(<MyPage />);
     expect(await screen.findByText('Waiting for you')).toBeTruthy();
+    expect(screen.queryByText('Question a1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Answer' }));
     expect(await screen.findByText('Question a1')).toBeTruthy();
   });
 });

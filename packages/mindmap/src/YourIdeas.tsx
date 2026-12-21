@@ -1,14 +1,14 @@
 /**
  * My page 2/7 — "Your ideas": every node credited to the viewer and what
  * became of it (built, built differently, in progress, later, dropped —
- * core `myIdeas`, served by GET /api/maps/:id/my-ideas). A row opens a
+ * core `myIdeas`, served by GET /api/maps/:id/my-ideas; My page fetches
+ * them, its headline counts them). Grouped by state, newest first. A row opens a
  * small panel: the description, the PR(s), "Try it" and, when the idea grew
  * into an epic, its parts.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { IDEA_STATE_LABEL, type IdeaState, type MyIdeaRow } from '@mindblown/core';
-import * as api from './api.js';
-import { Card, Muted } from './DigestView.js';
+import { Muted } from './DigestView.js';
 
 const ORDER: IdeaState[] = ['built', 'built_differently', 'in_progress', 'later', 'dropped'];
 
@@ -89,69 +89,103 @@ function IdeaPanel({ idea }: { idea: MyIdeaRow }) {
   );
 }
 
-export function YourIdeas({ mapId }: { mapId: string }) {
-  const [ideas, setIdeas] = useState<MyIdeaRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+/** How many ideas of one state show before "show all N". */
+export const IDEAS_SHOWN = 5;
 
-  useEffect(() => {
-    let cancelled = false;
-    setIdeas(null);
-    setError(null);
-    api
-      .fetchMyIdeas(mapId)
-      .then((r) => !cancelled && setIdeas(r.ideas))
-      .catch((e) => !cancelled && setError(e instanceof Error ? e.message : 'Failed to load'));
-    return () => {
-      cancelled = true;
-    };
-  }, [mapId]);
+/** Per-state counts, in the list's order. */
+export function ideaCounts(ideas: MyIdeaRow[]): Record<IdeaState, number> {
+  const c: Record<IdeaState, number> = { built: 0, built_differently: 0, in_progress: 0, later: 0, dropped: 0 };
+  for (const i of ideas) c[i.state]++;
+  return c;
+}
 
-  const sorted = ideas ? [...ideas].sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state)) : null;
+/** "12 · 8 built, 2 built differently, 2 later" — the collapsed row's line. */
+export function ideasSummary(ideas: MyIdeaRow[]): string {
+  const c = ideaCounts(ideas);
+  const parts = ORDER.filter((s) => c[s] > 0).map((s) => `${c[s]} ${IDEA_STATE_LABEL[s].toLowerCase()}`);
+  return `${ideas.length} · ${parts.join(', ')}`;
+}
 
+const newestFirst = (a: MyIdeaRow, b: MyIdeaRow) => (Date.parse(b.createdAt ?? '') || 0) - (Date.parse(a.createdAt ?? '') || 0);
+
+function IdeaRow({ idea, open, onToggle }: { idea: MyIdeaRow; open: boolean; onToggle: () => void }) {
   return (
-    <Card title="Your ideas">
-      {error ? (
-        <div style={{ fontSize: 13, color: '#b91c1c' }}>{error}</div>
-      ) : !sorted ? (
-        <Muted>Loading…</Muted>
-      ) : sorted.length === 0 ? (
-        <Muted>No ideas credited to you on this map yet.</Muted>
-      ) : (
-        <div>
-          {sorted.map((idea) => (
-            <div key={idea.id} data-testid="idea-row" style={{ borderTop: '1px solid #f1f5f9' }}>
+    <div data-testid="idea-row" style={{ borderTop: '1px solid #f1f5f9' }}>
+      <button
+        onClick={onToggle}
+        aria-expanded={open}
+        style={{
+          display: 'flex',
+          width: '100%',
+          gap: 10,
+          alignItems: 'flex-start',
+          background: 'none',
+          border: 'none',
+          padding: '10px 0',
+          textAlign: 'left',
+          cursor: 'pointer',
+          font: 'inherit',
+        }}
+      >
+        <StatePill state={idea.state} />
+        <span style={{ flex: 1 }}>
+          <span style={{ fontSize: 15, color: '#0f172a', fontWeight: 500 }}>{idea.text}</span>
+          {idea.note && (
+            <span data-testid="idea-note" style={{ display: 'block', fontSize: 13, color: '#475569', marginTop: 2 }}>
+              {idea.note}
+            </span>
+          )}
+        </span>
+      </button>
+      {open && <IdeaPanel idea={idea} />}
+    </div>
+  );
+}
+
+/**
+ * The viewer's ideas grouped by state (built first), newest first within a
+ * group, IDEAS_SHOWN per group until "show all N". Data comes from My page.
+ */
+export function YourIdeasList({ ideas }: { ideas: MyIdeaRow[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [all, setAll] = useState<Set<IdeaState>>(new Set());
+  return (
+    <div>
+      {ORDER.map((state) => {
+        const group = ideas.filter((i) => i.state === state).sort(newestFirst);
+        if (group.length === 0) return null;
+        const shown = all.has(state) ? group : group.slice(0, IDEAS_SHOWN);
+        return (
+          <div key={state} data-testid="idea-group" style={{ marginBottom: 8 }}>
+            <div style={sub}>
+              {IDEA_STATE_LABEL[state]} · {group.length}
+            </div>
+            {shown.map((idea) => (
+              <IdeaRow key={idea.id} idea={idea} open={open === idea.id} onToggle={() => setOpen(open === idea.id ? null : idea.id)} />
+            ))}
+            {shown.length < group.length && (
               <button
-                onClick={() => setOpen(open === idea.id ? null : idea.id)}
-                aria-expanded={open === idea.id}
+                type="button"
+                data-testid="ideas-show-all"
+                onClick={() => setAll((s) => new Set(s).add(state))}
                 style={{
-                  display: 'flex',
-                  width: '100%',
-                  gap: 10,
-                  alignItems: 'flex-start',
                   background: 'none',
-                  border: 'none',
-                  padding: '10px 0',
-                  textAlign: 'left',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 6,
+                  padding: '4px 10px',
+                  marginTop: 4,
+                  color: '#334155',
                   cursor: 'pointer',
-                  font: 'inherit',
+                  fontSize: 13,
+                  fontFamily: 'inherit',
                 }}
               >
-                <StatePill state={idea.state} />
-                <span style={{ flex: 1 }}>
-                  <span style={{ fontSize: 15, color: '#0f172a', fontWeight: 500 }}>{idea.text}</span>
-                  {idea.note && (
-                    <span data-testid="idea-note" style={{ display: 'block', fontSize: 13, color: '#475569', marginTop: 2 }}>
-                      {idea.note}
-                    </span>
-                  )}
-                </span>
+                Show all {group.length}
               </button>
-              {open === idea.id && <IdeaPanel idea={idea} />}
-            </div>
-          ))}
-        </div>
-      )}
-    </Card>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
 }

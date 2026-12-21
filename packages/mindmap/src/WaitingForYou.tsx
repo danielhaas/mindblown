@@ -11,7 +11,7 @@
  * Oldest first, three at a time, "N more" shows the rest. A decided item
  * leaves the list and says so in one line. Nothing waiting → says so.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { isWaitingProposal } from '@mindblown/core';
 import type { AskRow, OpenProposal } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
@@ -44,17 +44,23 @@ export function waitingItems(asks: AskRow[], proposals: OpenProposal[], mapId: s
   return items.sort((a, b) => t(a.since) - t(b.since));
 }
 
-export function WaitingForYou({ mapId }: { mapId: string }) {
+export interface Waiting {
+  /** Still waiting (decided ones left out); null while loading. */
+  items: WaitingItem[] | null;
+  /** Decided here: key → the one line that says so. */
+  done: Record<string, string>;
+  finish: (key: string, line: string) => void;
+  refresh: () => void;
+}
+
+/** The viewer's waiting items on `mapId` — My page counts them for its headline and lists them below. */
+export function useWaiting(mapId: string): Waiting {
   const user = useMindmapStore((s) => s.user);
   const asksRev = useMindmapStore((s) => s.asksRev);
   const [asks, setAsks] = useState<AskRow[] | null>(null);
   const [proposals, setProposals] = useState<OpenProposal[] | null>(null);
   const [poll, setPoll] = useState(0);
-  const [expanded, setExpanded] = useState(false);
-  // Decided here: gone from the list, one line each.
   const [done, setDone] = useState<Record<string, string>>({});
-  // An answer that did not go through stays on its card, with why.
-  const [failed, setFailed] = useState<Record<string, AnswerResult>>({});
 
   useEffect(() => {
     let live = true;
@@ -72,55 +78,80 @@ export function WaitingForYou({ mapId }: { mapId: string }) {
     };
   }, [mapId, asksRev, poll]);
 
+  const items = !user ? [] : asks === null || proposals === null ? null : waitingItems(asks, proposals, mapId, user).filter((i) => !(i.key in done));
+  return {
+    items,
+    done,
+    finish: useCallback((key: string, line: string) => setDone((d) => ({ ...d, [key]: line })), []),
+    refresh: useCallback(() => setPoll((n) => n + 1), []),
+  };
+}
+
+/** The list itself, answerable in place: three at a time, "N more" shows the rest. */
+export function WaitingList({ mapId, waiting }: { mapId: string; waiting: Waiting }) {
+  const user = useMindmapStore((s) => s.user);
+  const [expanded, setExpanded] = useState(false);
+  // An answer that did not go through stays on its card, with why.
+  const [failed, setFailed] = useState<Record<string, AnswerResult>>({});
+
   if (!user) return null;
-  const loading = asks === null || proposals === null;
-  const items = loading ? [] : waitingItems(asks, proposals, mapId, user).filter((i) => !(i.key in done));
-  const shown = expanded ? items : items.slice(0, WAITING_SHOWN);
-  const more = items.length - shown.length;
+  const { items, done, finish, refresh } = waiting;
+  const list = items ?? [];
+  const shown = expanded ? list : list.slice(0, WAITING_SHOWN);
+  const more = list.length - shown.length;
   const by = answererName(user);
-  const finish = (key: string, line: string) => setDone((d) => ({ ...d, [key]: line }));
 
   return (
+    <div data-testid="waiting-for-you">
+      {items === null ? (
+        <Muted>Loading…</Muted>
+      ) : list.length === 0 ? (
+        <Muted>Nothing waiting for you.</Muted>
+      ) : (
+        shown.map((i) =>
+          i.kind === 'ask' ? (
+            <div key={i.key} data-testid="waiting-ask">
+              <AskCard
+                row={i.row}
+                mapId={mapId}
+                scope={null}
+                by={by}
+                readOnly={false}
+                result={failed[i.key] ?? null}
+                onResult={(_id, res) =>
+                  res.ok ? finish(i.key, `✓ Answered: ${i.row.ask.title || i.row.ask.question.split('\n')[0]}`) : setFailed((f) => ({ ...f, [i.key]: res }))
+                }
+              />
+            </div>
+          ) : (
+            <div key={i.key} data-testid="waiting-proposal">
+              <ProposalRow proposal={i.proposal} mobile={false} onDone={(d) => finish(i.key, d.line)} onStale={refresh} />
+            </div>
+          ),
+        )
+      )}
+      {more > 0 && (
+        <button type="button" data-testid="waiting-more" onClick={() => setExpanded(true)} style={moreBtn}>
+          {more} more
+        </button>
+      )}
+      {Object.entries(done).map(([key, line]) => (
+        <div key={key} data-testid="waiting-done" style={{ fontSize: 13, color: '#166534', padding: '4px 0' }}>
+          {line}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Standalone card (fetches on its own). */
+export function WaitingForYou({ mapId }: { mapId: string }) {
+  const user = useMindmapStore((s) => s.user);
+  const waiting = useWaiting(mapId);
+  if (!user) return null;
+  return (
     <Card title="Waiting for you">
-      <div data-testid="waiting-for-you">
-        {loading ? (
-          <Muted>Loading…</Muted>
-        ) : items.length === 0 ? (
-          <Muted>Nothing waiting for you.</Muted>
-        ) : (
-          shown.map((i) =>
-            i.kind === 'ask' ? (
-              <div key={i.key} data-testid="waiting-ask">
-                <AskCard
-                  row={i.row}
-                  mapId={mapId}
-                  scope={null}
-                  by={by}
-                  readOnly={false}
-                  result={failed[i.key] ?? null}
-                  onResult={(_id, res) =>
-                    res.ok ? finish(i.key, `✓ Answered: ${i.row.ask.title || i.row.ask.question.split('\n')[0]}`) : setFailed((f) => ({ ...f, [i.key]: res }))
-                  }
-                />
-              </div>
-            ) : (
-              <div key={i.key} data-testid="waiting-proposal">
-                <ProposalRow proposal={i.proposal} mobile={false} onDone={(d) => finish(i.key, d.line)} onStale={() => setPoll((n) => n + 1)} />
-              </div>
-            ),
-          )
-        )}
-        {more > 0 && (
-          <button type="button" data-testid="waiting-more" onClick={() => setExpanded(true)} style={moreBtn}>
-            {more} more
-          </button>
-        )}
-        {Object.entries(done).map(([key, line]) => (
-          <div key={key} data-testid="waiting-done" style={{ fontSize: 13, color: '#166534', padding: '4px 0' }}>
-            {line}
-          </div>
-        ))}
-      </div>
+      <WaitingList mapId={mapId} waiting={waiting} />
     </Card>
   );
 }

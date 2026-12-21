@@ -11,10 +11,10 @@
  * "Draft outcome notes" runs the AI now (the map's AI policy); finished
  * credited ideas are also drafted for on their own.
  */
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { OutcomeDraft } from '@mindblown/core';
 import * as api from './api.js';
-import { Card, Muted } from './DigestView.js';
+import { Muted } from './DigestView.js';
 
 const btn = {
   border: '1px solid #cbd5e1',
@@ -91,11 +91,18 @@ function DraftRow({ mapId, draft, onDone }: { mapId: string; draft: OutcomeDraft
   );
 }
 
-export function OutcomeDrafts({ mapId }: { mapId: string }) {
+export interface OutcomeDraftsState {
+  drafts: OutcomeDraft[] | null;
+  error: string | null;
+  setError: (e: string | null) => void;
+  setDrafts: React.Dispatch<React.SetStateAction<OutcomeDraft[] | null>>;
+  load: () => Promise<unknown>;
+}
+
+/** The drafts waiting for the owner — My page counts them on its summary row. Nothing is fetched when `enabled` is false. */
+export function useOutcomeDrafts(mapId: string, enabled: boolean): OutcomeDraftsState {
   const [drafts, setDrafts] = useState<OutcomeDraft[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [running, setRunning] = useState(false);
-  const [summary, setSummary] = useState<string | null>(null);
 
   const load = useCallback(
     (cancelled: () => boolean = () => false) =>
@@ -107,15 +114,23 @@ export function OutcomeDrafts({ mapId }: { mapId: string }) {
   );
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     setDrafts(null);
     setError(null);
-    setSummary(null);
     void load(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [load]);
+  }, [load, enabled]);
+
+  return { drafts, error, setError, setDrafts, load: () => load() };
+}
+
+export function OutcomeDrafts({ mapId, state }: { mapId: string; state: OutcomeDraftsState }) {
+  const { drafts, error, setError, setDrafts, load } = state;
+  const [running, setRunning] = useState(false);
+  const [summary, setSummary] = useState<string | null>(null);
 
   const run = async () => {
     setRunning(true);
@@ -135,7 +150,7 @@ export function OutcomeDrafts({ mapId }: { mapId: string }) {
   };
 
   return (
-    <Card title="Outcome notes to review">
+    <div>
       <p style={{ margin: '0 0 8px', fontSize: 13, color: '#64748b' }}>
         The AI drafts how what was built differs from an idea-giver's idea. They see it only after you approve it.
       </p>
@@ -155,6 +170,6 @@ export function OutcomeDrafts({ mapId }: { mapId: string }) {
         </button>
         {summary && <span data-testid="outcome-draft-summary" style={{ fontSize: 13, color: '#475569' }}>{summary}</span>}
       </div>
-    </Card>
+    </div>
   );
 }

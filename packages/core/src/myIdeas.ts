@@ -50,6 +50,8 @@ export interface MyIdeaRow {
   /** What the idea grew into — its child nodes, each with its own state. */
   children: { id: string; text: string; state: IdeaState }[];
   deletedAt: string | null;
+  /** When the idea was written down — My page lists each state newest first. */
+  createdAt: string | null;
 }
 
 type IdeaNode = Pick<
@@ -68,7 +70,7 @@ type IdeaNode = Pick<
   | 'externalLinks'
   | 'deletedAt'
 > &
-  Partial<Pick<Node, 'parked' | 'linkedPr' | 'ideaOutcomeNote' | 'ideaOutcomeNoteSource'>>;
+  Partial<Pick<Node, 'parked' | 'linkedPr' | 'ideaOutcomeNote' | 'ideaOutcomeNoteSource' | 'createdAt'>>;
 
 export interface MyIdeasContext {
   statusWorkflow: StatusDef[];
@@ -202,6 +204,7 @@ export function myIdeas(nodes: IdeaNode[], userId: string, ctx: MyIdeasContext):
         prs: ideaPrs(n),
         children: kids(n).map((c) => ({ id: c.id, text: c.text, state: stateOf(c) })),
         deletedAt: n.deletedAt,
+        createdAt: n.createdAt ?? null,
       };
     });
 }
