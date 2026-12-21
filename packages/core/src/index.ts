@@ -846,8 +846,8 @@ export { isStatusQuestion, statusQueryTerms, matchStatusNodes, statusLabel, rend
 export type { StatusNode, StatusMatch } from './statusAsk.js';
 // My page 6/7: one box — an idea lands in later credited to the viewer, a question goes to the wiki Ask
 export {
-  IDEAS_PARENT,
   IDEA_TAG,
+  IDEA_DAILY_LIMIT,
   IDEA_MAX_CHARS,
   IDEA_ADDED_TEXT,
   WHERE_ANSWER_RULES,

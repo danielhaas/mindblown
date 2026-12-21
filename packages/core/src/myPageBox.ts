@@ -3,8 +3,9 @@
  * and the reader's chat with origin 'my-page', routes/ai.ts).
  *
  * The person types one thing. It is either
- *   - an idea: a node under "Ideas" (made below the root on first use),
- *     parked — later, outside every version — and reported by the viewer;
+ *   - an idea: filed through the ticket intake below the root, parked —
+ *     later, outside every version — and reported by the viewer (an
+ *     idea-giver, or anyone with edit; at most IDEA_DAILY_LIMIT a day);
  *   - a question: the wiki Ask (surface 'showcase'), drawing on the docs
  *     and the map; a "Where is X?" gets the map's matching tickets up front
  *     and answers with links to them.
@@ -15,13 +16,13 @@
 
 export type OneBoxKind = 'idea' | 'question';
 
-/** The parent the ideas hang under, made below the root on first use. */
-export const IDEAS_PARENT = 'Ideas';
-/** The tag on that parent and on every idea from My page. */
+/** The tag on every idea from My page. */
 export const IDEA_TAG = 'idea';
 /** The longest idea the box takes. */
 export const IDEA_MAX_CHARS = 4_000;
 const IDEA_TITLE_CHARS = 100;
+/** The most ideas one person adds on one map in a day (the last 24 hours). */
+export const IDEA_DAILY_LIMIT = 20;
 
 /** What My page says once an idea is in. */
 export const IDEA_ADDED_TEXT = 'Added to later, credited to you. It comes up when the owner reviews the later list.';

@@ -1,13 +1,14 @@
 /**
  * My page 6/7 — the real routes plugin, the service stubbed. What the route
- * owns: view is enough to add an idea and to read the timing, the caller is
- * the one credited, no access → 403, error → status.
+ * owns: an idea-giver (view + the flag) or an editor adds an idea, a plain
+ * viewer gets 403; view is enough to read the timing; the caller is the one
+ * credited; no access → 403; error → status (429 after the day's ideas).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 const MAP = 'mmmm-mmmm';
-const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null> }));
+const state = vi.hoisted(() => ({ perm: {} as Record<string, string | null>, ideaGiver: false }));
 const svc = vi.hoisted(() => ({ addIdea: vi.fn(), askTiming: vi.fn() }));
 
 vi.mock('../../services/myPageIdea.js', () => {
@@ -28,6 +29,13 @@ vi.mock('../../services/myPageIdea.js', () => {
 });
 vi.mock('../../db/permissions.js', () => ({
   getPermission: async (mapId: string) => state.perm[mapId] ?? null,
+  getMyAccess: async (mapId: string) => ({
+    permission: state.perm[mapId] ?? null,
+    roleLabel: null,
+    invitedByName: null,
+    welcome: false,
+    ideaGiver: state.ideaGiver,
+  }),
   hasPermission: (actual: string | null, required: string) => {
     const rank: Record<string, number> = { view: 1, edit: 2, admin: 3 };
     return actual != null && rank[actual] >= rank[required];
@@ -51,12 +59,13 @@ async function buildApp(): Promise<FastifyInstance> {
 beforeEach(() => {
   userId = 'u1';
   state.perm = { [MAP]: 'view' };
+  state.ideaGiver = true;
   svc.addIdea.mockReset();
   svc.askTiming.mockReset();
 });
 
 describe('POST /api/maps/:id/my-page/ideas', () => {
-  it('view is enough; the caller is credited', async () => {
+  it('an idea-giver with view adds one; the caller is credited', async () => {
     svc.addIdea.mockResolvedValue({ node: { id: 'n1', text: 'Dark mode', parentId: 'p' } });
     const app = await buildApp();
     const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/my-page/ideas`, payload: { text: 'Dark mode' } });
@@ -83,7 +92,45 @@ describe('POST /api/maps/:id/my-page/ideas', () => {
   });
 });
 
+describe('POST /api/maps/:id/my-page/ideas — who may write', () => {
+  it('a plain viewer (not an idea-giver) gets 403 and nothing is written', async () => {
+    state.ideaGiver = false;
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/my-page/ideas`, payload: { text: 'Dark mode' } });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.message).toMatch(/idea-giver/);
+    expect(svc.addIdea).not.toHaveBeenCalled();
+  });
+
+  it('edit (or admin) is enough without the flag', async () => {
+    state.ideaGiver = false;
+    svc.addIdea.mockResolvedValue({ node: { id: 'n1', text: 'Dark mode', parentId: 'r' } });
+    const app = await buildApp();
+    for (const perm of ['edit', 'admin']) {
+      state.perm = { [MAP]: perm };
+      const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/my-page/ideas`, payload: { text: 'Dark mode' } });
+      expect(res.statusCode).toBe(201);
+    }
+    expect(svc.addIdea).toHaveBeenCalledTimes(2);
+  });
+
+  it("past the day's limit: 429 with the service's plain message", async () => {
+    svc.addIdea.mockRejectedValue(new MyPageIdeaError(429, 'TOO_MANY_IDEAS', 'You have added 20 ideas to this map today.'));
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/my-page/ideas`, payload: { text: 'One more' } });
+    expect(res.statusCode).toBe(429);
+    expect(res.json().error).toEqual({ code: 'TOO_MANY_IDEAS', message: 'You have added 20 ideas to this map today.' });
+  });
+});
+
 describe('GET /api/maps/:id/my-page/ask-timing', () => {
+  it('a plain viewer reads it', async () => {
+    state.ideaGiver = false;
+    svc.askTiming.mockResolvedValue({ policy: 'any', typicalMs: null, samples: 0 });
+    const app = await buildApp();
+    expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/my-page/ask-timing` })).statusCode).toBe(200);
+  });
+
   it('returns the measured time', async () => {
     svc.askTiming.mockResolvedValue({ policy: 'local', typicalMs: 42_000, samples: 5 });
     const app = await buildApp();

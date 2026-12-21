@@ -4,7 +4,7 @@
  * One input. What it is — an idea or a question — is guessed from the text
  * (guessOneBoxKind) and shown as a toggle the person flips before sending:
  *
- *   - Idea → POST …/my-page/ideas: a node under "Ideas", parked (later,
+ *   - Idea → POST …/my-page/ideas: through the ticket intake, below the root, parked (later,
  *     outside every version), credited to the person. Said in words:
  *     "Added to later, credited to you. It comes up when the owner reviews
  *     the later list."

@@ -1,9 +1,12 @@
 /**
- * My page 6/7 (services/myPageIdea): an idea typed in the one box becomes a
- * node under "Ideas", parked (later) and outside every version — even on a
+ * My page 6/7 (services/myPageIdea): an idea typed in the one box goes
+ * through the ticket intake (services/ticketIntake) and becomes a node
+ * below the root, parked (later) and outside every version — even on a
  * map whose gate gives new nodes the active version — reported by the
- * person who typed it; and how long a question takes, measured from the
- * map's kept Asks. End to end on PGlite.
+ * person who typed it, stamped by the map's trust policy (an idea-giver
+ * who is not trusted: proposed); at most IDEA_DAILY_LIMIT a day; and how
+ * long a question takes, measured from the map's kept Asks. End to end on
+ * PGlite.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
@@ -13,9 +16,9 @@ vi.mock('../../db/connection.js', async () =>
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
 vi.mock('../../ai/embeddings.js', () => ({ scheduleEmbedNode: vi.fn() }));
 
-import { IDEA_TAG } from '@mindblown/core';
+import { IDEA_DAILY_LIMIT, IDEA_TAG } from '@mindblown/core';
 import { db } from '../../db/connection.js';
-import { users, workspaces, maps, nodes, versions, readerAsks } from '../../db/schema.js';
+import { users, workspaces, maps, nodes, versions, readerAsks, mapPermissions } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import { addIdea, askTiming, MyPageIdeaError } from '../myPageIdea.js';
 import { broadcast } from '../../ws.js';
@@ -29,6 +32,8 @@ async function seed() {
   const [v1] = await db.insert(versions).values({ workspaceId: ws.id, mapId: map.id, name: 'V1', status: 'active', sortOrder: 1 }).returning();
   await db.update(maps).set({ dispatchGate: [v1.id] }).where(eq(maps.id, map.id));
   const [root] = await db.insert(nodes).values({ mapId: map.id, text: 'root', createdBy: owner.id }).returning();
+  // My page 1/7: the giver views the map and is flagged idea-giver.
+  await db.insert(mapPermissions).values({ mapId: map.id, userId: giver.id, permission: 'view', ideaGiver: true });
   return { owner, giver, map, root, v1 };
 }
 
@@ -40,30 +45,51 @@ describe('addIdea', () => {
     vi.clearAllMocks();
   });
 
-  it('files the idea under "Ideas": later (parked, no version), credited to the person who typed it', async () => {
+  it('files the idea below the root: later (parked, no version), credited to the person who typed it, proposed', async () => {
     const { giver, map, root } = await seed();
     const out = await addIdea(map.id, giver.id, { text: '  Export the map as PDF\nWith the logo on top.  ' });
     expect(out.node.text).toBe('Export the map as PDF');
+    expect(out.node.parentId).toBe(root.id);
 
     const idea = await row(out.node.id);
     expect(idea.parked).toBe(true);
     expect(idea.versionId).toBeNull();
+    expect(idea.createdBy).toBe(giver.id);
     expect(idea.reportedBy).toEqual({ kind: 'user', userId: giver.id });
     expect(idea.tags).toContain(IDEA_TAG);
     expect(String(idea.description)).toContain('With the logo on top.');
-
-    const parent = await row(idea.parentId!);
-    expect(parent.text).toBe('Ideas');
-    expect(parent.parentId).toBe(root.id);
-    expect(parent.parked).toBe(true);
-    expect(parent.versionId).toBeNull();
+    // The trust policy's stamp: an idea-giver is not trusted, so the fleet never takes it on its own.
+    expect((idea.approval as { state: string } | null)?.state).toBe('proposed');
     expect(broadcast).toHaveBeenCalledWith(map.id, expect.objectContaining({ type: 'node:created' }));
 
-    // The next idea reuses the parent; a one-line idea has no description.
+    // No "Ideas" parent is made; a one-line idea has no description.
     const second = await addIdea(map.id, giver.id, { text: 'Dark mode' });
     const s = await row(second.node.id);
-    expect(s.parentId).toBe(parent.id);
+    expect(s.parentId).toBe(root.id);
     expect(s.description).toBeNull();
+    expect(await db.select().from(nodes).where(eq(nodes.mapId, map.id))).toHaveLength(3);
+  });
+
+  it('the stamp follows the reporter: the owner\'s idea is approved, nothing held', async () => {
+    const { owner, map } = await seed();
+    const out = await addIdea(map.id, owner.id, { text: 'Faster search' });
+    const idea = await row(out.node.id);
+    expect((idea.approval as { state: string } | null)?.state).toBe('approved');
+    expect(idea.tags).toEqual([IDEA_TAG]);
+  });
+
+  it(`at most ${IDEA_DAILY_LIMIT} ideas per person per map a day: then 429 with a plain message`, async () => {
+    const { owner, giver, map } = await seed();
+    for (let i = 0; i < IDEA_DAILY_LIMIT; i++) await addIdea(map.id, giver.id, { text: `Idea ${i}` });
+    await expect(addIdea(map.id, giver.id, { text: 'One more' })).rejects.toMatchObject({
+      status: 429,
+      message: expect.stringMatching(/tomorrow/),
+    });
+    // Someone else on the same map is not affected.
+    await expect(addIdea(map.id, owner.id, { text: 'Mine' })).resolves.toBeTruthy();
+    // Yesterday's ideas no longer count.
+    await db.update(nodes).set({ createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) }).where(eq(nodes.createdBy, giver.id));
+    await expect(addIdea(map.id, giver.id, { text: 'Next day' })).resolves.toBeTruthy();
   });
 
   it('refuses an empty or too long idea, and a map without a root', async () => {

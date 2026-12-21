@@ -3655,7 +3655,7 @@ export function askShowcaseOwner(mapId: string, question: string, context?: stri
   return request(`/api/maps/${mapId}/showcase/questions`, { method: 'POST', body: JSON.stringify({ question, context: context ?? undefined }) });
 }
 
-/** My page 6/7: "I have an idea" — a parked (later) node under "Ideas", credited to the caller (view is enough). */
+/** My page 6/7: "I have an idea" — a parked (later) node through the ticket intake, credited to the caller (an idea-giver or edit; 20 a day). */
 export function addMyPageIdea(mapId: string, text: string): Promise<{ node: { id: string; text: string; parentId: string | null } }> {
   return request(`/api/maps/${mapId}/my-page/ideas`, { method: 'POST', body: JSON.stringify({ text }) });
 }

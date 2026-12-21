@@ -23,14 +23,13 @@ import {
   type IntakeContext,
 } from '../ai/intake.js';
 import { forgeLinkOf } from '../ai/intakeExisting.js';
-import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
+import { createIntakeNode } from '../services/ticketIntake.js';
 import {
   commentOnExisting,
   reopenExisting,
   ExistingNotFoundError,
   type ExistingActionResult,
 } from '../services/intakeActions.js';
-import * as events from '../db/events.js';
 import { createForgeIssueForNode, NoForgeIntegrationError, type IssueAuthor } from '../services/forgeIssue.js';
 import { getMapForgeKind } from '../lib/githubContext.js';
 import { guardMapIdInPayload } from '../lib/mapAccess.js';
@@ -1565,50 +1564,29 @@ Parent node: "${parentNode.text}"`;
       description = `${description}\n\n_Related: ${label}_`.trim();
     }
 
-    // Wrong-map guard: a draft naming another map's repo is still created,
-    // held from the fleet, and the answer says where it belongs.
+    // The intake's create step (services/ticketIntake): the wrong-map guard
+    // (a draft naming another map's repo is still created, held from the
+    // fleet, and the answer says where it belongs), the reporter, the event.
     const intakeTags = Array.isArray(d.tags) ? d.tags.filter((t) => typeof t === 'string' && t.trim()) : undefined;
-    const misfiled = await detectMisfiled({ text: d.title, description }, body.mapId, (req as any).userId).catch(() => null);
     let node: CoreNode;
+    let misfiled: Awaited<ReturnType<typeof createIntakeNode>>['misfiled'];
+    let versionDefault: Awaited<ReturnType<typeof createIntakeNode>>['versionDefault'];
     try {
-      node = await nodeDb.createNode({
+      ({ node, misfiled, versionDefault } = await createIntakeNode({
         mapId: body.mapId,
         parentId: d.parentId,
-        text: d.title.trim(),
-        createdBy: userId,
-        // The user who accepted the intake draft (#490).
-        reportedBy: userReporter((req as any).userId),
+        title: d.title,
         description: description || undefined,
+        userId,
         priority: d.priority ?? undefined,
         versionId: d.versionId ?? undefined,
         phaseId: d.phaseId ?? undefined,
-        tags: misfiled ? withMisfiledHold(intakeTags) : intakeTags,
+        tags: intakeTags,
         effortEstimate,
-      });
+      }));
     } catch (err: any) {
       return reply.status(400).send({ error: { code: 'CREATE_FAILED', message: err.message } });
     }
-    // The gate default ("added to V1"), read before node is replaced below.
-    const versionDefault = nodeDb.versionDefaultOf(node);
-    broadcast(body.mapId, { type: 'node:created', node });
-    scheduleEmbedNode(node.id);
-    // Same change-history row the REST create writes (the lint sync pack
-    // flags nodes without one).
-    events
-      .recordEvent({
-        mapId: body.mapId,
-        nodeId: node.id,
-        userId,
-        eventType: 'node.created',
-        newValue: {
-          parentId: node.parentId,
-          text: node.text,
-          effortEstimate: node.effortEstimate ?? null,
-          priority: node.priority ?? null,
-          source: 'ticket_intake',
-        },
-      })
-      .catch(() => {});
 
     // Finish-to-start on each dependency the user kept. A bad id is the
     // user's edit, not a reason to lose the node — report and continue.
