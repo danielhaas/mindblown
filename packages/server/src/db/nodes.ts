@@ -355,6 +355,10 @@ export interface CreateNodeInput {
   estimateSource?: 'ai' | null;
   /** 'ai' = the description is a brief drafted by AI. */
   descriptionSource?: 'ai' | null;
+  /** How what was built differs from the idea, and why (My page 2/7). */
+  ideaOutcomeNote?: string | null;
+  /** 'ai' = the outcome note is an AI draft a person has not approved. */
+  ideaOutcomeNoteSource?: 'ai' | null;
   percentComplete?: number;
   status?: string;
   priority?: Priority;
@@ -516,6 +520,8 @@ export async function createNode(
       effortEstimate: input.effortEstimate ?? null,
       estimateSource: input.effortEstimate != null && input.estimateSource === 'ai' ? 'ai' : null,
       descriptionSource: input.description != null && input.descriptionSource === 'ai' ? 'ai' : null,
+      ideaOutcomeNote: input.ideaOutcomeNote ?? null,
+      ideaOutcomeNoteSource: input.ideaOutcomeNote != null && input.ideaOutcomeNoteSource === 'ai' ? 'ai' : null,
       percentComplete,
       status: input.status ?? null,
       priority: input.priority ?? null,
@@ -728,6 +734,19 @@ export function descriptionSourceUpdate(input: Pick<UpdateNodeInput, 'descriptio
   return undefined;
 }
 
+/**
+ * The idea_outcome_note_source an update writes, or undefined for "leave it".
+ * Same rule as the description: an explicit value wins; otherwise writing
+ * the note makes it a person's (null).
+ */
+export function ideaOutcomeNoteSourceUpdate(
+  input: Pick<UpdateNodeInput, 'ideaOutcomeNote' | 'ideaOutcomeNoteSource'>,
+): 'ai' | null | undefined {
+  if (input.ideaOutcomeNoteSource !== undefined) return input.ideaOutcomeNoteSource === 'ai' ? 'ai' : null;
+  if (input.ideaOutcomeNote !== undefined) return null;
+  return undefined;
+}
+
 export interface UpdateNodeInput {
   text?: string;
   description?: unknown;
@@ -746,6 +765,10 @@ export interface UpdateNodeInput {
    * as a person's. Omitted while description is written = null.
    */
   descriptionSource?: 'ai' | null;
+  /** How what was built differs from the idea, and why (My page 2/7). */
+  ideaOutcomeNote?: string | null;
+  /** 'ai' = an AI draft; null = a person's. Omitted while the note is written = null. */
+  ideaOutcomeNoteSource?: 'ai' | null;
   actualEffort?: number | null;
   percentComplete?: number | null;
   status?: string | null;
@@ -949,6 +972,9 @@ export async function updateNode(
   if (source !== undefined) updates.estimateSource = source;
   const descSource = descriptionSourceUpdate(input);
   if (descSource !== undefined) updates.descriptionSource = descSource;
+  if (input.ideaOutcomeNote !== undefined) updates.ideaOutcomeNote = input.ideaOutcomeNote;
+  const outcomeSource = ideaOutcomeNoteSourceUpdate(input);
+  if (outcomeSource !== undefined) updates.ideaOutcomeNoteSource = outcomeSource;
   if (input.actualEffort !== undefined) updates.actualEffort = input.actualEffort;
   if (input.percentComplete !== undefined) updates.percentComplete = input.percentComplete;
   if (input.status !== undefined) updates.status = input.status;

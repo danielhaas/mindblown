@@ -1230,6 +1230,16 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`
     ALTER TABLE maps ADD COLUMN IF NOT EXISTS ai_brief_drafts BOOLEAN NOT NULL DEFAULT TRUE
   `);
+
+  // ── Idea outcome note (My page 2/7, 21.12.2026) ─────────────────
+  // One line on how what was built differs from the idea, and why;
+  // its source 'ai' = a draft a person has not approved yet.
+  await db.execute(sql`
+    ALTER TABLE nodes ADD COLUMN IF NOT EXISTS idea_outcome_note TEXT
+  `);
+  await db.execute(sql`
+    ALTER TABLE nodes ADD COLUMN IF NOT EXISTS idea_outcome_note_source TEXT
+  `);
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS brief_drafts (
       node_id UUID PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,

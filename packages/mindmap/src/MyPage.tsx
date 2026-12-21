@@ -4,8 +4,8 @@
  *
  * The project in one line (the map description's first sentence), its
  * finish line (the active version from the same release forecast the
- * Overview reads) and the map one click away. The empty slots below are
- * where My page 2/7, 5/7 and 6/7 land.
+ * Overview reads) and the map one click away. "Your ideas" (2/7,
+ * YourIdeas.tsx) comes first. The empty slots below are where 5/7 and 6/7 land.
  */
 import { useEffect, useState } from 'react';
 import { useMindmapStore } from './store.js';
@@ -13,6 +13,7 @@ import * as api from './api.js';
 import type { ReleaseForecastResponse } from './api.js';
 import { finishLineRelease, finishLineText, firstSentence } from './landing.js';
 import { Shell, Card, Muted } from './DigestView.js';
+import { YourIdeas } from './YourIdeas.js';
 
 export function MyPage() {
   const currentMapId = useMindmapStore((s) => s.currentMapId);
@@ -47,6 +48,8 @@ export function MyPage() {
       </header>
 
       <div style={{ display: 'grid', gap: 16 }}>
+        {currentMapId && <YourIdeas mapId={currentMapId} />}
+
         <Card title="Finish line">
           {error ? (
             <div style={{ fontSize: 13, color: '#b91c1c' }}>{error}</div>
@@ -61,8 +64,7 @@ export function MyPage() {
           )}
         </Card>
 
-        {/* Slots for My page 2/7, 5/7 and 6/7 — empty until those land. */}
-        <section data-slot="my-page-2" />
+        {/* Slots for My page 5/7 and 6/7 — empty until those land. */}
         <section data-slot="my-page-5" />
         <section data-slot="my-page-6" />
 

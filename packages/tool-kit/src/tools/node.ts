@@ -42,6 +42,16 @@ export const createNodeTool = defineTool({
       .nullable()
       .optional()
       .describe("'ai' marks the description as a brief drafted by AI (the brief-draft job writes it for ready tickets that had none); null accepts it as a person's. Writing description without this field makes it a person's."),
+    ideaOutcomeNote: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("One line for the person who had the idea: how what was built differs from it, and why. A done or in-progress node with a note shows as \"built differently\" on their My page."),
+    ideaOutcomeNoteSource: z
+      .enum(['ai'])
+      .nullable()
+      .optional()
+      .describe("'ai' marks the outcome note as an AI draft (hidden from My page until a person approves it); null approves it as a person's. Writing ideaOutcomeNote without this field makes it a person's."),
     percentComplete: z.number().optional().describe('Percent complete (0-100). A leaf set to a done status is 100 % — leave this out, or send 100.'),
     priority: z.enum(['P0', 'P1', 'P2', 'P3']).optional().describe('Priority level'),
     status: z.string().optional().describe("Status (must match map's status workflow)"),
@@ -194,6 +204,16 @@ export const updateNodeTool = defineTool({
       .nullable()
       .optional()
       .describe("'ai' marks the description as a brief drafted by AI (the brief-draft job writes it for ready tickets that had none); null accepts it as a person's. Writing description without this field makes it a person's."),
+    ideaOutcomeNote: z
+      .string()
+      .nullable()
+      .optional()
+      .describe("One line for the person who had the idea: how what was built differs from it, and why. A done or in-progress node with a note shows as \"built differently\" on their My page. null clears it."),
+    ideaOutcomeNoteSource: z
+      .enum(['ai'])
+      .nullable()
+      .optional()
+      .describe("'ai' marks the outcome note as an AI draft (hidden from My page until a person approves it); null approves it as a person's. Writing ideaOutcomeNote without this field makes it a person's."),
     percentComplete: z.number().nullable().optional().describe('Percent complete (0-100). A leaf set to a done status is 100 % — leave this out, or send 100.'),
     status: z.string().nullable().optional().describe('Status'),
     blockedReason: z
