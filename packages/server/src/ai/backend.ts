@@ -14,6 +14,7 @@ import * as askDocs from '../services/askDocs.js';
 import * as readerAsks from '../services/readerAsks.js';
 import * as docsFill from '../services/docsFill.js';
 import * as wikiSetup from '../services/wikiSetup.js';
+import * as wikiBookmarks from '../services/wikiBookmarks.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, pageDecisions, parseTickWindow, searchDecisions, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -415,6 +416,12 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       return ready;
     },
     startDocsFill: (mapId) => docsFill.startDocsFill(mapId, userId),
+    // Wiki bookmarks: the chat's user's own list (2/3) and the team's (3/3) — the same
+    // service as REST, which asks edit on the map for a team bookmark.
+    listWikiBookmarks: (mapId) => wikiBookmarks.listWikiBookmarks(mapId, userId),
+    bookmarkWikiPage: (mapId, input) => wikiBookmarks.addWikiBookmark(mapId, userId, input),
+    removeWikiBookmark: (mapId, bookmarkId) => wikiBookmarks.removeWikiBookmark(mapId, userId, bookmarkId),
+    updateWikiBookmark: (mapId, bookmarkId, input) => wikiBookmarks.updateWikiBookmark(mapId, userId, bookmarkId, input),
     async getWikiSetup(mapId) {
       const status = await wikiSetup.wikiSetupStatus(mapId);
       if (!status) throw new Error(`Map ${mapId} not found`);
@@ -999,6 +1006,7 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   'listPeople',
   // Reader questions (#811): services/readerAsks scopes them — admin all, else the person's own.
   'listReaderAsks',
+  'listWikiBookmarks',
 ]);
 
 /**
@@ -1013,6 +1021,11 @@ export const CHAT_BACKEND_VIEW_WRITE_METHODS: ReadonlySet<keyof ToolBackend> = n
   'supportProposal',
   // A person's own People entry (Onboarding 6/6).
   'setMyPeopleEntry',
+  // A reader's own wiki bookmarks (Wiki bookmarks 2/3); a team one (3/3) — the
+  // service asks edit on the map for those, as REST does.
+  'bookmarkWikiPage',
+  'removeWikiBookmark',
+  'updateWikiBookmark',
 ]);
 
 /** Backend methods that need admin on the map — what REST asks for the same action. */

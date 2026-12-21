@@ -339,3 +339,33 @@ describe('isNavChange', () => {
     expect(isNavChange(state(), state(patch))).toBe(false);
   });
 });
+
+describe('wiki section (at)', () => {
+  it('round-trips with a page on the wiki', () => {
+    const s = state({ map: 'm', view: 'wiki', page: 'docs/a.md', at: 'set-up' });
+    const search = serializeUrlState('', s);
+    expect(search).toBe('?map=m&view=wiki&page=docs%2Fa.md&at=set-up');
+    expect(parseUrlState(search)).toEqual(s);
+  });
+
+  it('absent stays absent', () => {
+    const s = state({ map: 'm', view: 'wiki', page: 'docs/a.md' });
+    expect(serializeUrlState('', s)).toBe('?map=m&view=wiki&page=docs%2Fa.md');
+    expect(parseUrlState('?map=m&view=wiki&page=docs%2Fa.md').at).toBeNull();
+  });
+
+  it('is dropped off the wiki and on a tour', () => {
+    expect(parseUrlState('?map=m&view=list&at=x').at).toBeNull();
+    expect(parseUrlState('?map=m&view=wiki&tour=showcase&at=x').at).toBeNull();
+    expect(serializeUrlState('', state({ view: 'list', at: 'x' }))).toBe('?view=list');
+    expect(serializeUrlState('?at=old', state({ view: 'wiki', tour: 'showcase', at: 'x' }))).toBe('?view=wiki&tour=showcase');
+  });
+
+  it('is not navigation: a section change replaces the history entry', () => {
+    expect(isNavChange(state({ view: 'wiki', at: 'a' }), state({ view: 'wiki', at: 'b' }))).toBe(false);
+  });
+
+  it('survives validation (the page checks it)', () => {
+    expect(validateUrlState(state({ view: 'wiki', at: 'x' }), ctx()).at).toBe('x');
+  });
+});

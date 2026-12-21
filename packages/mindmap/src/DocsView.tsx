@@ -90,6 +90,7 @@ import {
   type ShowcaseView as ShowcaseData,
   type WikiFreshness,
   type WikiPageLink,
+  type WikiBookmark,
 } from '@mindblown/core';
 import {
   clearQueuedDoc,
@@ -104,7 +105,10 @@ import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 import { ShowcaseView } from './ShowcaseView.js';
 import { isOpenTour, pickAudience, readStoredAudience, tourEntries } from './showcase.js';
-import { TOUR_DEFAULT } from './urlState.js';
+import { TOUR_DEFAULT, serializeUrlState } from './urlState.js';
+import { readStoreUrlState } from './useUrlState.js';
+import { showToast } from './toast.js';
+import { BookmarkStar, MyBookmarks, PinButton, StartHere, StartHereLinks, useWikiBookmarks, WikiBookmarksContext, WIKI_BOOKMARKS_CSS } from './WikiBookmarks.js';
 import { DocsFillButton } from './DocsFillButton.js';
 import { WikiSetupCard } from './WikiSetupCard.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong, WaitingFixBadge } from './ShowcaseWrong.js';
@@ -278,6 +282,8 @@ export function DocsView() {
   const [list, setList] = useState<api.RepoDocsList | null>(null);
   const [listError, setListError] = useState<{ code?: string; message: string } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // Wiki bookmarks: the reader's own "My bookmarks" (2/3) and the team's "Start here" (3/3).
+  const bookmarks = useWikiBookmarks(mapId);
   const [doc, setDoc] = useState<api.RepoDocText | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
@@ -465,9 +471,9 @@ export function DocsView() {
     setListError(null);
     // A link from another tab (Showcase "Where this lives") names the doc to open.
     const queued = mapId ? queuedDoc(mapId) : null;
-    pendingHash.current = queued?.hash ?? null;
-    // A deep link (`?page=`) names the page too.
+    // A deep link (`?page=`) names the page too, and maybe its section (`?at=`).
     const linked = useMindmapStore.getState().wikiPage;
+    pendingHash.current = queued ? queued.hash : useMindmapStore.getState().wikiAt;
     deepLinked.current = !!(queued || linked || useMindmapStore.getState().wikiTour !== null);
     wrotePage.current = linked;
     setSelected(queued?.path ?? linked ?? saved?.path ?? done?.path ?? null);
@@ -628,6 +634,7 @@ export function DocsView() {
     const target = storePage ?? home;
     if (target !== selected && leaveRef.current()) {
       setDocError(null);
+      pendingHash.current = useMindmapStore.getState().wikiAt;
       setSelected(target);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -856,7 +863,7 @@ export function DocsView() {
       a: ({ node: _node, href, children, ...props }) => {
         if (href?.startsWith('#')) {
           return (
-            <a {...props} href={href} onClick={(e) => { e.preventDefault(); scrollToAnchor(bodyRef.current, href.slice(1)); }}>
+            <a {...props} href={href} onClick={(e) => { e.preventDefault(); goToSection(bodyRef.current, href.slice(1)); }}>
               {children}
             </a>
           );
@@ -871,7 +878,7 @@ export function DocsView() {
               onClick={(e) => {
                 e.preventDefault();
                 if (target.path === live.current.doc?.path) {
-                  if (target.hash) scrollToAnchor(bodyRef.current, target.hash);
+                  if (target.hash) goToSection(bodyRef.current, target.hash);
                   return;
                 }
                 // A link clicked in the editor's preview leaves the draft too.
@@ -1106,6 +1113,12 @@ export function DocsView() {
     };
     return {
       ...components,
+      // Every heading: a link icon that copies a link to its section (Wiki bookmarks 1/3)
+      // and a star that bookmarks it (2/3).
+      h1: ({ node: _node, children, ...props }) => <h1 {...props}>{children}{props.id && <SectionTools id={props.id} />}</h1>,
+      h2: ({ node: _node, children, ...props }) => <h2 {...props}>{children}{props.id && <SectionTools id={props.id} />}</h2>,
+      h3: ({ node: _node, children, ...props }) => <h3 {...props}>{children}{props.id && <SectionTools id={props.id} />}</h3>,
+      h4: ({ node: _node, children, ...props }) => <h4 {...props}>{children}{props.id && <SectionTools id={props.id} />}</h4>,
       p: ({ node, children, ...props }) => (
         <>
           <p {...props}>{children}</p>
@@ -1127,6 +1140,14 @@ export function DocsView() {
       ),
     };
   }, [components]);
+  const docPathOnScreen = doc?.path ?? null;
+  const bookmarksCtx = useMemo(() => ({ ...bookmarks, docPath: docPathOnScreen, canEdit }), [bookmarks, docPathOnScreen, canEdit]);
+  const pageLabel = () => (doc ? titles.get(doc.path) ?? doc.path.split('/').pop()!.replace(/\.(md|markdown)$/i, '') : '');
+  const openBookmark = (b: WikiBookmark) => {
+    // A heading no longer there leaves the page at the top.
+    bodyRef.current?.scrollTo({ top: 0 });
+    void openFromAsk(b.docPath, b.headingId);
+  };
 
   if (listError) {
     const noRepo = listError.code === 'NO_REPO';
@@ -1210,6 +1231,7 @@ export function DocsView() {
   );
 
   return (
+    <WikiBookmarksContext.Provider value={bookmarksCtx}>
     <div style={containerStyle}>
       <style>{docsCss}</style>
       <div className="mb-docs-grid">
@@ -1265,6 +1287,22 @@ export function DocsView() {
               </button>
             )}
           </div>
+          <StartHere
+            bookmarks={bookmarks.bookmarks}
+            docExists={(path) => docPaths.has(path)}
+            current={selected}
+            canEdit={canEdit}
+            onOpen={openBookmark}
+            onRemove={bookmarks.remove}
+            onUpdate={bookmarks.update}
+          />
+          <MyBookmarks
+            bookmarks={bookmarks.bookmarks}
+            docExists={(path) => docPaths.has(path)}
+            current={selected}
+            onOpen={openBookmark}
+            onRemove={bookmarks.remove}
+          />
           {helpSection}
           {toursSection}
           {proposalsSection}
@@ -1435,6 +1473,8 @@ export function DocsView() {
                 </div>
               )}
               <div style={docHeaderStyle}>
+                <BookmarkStar docPath={doc.path} headingId={null} label={pageLabel} />
+                <PinButton docPath={doc.path} headingId={null} label={pageLabel} />
                 <span style={{ fontFamily: 'Menlo, Monaco, monospace', fontSize: 12, color: MUTED }}>{doc.path}</span>
                 <span style={{ fontSize: 11, color: FAINT }}>{formatSize(doc.size)}</span>
                 <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'baseline' }}>
@@ -1546,6 +1586,7 @@ export function DocsView() {
                 </div>
               ) : (
                 <>
+                  {doc.path === home && <StartHereLinks bookmarks={bookmarks.bookmarks} docExists={(path) => docPaths.has(path)} onOpen={openBookmark} />}
                   <article className="mb-md">
                     <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={readComponents}>
                       {doc.text}
@@ -1567,6 +1608,7 @@ export function DocsView() {
         )}
       </div>
     </div>
+    </WikiBookmarksContext.Provider>
   );
 }
 
@@ -1612,14 +1654,69 @@ function RepoImage({ mapId, path, version, alt }: { mapId: string; path: string;
   return url ? <img src={url} alt={alt} style={{ maxWidth: '100%' }} /> : null;
 }
 
-function scrollToAnchor(container: HTMLElement | null, hash: string) {
+/** A heading id from a link's `#hash`: decoded, lower-cased like `remarkHeadingIds` writes it. */
+function anchorId(hash: string): string {
   let id = hash;
   try {
     id = decodeURIComponent(hash);
   } catch {
     // Keep it as written.
   }
-  container?.querySelector(`[id="${CSS.escape(id.toLowerCase())}"]`)?.scrollIntoView({ block: 'start' });
+  return id.toLowerCase();
+}
+
+function scrollToAnchor(container: HTMLElement | null, hash: string) {
+  container?.querySelector(`[id="${CSS.escape(anchorId(hash))}"]`)?.scrollIntoView({ block: 'start' });
+}
+
+/** An in-page link: scroll there, and the address bar names the section (`?at=`, replaced, not pushed). */
+function goToSection(container: HTMLElement | null, hash: string) {
+  scrollToAnchor(container, hash);
+  useMindmapStore.getState().setWikiAt(anchorId(hash) || null);
+}
+
+/** A heading's tools: the link icon (1/3), the bookmark star (2/3) and "Pin for the team" (3/3, editors), labelled with the heading's text. */
+function SectionTools({ id }: { id: string }) {
+  const label = (button: HTMLElement) => button.closest('h1, h2, h3, h4')?.textContent?.trim() || id;
+  return (
+    <>
+      <SectionLink id={id} />
+      <BookmarkStar headingId={id} label={label} />
+      <PinButton headingId={id} label={label} />
+    </>
+  );
+}
+
+/** The absolute link to a section of the open wiki page. */
+export function sectionUrl(headingId: string): string {
+  const search = serializeUrlState(window.location.search, { ...readStoreUrlState(), at: headingId });
+  return `${window.location.origin}${window.location.pathname}${search}`;
+}
+
+/** A heading's link icon: copies the section's link and puts it in the address bar. */
+function SectionLink({ id }: { id: string }) {
+  return (
+    <button
+      type="button"
+      className="mb-docs-section-link"
+      aria-label="Copy link to this section"
+      title="Copy link to this section"
+      onClick={() => {
+        const url = sectionUrl(id);
+        useMindmapStore.getState().setWikiAt(id);
+        const copied = navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'));
+        copied.then(
+          () => showToast('Link copied'),
+          () => showToast('Could not copy the link — it is in the address bar', undefined, { warn: true }),
+        );
+      }}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+      </svg>
+    </button>
+  );
 }
 
 function formatDay(iso: string): string {
@@ -1771,6 +1868,10 @@ const docsCss = `
   ${SHOWCASE_WRONG_CSS}
   ${SHOWCASE_ASK_CSS}
   ${WIKI_PROPOSALS_CSS}
+  ${WIKI_BOOKMARKS_CSS}
+  .mb-docs-section-link { margin-left: 6px; padding: 2px; border: none; background: none; color: ${FAINT}; cursor: pointer; vertical-align: middle; line-height: 0; border-radius: 4px; opacity: 0; user-select: none; -webkit-user-select: none; }
+  .mb-md :is(h1, h2, h3, h4):hover .mb-docs-section-link, .mb-docs-section-link:focus-visible { opacity: 1; }
+  .mb-docs-section-link:hover { color: ${ACCENT}; }
   .mb-docs-editor { max-width: 860px; }
   .mb-docs-editor-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
   .mb-docs-textarea { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; padding: 12px 14px; font-family: Menlo, Monaco, monospace; font-size: 13px; line-height: 1.55; color: ${INK}; background: ${RAISED}; border: 1px solid ${HAIRLINE}; border-radius: 8px; resize: vertical; }

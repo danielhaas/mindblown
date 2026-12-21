@@ -3,6 +3,7 @@ import {
   uuid,
   text,
   real,
+  doublePrecision,
   boolean,
   jsonb,
   timestamp,
@@ -1424,6 +1425,28 @@ export const readerAsks = pgTable(
   (t) => [index('reader_asks_map_idx').on(t.mapId, t.createdAt)],
 );
 
+
+// ── Wiki bookmarks (Wiki bookmarks 2/3) ───────────────────────────
+// A saved wiki page (heading_id null) or section. user_id set = that
+// reader's own list; null = the map's team list (3/3). Unique per
+// (map, user, page, heading) with NULLs equal — an expression index on
+// COALESCE in migrate.ts (wiki_bookmarks_unique_idx), which drizzle's
+// `unique()` cannot express.
+export const wikiBookmarks = pgTable(
+  'wiki_bookmarks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    docPath: text('doc_path').notNull(),
+    headingId: text('heading_id'),
+    label: text('label').notNull(),
+    position: doublePrecision('position').notNull().default(0),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('wiki_bookmarks_map_user_idx').on(t.mapId, t.userId)],
+);
 
 // ── Setup suggestions (#723) ──────────────────────────────────────
 // One row per (person, map, suggestion key): what the last sweep found

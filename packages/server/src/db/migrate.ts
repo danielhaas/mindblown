@@ -2358,5 +2358,27 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS product_id UUID REFERENCES products(id) ON DELETE SET NULL`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS maps_product_id_idx ON maps (product_id)`);
 
+  // ── Wiki bookmarks (Wiki bookmarks 2/3) ─────────────────────────
+  // user_id set = a reader's own list; NULL = the map's team list (3/3).
+  // One bookmark per (map, user, page, heading), NULLs counted equal.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_bookmarks (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+      doc_path TEXT NOT NULL,
+      heading_id TEXT,
+      label TEXT NOT NULL,
+      position DOUBLE PRECISION NOT NULL DEFAULT 0,
+      created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_bookmarks_map_user_idx ON wiki_bookmarks (map_id, user_id)`);
+  await db.execute(sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS wiki_bookmarks_unique_idx ON wiki_bookmarks
+      (map_id, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid), doc_path, COALESCE(heading_id, ''))
+  `);
+
   console.log('[db] Migrations complete.');
 }

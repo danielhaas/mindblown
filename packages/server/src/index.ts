@@ -107,6 +107,7 @@ import { pushoverConfigured } from './lib/pushover.js';
 import { onBroadcast, registerWebSocket } from './ws.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import { wikiRoutes } from './routes/wiki.js';
+import { wikiBookmarkRoutes } from './routes/wikiBookmarks.js';
 import { showcaseRoutes } from './routes/showcase.js';
 import { deployDriftRoutes } from './routes/deployDrift.js';
 import { buildInfoRoutes } from './routes/buildInfo.js';
@@ -234,6 +235,7 @@ async function main(): Promise<void> {
   await app.register(prRoutes);
   await app.register(webhookRoutes);
   await app.register(wikiRoutes);
+  await app.register(wikiBookmarkRoutes);
   await app.register(showcaseRoutes);
   await app.register(askDocsRoutes);
   await app.register(myPageRoutes);

@@ -91,6 +91,7 @@ import type {
 import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
+import type { WikiBookmark } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
@@ -3664,6 +3665,28 @@ export function setReaderVisibility(mapId: string, setting: ReaderVisibility | n
 /** The doc-drift sweep's runs, newest first (Wiki 5/5 reads them for the pages' freshness). */
 export function listDocDriftRuns(mapId: string, limit = 50): Promise<{ runs: DocDriftRun[]; running: boolean }> {
   return request(`/api/maps/${mapId}/doc-drift/runs?limit=${limit}`);
+}
+
+// ── Wiki bookmarks — your own (2/3, view is enough) and the team's "Start here" (3/3, edit to change) ──
+
+/** The team's bookmarks, then your own (`scope` on each), each by position. */
+export async function listWikiBookmarks(mapId: string): Promise<WikiBookmark[]> {
+  return (await request<{ bookmarks: WikiBookmark[] }>(`/api/maps/${mapId}/wiki/bookmarks`)).bookmarks;
+}
+
+/** Bookmark a page (no headingId) or a section, to your own list or the team's (`scope: 'team'`, edit); already there → that one. */
+export async function addWikiBookmark(mapId: string, input: { docPath: string; headingId?: string | null; label?: string; scope?: 'mine' | 'team' }): Promise<WikiBookmark> {
+  return (await request<{ bookmark: WikiBookmark }>(`/api/maps/${mapId}/wiki/bookmarks`, { method: 'POST', body: JSON.stringify(input) })).bookmark;
+}
+
+/** Remove one of your own, or unpin a team one (edit). */
+export async function removeWikiBookmark(mapId: string, bookmarkId: string): Promise<void> {
+  await request<void>(`/api/maps/${mapId}/wiki/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'DELETE' });
+}
+
+/** Rename and/or move one of your own, or a team one (edit). */
+export async function updateWikiBookmark(mapId: string, bookmarkId: string, patch: { label?: string; position?: number }): Promise<WikiBookmark> {
+  return (await request<{ bookmark: WikiBookmark }>(`/api/maps/${mapId}/wiki/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'PATCH', body: JSON.stringify(patch) })).bookmark;
 }
 
 export function readRepoDoc(mapId: string, path: string): Promise<RepoDocText> {
