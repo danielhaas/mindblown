@@ -86,7 +86,14 @@ export function slackChannelOfTarget(url: string): string | null {
 export function validateSlackChannelId(id: unknown): string | null {
   return typeof id === 'string' && /^[CG][A-Z0-9]{8,20}$/.test(id.trim())
     ? null
-    : 'slackChannel must be a Slack channel ID like C0123ABCD (Slack: open the channel → its name → About → Channel ID at the bottom)';
+    : 'slackChannel must be a Slack channel ID like C0123ABCD (Slack: open the channel → its name → About → Channel ID at the bottom) or a public channel name like #general';
+}
+
+/** A Slack channel name as people write it (`#general` or `general`), without the `#`; null when it is not one. */
+export function slackChannelName(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const name = v.trim().replace(/^#/, '');
+  return /^[a-z0-9][a-z0-9._-]{0,79}$/.test(name) ? name : null;
 }
 
 /** A subscription as the API returns it — never the secret (only once, on create). */

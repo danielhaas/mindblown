@@ -48,10 +48,20 @@ describe('MapSlackPanel', () => {
     expect(screen.getByText('last post OK')).toBeTruthy();
   });
 
+  it('connects a channel by name: sent as the name, the server looks it up', async () => {
+    setup([]);
+    await screen.findByText('No channel connected yet.');
+    api.connectSlackChannel.mockResolvedValue(hook({ id: 'w8', slackChannel: 'C0TEAM0001', url: 'slack:C0TEAM0001', events: ['node.question', 'node.done'] }));
+    fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: ' #mb_team ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect channel' }));
+    await screen.findByTestId('map-slack-row-C0TEAM0001');
+    expect(api.connectSlackChannel.mock.calls[0][1]).toBe('mb_team');
+  });
+
   it('connects a channel with the picked events; a bad id is refused before any call', async () => {
     setup([]);
     await screen.findByText('No channel connected yet.');
-    fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: '#general' } });
+    fireEvent.change(screen.getByTestId('map-slack-channel'), { target: { value: 'two words' } });
     fireEvent.click(screen.getByRole('button', { name: 'Connect channel' }));
     expect(screen.getByTestId('map-slack-error').textContent).toMatch(/Channel ID/);
     expect(api.connectSlackChannel).not.toHaveBeenCalled();
