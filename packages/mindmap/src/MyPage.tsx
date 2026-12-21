@@ -5,9 +5,11 @@
  * The project in one line (the map description's first sentence), its
  * finish line (the active version from the same release forecast the
  * Overview reads) and the map one click away. "Your ideas" (2/7,
- * YourIdeas.tsx) comes first; below: what waits for the viewer (5/7,
- * WaitingForYou.tsx). The owner/admins review the AI's "built differently"
- * drafts under "Your ideas" (4/7, OutcomeDrafts.tsx). The empty slot is where 6/7 lands.
+ * YourIdeas.tsx) comes first. One box (6/7, MyPageOneBox.tsx): an idea
+ * lands in later credited to the viewer, a question gets an answer from the
+ * docs and the map. Below: what waits for the viewer (5/7, WaitingForYou.tsx).
+ * The owner/admins review the AI's "built differently" drafts under "Your
+ * ideas" (4/7, OutcomeDrafts.tsx).
  */
 import { useEffect, useState } from 'react';
 import { useMindmapStore } from './store.js';
@@ -16,6 +18,7 @@ import type { ReleaseForecastResponse } from './api.js';
 import { finishLineRelease, finishLineText, firstSentence } from './landing.js';
 import { Shell, Card, Muted } from './DigestView.js';
 import { YourIdeas } from './YourIdeas.js';
+import { MyPageOneBox } from './MyPageOneBox.js';
 import { WaitingForYou } from './WaitingForYou.js';
 import { OutcomeDrafts } from './OutcomeDrafts.js';
 
@@ -72,9 +75,14 @@ export function MyPage() {
           )}
         </Card>
 
+        {currentMapId && (
+          <Card title="An idea, or a question">
+            {/* Keyed by map: another map starts empty (a question asked here is never re-sent there). */}
+            <MyPageOneBox key={currentMapId} mapId={currentMapId} />
+          </Card>
+        )}
+
         {currentMapId && <WaitingForYou mapId={currentMapId} />}
-        {/* Slot for My page 6/7 — empty until it lands. */}
-        <section data-slot="my-page-6" />
 
         <div>
           <button
