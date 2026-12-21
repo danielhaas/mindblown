@@ -141,6 +141,18 @@ export function ShareDialog({
     }
   };
 
+  // My page 3/7: the member the map's external documents came from — at most one; naming one un-names the rest.
+  const handleExternalDocsSource = async (userId: string, on: boolean) => {
+    const snapshot = permissions;
+    setPermissions((prev) => prev.map((p) => (p.userId === userId ? { ...p, externalDocsSource: on } : on ? { ...p, externalDocsSource: false } : p)));
+    try {
+      await api.setExternalDocsSource(mapId, userId, on);
+    } catch (e: any) {
+      setPermissions(snapshot);
+      setError(e.message ?? 'Failed to name the source of external documents');
+    }
+  };
+
   const handleRevokeInvite = async (email: string) => {
     if (!confirm('Cancel this pending invite?')) return;
     try {
@@ -504,6 +516,21 @@ export function ShareDialog({
                                 style={{ margin: 0 }}
                               />
                               Idea-giver
+                            </label>
+                          )}
+                          {perm.userKind !== 'fleet' && (
+                            <label
+                              title="The map's external documents — attached or uploaded files, imported specs — came from them. Ideas from those documents are credited to them. One person per map."
+                              style={{ display: 'flex', alignItems: 'center', gap: 3, fontSize: 11, color: '#64748b', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                            >
+                              <input
+                                type="checkbox"
+                                aria-label={`Source of external documents: ${perm.userName ?? 'User'}`}
+                                checked={perm.externalDocsSource === true}
+                                onChange={(e) => void handleExternalDocsSource(perm.userId, e.target.checked)}
+                                style={{ margin: 0 }}
+                              />
+                              Docs source
                             </label>
                           )}
                           <button

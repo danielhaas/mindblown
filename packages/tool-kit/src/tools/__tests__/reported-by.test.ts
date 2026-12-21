@@ -2,9 +2,10 @@
  * #490 — reportedBy on the MCP surface.
  *
  * Read-only: get_map and search_nodes show who asked for a node
- * (`reported: github:octocat` / `reported: user:<id>`), and neither
- * create_node nor update_node accepts it — the server sets it from the
- * authenticated caller or the forge issue author.
+ * (`reported: github:octocat` / `reported: user:<id>`). create_node never
+ * accepts it — the server sets it from the authenticated caller or the
+ * forge issue author; update_node takes only a person's user id, the
+ * owner's credit (My page 3/7, admin-only on the server).
  */
 
 import { describe, it, expect } from 'vitest';
@@ -99,9 +100,12 @@ describe('reportedBy is not writable over MCP (#490)', () => {
     expect(parsed).not.toHaveProperty('reportedBy');
   });
 
-  it('update_node drops it', () => {
-    const parsed = z.object(updateNodeTool.schema).parse({ mapId: 'm1', nodeId: 'n1', reportedBy: spoof });
-    expect(parsed).not.toHaveProperty('reportedBy');
+  // My page 3/7: update_node takes a person's user id — a credit the server
+  // lets only the map's owner/admins write (services/ideaCredit). A reporter
+  // object (a spoofed forge author) is not a user id and is refused.
+  it('update_node refuses a reporter object; takes only a user id', () => {
+    expect(() => z.object(updateNodeTool.schema).parse({ mapId: 'm1', nodeId: 'n1', reportedBy: spoof })).toThrow();
+    expect(z.object(updateNodeTool.schema).parse({ mapId: 'm1', nodeId: 'n1', reportedBy: 'u-42' }).reportedBy).toBe('u-42');
   });
 });
 

@@ -44,6 +44,8 @@ import type {
   Proposal,
   DecisionList,
   PeoplePage,
+  IdeaCreditProposals,
+  IdeaCreditResult,
   PersonProfile,
   PersonProfileInput,
   ProposalDetail,
@@ -237,6 +239,8 @@ export interface Permission {
   roleLabel?: string | null;
   /** My page 1/7: the map opens on My page for them (a landing default, not access). */
   ideaGiver?: boolean;
+  /** My page 3/7: the map's external documents came from them (one per map). */
+  externalDocsSource?: boolean;
   /** 'fleet' = a fleet's service user (#481). */
   userKind?: 'person' | 'fleet';
   isOwner?: boolean;
@@ -621,6 +625,24 @@ export function setIdeaGiver(mapId: string, userId: string, ideaGiver: boolean):
     method: 'PUT',
     body: JSON.stringify({ ideaGiver }),
   });
+}
+
+/** My page 3/7: name the member the map's external documents came from (admins; one per map). */
+export function setExternalDocsSource(mapId: string, userId: string, externalDocsSource: boolean): Promise<{ mapId: string; userId: string; externalDocsSource: boolean }> {
+  return request(`/api/maps/${mapId}/permissions/${encodeURIComponent(userId)}/external-docs-source`, {
+    method: 'PUT',
+    body: JSON.stringify({ externalDocsSource }),
+  });
+}
+
+/** My page 3/7: the "Credit ideas" AI pass for one person (admins). Writes nothing. */
+export function proposeIdeaCredits(mapId: string, userId: string): Promise<IdeaCreditProposals> {
+  return request(`/api/maps/${mapId}/people/${encodeURIComponent(userId)}/credit-ideas/propose`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+/** My page 3/7: credit the confirmed nodes to the person, in one go (admins). */
+export function creditIdeas(mapId: string, userId: string, nodeIds: string[]): Promise<IdeaCreditResult> {
+  return request(`/api/maps/${mapId}/people/${encodeURIComponent(userId)}/credit-ideas`, { method: 'POST', body: JSON.stringify({ nodeIds }) });
 }
 
 export function revokePermission(mapId: string, userId: string): Promise<void> {

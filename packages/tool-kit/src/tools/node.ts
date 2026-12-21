@@ -275,6 +275,12 @@ export const updateNodeTool = defineTool({
         'Assignee user IDs (REPLACE mode — overwrites the existing set; pass [] to clear). Must be users with access to the map. Drives the Workload view and the assignee chips in Kanban/List/Calendar.',
       ),
     versionId: z.string().nullable().optional().describe('Version ID (null to unassign)'),
+    reportedBy: z
+      .string()
+      .optional()
+      .describe(
+        "Credit the node to the person the idea came from: their user id (list_people). Must be a person with access to the map, not a fleet. Map owners/admins only — an agent's own key or an editor is refused. Recorded in the change history as \"credited to <name>\". To credit many at once, see propose_idea_credits / credit_ideas.",
+      ),
     clearLinkedPr: z
       .literal(true)
       .optional()

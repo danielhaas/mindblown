@@ -208,6 +208,9 @@ function makeRecordingBackend(): {
     listPeople: async () => { throw new Error('not implemented'); },
     setMyPeopleEntry: async () => { throw new Error('not implemented'); },
     setIdeaGiver: async () => { throw new Error('not implemented'); },
+    setExternalDocsSource: async () => { throw new Error('not implemented'); },
+    proposeIdeaCredits: async () => { throw new Error('not implemented'); },
+    creditIdeas: async () => { throw new Error('not implemented'); },
   };
   return {
     backend,
@@ -246,6 +249,16 @@ describe('update_node tool', () => {
     const result = await updateNodeTool.handler(recorder.backend, { mapId: 'm1', nodeId: 'n1', clearLinkedPr: true } as never);
     expect(recorder.lastUpdate?.fields).toEqual({ linkedPr: null });
     expect(result).toContain('linkedPr');
+  });
+
+  it('reportedBy (My page 3/7): a user id in the schema, forwarded to the backend', async () => {
+    const schema = z.object(updateNodeTool.schema);
+    expect(schema.parse({ mapId: 'm1', nodeId: 'n1', reportedBy: 'u-rita' }).reportedBy).toBe('u-rita');
+    expect(() => schema.parse({ mapId: 'm1', nodeId: 'n1', reportedBy: { kind: 'user', userId: 'u' } })).toThrow();
+    const recorder = makeRecordingBackend();
+    const result = await updateNodeTool.handler(recorder.backend, { mapId: 'm1', nodeId: 'n1', reportedBy: 'u-rita' } as never);
+    expect(recorder.lastUpdate?.fields).toEqual({ reportedBy: 'u-rita' });
+    expect(result).toContain('reportedBy');
   });
 
   it('rejects unknown autoProgress values', () => {
@@ -471,6 +484,7 @@ describe('create_node tool — description and schema parity (#389)', () => {
       'tagsRemove',
       'blockedReason', // a node is blocked after it exists, not at birth
       'clearLinkedPr', // repairs an existing PR mirror; a new node has none
+      'reportedBy', // a new node's reporter is its caller (#490); crediting someone else is a later, admin-only rewrite (My page 3/7)
     ]);
     const createKeys = new Set(Object.keys(createNodeTool.schema));
     const missing = Object.keys(updateNodeTool.schema).filter(

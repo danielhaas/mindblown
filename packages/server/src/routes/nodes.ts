@@ -30,6 +30,7 @@ import { issueCloseHeld } from '../db/reporterChecks.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap, MoveToMapError } from '../services/moveToMap.js';
 import { spamVisibleTo } from '../services/proposalSpam.js';
+import { creditDenied, creditNode } from '../services/ideaCredit.js';
 
 /**
  * Ceiling for a file sent inline as base64 (`…/attachments/file`). 8 MB
@@ -1153,10 +1154,19 @@ const EXPECTED_DONE_AT_ERROR = {
 async function applyNodeUpdate(
   mapId: string,
   nodeId: string,
-  body: nodeDb.UpdateNodeInput,
+  input: nodeDb.UpdateNodeInput & { reportedBy?: unknown },
   expectedRevision: number | undefined,
   userId: string | null,
 ): Promise<NodeUpdateResult> {
+  // My page 3/7: `reportedBy` (a user id) credits the node to the person the
+  // idea came from — the map's owner/admins only, never an agent. Refused
+  // before anything is written; the DB's generic update never sees it.
+  const { reportedBy, ...body } = input;
+  if (reportedBy !== undefined) {
+    const denied = await creditDenied(mapId, userId, reportedBy);
+    if (denied) return { ok: false, status: denied.status, error: { code: denied.code, message: denied.message } };
+  }
+  const onlyCredit = reportedBy !== undefined && Object.keys(body).length === 0;
   if (!isValidExpectedDoneAt(body.expectedDoneAt)) {
     return { ok: false, status: 400, error: EXPECTED_DONE_AT_ERROR };
   }
@@ -1171,7 +1181,7 @@ async function applyNodeUpdate(
 
   let updated: CoreNode | null;
   try {
-    updated = await nodeDb.updateNode(nodeId, body, expectedRevision);
+    updated = onlyCredit ? before : await nodeDb.updateNode(nodeId, body, expectedRevision);
   } catch (err) {
     if (err instanceof DependencyValidationError) {
       return { ok: false, status: 400, error: { code: 'DEPENDENCY_VALIDATION_ERROR', message: await dependencyErrorForUser(err, userId ?? undefined) } };
@@ -1207,6 +1217,9 @@ async function applyNodeUpdate(
   if (!updated) {
     return { ok: false, status: 404, error: { code: 'NODE_NOT_FOUND', message: `Node ${nodeId} not found` } };
   }
+  if (reportedBy !== undefined) {
+    updated = (await creditNode(mapId, nodeId, reportedBy as string, userId!, { broadcast: false })) ?? updated;
+  }
 
   // If the root node's text changed, keep the map name in sync
   if (body.text !== undefined && updated.parentId === null) {
@@ -1217,7 +1230,7 @@ async function applyNodeUpdate(
   broadcast(mapId, {
     type: 'node:updated',
     nodeId,
-    fields: Object.keys(body),
+    fields: Object.keys(input),
     node: updated,
   });
 

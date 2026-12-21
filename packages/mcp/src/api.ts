@@ -13,7 +13,7 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk } from '@mindblown/core';
 import type { PriorArtRunView, FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
@@ -2468,4 +2468,19 @@ export function setMyPeopleEntry(mapId: string, input: PersonProfileInput): Prom
 /** My page 1/7: mark a member as the map's idea-giver (admin). */
 export function setIdeaGiver(mapId: string, userId: string, ideaGiver: boolean): Promise<{ mapId: string; userId: string; ideaGiver: boolean }> {
   return request(`/api/maps/${mapId}/permissions/${encodeURIComponent(userId)}/idea-giver`, { method: 'PUT', body: JSON.stringify({ ideaGiver }) });
+}
+
+/** My page 3/7: name the member the map's external documents came from (admin). */
+export function setExternalDocsSource(mapId: string, userId: string, externalDocsSource: boolean): Promise<{ mapId: string; userId: string; externalDocsSource: boolean }> {
+  return request(`/api/maps/${mapId}/permissions/${encodeURIComponent(userId)}/external-docs-source`, { method: 'PUT', body: JSON.stringify({ externalDocsSource }) });
+}
+
+/** My page 3/7: the "Credit ideas" AI pass for one person (admin). */
+export function proposeIdeaCredits(mapId: string, userId: string): Promise<IdeaCreditProposals> {
+  return request(`/api/maps/${mapId}/people/${encodeURIComponent(userId)}/credit-ideas/propose`, { method: 'POST', body: JSON.stringify({}) });
+}
+
+/** My page 3/7: credit the confirmed nodes to the person (admin). */
+export function creditIdeas(mapId: string, userId: string, nodeIds: string[]): Promise<IdeaCreditResult> {
+  return request(`/api/maps/${mapId}/people/${encodeURIComponent(userId)}/credit-ideas`, { method: 'POST', body: JSON.stringify({ nodeIds }) });
 }
