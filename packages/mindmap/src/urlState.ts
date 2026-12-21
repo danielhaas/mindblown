@@ -54,6 +54,8 @@ const PARAM = {
   // The open tour's chapter, and that chapter's open dive-in; only with a tour.
   chapter: 'chapter',
   dive: 'dive',
+  // A section of the open wiki page (a heading id); only with view=wiki and no tour.
+  at: 'at',
 } as const;
 
 /**
@@ -141,6 +143,8 @@ export interface UrlState {
   chapter?: string | null;
   /** The chapter's open dive-in (a dive id); null = none. */
   dive?: string | null;
+  /** The section of the open wiki page (a heading id, Wiki bookmarks 1/3); null = its top. */
+  at?: string | null;
 }
 
 export const EMPTY_URL_STATE: UrlState = {
@@ -159,6 +163,7 @@ export const EMPTY_URL_STATE: UrlState = {
   proposal: null,
   chapter: null,
   dive: null,
+  at: null,
 };
 
 /** Keys that count as navigation — these push a history entry. */
@@ -218,6 +223,8 @@ export function parseUrlState(search: string): UrlState {
     proposal: view === 'wiki' ? readId(params, PARAM.proposal) : null,
     chapter,
     dive: chapter ? readId(params, PARAM.dive) : null,
+    // A section means something only on a wiki page — not on a tour, which hides the page.
+    at: view === 'wiki' && !tour ? readId(params, PARAM.at) : null,
   };
 }
 
@@ -263,6 +270,7 @@ export function serializeUrlState(search: string, state: UrlState): string {
     params.set(PARAM.chapter, state.chapter);
     if (state.dive) params.set(PARAM.dive, state.dive);
   }
+  if (state.at && state.view === 'wiki' && !state.tour) params.set(PARAM.at, state.at);
 
   const str = params.toString();
   return str === '' ? '' : `?${str}`;
@@ -317,6 +325,8 @@ export function validateUrlState(state: UrlState, ctx: UrlStateContext): UrlStat
     proposal: state.proposal ?? null,
     chapter: state.chapter ?? null,
     dive: state.dive ?? null,
+    // Checked by the page: an unknown heading opens the page at its top.
+    at: state.at ?? null,
   };
 }
 

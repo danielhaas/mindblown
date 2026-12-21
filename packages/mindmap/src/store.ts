@@ -244,6 +244,9 @@ export interface MindmapState {
   /** Open a map from the list: view-only access lands on the Wiki (Onboarding 1/6). */
   openMap: (mapId: string) => Promise<void>;
   setWikiPage: (path: string | null) => void;
+  /** The open wiki page's section (mirrored to `?at=`, a heading id); null = its top. Another page clears it. */
+  wikiAt: string | null;
+  setWikiAt: (headingId: string | null) => void;
   /** The Wiki tab's open tour (mirrored to `?tour=`): an audience id or TOUR_DEFAULT; null = a page shows. */
   wikiTour: string | null;
   setWikiTour: (tour: string | null) => void;
@@ -541,6 +544,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
         editingNodeId: null,
         // Another map, another repo: its wiki opens on its own home page.
         wikiPage: null,
+        wikiAt: null,
         wikiTour: null,
         wikiProposal: null,
         wikiChapter: null,
@@ -921,7 +925,12 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
 
   setActiveView: (view) => set({ activeView: view }),
   wikiPage: null,
-  setWikiPage: (path) => set({ wikiPage: path }),
+  // Another page: its section link no longer applies.
+  setWikiPage: (path) => {
+    if (get().wikiPage !== path) set({ wikiPage: path, wikiAt: null });
+  },
+  wikiAt: null,
+  setWikiAt: (headingId) => set({ wikiAt: headingId }),
   mapAccess: null,
   loadMapAccess: async (mapId) => {
     try {

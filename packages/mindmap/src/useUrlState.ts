@@ -53,7 +53,7 @@ function buildContext(): UrlStateContext {
 }
 
 /** The store's current view state, in URL terms. */
-function readStoreUrlState(): UrlState {
+export function readStoreUrlState(): UrlState {
   const s = useMindmapStore.getState();
   return {
     map: s.currentMapId,
@@ -71,6 +71,7 @@ function readStoreUrlState(): UrlState {
     proposal: s.activeView === 'wiki' ? s.wikiProposal : null,
     chapter: s.activeView === 'wiki' && s.wikiTour ? s.wikiChapter : null,
     dive: s.activeView === 'wiki' && s.wikiTour && s.wikiChapter ? s.wikiDive : null,
+    at: s.activeView === 'wiki' && !s.wikiTour ? s.wikiAt : null,
   };
 }
 
@@ -85,6 +86,8 @@ function applyToStore(state: UrlState): void {
   // even when the role hides that tab (shared links must keep working).
   s.setActiveView(resolveView(state.view, s.viewRole));
   s.setWikiPage(state.page);
+  // After the page: a page change clears the section.
+  s.setWikiAt(state.at ?? null);
   s.setWikiTour(state.tour);
   s.setWikiProposal(state.proposal ?? null);
   s.setWikiChapter(state.chapter ?? null);
