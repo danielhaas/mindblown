@@ -71,13 +71,18 @@ export const readDocTool = defineTool({
 export const proposeDocEditTool = defineTool({
   name: 'propose_doc_edit',
   description:
-    "Propose a change to one markdown document of the map's connected repo (#552). Opens a pull request: MindBlown creates a fresh branch off the default branch, commits the new text and opens a PR back — the default branch itself is never written. Pass the WHOLE new file text and the `sha` read_doc printed for the version you edited; if the doc changed since, nothing is created and you get a conflict — read it again and redo the edit. Needs edit permission on the map.",
+    "Propose a change to one markdown document of the map's connected repo, or a new one (#552). Opens a pull request: MindBlown creates a fresh branch off the default branch, commits the new text and opens a PR back — the default branch itself is never written. To EDIT, pass the WHOLE new file text and the `sha` read_doc printed for the version you edited; if the doc changed since, nothing is created and you get a conflict — read it again and redo the edit. To CREATE a page that does not exist yet, pass baseSha: null and a new path; if a page is already there (upper/lower case does not count), nothing is created — read that one and edit it instead. A new page shows in the wiki once its PR is merged. Needs edit permission on the map.",
   schema: {
     mapId: z.string().describe('The map ID'),
-    path: z.string().describe('Repo-relative path of an existing doc, as list_docs prints it'),
-    text: z.string().describe('The complete new file content (not a diff)'),
-    baseSha: z.string().describe('The sha read_doc printed for the version you edited'),
-    message: z.string().optional().describe('Commit message; its first line is the PR title (default "docs: update <path>")'),
+    path: z
+      .string()
+      .describe('Repo-relative path of an existing doc, as list_docs prints it; for a new page a path that is free, ending in .md — under docs/ to show as a wiki page, e.g. docs/servers.md'),
+    text: z.string().describe('The complete new file content (not a diff). Start a new page with "# <title>"'),
+    baseSha: z.string().min(1).nullable().describe('The sha read_doc printed for the version you edited; null to create a new page'),
+    message: z
+      .string()
+      .optional()
+      .describe('Commit message; its first line is the PR title (default "docs: update <path>", for a new page "docs: add <path>")'),
     allowLargeDeletion: z
       .boolean()
       .optional()
@@ -86,7 +91,8 @@ export const proposeDocEditTool = defineTool({
   handler: async (backend, args) => {
     // read_doc pages long docs; one page passed back as `text` would delete
     // the rest of the file in the PR. Refuse a drastic shrink unless meant.
-    if (!args.allowLargeDeletion) {
+    // A new page has nothing to shrink.
+    if (args.baseSha !== null && !args.allowLargeDeletion) {
       const current = await backend.readRepoDoc(args.mapId, args.path);
       if (args.text.length < current.text.length / 2) {
         return (
@@ -97,7 +103,10 @@ export const proposeDocEditTool = defineTool({
       }
     }
     const res = await backend.proposeRepoDocEdit(args.mapId, { path: args.path, text: args.text, baseSha: args.baseSha, message: args.message });
-    return `Opened PR #${res.pullRequest.number} for ${res.path}: ${res.pullRequest.url}\nbranch ${res.branch} · commit ${res.commitSha.slice(0, 7)}`;
+    return (
+      `Opened PR #${res.pullRequest.number} for ${args.baseSha === null ? 'the new page ' : ''}${res.path}: ${res.pullRequest.url}\nbranch ${res.branch} · commit ${res.commitSha.slice(0, 7)}` +
+      (args.baseSha === null ? '\nThe page appears in the wiki once the PR is merged.' : '')
+    );
   },
 });
 

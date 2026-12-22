@@ -4,7 +4,7 @@
  *   GET /api/maps/:id/docs                 → the markdown files on the default branch
  *   GET /api/maps/:id/docs/file?path=      → one of them, as text
  *   GET /api/maps/:id/docs/image?path=     → an image a doc embeds by relative path
- *   POST /api/maps/:id/docs/propose        → branch + commit + PR with an edited doc (#552)
+ *   POST /api/maps/:id/docs/propose        → branch + commit + PR with an edited doc (#552), or a new one (baseSha: null)
  *   GET /api/maps/:id/repo/file?path=&offset=&limit=  → lines of any text file (read_repo_file)
  *   GET /api/maps/:id/repo/search?q=&pathGlob=        → matching lines (search_repo)
  *
@@ -145,11 +145,15 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
     { bodyLimit: 5 * 1024 * 1024 },
     async (req, reply) => {
       const { path, text, baseSha, message } = req.body ?? {};
-      if (typeof path !== 'string' || !path || typeof text !== 'string' || typeof baseSha !== 'string' || !baseSha || (message !== undefined && typeof message !== 'string')) {
-        return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'path, text and baseSha are required strings; message is an optional string' } });
+      // A missing baseSha is refused, never read as null: an edit must not turn into a create.
+      const base = baseSha === null || (typeof baseSha === 'string' && baseSha) ? baseSha : undefined;
+      if (typeof path !== 'string' || !path || typeof text !== 'string' || base === undefined || (message !== undefined && typeof message !== 'string')) {
+        return reply
+          .status(400)
+          .send({ error: { code: 'VALIDATION_ERROR', message: 'path, text and baseSha are required strings (baseSha: null creates a new page); message is an optional string' } });
       }
       try {
-        const res = await proposeRepoDocEdit(req.params.id, { path, text, baseSha, message }, await proposerName(req.userId!));
+        const res = await proposeRepoDocEdit(req.params.id, { path, text, baseSha: base, message }, await proposerName(req.userId!));
         return reply.status(201).send(res);
       } catch (err) {
         return sendError(reply, err);

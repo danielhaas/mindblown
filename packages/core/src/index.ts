@@ -981,7 +981,7 @@ export {
   isDocsPagePath,
 } from './docsFill.js';
 // The Wiki tab (epic 99c56387): home page, sidebar sections, search
-export { isWikiPagePath, wikiReadsText, wikiTitle, buildWiki, searchWiki } from './wiki.js';
+export { isWikiPagePath, wikiReadsText, wikiTitle, buildWiki, searchWiki, newDocPathProblem, findDocPath, docPathForTitle, suggestDocPath } from './wiki.js';
 export type { WikiDocInput, WikiPageLink, WikiReferencePage, WikiGroup, WikiStructure, WikiSearchHit } from './wiki.js';
 export { wikiFreshness, wikiDriftReason, wikiCheckedLine } from './wikiFreshness.js';
 export type { WikiFreshness } from './wikiFreshness.js';

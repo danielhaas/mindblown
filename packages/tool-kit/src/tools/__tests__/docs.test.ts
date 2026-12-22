@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import type { RepoDocsList, RepoDocText, ToolBackend } from '../../backend.js';
 import { allTools } from '../../index.js';
 import { getReaderVisibilityTool, listDocsTool, proposeDocEditTool, readDocTool, setReaderVisibilityTool } from '../docs.js';
@@ -77,6 +78,27 @@ describe('list_docs / read_doc', () => {
     expect(calls).toEqual([['m', { path: 'README.md', text: '# Hi\n', baseSha: 'a', message: undefined }]]);
     expect(out).toContain('Opened PR #12 for README.md: https://github.com/o/r/pull/12');
     expect(out).toContain('branch mindblown/docs-readme-x · commit c0ffee1');
+  });
+
+  it('propose_doc_edit with baseSha null creates a page: nothing is read first, null reaches the backend', async () => {
+    const calls: unknown[] = [];
+    const backend = {
+      readRepoDoc: async () => {
+        throw new Error('no such document');
+      },
+      proposeRepoDocEdit: async (mapId: string, input: unknown) => {
+        calls.push([mapId, input]);
+        return { path: 'docs/servers.md', branch: 'mindblown/docs-servers-x', commitSha: 'c0ffee1234', pullRequest: { number: 13, url: 'https://github.com/o/r/pull/13' } };
+      },
+    } as unknown as ToolBackend;
+    const args = z.object(proposeDocEditTool.schema).parse({ mapId: 'm', path: 'docs/servers.md', text: '# Servers\n', baseSha: null });
+    const out = await proposeDocEditTool.handler(backend, args);
+    expect(calls).toEqual([['m', { path: 'docs/servers.md', text: '# Servers\n', baseSha: null, message: undefined }]]);
+    expect(out).toContain('Opened PR #13 for the new page docs/servers.md: https://github.com/o/r/pull/13');
+    expect(out).toContain('once the PR is merged');
+    // Left out is refused: an edit must not turn into a create.
+    expect(z.object(proposeDocEditTool.schema).safeParse({ mapId: 'm', path: 'docs/servers.md', text: 'x' }).success).toBe(false);
+    expect(proposeDocEditTool.description).toContain('baseSha: null');
   });
 
   it('list_docs prints repo, branch and every path', async () => {

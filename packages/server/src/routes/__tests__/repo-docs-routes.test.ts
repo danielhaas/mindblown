@@ -157,6 +157,35 @@ describe('POST /api/maps/:id/docs/propose (#552)', () => {
     expect(mocks.proposeRepoDocEdit).not.toHaveBeenCalled();
   });
 
+  it('baseSha: null creates a page; missing or empty stays a 400, so an edit never turns into a create', async () => {
+    mocks.permission = 'edit';
+    mocks.proposeRepoDocEdit.mockResolvedValue({});
+    const app = await buildApp();
+    const { baseSha: _sha, ...noSha } = body;
+    for (const bad of [noSha, { ...body, baseSha: '' }, { ...body, baseSha: 0 }, { ...body, baseSha: false }]) {
+      expect((await app.inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: bad })).statusCode).toBe(400);
+    }
+    expect(mocks.proposeRepoDocEdit).not.toHaveBeenCalled();
+    const res = await app.inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: { ...body, baseSha: null } });
+    expect(res.statusCode).toBe(201);
+    expect(mocks.proposeRepoDocEdit).toHaveBeenCalledWith('m1', { ...body, baseSha: null }, 'name-of-user-1');
+  });
+
+  it('a viewer cannot create a page', async () => {
+    mocks.permission = 'view';
+    const res = await (await buildApp()).inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: { ...body, baseSha: null } });
+    expect(res.statusCode).toBe(403);
+    expect(mocks.proposeRepoDocEdit).not.toHaveBeenCalled();
+  });
+
+  it('a page that is already there is 409 EXISTS', async () => {
+    mocks.permission = 'edit';
+    mocks.proposeRepoDocEdit.mockRejectedValue(new RepoDocsError(409, 'EXISTS', "A page already exists at 'docs/a.md' on main"));
+    const res = await (await buildApp()).inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: { ...body, baseSha: null } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: { code: 'EXISTS', message: "A page already exists at 'docs/a.md' on main" } });
+  });
+
   it('accepts a doc above the default 1 MB body limit', async () => {
     mocks.permission = 'edit';
     mocks.proposeRepoDocEdit.mockResolvedValue({});
