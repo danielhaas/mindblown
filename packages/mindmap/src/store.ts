@@ -83,6 +83,15 @@ export interface VisibleNode {
   isDimmed: boolean; // true for the focus node's ancestors, shown as the way back (depth < 0)
 }
 
+/** What the map-wide search (MapSearch.tsx) hands to a tab. */
+export type SearchRequest =
+  | { view: 'wiki'; action: 'page'; path: string; hash: string | null }
+  | { view: 'wiki'; action: 'filter'; query: string }
+  | { view: 'wiki'; action: 'new-page'; title: string }
+  | { view: 'wiki'; action: 'ask'; text: string }
+  /** `ids`: what the search found — the tab lists these until its box is changed. */
+  | { view: 'files' | 'list'; action: 'filter'; query: string; ids: string[] };
+
 /**
  * Options for getVisibleNodes(). Focus and collapse default to true
  * (drill-down semantics — what the tree-shaped views want); the depth
@@ -232,6 +241,11 @@ export interface MindmapState {
 
   // Actions — view
   setActiveView: (view: ActiveView) => void;
+  /** What the map-wide search asked a tab to do; the tab takes it once it can. Another tab or map drops it. */
+  searchRequest: SearchRequest | null;
+  /** Open the request's tab and leave it the request. */
+  requestFromSearch: (request: SearchRequest) => void;
+  clearSearchRequest: () => void;
   /** The Wiki tab's open page (mirrored to `?page=`); null = its home page. */
   wikiPage: string | null;
   /**
@@ -542,6 +556,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
         selectedNodeIds: [],
         selectedNodeId: null,
         editingNodeId: null,
+        searchRequest: null,
         // Another map, another repo: its wiki opens on its own home page.
         wikiPage: null,
         wikiAt: null,
@@ -923,7 +938,10 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
 
   // ── View actions ─────────────────────────────────────────────
 
-  setActiveView: (view) => set({ activeView: view }),
+  setActiveView: (view) => set((s) => ({ activeView: view, searchRequest: s.searchRequest?.view === view ? s.searchRequest : null })),
+  searchRequest: null,
+  requestFromSearch: (request) => set({ activeView: request.view, searchRequest: request }),
+  clearSearchRequest: () => set({ searchRequest: null }),
   wikiPage: null,
   // Another page: its section link no longer applies.
   setWikiPage: (path) => {

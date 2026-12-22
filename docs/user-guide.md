@@ -295,9 +295,20 @@ MindBlown shows the suggestions as an editable list. Tweak any label, adjust any
 
 Covered in section 4. The AI estimate suggestion is multiplied by your historical planned-vs-actual ratio before being shown, so the number you see already accounts for your team's optimism bias. Samples = 0 means no calibration yet, so trust the number less.
 
+### Search the whole map
+
+Click **Search** in the header, or press `Cmd/Ctrl+K` (or `/`) on any tab, and start typing. One list shows **wiki pages**, **files** and **tickets**, a few of each; **Show all** opens the matching tab with the search filled in. A wiki page opens at the section that matches, a file opens itself, a ticket opens on the mindmap. On the phone the magnifier sits at the end of the tab bar, and **Show all** lists the rest in place.
+
+- Any of the words counts, small typos are forgiven, and the best match comes first. Put words in "double quotes" for an exact phrase.
+- Files are found by title, file name and the ticket they hang on, not by what is inside them. Tickets are found by title and description (on the phone by title only).
+- You only see what you can open: wiki pages hidden from readers do not show up for readers.
+- Nothing found? With edit permission you can create a wiki page by that name, and where Ask is available you can ask instead. Both need a connected repository.
+
+Commands ("Fit to screen", "Switch to Kanban view") are in the same list, below the results.
+
 ### Semantic search
 
-Open the command palette with `Cmd/Ctrl+K` and start typing. Results now include **semantic matches** as well as substring matches. Searching "login" finds a node called "user authentication" even though the word "login" does not appear in it. The index is built from node labels and descriptions and updates in the background as you edit. Semantic search is especially useful on large maps where you remember the idea but not the exact wording.
+Where the map's AI offers it, the search also lists **Related tickets**: ones that mean the same in other words. Searching "login" finds a node called "user authentication" even though the word "login" does not appear in it. The index is built from node labels and descriptions and updates in the background as you edit.
 
 ### AI standup
 
@@ -430,7 +441,7 @@ Global shortcuts (work anywhere in the app):
 
 | Shortcut        | Action                                         |
 |-----------------|------------------------------------------------|
-| `Cmd/Ctrl+K`    | Open the command palette (semantic search + actions) |
+| `Cmd/Ctrl+K`    | Search wiki pages, files and tickets; run commands |
 | `Q`             | Open quick-add from anywhere                    |
 | `Escape`        | Close any open dialog                           |
 

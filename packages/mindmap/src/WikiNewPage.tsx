@@ -44,16 +44,19 @@ export function NewPagePath({ path, onChange, disabled }: { path: string; onChan
 
 export function NewPageForm({
   docPaths,
+  initialTitle = '',
   onCreate,
   onOpen,
   onCancel,
 }: {
   docPaths: ReadonlySet<string>;
+  /** Typed already, in the map-wide search. */
+  initialTitle?: string;
   onCreate: (title: string, path: string) => void;
   onOpen: (path: string) => void;
   onCancel: () => void;
 }) {
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(initialTitle);
   /** Typed under Advanced; null = follows the title. */
   const [ownPath, setOwnPath] = useState<string | null>(null);
   const named = title.trim() !== '';

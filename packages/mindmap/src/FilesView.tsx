@@ -97,6 +97,17 @@ export function FilesView() {
 
   const [kind, setKind] = useState<KindFilter>('all');
   const [query, setQuery] = useState('');
+  /** "Show all" of the map-wide search: its matches are listed until the box is changed. */
+  const searchRequest = useMindmapStore((s) => s.searchRequest);
+  const clearSearchRequest = useMindmapStore((s) => s.clearSearchRequest);
+  const [handed, setHanded] = useState<{ query: string; ids: string[] } | null>(null);
+  useEffect(() => {
+    if (searchRequest?.view !== 'files') return;
+    setKind('all');
+    setQuery(searchRequest.query);
+    setHanded(searchRequest);
+    clearSearchRequest();
+  }, [searchRequest, clearSearchRequest]);
   const [error, setError] = useState<string | null>(null);
   const [upload, setUpload] = useState<UploadState>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -117,7 +128,11 @@ export function FilesView() {
   }, [members]);
 
   const rows = useMemo(() => collectFileRows(nodes, rootNodeId), [nodes, rootNodeId]);
-  const visible = useMemo(() => filterFileRows(rows, kind, query), [rows, kind, query]);
+  const visible = useMemo(() => {
+    if (handed?.query !== query) return filterFileRows(rows, kind, query);
+    const byId = new Map(filterFileRows(rows, kind, '').map((r) => [r.attachment.id, r]));
+    return handed.ids.flatMap((id) => byId.get(id) ?? []);
+  }, [rows, kind, query, handed]);
   const fileCount = rows.filter((r) => r.attachment.kind === 'file').length;
 
   /** Hang something on the root — the map's own shelf. */

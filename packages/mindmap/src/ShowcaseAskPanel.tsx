@@ -123,6 +123,8 @@ export interface ShowcaseAskPanelProps {
   embedded?: boolean;
   /** A question to send, from the embedding box; a new `id` sends it. */
   askRequest?: { id: number; text: string } | null;
+  /** Text to put in the input, not sent (typed in the map-wide search); a new `id` puts it there. */
+  prefill?: { id: number; text: string } | null;
   /** Where the question is asked from (aiChat origin). */
   origin?: 'my-page' | null;
   /** Shown while an answer runs, next to the seconds so far ("This takes about 40 s here."). */
@@ -149,12 +151,19 @@ export function ShowcaseAskPanel({
   onDocsChanged,
   embedded = false,
   askRequest = null,
+  prefill = null,
   origin = null,
   runningNote = null,
   onTurnDone,
 }: ShowcaseAskPanelProps) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!prefill) return;
+    setInput(prefill.text);
+    inputRef.current?.focus();
+  }, [prefill]);
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const pollsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
@@ -348,6 +357,7 @@ export function ShowcaseAskPanel({
       style={{ display: 'flex', gap: 6, padding: 10, ...(top ? {} : { borderTop: `1px solid ${HAIRLINE}` }) }}
     >
       <input
+        ref={inputRef}
         value={input}
         onChange={(e) => setInput(e.target.value)}
         placeholder={page ? 'Ask about this page or the project…' : 'Ask a question…'}

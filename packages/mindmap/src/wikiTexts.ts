@@ -1,0 +1,46 @@
+/**
+ * The texts of a map's wiki pages, for the Wiki tab (titles, home, search)
+ * and the map-wide search: read one by one over the API, again only for a
+ * blob whose sha moved. Only pages in `docs` — the server's list for this
+ * person — are read or handed on, so a page hidden from readers never shows.
+ */
+import { buildWiki, wikiReadsText, type WikiPageLink, type WikiStructure } from '@mindblown/core';
+import * as api from './api.js';
+
+/** Pages read for titles and search: larger ones are listed by file name and found by path only. */
+const TEXT_MAX_BYTES = 512 * 1024;
+const TEXT_MAX_FILES = 300;
+const TEXT_READS_AT_ONCE = 6;
+
+export type PageTexts = Map<string, { sha: string; text: string | null }>;
+
+/** Null when `cancelled` turned true meanwhile. */
+export async function readPageTexts(mapId: string, docs: api.RepoDocsList['docs'], prev: PageTexts, cancelled: () => boolean): Promise<PageTexts | null> {
+  const next: PageTexts = new Map();
+  const todo: api.RepoDocsList['docs'] = [];
+  for (const d of docs.filter((x) => wikiReadsText(x.path)).slice(0, TEXT_MAX_FILES)) {
+    const hit = prev.get(d.path);
+    if (hit && hit.sha === d.sha) next.set(d.path, hit);
+    else if (d.size > TEXT_MAX_BYTES) next.set(d.path, { sha: d.sha, text: null });
+    else todo.push(d);
+  }
+  let at = 0;
+  const worker = async () => {
+    while (at < todo.length && !cancelled()) {
+      const d = todo[at++];
+      const read = await api.readRepoDoc(mapId, d.path).catch(() => null);
+      next.set(d.path, { sha: d.sha, text: read?.text ?? null });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(TEXT_READS_AT_ONCE, todo.length) }, worker));
+  return cancelled() ? null : next;
+}
+
+export function wikiOf(docs: api.RepoDocsList['docs'], texts: PageTexts): WikiStructure {
+  return buildWiki(docs.map((d) => ({ path: d.path, text: texts.get(d.path)?.text ?? null })));
+}
+
+/** Every page of the wiki with its text, in sidebar order: what the search indexes. */
+export function searchablePages(wiki: WikiStructure, texts: PageTexts): Array<WikiPageLink & { text: string | null }> {
+  return [...wiki.reference, ...wiki.groups.flatMap((g) => g.pages), ...wiki.other].map((p) => ({ ...p, text: texts.get(p.path)?.text ?? null }));
+}

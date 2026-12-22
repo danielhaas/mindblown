@@ -208,6 +208,11 @@ export function ListView() {
   const [statusFilter, setStatusFilter] = useState<Set<string>>(new Set());
   const [priorityFilter, setPriorityFilter] = useState<Set<string>>(new Set());
   const [blockedFilter, setBlockedFilter] = useState<'all' | 'blocked' | 'unblocked'>('all');
+  /** "Show all" of the map-wide search: its matches are listed until the box is changed. */
+  const searchRequest = useMindmapStore((s) => s.searchRequest);
+  const clearSearchRequest = useMindmapStore((s) => s.clearSearchRequest);
+  const [handedOver, setHandedOver] = useState<{ query: string; ids: string[] } | null>(null);
+  const handed = handedOver?.query === searchText ? handedOver : null;
   // Persisted per browser: the developer preset is "leaves + todo + current
   // sprint", and redoing three clicks on every reload was Round-2 friction #1.
   const [leavesOnly, setLeavesOnlyRaw] = useState(() => readFlag('leavesOnly'));
@@ -217,6 +222,18 @@ export function ListView() {
   // would show an empty list.
   const [mineOnly, setMineOnlyRaw] = useState(() => readFlag('mineOnly'));
   const setMineOnly = (v: boolean) => { writeFlag('mineOnly', v); setMineOnlyRaw(v); };
+  useEffect(() => {
+    if (searchRequest?.view !== 'list') return;
+    setSearchText(searchRequest.query);
+    setHandedOver(searchRequest);
+    // Everything found is listed: no filter of this tab hides part of it (the stored switches stay stored).
+    setStatusFilter(new Set());
+    setPriorityFilter(new Set());
+    setBlockedFilter('all');
+    setLeavesOnlyRaw(false);
+    setMineOnlyRaw(false);
+    clearSearchRequest();
+  }, [searchRequest, clearSearchRequest]);
   const user = useMindmapStore((s) => s.user);
   const cycles = useMindmapStore((s) => s.cycles);
   const setActiveCycleFilter = useMindmapStore((s) => s.setActiveCycleFilter);
@@ -278,7 +295,8 @@ export function ListView() {
   const flatRows = useMemo(() => {
     // Not the mindmap's Depth limit (#641) — getVisibleNodes leaves it
     // off by default. Collapse still applies: the row chevron toggles it.
-    const visibleNodes = getVisibleNodes();
+    // What the map-wide search found may sit in a folded branch.
+    const visibleNodes = getVisibleNodes({ respectCollapsed: !handed });
     if (visibleNodes.length === 0) return [];
 
     const rows: FlatRow[] = [];
@@ -297,7 +315,7 @@ export function ListView() {
     }
 
     return rows;
-  }, [nodes, rootNodeId, computed, getVisibleNodes, focusNodeId, activeVersionFilter, activeCycleFilter, activePhaseFilter]);
+  }, [nodes, rootNodeId, computed, getVisibleNodes, focusNodeId, activeVersionFilter, activeCycleFilter, activePhaseFilter, handed]);
 
   // ── Filter ────────────────────────────────────────────────────
 
@@ -308,9 +326,10 @@ export function ListView() {
     if (searchText.trim()) {
       const q = searchText.toLowerCase().trim();
       // Keep rows matching + all ancestors so tree structure is visible
+      const found = handed && new Set(handed.ids);
       const matchIds = new Set<string>();
       for (const r of rows) {
-        if (r.node.text.toLowerCase().includes(q)) {
+        if (found ? found.has(r.node.id) : r.node.text.toLowerCase().includes(q)) {
           matchIds.add(r.node.id);
           // Walk up to keep ancestors visible
           let cur = r.node;
@@ -401,7 +420,7 @@ export function ListView() {
     }
 
     return rows;
-  }, [flatRows, searchText, statusFilter, priorityFilter, blockedFilter, leavesOnly, mineOnly, user, nodes]);
+  }, [flatRows, searchText, handed, statusFilter, priorityFilter, blockedFilter, leavesOnly, mineOnly, user, nodes]);
 
   // ── Sort ──────────────────────────────────────────────────────
 

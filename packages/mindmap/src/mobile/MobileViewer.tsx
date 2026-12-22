@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Node, Version } from '@mindblown/core';
 import * as api from '../api.js';
 import type { MapDetail, MapSummary, NodeWithComputed } from '../api.js';
@@ -13,6 +13,12 @@ import { MobileAddNodeSheet } from './MobileAddNodeSheet.js';
 import { MobileTicketIntakeSheet } from './MobileTicketIntakeSheet.js';
 import { loadAiCapabilities } from '../aiCapabilities.js';
 import { parseUrlState, serializeUrlState } from '../urlState.js';
+import { MapSearch } from '../MapSearch.js';
+import { openAttachment } from '../mediaDownload.js';
+import type { SearchRequest } from '../store.js';
+
+// Only when a search leads there: the wiki brings the Markdown renderer along.
+const MobileWiki = lazy(() => import('./MobileWiki.js').then((m) => ({ default: m.MobileWiki })));
 
 type ViewKey = 'list' | 'kanban' | 'gantt' | 'mindmap' | 'requirements' | 'fleet';
 
@@ -89,6 +95,27 @@ export function MobileViewer({ map }: Props) {
     loadAiCapabilities(map.id).then((c) => {
       if (alive) setAiChat(c.chat);
     });
+    return () => {
+      alive = false;
+    };
+  }, [map.id]);
+  // The map-wide search, and what it opened in the wiki.
+  const [searching, setSearching] = useState(false);
+  const [wiki, setWiki] = useState<SearchRequest | null>(null);
+  const openFromWiki = useCallback((nodeId: string) => {
+    setWiki(null);
+    setSelectedId(nodeId);
+  }, []);
+  const [canEdit, setCanEdit] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setCanEdit(false);
+    api.fetchMyMapAccess(map.id).then(
+      (a) => {
+        if (alive) setCanEdit(a.permission === 'edit' || a.permission === 'admin');
+      },
+      () => {},
+    );
     return () => {
       alive = false;
     };
@@ -217,6 +244,7 @@ export function MobileViewer({ map }: Props) {
   }, []);
 
   const nodes: NodeWithComputed[] = detail?.nodes ?? [];
+  const nodesById = useMemo(() => Object.fromEntries((detail?.nodes ?? []).map((n) => [n.id, n])), [detail]);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const selectedNode = selectedId ? byId.get(selectedId) ?? null : null;
 
@@ -241,6 +269,12 @@ export function MobileViewer({ map }: Props) {
           title="Refresh"
         >
           ↻
+        </button>
+        <button className="mb-view-refresh mb-view-search" onClick={() => setSearching(true)} disabled={!detail} aria-label="Search this map" title="Search this map">
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden>
+            <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M10.5 10.5l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
         </button>
       </div>
 
@@ -331,6 +365,26 @@ export function MobileViewer({ map }: Props) {
             setViewPersist('fleet');
           }}
         />
+      )}
+
+      {/* The phone has no Files tab and no search box in its list: "Show all" lists the rest right here. */}
+      <MapSearch
+        mobile
+        open={searching && !!detail}
+        onClose={() => setSearching(false)}
+        mapId={map.id}
+        nodes={nodesById}
+        rootNodeId={detail?.map.rootNodeId ?? null}
+        onOpenPage={(path, hash) => setWiki({ view: 'wiki', action: 'page', path, hash })}
+        onOpenFile={(row) => openAttachment(row.attachment.url)}
+        onOpenTicket={setSelectedId}
+        onCreatePage={canEdit ? (title) => setWiki({ view: 'wiki', action: 'new-page', title }) : undefined}
+        onAsk={aiChat ? (text) => setWiki({ view: 'wiki', action: 'ask', text }) : undefined}
+      />
+      {wiki && (
+        <Suspense fallback={null}>
+          <MobileWiki mapId={map.id} request={wiki} onClose={() => setWiki(null)} onOpenNode={openFromWiki} />
+        </Suspense>
       )}
 
       {adding && detail && (
