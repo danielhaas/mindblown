@@ -2,7 +2,7 @@
  * Personal leave (#664) through the map's projection: the Loke-Support
  * case (AU-VIC calendar, one developer) and who the leave applies to.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { MindMap, Node as CoreNode, PersonLeave } from '@mindblown/core';
 import { computeMapSchedule } from '../mapSchedule.js';
 import { buildTimelineMarkdown } from '../../export/timeline.js';
@@ -65,6 +65,16 @@ const christmas: PersonLeave = { userId: DAN, name: 'Dan', ranges: [{ startDate:
 const ends = (r: ReturnType<typeof computeMapSchedule>) =>
   Object.fromEntries(stages.map((s) => [s.id, r.schedule.find((x) => x.nodeId === s.id)!.computedEnd]));
 const lastDay = (r: ReturnType<typeof computeMapSchedule>, id: string) => r.barSpan(r.schedule.find((x) => x.nodeId === id)!).end;
+
+// The projection reports leave from today on, so the fixed dates here need a
+// fixed today: before the project starts.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime('2026-11-19T00:00:00Z');
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('computeMapSchedule — personal leave (#664)', () => {
   it("the one worker's Christmas leave moves M3–M5 by its 8 AU-VIC working days", () => {
