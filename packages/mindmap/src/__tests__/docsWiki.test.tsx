@@ -132,6 +132,26 @@ describe('Wiki tab', () => {
     expect(within(nav()).getByText('Nothing matches.')).toBeTruthy();
   });
 
+  it('highlights the words found, and lists pages with only some of them under "Close matches"', async () => {
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: 'Navy' });
+    const box = screen.getByRole('searchbox', { name: 'Search the wiki' });
+    fireEvent.change(box, { target: { value: 'architecture ingest' } });
+    const close = within(nav()).getByRole('group', { name: 'Close matches' });
+    const [first, ...rest] = within(nav()).getAllByRole('button');
+    expect(first.textContent).toContain('API');
+    expect(close.contains(first)).toBe(false);
+    expect([...first.querySelectorAll('mark')].map((m) => m.textContent)).toEqual(['ingest', 'architecture']);
+    expect(rest.map((b) => b.title)).toEqual(['docs/architecture.md']);
+    expect(close.contains(rest[0])).toBe(true);
+
+    // Only close ones: they are no answer yet, so the new page stays on offer.
+    fireEvent.change(box, { target: { value: 'ingest runbook' } });
+    expect(within(nav()).getByRole('group', { name: 'Close matches' }).textContent).toContain('API');
+    expect(within(nav()).queryByText('Nothing matches.')).toBeNull();
+    expect(within(nav()).getByRole('button', { name: "Create a page called 'ingest runbook'" })).toBeTruthy();
+  });
+
   it('offers "Fill the docs" when reference pages are missing, not when all are there', async () => {
     render(<DocsView />);
     expect(await screen.findByRole('button', { name: 'Fill the docs' })).toBeTruthy();

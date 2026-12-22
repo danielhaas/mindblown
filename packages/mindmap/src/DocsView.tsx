@@ -7,7 +7,8 @@
  * overview page and lists, in the sidebar, the reference pages in the docs
  * fill's order, then the other `docs/` pages by subfolder, then — collapsed
  * — the markdown outside `docs/` (core wiki.ts holds those rules). Search
- * runs over the titles and text of the pages, read once per blob sha.
+ * runs over the titles and text of the pages, read once per blob sha
+ * (core wikiSearch.ts).
  * Links between docs stay inside the view, images come through the server
  * (an <img src> carries no token). The open page is `?page=` in the URL.
  *
@@ -71,7 +72,7 @@
  * page no run checked yet "Never checked against the code".
  */
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
@@ -81,6 +82,7 @@ import {
   findDocPath,
   newDocPathProblem,
   suggestDocPath,
+  indexWiki,
   searchWiki,
   wikiFreshness,
   wikiCheckedLine,
@@ -98,6 +100,7 @@ import {
   type ShowcaseView as ShowcaseData,
   type WikiFreshness,
   type WikiPageLink,
+  type WikiSearchHit,
   type WikiBookmark,
 } from '@mindblown/core';
 import {
@@ -641,6 +644,18 @@ export function DocsView() {
     () => (list ? buildWiki(list.docs.map((d) => ({ path: d.path, text: texts.get(d.path)?.text ?? null }))) : null),
     [list, texts],
   );
+  // Deferred: the letter shows in the box before the list is worked out.
+  const query = useDeferredValue(filter);
+  // Converted once per set of texts, and only while somebody searches; each keystroke then only compares.
+  const searching = query.trim() !== '';
+  const searchIndex = useMemo(
+    () =>
+      searching && wiki
+        ? indexWiki([...wiki.reference, ...wiki.groups.flatMap((g) => g.pages), ...wiki.other].map((p) => ({ ...p, text: texts.get(p.path)?.text ?? null })))
+        : null,
+    [searching, wiki, texts],
+  );
+  const hits = useMemo(() => (searchIndex ? searchWiki(searchIndex, query) : null), [searchIndex, query]);
   const home = textsLoaded ? wiki?.home ?? null : null;
   const freshness = useMemo(
     () => (list && driftRuns.length > 0 ? wikiFreshness(driftRuns, list.docs, (id) => nodes[id]?.text) : new Map<string, WikiFreshness>()),
@@ -1229,12 +1244,8 @@ export function DocsView() {
   }
 
   const structure = wiki ?? { home: null, reference: [], groups: [], other: [], missing: [] };
-  const hits = filter.trim()
-    ? searchWiki(
-        [...structure.reference, ...structure.groups.flatMap((g) => g.pages), ...structure.other].map((p) => ({ ...p, text: texts.get(p.path)?.text ?? null })),
-        filter,
-      )
-    : null;
+  const exactHits = hits?.filter((h) => !h.close) ?? [];
+  const closeHits = hits?.filter((h) => h.close) ?? [];
   const otherOpen = structure.other.some((p) => p.path === selected);
   const fresh = doc && doc.path === selected ? freshness.get(doc.path) : undefined;
   // Editors only — a reader's list never holds these docs (Team onboarding 2/6).
@@ -1274,6 +1285,16 @@ export function DocsView() {
       {extra}
     </button>
   );
+  const hitButton = (h: WikiSearchHit) =>
+    pageButton(
+      h,
+      14,
+      h.snippet && (
+        <span style={{ display: 'block', fontSize: 11, color: MUTED, fontWeight: 400, whiteSpace: 'normal' }}>
+          <Marked text={h.snippet} marks={h.marks} />
+        </span>
+      ),
+    );
   // The clash itself is told above the editor, with the page to open — once the fresh list has it.
   const shownEditError = editError && !(creating && editError.code === 'EXISTS' && findDocPath(docPaths, edit.path)) ? editError : null;
   /** One editor for both: an existing page, and a new one. */
@@ -1472,29 +1493,30 @@ export function DocsView() {
           <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
             {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
             {hits ? (
-              hits.length === 0 ? (
-                <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>
-                  Nothing matches.
-                  {/* Only once the texts are in: before that a match may still turn up. */}
-                  {canEdit && textsLoaded && (
-                    <button
-                      type="button"
-                      onClick={() => startNewPage(filter, suggestDocPath(filter, docPaths))}
-                      style={{ ...linkButtonStyle, display: 'block', marginTop: 6, textAlign: 'left', overflowWrap: 'anywhere' }}
-                    >
-                      Create a page called '{filter.trim()}'
-                    </button>
-                  )}
-                </div>
-              ) : (
-                hits.map((h) =>
-                  pageButton(
-                    h,
-                    14,
-                    h.snippet && <span style={{ display: 'block', fontSize: 11, color: MUTED, fontWeight: 400, whiteSpace: 'normal' }}>{h.snippet}</span>,
-                  ),
-                )
-              )
+              <>
+                {exactHits.map(hitButton)}
+                {closeHits.length > 0 && (
+                  <div role="group" aria-label="Close matches">
+                    <div style={{ padding: '10px 14px 4px', fontSize: 11, color: MUTED }}>Close matches</div>
+                    {closeHits.map(hitButton)}
+                  </div>
+                )}
+                {exactHits.length === 0 && (
+                  <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>
+                    {closeHits.length === 0 && 'Nothing matches.'}
+                    {/* Only once the texts are in: before that a match may still turn up. */}
+                    {canEdit && textsLoaded && (
+                      <button
+                        type="button"
+                        onClick={() => startNewPage(filter, suggestDocPath(filter, docPaths))}
+                        style={{ ...linkButtonStyle, display: 'block', marginTop: 6, textAlign: 'left', overflowWrap: 'anywhere' }}
+                      >
+                        Create a page called '{filter.trim()}'
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
             ) : (
               <>
                 {structure.reference.map((p) => pageButton(p, 14))}
@@ -1863,6 +1885,21 @@ const containerStyle: React.CSSProperties = {
   background: PAPER,
   overflow: 'hidden',
 };
+
+/** A search snippet with the matched words highlighted. */
+function Marked({ text, marks }: { text: string; marks: WikiSearchHit['marks'] }) {
+  return (
+    <>
+      {marks.map(([start, end], i) => (
+        <Fragment key={start}>
+          {text.slice(i === 0 ? 0 : marks[i - 1][1], start)}
+          <mark style={{ background: '#fef3c7', color: INK, borderRadius: 2 }}>{text.slice(start, end)}</mark>
+        </Fragment>
+      ))}
+      {text.slice(marks.length > 0 ? marks[marks.length - 1][1] : 0)}
+    </>
+  );
+}
 
 const searchStyle: React.CSSProperties = {
   display: 'block',

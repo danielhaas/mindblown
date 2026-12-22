@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { htmlImagesToMarkdown, markdownToPlain } from '../markdownText.js';
-import { searchWiki } from '../wiki.js';
+import { indexWiki, searchWiki } from '../wikiSearch.js';
 
 describe('markdownToPlain — snippets and quotes show words, not syntax', () => {
   it('drops emphasis, code ticks, link targets, headings, quotes and list markers', () => {
@@ -43,7 +43,7 @@ describe('htmlImagesToMarkdown — an <img> in a page is drawn, not printed', ()
 
 describe('searchWiki snippets', () => {
   it('quote the words around the match without markdown', () => {
-    const [hit] = searchWiki([{ path: 'docs/a.md', title: 'A', text: 'Intro. The **billing import** reads `invoices.csv` each night.' }], 'billing');
+    const [hit] = searchWiki(indexWiki([{ path: 'docs/a.md', title: 'A', text: 'Intro. The **billing import** reads `invoices.csv` each night.' }]), 'billing');
     expect(hit.snippet).toBe('Intro. The billing import reads invoices.csv each night.');
   });
 });
