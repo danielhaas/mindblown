@@ -6,7 +6,7 @@
  * Mock pattern: maps-triage-flags.test.ts. The holiday resolution itself is
  * real (date-holidays), so the LI dates below are the library's.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Node } from '@mindblown/core';
 
@@ -109,9 +109,16 @@ function mapWith(holidays: { holidayJurisdiction?: string | null; holidayOverrid
 }
 
 beforeEach(() => {
+  // The schedule reports leave from today on, so the fixed dates here need a
+  // fixed today: before the project starts.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime('2026-12-01T00:00:00Z');
   updateMapMock.mockReset();
   getMapMock.mockReset();
   leaveState.leave = [];
+});
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe('PUT /api/maps/:id — holiday calendar (#110)', () => {
