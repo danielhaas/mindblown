@@ -1,7 +1,7 @@
 /**
  * The Wiki tab (epic 99c56387): the repo's `docs/` folder read as a wiki.
  * Pure rules only — which page is home, how the sidebar is ordered and
- * grouped, what search finds. The view is mindmap DocsView.tsx.
+ * grouped. Search is wikiSearch.ts, the view mindmap DocsView.tsx.
  *
  *   - Home: the page the docs fill treats as the overview (docsGapCheck),
  *     else docs/README.md, docs/index.md, the repo README.md — never none
@@ -14,7 +14,6 @@
  */
 import { DOCS_FILL_DIR, DOCS_FILL_PAGES, docsGapCheck, isDocsPagePath, type DocsPageKind } from './docsFill.js';
 import { SHOWCASE_DRAFT_PATH } from './showcaseDraft.js';
-import { markdownToPlain } from './markdownText.js';
 
 export interface WikiDocInput {
   path: string;
@@ -180,32 +179,4 @@ export function buildWiki(docs: readonly WikiDocInput[]): WikiStructure {
     .map((path) => ({ path, title: path }));
 
   return { home, reference, groups, other, missing: gap.pages.filter((p) => p.status === 'missing').map((p) => p.kind) };
-}
-
-export interface WikiSearchHit extends WikiPageLink {
-  /** A stretch of text around the first match; null when only the title or path matched. */
-  snippet: string | null;
-}
-
-/** Case-insensitive search over the titles and text of the pages (and the paths of the unread ones). Title hits first. */
-export function searchWiki(pages: ReadonlyArray<WikiPageLink & { text: string | null }>, query: string, limit = 50): WikiSearchHit[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [];
-  const titled: WikiSearchHit[] = [];
-  const inText: WikiSearchHit[] = [];
-  for (const p of pages) {
-    const inTitle = p.title.toLowerCase().includes(q) || p.path.toLowerCase().includes(q);
-    // Searched and quoted as the reader sees the page: words, not `**` or backticks.
-    const text = p.text ? markdownToPlain(p.text) : null;
-    const at = text ? text.toLowerCase().indexOf(q) : -1;
-    if (!inTitle && at < 0) continue;
-    let snippet: string | null = null;
-    if (at >= 0 && text) {
-      const start = Math.max(0, at - 40);
-      const end = Math.min(text.length, at + q.length + 60);
-      snippet = `${start > 0 ? '…' : ''}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${end < text.length ? '…' : ''}`;
-    }
-    (inTitle ? titled : inText).push({ path: p.path, title: p.title, snippet });
-  }
-  return [...titled, ...inText].slice(0, limit);
 }

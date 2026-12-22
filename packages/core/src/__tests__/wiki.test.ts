@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildWiki, searchWiki, wikiReadsText, wikiTitle, type WikiDocInput } from '../wiki.js';
+import { buildWiki, wikiReadsText, wikiTitle, type WikiDocInput } from '../wiki.js';
 
 const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
 
@@ -91,24 +91,5 @@ describe('wikiReadsText', () => {
     expect(wikiReadsText('README.md')).toBe(true);
     expect(wikiReadsText('docs/showcase-draft.md')).toBe(false);
     expect(wikiReadsText('packages/x/README.md')).toBe(false);
-  });
-});
-
-describe('searchWiki', () => {
-  const pages = [
-    { path: 'docs/api.md', title: 'API', text: '# API\n\nThe sync endpoint takes a token.' },
-    { path: 'docs/sync.md', title: 'Sync', text: '# Sync\n\nHow it works.' },
-    { path: 'NEXT_STEPS.md', title: 'NEXT_STEPS.md', text: null },
-  ];
-
-  it('finds titles first, then text, case-insensitive, with a snippet', () => {
-    const hits = searchWiki(pages, 'SYNC');
-    expect(hits.map((h) => h.path)).toEqual(['docs/sync.md', 'docs/api.md']);
-    expect(hits[1].snippet).toContain('sync endpoint');
-  });
-
-  it('matches the paths of unread files and nothing on an empty query', () => {
-    expect(searchWiki(pages, 'next_').map((h) => h.path)).toEqual(['NEXT_STEPS.md']);
-    expect(searchWiki(pages, '  ')).toEqual([]);
   });
 });
