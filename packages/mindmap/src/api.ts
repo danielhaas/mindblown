@@ -3693,10 +3693,10 @@ export function readRepoDoc(mapId: string, path: string): Promise<RepoDocText> {
   return request<RepoDocText>(`/api/maps/${mapId}/docs/file?path=${encodeURIComponent(path)}`);
 }
 
-/** #552 — branch + commit + PR; never the default branch. 409 CONFLICT when the doc moved on since `baseSha`. */
+/** #552 — branch + commit + PR; never the default branch. 409 CONFLICT when the doc moved on since `baseSha`. `baseSha: null` = a new page; 409 EXISTS when one is there. */
 export function proposeRepoDocEdit(
   mapId: string,
-  input: { path: string; text: string; baseSha: string; message?: string },
+  input: { path: string; text: string; baseSha: string | null; message?: string },
 ): Promise<{ path: string; branch: string; commitSha: string; pullRequest: { number: number; url: string } }> {
   return request(`/api/maps/${mapId}/docs/propose`, { method: 'POST', body: JSON.stringify(input) });
 }

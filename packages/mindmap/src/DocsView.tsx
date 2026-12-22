@@ -29,6 +29,11 @@
  * opens a branch + pull request. A doc that moved on meanwhile is a
  * conflict, and the draft stays in the editor.
  *
+ * "New page" (edit permission; WikiNewPage.tsx) asks for a title and opens
+ * the same editor on a page that isn't there yet: `baseSha` is null, the
+ * pull request adds the file. Offered in the sidebar, on a search that
+ * finds nothing and on an empty wiki.
+ *
  * Tours (Wiki 3/5): the map's showcase, listed above the pages — one
  * tour, or one per audience — and read here (ShowcaseView, `?tour=`); the
  * Showcase tab is gone and `?view=showcase` lands on the tour. A draft is
@@ -73,6 +78,9 @@ import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import {
   buildWiki,
+  findDocPath,
+  newDocPathProblem,
+  suggestDocPath,
   searchWiki,
   wikiFreshness,
   wikiCheckedLine,
@@ -110,6 +118,7 @@ import { readStoreUrlState } from './useUrlState.js';
 import { showToast } from './toast.js';
 import { BookmarkStar, MyBookmarks, PinButton, StartHere, StartHereLinks, useWikiBookmarks, WikiBookmarksContext, WIKI_BOOKMARKS_CSS } from './WikiBookmarks.js';
 import { DocsFillButton } from './DocsFillButton.js';
+import { NewPageForm, NewPagePath, NewPagePathProblem } from './WikiNewPage.js';
 import { WikiSetupCard } from './WikiSetupCard.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong, WaitingFixBadge } from './ShowcaseWrong.js';
 import { SuggestChangeLink, SuggestIdeaButton } from './SuggestProposal.js';
@@ -149,8 +158,8 @@ type PageTexts = Map<string, { sha: string; text: string | null }>;
 interface EditState {
   mapId: string;
   path: string;
-  /** The blob the draft started from — the server refuses the proposal if the doc moved on. */
-  baseSha: string;
+  /** The blob the draft started from — the server refuses the proposal if the doc moved on. Null = a new page. */
+  baseSha: string | null;
   /** Text as loaded, line endings normalised to LF (a textarea only ever yields LF). */
   original: string;
   draft: string;
@@ -199,8 +208,8 @@ const MARKDOWN_PLUGINS = [remarkGfm, remarkHeadingIds];
 
 interface Proposed {
   path: string;
-  /** The version the edit was made against — tells the proposed edit apart from a later one of the same doc. */
-  baseSha: string;
+  /** The version the edit was made against — tells the proposed edit apart from a later one of the same doc. Null = a new page. */
+  baseSha: string | null;
   number: number;
   url: string;
 }
@@ -277,6 +286,10 @@ export function DocsView() {
   const [proposed, setProposed] = useState<Proposed | null>(null);
   const [restored, setRestored] = useState(false);
   const dirty = !!edit && edit.draft !== edit.original;
+  /** The editor holds a page that isn't in the repo yet. */
+  const creating = edit?.baseSha === null;
+  /** "New page" was pressed: the sidebar asks for the title. */
+  const [askTitle, setAskTitle] = useState(false);
   /** Set synchronously: two submits before a re-render (Ctrl+Enter repeat) must not open two PRs. */
   const inFlight = useRef(false);
   const [list, setList] = useState<api.RepoDocsList | null>(null);
@@ -416,6 +429,25 @@ export function DocsView() {
     setRestored(false);
   };
 
+  /** The editor on a page that isn't there yet. The page read before stays selected: Cancel goes back to it. */
+  const startNewPage = (title: string, path: string) => {
+    if (!mapId || (edit && !leaveEdit())) return;
+    setWikiTour(null);
+    setShowChanges(false);
+    setShowVisibility(false);
+    setShowDecisions(false);
+    setShowPeople(false);
+    setProposalPane(null);
+    setAskTitle(false);
+    setFilter('');
+    const text = `# ${title.trim().replace(/\s+/g, ' ')}\n\n`;
+    setEdit({ mapId, path, baseSha: null, original: text, draft: text, message: '', preview: false });
+    setEditError(null);
+    setProposed(null);
+    setRestored(false);
+    bodyRef.current?.scrollTo({ top: 0 });
+  };
+
   /** Follow a proposal of `forMap` — one started here, or one still in flight from before a remount. */
   const awaitProposal = async (forMap: string, p: Promise<Proposed>) => {
     inFlight.current = true;
@@ -438,7 +470,8 @@ export function DocsView() {
       if (!mounted.current || mapRef.current !== forMap) return;
       setEditError(err instanceof api.ApiError ? { code: err.code, message: err.message } : { message: String(err) });
       // The server just re-read the branch; re-list so "Discard and reload" gets the new version.
-      if (err instanceof api.ApiError && err.code === 'CONFLICT') void loadList();
+      // A new page's path was taken meanwhile: the fresh list offers to open that page.
+      if (err instanceof api.ApiError && (err.code === 'CONFLICT' || err.code === 'EXISTS')) void loadList();
     } finally {
       if (mapRef.current === forMap) {
         inFlight.current = false;
@@ -447,8 +480,11 @@ export function DocsView() {
     }
   };
 
+  /** Something was written, and a new page has a free, valid path. */
+  const canPropose = !!edit && dirty && (!creating || (!newDocPathProblem(edit.path) && !findDocPath(list?.docs.map((d) => d.path) ?? [], edit.path)));
+
   const propose = () => {
-    if (!mapId || !edit || !dirty || inFlight.current || pendingProposals.has(mapId)) return;
+    if (!mapId || !edit || !canPropose || inFlight.current || pendingProposals.has(mapId)) return;
     const p = startProposal(mapId, {
       path: edit.path,
       text: edit.raw === undefined ? edit.draft : restoreLineEndings(edit.raw, edit.draft),
@@ -483,6 +519,7 @@ export function DocsView() {
     setDoc(null);
     setDocError(null);
     setEdit(saved);
+    setAskTitle(false);
     setRestored(!!saved && !pending);
     setEditError(null);
     setProposed(done ?? null);
@@ -641,7 +678,7 @@ export function DocsView() {
   }, [storePage]);
 
   /** The doc being edited was deleted or renamed on the branch. */
-  const editGone = !!edit && !!list && !list.docs.some((d) => d.path === edit.path);
+  const editGone = !!edit && !creating && !!list && !list.docs.some((d) => d.path === edit.path);
 
   const selectedSha = list?.docs.find((d) => d.path === selected)?.sha ?? null;
 
@@ -689,6 +726,8 @@ export function DocsView() {
     // Just merged: not in the list on screen yet — re-list first.
     if (!listRef.current?.docs.some((d) => d.path === path)) await loadList();
     if (mapRef.current !== forMap) return;
+    // A new page's editor covers the selected page: leave it to get there.
+    if (creating && !leaveRef.current()) return;
     setWikiTour(null);
     if (path === selected) {
       setShowChanges(false);
@@ -700,7 +739,7 @@ export function DocsView() {
       if (hash) requestAnimationFrame(() => scrollToAnchor(bodyRef.current, hash));
       return;
     }
-    if (edit && !leaveEdit()) return;
+    if (edit && !creating && !leaveEdit()) return;
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
@@ -842,7 +881,11 @@ export function DocsView() {
   // identities never change: a new identity makes React remount every
   // heading, link and image of the open doc (images blank and refetch).
   const liveNow = {
-    doc,
+    // A new page's preview: its links and images are relative to where it will be, not to the page behind it.
+    doc:
+      creating && list
+        ? { path: edit.path, sha: '', size: 0, text: edit.draft, utf8: true, webUrl: list.repo.fileWebUrlBase + edit.path.split('/').map(encodeURIComponent).join('/') }
+        : doc,
     docPaths,
     mapId,
     treeSha: list?.treeSha ?? '',
@@ -1202,6 +1245,8 @@ export function DocsView() {
     doc && doc.path === selected
       ? [...new Map(waitingChanges.filter((c) => c.path === doc.path && c.quote === null).map((c) => [c.pr.number, c.pr])).values()]
       : [];
+  /** The page on screen — none while a new one is written. */
+  const current = creating ? null : selected;
   const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
     <button
       key={p.path}
@@ -1209,12 +1254,12 @@ export function DocsView() {
       className="mb-docs-item"
       onClick={() => select(p.path)}
       title={p.path}
-      aria-current={p.path === selected ? 'page' : undefined}
+      aria-current={p.path === current ? 'page' : undefined}
       style={{
         paddingLeft: indent,
-        background: p.path === selected ? ACCENT_SOFT : 'transparent',
-        color: p.path === selected ? ACCENT : INK,
-        fontWeight: p.path === selected ? 600 : 400,
+        background: p.path === current ? ACCENT_SOFT : 'transparent',
+        color: p.path === current ? ACCENT : INK,
+        fontWeight: p.path === current ? 600 : 400,
       }}
     >
       {freshness.get(p.path)?.status === 'flagged' && (
@@ -1228,6 +1273,104 @@ export function DocsView() {
       )}
       {extra}
     </button>
+  );
+  // The clash itself is told above the editor, with the page to open — once the fresh list has it.
+  const shownEditError = editError && !(creating && editError.code === 'EXISTS' && findDocPath(docPaths, edit.path)) ? editError : null;
+  /** One editor for both: an existing page, and a new one. */
+  const editor = edit && (
+    <div className="mb-docs-editor">
+      <div className="mb-docs-editor-bar">
+        <div role="tablist" style={{ display: 'flex', gap: 4 }}>
+          {(['Write', 'Preview'] as const).map((label) => {
+            const active = (label === 'Preview') === edit.preview;
+            return (
+              <button
+                key={label}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setEdit({ ...edit, preview: label === 'Preview' })}
+                style={{ ...tabStyle, background: active ? ACCENT_SOFT : 'transparent', color: active ? ACCENT : MUTED }}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <input
+          value={edit.message}
+          onChange={(e) => setEdit({ ...edit, message: e.target.value })}
+          placeholder={creating ? 'What is this page for? (optional)' : `docs: update ${edit.path}`}
+          aria-label="Change summary"
+          style={messageStyle}
+        />
+        <button type="button" onClick={() => leaveEdit()} disabled={saving} style={secondaryButtonStyle}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={propose}
+          disabled={saving || !canPropose}
+          title={canPropose ? `Opens a pull request against ${list.repo.branch}` : creating && dirty ? 'The page needs another place to be saved' : creating ? 'Nothing written yet' : 'Nothing changed yet'}
+          style={{ ...primaryButtonStyle, opacity: saving || !canPropose ? 0.5 : 1 }}
+        >
+          {saving ? 'Opening PR…' : creating ? 'Propose page' : 'Propose change'}
+        </button>
+      </div>
+      {restored && !shownEditError && (
+        <div role="status" style={bannerStyle}>
+          <span>{creating ? 'Restored the new page you had not sent yet.' : `Restored your unsaved edit of ${edit.path}.`}</span>
+        </div>
+      )}
+      {shownEditError && (
+        <div role="alert" style={{ ...bannerStyle, background: '#fef2f2', borderColor: '#fecaca', color: DANGER }}>
+          <span>
+            {shownEditError.code === 'CONFLICT' && !creating
+              ? `${edit.path} changed on ${list.repo.branch} since you started. Your text is still here — copy it, then discard and reapply it to the latest version.`
+              : shownEditError.message}
+          </span>
+          {shownEditError.code === 'CONFLICT' && !creating && (
+            <button
+              type="button"
+              onClick={() => {
+                dropEdit();
+                // The new sha reaches the reload effect through a fresh list.
+                void loadList();
+                setRetry((n) => n + 1);
+              }}
+              style={linkButtonStyle}
+            >
+              Discard and reload
+            </button>
+          )}
+        </div>
+      )}
+      {edit.preview ? (
+        <article className="mb-md">
+          <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
+            {edit.draft}
+          </Markdown>
+        </article>
+      ) : (
+        <textarea
+          className="mb-docs-textarea"
+          value={edit.draft}
+          // Text typed while the PR is being opened would be dropped with the draft on success.
+          readOnly={saving}
+          onChange={(e) => setEdit({ ...edit, draft: e.target.value })}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') propose();
+          }}
+          // A new page: the cursor goes below the title, ready to write.
+          onFocus={(e) => {
+            if (creating && !dirty) e.currentTarget.setSelectionRange(edit.draft.length, edit.draft.length);
+          }}
+          aria-label={`Edit ${edit.path}`}
+          spellCheck
+          autoFocus
+        />
+      )}
+    </div>
   );
 
   return (
@@ -1249,6 +1392,23 @@ export function DocsView() {
               type="search"
               style={searchStyle}
             />
+            {canEdit &&
+              (askTitle ? (
+                <NewPageForm
+                  key={mapId}
+                  docPaths={docPaths}
+                  onCreate={startNewPage}
+                  onOpen={(path) => {
+                    setAskTitle(false);
+                    select(path);
+                  }}
+                  onCancel={() => setAskTitle(false)}
+                />
+              ) : (
+                <button type="button" onClick={() => setAskTitle(true)} style={{ ...secondaryButtonStyle, display: 'block', marginTop: 8 }}>
+                  New page
+                </button>
+              ))}
             {/* Fill the docs (Showcase 16): offered when the gap check finds reference pages missing. */}
             {textsLoaded && structure.missing.length > 0 && <DocsFillButton style={{ marginTop: 8 }} />}
             {mapId && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => void openFromAsk(path, null)} style={{ display: 'block', marginTop: 8 }} />}
@@ -1313,7 +1473,19 @@ export function DocsView() {
             {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
             {hits ? (
               hits.length === 0 ? (
-                <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>Nothing matches.</div>
+                <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>
+                  Nothing matches.
+                  {/* Only once the texts are in: before that a match may still turn up. */}
+                  {canEdit && textsLoaded && (
+                    <button
+                      type="button"
+                      onClick={() => startNewPage(filter, suggestDocPath(filter, docPaths))}
+                      style={{ ...linkButtonStyle, display: 'block', marginTop: 6, textAlign: 'left', overflowWrap: 'anywhere' }}
+                    >
+                      Create a page called '{filter.trim()}'
+                    </button>
+                  )}
+                </div>
               ) : (
                 hits.map((h) =>
                   pageButton(
@@ -1370,6 +1542,20 @@ export function DocsView() {
               onDocsChanged={() => void loadList()}
             />
           )}
+          {/* A proposed new page has no page of its own to say it on; gone once the page is there. */}
+          {proposed && proposed.baseSha === null && !docPaths.has(proposed.path) && (
+            <div role="status" style={{ ...bannerStyle, maxWidth: 860, boxSizing: 'border-box' }}>
+              <span>
+                Your new page was sent for review. It appears in the wiki once the change is merged.
+              </span>
+              <a href={proposed.url} target="_blank" rel="noreferrer" style={{ color: ACCENT, fontWeight: 600, textDecoration: 'none' }}>
+                View PR #{proposed.number} ↗
+              </a>
+              <button type="button" aria-label="Dismiss" onClick={() => setProposed(null)} style={linkButtonStyle}>
+                ×
+              </button>
+            </div>
+          )}
           {showPeople && mapId ? (
             <PeoplePane mapId={mapId} onBack={() => setShowPeople(false)} links={decisionLinks} />
           ) : showDecisions && mapId ? (
@@ -1421,9 +1607,26 @@ export function DocsView() {
               </div>
               <textarea className="mb-docs-textarea" value={edit.draft} readOnly aria-label={`Unsaved text of ${edit.path}`} />
             </div>
+          ) : creating ? (
+            <>
+              <div style={{ ...docHeaderStyle, display: 'block' }}>
+                <strong style={{ fontSize: 14, color: INK }}>New page</strong>
+                <NewPagePath
+                  path={edit.path}
+                  disabled={saving}
+                  onChange={(path) => {
+                    setEdit({ ...edit, path });
+                    setEditError(null);
+                  }}
+                />
+                {/* Our own page landing under the open editor is not a clash to report while it is being sent. */}
+                {!saving && <NewPagePathProblem path={edit.path} docPaths={docPaths} onOpen={select} />}
+              </div>
+              {editor}
+            </>
           ) : doc && doc.path === selected ? (
             <>
-              {proposed && proposed.path === doc.path && (
+              {proposed && proposed.baseSha !== null && proposed.path === doc.path && (
                 <div role="status" style={bannerStyle}>
                   <span>
                     Pull request #{proposed.number} opened — the change lands on {list.repo.branch} when it is merged.
@@ -1495,95 +1698,7 @@ export function DocsView() {
                 </span>
               </div>
               {edit && edit.path === doc.path ? (
-                <div className="mb-docs-editor">
-                  <div className="mb-docs-editor-bar">
-                    <div role="tablist" style={{ display: 'flex', gap: 4 }}>
-                      {(['Write', 'Preview'] as const).map((label) => {
-                        const active = (label === 'Preview') === edit.preview;
-                        return (
-                          <button
-                            key={label}
-                            type="button"
-                            role="tab"
-                            aria-selected={active}
-                            onClick={() => setEdit({ ...edit, preview: label === 'Preview' })}
-                            style={{ ...tabStyle, background: active ? ACCENT_SOFT : 'transparent', color: active ? ACCENT : MUTED }}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <input
-                      value={edit.message}
-                      onChange={(e) => setEdit({ ...edit, message: e.target.value })}
-                      placeholder={`docs: update ${edit.path}`}
-                      aria-label="Change summary"
-                      style={messageStyle}
-                    />
-                    <button type="button" onClick={() => leaveEdit()} disabled={saving} style={secondaryButtonStyle}>
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={propose}
-                      disabled={saving || !dirty}
-                      title={dirty ? `Opens a pull request against ${list.repo.branch}` : 'Nothing changed yet'}
-                      style={{ ...primaryButtonStyle, opacity: saving || !dirty ? 0.5 : 1 }}
-                    >
-                      {saving ? 'Opening PR…' : 'Propose change'}
-                    </button>
-                  </div>
-                  {restored && !editError && (
-                    <div role="status" style={bannerStyle}>
-                      <span>Restored your unsaved edit of {edit.path}.</span>
-                    </div>
-                  )}
-                  {editError && (
-                    <div role="alert" style={{ ...bannerStyle, background: '#fef2f2', borderColor: '#fecaca', color: DANGER }}>
-                      <span>
-                        {editError.code === 'CONFLICT'
-                          ? `${edit.path} changed on ${list.repo.branch} since you started. Your text is still here — copy it, then discard and reapply it to the latest version.`
-                          : editError.message}
-                      </span>
-                      {editError.code === 'CONFLICT' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            dropEdit();
-                            // The new sha reaches the reload effect through a fresh list.
-                            void loadList();
-                            setRetry((n) => n + 1);
-                          }}
-                          style={linkButtonStyle}
-                        >
-                          Discard and reload
-                        </button>
-                      )}
-                    </div>
-                  )}
-                  {edit.preview ? (
-                    <article className="mb-md">
-                      <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
-                        {edit.draft}
-                      </Markdown>
-                    </article>
-                  ) : (
-                    <textarea
-                      className="mb-docs-textarea"
-                      value={edit.draft}
-                      // Text typed while the PR is being opened would be dropped with the draft on success.
-                      readOnly={saving}
-                      onChange={(e) => setEdit({ ...edit, draft: e.target.value })}
-                      onKeyDown={(e) => {
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') propose();
-                      }}
-                      aria-label={`Edit ${edit.path}`}
-                      spellCheck
-                      autoFocus
-                    />
-                  )}
-                </div>
+                editor
               ) : (
                 <>
                   {doc.path === home && <StartHereLinks bookmarks={bookmarks.bookmarks} docExists={(path) => docPaths.has(path)} onOpen={openBookmark} />}
@@ -1602,7 +1717,16 @@ export function DocsView() {
           ) : selected || (list.docs.length > 0 && !textsLoaded) ? (
             <Placeholder title="Loading…" body="" />
           ) : (
-            <Placeholder title="No docs" body="This branch has no markdown files yet." />
+            <>
+              <Placeholder title="No docs" body="This branch has no markdown files yet." />
+              {canEdit && !askTitle && (
+                <div style={{ textAlign: 'center' }}>
+                  <button type="button" onClick={() => setAskTitle(true)} style={primaryButtonStyle}>
+                    New page
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </main>
         )}

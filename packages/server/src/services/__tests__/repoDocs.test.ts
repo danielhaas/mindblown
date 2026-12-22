@@ -186,6 +186,57 @@ describe('proposeRepoDocEdit (#552)', () => {
   });
 });
 
+describe('proposeRepoDocEdit with baseSha null — a new page', () => {
+  const page = { path: 'docs/servers.md', text: '# Servers\n\nOne.\n', baseSha: null };
+
+  it.each(['github', 'gitea'] as const)('%s: branch → a commit that creates the file → PR; the default branch untouched', async (kind) => {
+    mocks.ctx = { owner: 'o', repo: 'r', token: 't', forge: forge(kind) };
+    const res = await proposeRepoDocEdit('m1', page, 'Dan');
+    const branch = mocks.createBranch.mock.calls[0][2] as string;
+    expect(branch).toMatch(/^mindblown\/docs-servers-/);
+    expect(mocks.createBranch).toHaveBeenCalledWith('o', 'r', branch, 'main');
+    const put = mocks.putFile.mock.calls[0][2];
+    expect(put).toMatchObject({ path: 'docs/servers.md', branch, blobSha: null, message: 'docs: add docs/servers.md' });
+    expect(new TextDecoder().decode(put.content)).toBe(page.text);
+    const pr = mocks.createPullRequest.mock.calls[0][2];
+    expect(pr).toMatchObject({ head: branch, base: 'main', title: 'docs: add docs/servers.md' });
+    expect(pr.body).toContain('by Dan');
+    expect(res).toEqual({ path: 'docs/servers.md', branch, commitSha: 'c0ffee1234', pullRequest: { number: 7, url: 'https://web.example/o/r/pull/7' } });
+  });
+
+  it('refuses a path that exists, in any case, judged on a fresh tree; nothing is created and no text is read', async () => {
+    for (const path of ['docs/vision.md', 'Docs/VISION.md']) {
+      await expect(proposeRepoDocEdit('m1', { ...page, path }, 'Dan')).rejects.toMatchObject({ status: 409, code: 'EXISTS', message: "A page already exists at 'docs/vision.md' on main" });
+    }
+    await listRepoDocs('m1');
+    mocks.getRepoTree.mockResolvedValue({ ...TREE, files: [...TREE.files, { path: 'docs/servers.md', sha: 'n1', size: 3 }] });
+    await expect(proposeRepoDocEdit('m1', page, 'Dan')).rejects.toMatchObject({ status: 409, code: 'EXISTS' });
+    expect(mocks.createBranch).not.toHaveBeenCalled();
+    expect(mocks.getBlob).not.toHaveBeenCalled();
+  });
+
+  it('refuses bad paths, an empty page and text over the cap before the repo is asked', async () => {
+    for (const path of ['src/new.ts', '/docs/a.md', '../a.md', 'docs/../a.md', 'docs//a.md', './a.md']) {
+      await expect(proposeRepoDocEdit('m1', { ...page, path }, 'Dan')).rejects.toMatchObject({ status: 400, code: 'BAD_PATH' });
+    }
+    await expect(proposeRepoDocEdit('m1', { ...page, text: ' \n' }, 'Dan')).rejects.toMatchObject({ status: 400 });
+    await expect(proposeRepoDocEdit('m1', { ...page, text: 'x'.repeat(2 * 1024 * 1024 + 1) }, 'Dan')).rejects.toMatchObject({ status: 413 });
+    expect(mocks.getRepoTree).not.toHaveBeenCalled();
+  });
+
+  it('someone else adds the page in between: the forge refusal is a 409 and the branch goes', async () => {
+    mocks.putFile.mockRejectedValue(new ForgeApiError(422, '"sha" wasn\'t supplied'));
+    await expect(proposeRepoDocEdit('m1', page, 'Dan')).rejects.toMatchObject({ status: 409, code: 'CONFLICT' });
+    expect(mocks.deleteBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a repo without a commit says so instead of failing on the branch', async () => {
+    mocks.getRepoTree.mockRejectedValue(new ForgeApiError(409, 'Git Repository is empty.'));
+    await expect(proposeRepoDocEdit('m1', page, 'Dan')).rejects.toMatchObject({ status: 422, message: expect.stringContaining('no commit yet') });
+    expect(mocks.createBranch).not.toHaveBeenCalled();
+  });
+});
+
 describe('editBranchName', () => {
   it('slug of the file stem + UTC stamp + suffix', () => {
     expect(editBranchName('docs/Product Vision.md', new Date('2026-10-23T09:14:05Z'), 'a1b2')).toBe('mindblown/docs-product-vision-20261023-091405-a1b2');

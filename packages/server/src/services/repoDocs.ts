@@ -18,7 +18,7 @@ import { db } from '../db/connection.js';
 import { maps, users } from '../db/schema.js';
 import { getForgeContextForMap } from '../lib/githubContext.js';
 import { broadcast } from '../ws.js';
-import { hiddenProbePath, pathsNamedIn, READER_VISIBILITY_DEFAULT, readerHiddenEntries, readerOnlySourcesRule } from '@mindblown/core';
+import { findDocPath, hiddenProbePath, newDocPathProblem, pathsNamedIn, READER_VISIBILITY_DEFAULT, readerHiddenEntries, readerOnlySourcesRule } from '@mindblown/core';
 import { _resetReaderScansForTests, getReaderVisibility, readerGate, type ReaderGate } from './readerVisibility.js';
 
 export const DOC_PATH = /\.(md|markdown)$/i;
@@ -42,7 +42,7 @@ const BLOB_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 export class RepoDocsError extends Error {
   constructor(
     readonly status: 400 | 404 | 409 | 413 | 415 | 422 | 502,
-    readonly code: 'NO_REPO' | 'NOT_FOUND' | 'TOO_LARGE' | 'FORGE_ERROR' | 'CONFLICT' | 'NO_CHANGE' | 'NOT_UTF8' | 'BAD_PATH' | 'BINARY' | 'VALIDATION_ERROR',
+    readonly code: 'NO_REPO' | 'NOT_FOUND' | 'TOO_LARGE' | 'FORGE_ERROR' | 'CONFLICT' | 'EXISTS' | 'NO_CHANGE' | 'NOT_UTF8' | 'BAD_PATH' | 'BINARY' | 'VALIDATION_ERROR',
     message: string,
   ) {
     super(message);
@@ -377,7 +377,8 @@ export function editBranchName(path: string, now: Date, suffix: string): string 
  * branch is never written. `baseSha` is the blob the editor loaded; if
  * the doc moved on since, nothing is created and the caller gets 409 —
  * the forge enforces the same rule on the commit itself, as a backstop
- * for a push that lands in between.
+ * for a push that lands in between. `baseSha: null` creates a new page
+ * (`createRepoDoc`).
  */
 export async function proposeRepoDocEdit(
   mapId: string,
@@ -385,6 +386,7 @@ export async function proposeRepoDocEdit(
   proposedBy: string,
 ): Promise<ProposeDocEditResult> {
   const { path, text, baseSha } = input;
+  if (baseSha === null) return createRepoDoc(mapId, input, proposedBy);
   // Judge staleness against the branch as it is now, not a cached tree.
   trees.delete(mapId);
   const snap = await snapshot(mapId);
@@ -440,6 +442,36 @@ export async function proposeRepoDocEdit(
     }
     throw forgeWriteError(err, `${owner}/${repo}`);
   }
+}
+
+/**
+ * Propose a page that does not exist yet: the same branch + commit + PR,
+ * through `openDocPr`. A path already taken — by any spelling of its case —
+ * is 409 EXISTS before anything is written; the answer names the path only,
+ * never what the page says. (Of a tree the forge cut short only the exact
+ * path is caught, by the forge refusing the commit.)
+ */
+async function createRepoDoc(mapId: string, input: ProposeDocEditInput, proposedBy: string): Promise<ProposeDocEditResult> {
+  const { path, text } = input;
+  const problem = newDocPathProblem(path);
+  if (problem) throw new RepoDocsError(400, 'BAD_PATH', problem);
+  if (!text.trim()) throw new RepoDocsError(400, 'VALIDATION_ERROR', 'The new page has no text');
+  if (new TextEncoder().encode(text).length > DOC_MAX_BYTES) throw new RepoDocsError(413, 'TOO_LARGE', `The new text is larger than ${DOC_MAX_BYTES / 1024 / 1024} MB`);
+  forgetRepoTree(mapId);
+  const snap = await snapshot(mapId);
+  // No commit yet = no branch to open a pull request against.
+  if (!snap.treeSha) throw new RepoDocsError(422, 'VALIDATION_ERROR', `${snap.owner}/${snap.repo} has no commit yet — add a first file in the repo, then create pages here`);
+  const existing = findDocPath(snap.files.keys(), path);
+  if (existing) throw new RepoDocsError(409, 'EXISTS', `A page already exists at '${existing}' on ${snap.branch}`);
+  const summary = input.message?.trim() || `docs: add ${path}`;
+  const pr = await openDocPr(mapId, {
+    path,
+    change: { kind: 'put', text, baseSha: null },
+    title: summary.split('\n')[0].trim().slice(0, 200),
+    body: `New page, written in the MindBlown Wiki tab by ${proposedBy}.\n\nOne file: \`${path}\`.`,
+    message: summary,
+  });
+  return { path, branch: pr.branch, commitSha: pr.commitSha, pullRequest: pr.pullRequest };
 }
 
 /** What `openDocPr` commits: the doc's new text (baseSha null = a new file), or its deletion. */

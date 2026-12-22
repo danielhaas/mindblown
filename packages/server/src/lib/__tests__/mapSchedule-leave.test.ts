@@ -2,10 +2,19 @@
  * Personal leave (#664) through the map's projection: the Loke-Support
  * case (AU-VIC calendar, one developer) and who the leave applies to.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { MindMap, Node as CoreNode, PersonLeave } from '@mindblown/core';
 import { computeMapSchedule } from '../mapSchedule.js';
 import { buildTimelineMarkdown } from '../../export/timeline.js';
+
+// Leave is reported from today on, so the clock is fixed before the
+// Christmas leave below starts.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-19T00:00:00Z') });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const DAN = '11111111-1111-4111-8111-111111111111';
 const ANA = '22222222-2222-4222-8222-222222222222';

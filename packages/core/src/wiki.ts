@@ -62,6 +62,54 @@ export function wikiReadsText(path: string): boolean {
   return isWikiPagePath(path) || (!path.includes('/') && MD.test(path));
 }
 
+/** Why no new page can be created at this path (repo-relative, `.md` / `.markdown`), or null when it can. */
+export function newDocPathProblem(path: string): string | null {
+  if (!MD.test(path)) return 'A page is a Markdown file: the path must end in .md';
+  if (path.startsWith('/')) return "Give the path relative to the repository, without a leading '/'";
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f\u007f]/.test(path)) return 'The path contains a character that is not allowed';
+  const segments = path.split('/');
+  if (segments.some((seg) => /^\.*$/.test(seg))) return "The path must not contain empty, '.' or '..' parts";
+  if (segments.some((seg) => seg !== seg.trim()) || /(^|\/)\s*\.(md|markdown)$/i.test(path)) return 'The path needs a file name, and no part may start or end with a space';
+  return null;
+}
+
+const pathKey = (path: string) => path.normalize('NFC').toLowerCase();
+
+/** The path among `paths` that is this one, whatever its case: `Docs/API.md` and `docs/api.md` are one file on a Mac or Windows. */
+export function findDocPath(paths: Iterable<string>, path: string): string | null {
+  const key = pathKey(path);
+  for (const p of paths) if (pathKey(p) === key) return p;
+  return null;
+}
+
+/** `Server-Übersicht` → `docs/server-uebersicht.md`, before any check for an existing page. */
+export function docPathForTitle(title: string): string {
+  const slug = title
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[äæ]/g, 'ae')
+    .replace(/[öø]/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 60)
+    .replace(/^-+|-+$/g, '');
+  return `${PREFIX}${slug || 'page'}.md`;
+}
+
+/** The free path for a new page with this title: numbered (`-2`, `-3`…) while a page is already there. */
+export function suggestDocPath(title: string, paths: Iterable<string>): string {
+  // The showcase draft's path is never a wiki page (isWikiPagePath): a page there would not show.
+  const taken = new Set([...paths, SHOWCASE_DRAFT_PATH].map(pathKey));
+  const first = docPathForTitle(title);
+  let path = first;
+  for (let n = 2; taken.has(pathKey(path)); n++) path = first.replace(MD, `-${n}.md`);
+  return path;
+}
+
 /** The page's first `#` heading outside code fences, else its file name without the extension. */
 export function wikiTitle(path: string, text: string | null): string {
   if (text) {
