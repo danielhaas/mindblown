@@ -50,6 +50,7 @@ import { useSettingsDeepLink } from './settingsLink.js';
 import type { MapSummary } from './api.js';
 import { ROLE_CONFIG, ROLE_ORDER, isPanelVisible } from './roles.js';
 import { ViewSwitcher } from './ViewSwitcher.js';
+import { HeaderActions } from './HeaderActions.js';
 import { DigestView } from './DigestView.js';
 import { MyPage } from './MyPage.js';
 import { CockpitView } from './CockpitView.js';
@@ -894,6 +895,12 @@ export function MapList({
   );
 }
 
+/** Keys that work a focused header button, and that the mindmap also listens for. */
+const HEADER_KEYS = ['Tab', 'Enter', ' ', 'ArrowUp', 'ArrowDown'];
+
+/** The map name's longest in the header: 120 px at least, 173 px on a 1440 px screen, 240 px from 2000 px. */
+const HEADER_NAME_MAX = 'clamp(120px, 12vw, 240px)';
+
 // ── Editable map name ──────────────────────────────────────────
 
 function EditableMapName({ name, onChange, readOnly = false }: { name: string; onChange: (v: string) => void; readOnly?: boolean }) {
@@ -923,13 +930,12 @@ function EditableMapName({ name, onChange, readOnly = false }: { name: string; o
           padding: '2px 4px',
           borderRadius: 4,
           transition: 'background 0.15s',
-          // A long name gives way to the tabs instead of pushing the header wide.
-          maxWidth: 240,
+          // A long name is cut, but stays readable: it never shrinks for the tabs.
+          maxWidth: HEADER_NAME_MAX,
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
-          flexShrink: 1,
-          minWidth: 40,
+          flexShrink: 0,
         }}
         onMouseOver={readOnly ? undefined : (e) => (e.currentTarget.style.background = '#f1f5f9')}
         onMouseOut={readOnly ? undefined : (e) => (e.currentTarget.style.background = 'transparent')}
@@ -994,6 +1000,7 @@ function RoleSwitcher({ role, onChange }: { role: ViewRole; onChange: (r: ViewRo
         fontWeight: 600,
         color: role === 'all' ? '#64748b' : '#4f46e5',
         background: role === 'all' ? '#fff' : '#eef2ff',
+        flexShrink: 0,
         border: role === 'all' ? '1px solid #e2e8f0' : '1px solid #c7d2fe',
         borderRadius: 4,
         padding: '3px 6px',
@@ -1009,6 +1016,8 @@ function RoleSwitcher({ role, onChange }: { role: ViewRole; onChange: (r: ViewRo
     </select>
   );
 }
+
+const filterChipName = { maxWidth: 90, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
 
 // ── Filters Popover (Version + Sprint + Phase) ───────────────
 
@@ -1136,7 +1145,7 @@ function FiltersPopover({
             color: '#059669',
           }}
         >
-          {filterVersion.name}
+          <span style={filterChipName} title={filterVersion.name}>{filterVersion.name}</span>
           {chipCloseBtn(() => onVersionFilterChange(null), 'Clear version filter')}
         </span>
       )}
@@ -1153,7 +1162,7 @@ function FiltersPopover({
             color: '#4f46e5',
           }}
         >
-          {filterCycle.name}
+          <span style={filterChipName} title={filterCycle.name}>{filterCycle.name}</span>
           {chipCloseBtn(() => onCycleFilterChange(null), 'Clear sprint filter')}
         </span>
       )}
@@ -1170,7 +1179,7 @@ function FiltersPopover({
             color: '#d97706',
           }}
         >
-          {filterPhase.name}
+          <span style={filterChipName} title={filterPhase.name}>{filterPhase.name}</span>
           {chipCloseBtn(() => onPhaseFilterChange(null), 'Clear phase filter')}
         </span>
       )}
@@ -1641,6 +1650,8 @@ export function App() {
       live = false;
     };
   }, [currentMapId, isMapAdmin, activeView, setShowcasePending]);
+  const headerLeftRef = useRef<HTMLDivElement>(null);
+  const [tabWidths, setTabWidths] = useState({ natural: 0, min: 0 });
   const [helpOpen, setHelpOpen] = useState(false);
   const [healthListHealth, setHealthListHealth] = useState<HealthSignal | null>(null);
   const [ghBanner, setGhBanner] = useState<string | null>(null);
@@ -1919,6 +1930,7 @@ export function App() {
   const effort = rootComputed?.computedEffort ?? 0;
   const health = rootComputed?.healthSignal ?? 'on_track';
   const nodeCount = Object.keys(nodes).length;
+  const hasActiveFilter = !!(activeVersionFilter || activeCycleFilter || activePhaseFilter);
 
   // Loading overlay for map load
   if (loading && nodeCount === 0) {
@@ -1944,8 +1956,14 @@ export function App() {
   return (
     // overflow hidden: a panel opening (Blocked) never makes the page scroll sideways.
     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      {/* Top bar — one line at any width: the tabs scroll, the right side never gets cut */}
+      {/* Top bar — one line at any width: first the buttons on the right, then the tabs move into a menu (headerFit.ts) */}
       <div
+        data-testid="map-header"
+        onKeyDown={(e) => {
+          // A header button reached by keyboard keeps its keys: with a node
+          // selected, the mindmap would take Tab and Enter as "add a node".
+          if (HEADER_KEYS.includes(e.key) && (e.target as HTMLElement).matches(':focus-visible')) e.stopPropagation();
+        }}
         style={{
           height: 48,
           minHeight: 48,
@@ -1956,15 +1974,17 @@ export function App() {
           padding: '0 16px 0 8px',
           borderBottom: '1px solid #e2e8f0',
           background: '#ffffff',
-          zIndex: 10,
+          // Over the views' own toolbars (15–20): the header's menus open on top of them.
+          zIndex: 25,
           minWidth: 0,
         }}
       >
         {/* Left: back button + map name */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 auto' }}>
+        <div ref={headerLeftRef} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 0' }}>
           <button
             onClick={closeMap}
             style={{
+              flexShrink: 0,
               background: 'none',
               border: 'none',
               cursor: 'pointer',
@@ -1992,14 +2012,14 @@ export function App() {
               overflowing row of tabs and buttons never pushes it off screen. */}
           <ApprovalsBadge />
 
-          <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
+          <div style={{ width: 1, height: 20, background: '#e2e8f0', flexShrink: 0 }} />
 
           {currentMap?.productId && (
             <a
               href={productHref(currentMap.productId)}
               data-testid="map-header-product"
               title="Product overview — when is the whole product done?"
-              style={{ fontSize: 13, color: '#4f46e5', textDecoration: 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 180, flexShrink: 1 }}
+              style={{ fontSize: 13, color: '#4f46e5', textDecoration: 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 'clamp(80px, 9vw, 180px)', flexShrink: 0 }}
             >
               {currentMap.productName ?? 'Product'} ›
             </a>
@@ -2011,7 +2031,7 @@ export function App() {
             readOnly={viewOnly}
           />
 
-          <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
+          <div style={{ width: 1, height: 20, background: '#e2e8f0', flexShrink: 0 }} />
 
           <RoleSwitcher role={viewRole} onChange={setViewRole} />
           <ViewSwitcher
@@ -2021,370 +2041,398 @@ export function App() {
             viewOnly={viewOnly}
             onChange={setActiveView}
             badges={isMapAdmin ? { wiki: showcasePending } : undefined}
+            onWidths={setTabWidths}
           />
         </div>
 
-        {/* Right: sprint indicator + stats */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
-          {/* New ticket (AI intake) */}
-          {ticketIntakeAvailable && (
-            <button
-              onClick={() => setTicketIntakeOpen(true)}
-              style={{
-                padding: '3px 10px',
-                borderRadius: 4,
-                border: '1px solid #bfdbfe',
-                fontSize: 11,
-                fontWeight: 600,
-                fontFamily: 'inherit',
-                cursor: 'pointer',
-                background: '#fff',
-                color: '#2563eb',
-                transition: 'all 0.15s',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
-              }}
-              onMouseOver={(e) => {
-                e.currentTarget.style.background = '#eff6ff';
-                e.currentTarget.style.borderColor = '#93c5fd';
-              }}
-              onMouseOut={(e) => {
-                e.currentTarget.style.background = '#fff';
-                e.currentTarget.style.borderColor = '#bfdbfe';
-              }}
-              title="Describe a ticket in prose — the AI drafts it against this plan and asks before creating"
-            >
-              <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-                <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-              </svg>
-              Ticket
-            </button>
-          )}
-          {/* Search button */}
-          <button
-            onClick={() => setCommandPaletteOpen(true)}
-            style={{
-              padding: '3px 10px',
-              borderRadius: 4,
-              border: '1px solid #e2e8f0',
-              fontSize: 11,
-              fontWeight: 600,
-              fontFamily: 'inherit',
-              cursor: 'pointer',
-              background: '#fff',
-              color: '#64748b',
-              transition: 'all 0.15s',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-            }}
-            onMouseOver={(e) => {
-              e.currentTarget.style.background = '#eef2ff';
-              e.currentTarget.style.borderColor = '#c7d2fe';
-              e.currentTarget.style.color = '#4f46e5';
-            }}
-            onMouseOut={(e) => {
-              e.currentTarget.style.background = '#fff';
-              e.currentTarget.style.borderColor = '#e2e8f0';
-              e.currentTarget.style.color = '#64748b';
-            }}
-            title="Search wiki pages, files and tickets  ( /  or  Ctrl+K )"
-          >
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-              <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
-              <path d="M10.5 10.5l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-            Search
-            <span
-              style={{
-                marginLeft: 4,
-                padding: '0 4px',
-                borderRadius: 3,
-                background: '#f1f5f9',
-                color: '#94a3b8',
-                fontFamily: 'monospace',
-                fontSize: 10,
-                fontWeight: 600,
-                border: '1px solid #e2e8f0',
-              }}
-            >
-              /
-            </span>
-          </button>
-
-          <button
-            onClick={() => setHelpOpen(true)}
-            title="Help / User Guide"
-            style={{
-              width: 24,
-              height: 24,
-              borderRadius: 4,
-              border: '1px solid #e2e8f0',
-              fontSize: 12,
-              fontWeight: 700,
-              fontFamily: 'inherit',
-              cursor: 'pointer',
-              background: '#fff',
-              color: '#64748b',
-              transition: 'all 0.15s',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: 0,
-            }}
-            onMouseOver={(e) => {
-              e.currentTarget.style.background = '#eef2ff';
-              e.currentTarget.style.borderColor = '#c7d2fe';
-              e.currentTarget.style.color = '#4f46e5';
-            }}
-            onMouseOut={(e) => {
-              e.currentTarget.style.background = '#fff';
-              e.currentTarget.style.borderColor = '#e2e8f0';
-              e.currentTarget.style.color = '#64748b';
-            }}
-          >
-            ?
-          </button>
-
-          <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
-
-          {/* Combined Version + Sprint + Phase filters */}
-          <FiltersPopover
-            versions={versions}
-            activeVersionFilter={activeVersionFilter}
-            onVersionFilterChange={setActiveVersionFilter}
-            cycles={cycles}
-            activeCycleFilter={activeCycleFilter}
-            onCycleFilterChange={setActiveCycleFilter}
-            phases={sortedPhases}
-            activePhaseFilter={activePhaseFilter}
-            onPhaseFilterChange={setActivePhaseFilter}
-          />
-
-          {/* Sprints panel toggle (opens the right-dock panel — distinct from the sprint filter) */}
-          {showPanel('sprint') && (<>
-          <button
-            onClick={() => {
-              setSprintPanelOpen(!sprintPanelOpen);
-              if (!sprintPanelOpen) {
-                setBlockedPanelOpen(false);
-                // Mutual-exclusion fix from Ray's #100 review: Sprint must
-                // close Triage on open (symmetric with the Blocked/Triage
-                // handlers below).
-                setTriagePanelOpen(false);
-                setPlanHealthPanelOpen(false);
-              }
-            }}
-            style={{
-              padding: '3px 10px',
-              borderRadius: 4,
-              border: sprintPanelOpen ? '1px solid #4f46e5' : '1px solid #e2e8f0',
-              fontSize: 11,
-              fontWeight: 600,
-              fontFamily: 'inherit',
-              cursor: 'pointer',
-              background: sprintPanelOpen ? '#eef2ff' : '#fff',
-              color: sprintPanelOpen ? '#4f46e5' : '#64748b',
-              transition: 'all 0.15s',
-            }}
-          >
-            Sprints
-          </button>
-
-          <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
-          </>)}
-
-          {/* Blocked indicator */}
-          {showPanel('blocked') && (<>
-          <BlockedIndicator
-            count={blocked.total}
-            panelOpen={blockedPanelOpen}
-            onOpenPanel={() => {
-              setBlockedPanelOpen(!blockedPanelOpen);
-              if (!blockedPanelOpen) {
-                setSprintPanelOpen(false);
-                setTriagePanelOpen(false);
-                setPlanHealthPanelOpen(false);
-              }
-            }}
-          />
-
-          <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
-          </>)}
-
-          {/* Triage indicator (#94) */}
-          {showPanel('triage') && (<>
-          <TriageIndicator
-            count={triagePendingCount}
-            panelOpen={triagePanelOpen}
-            onOpenPanel={() => {
-              setTriagePanelOpen(!triagePanelOpen);
-              if (!triagePanelOpen) {
-                setSprintPanelOpen(false);
-                setBlockedPanelOpen(false);
-                setPlanHealthPanelOpen(false);
-              }
-            }}
-          />
-
-          <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
-          </>)}
-
-          {/* Plan-health panel toggle (pull-based lint, docs/plan-linter.md) */}
-          {showPanel('planHealth') && (<>
-          <button
-            onClick={() => {
-              setPlanHealthPanelOpen(!planHealthPanelOpen);
-              if (!planHealthPanelOpen) {
-                setSprintPanelOpen(false);
-                setBlockedPanelOpen(false);
-                setTriagePanelOpen(false);
-              }
-            }}
-            title="Check the plan's hygiene (estimates, chunk size, stale progress, overdue re-planning) and whether the map agrees with its issues and code"
-            style={{
-              padding: '3px 10px',
-              borderRadius: 4,
-              border: planHealthPanelOpen ? '1px solid #4f46e5' : '1px solid #e2e8f0',
-              fontSize: 11,
-              fontWeight: 600,
-              fontFamily: 'inherit',
-              cursor: 'pointer',
-              background: planHealthPanelOpen ? '#eef2ff' : '#fff',
-              color: planHealthPanelOpen ? '#4f46e5' : '#64748b',
-              transition: 'all 0.15s',
-            }}
-          >
-            🩺 Plan health
-          </button>
-
-          <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
-          </>)}
-
-          {/* Combined status readout: nodes / progress / effort / health / connection */}
-          <HealthChip
-            nodeCount={nodeCount}
-            progress={progress}
-            effort={effort}
-            health={health}
-            connected={wsConnected}
-            onShowHealthList={setHealthListHealth}
-          />
-
-          <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
-
-          {/* AI Chat toggle */}
-          {aiChatAvailable && (
-          <button
-            onClick={() => {
-              // Three states: closed → fully open, minimised → restore,
-              // open → close. Bringing AI Chat fully on screen force-minimises
-              // (not closes) a fully-open Map chat — both 380px right-docks
-              // overlap, but its conversation is preserved.
-              if (!aiChatOpen) {
-                setAiChatOpen(true);
-                setAiChatMinimised(false);
-                if (mapChatOpen && !mapChatMinimised) setMapChatMinimised(true);
-              } else if (aiChatMinimised) {
-                setAiChatMinimised(false);
-                if (mapChatOpen && !mapChatMinimised) setMapChatMinimised(true);
-              } else {
-                setAiChatOpen(false);
-              }
-            }}
-            style={{
-              padding: '3px 10px',
-              borderRadius: 4,
-              border: '1px solid #e2e8f0',
-              fontSize: 11,
-              fontWeight: 600,
-              fontFamily: 'inherit',
-              cursor: 'pointer',
-              background: aiChatOpen ? '#3b82f6' : '#fff',
-              color: aiChatOpen ? '#fff' : '#3b82f6',
-              transition: 'all 0.15s',
-            }}
-          >
-            AI Chat
-          </button>
-          )}
-
-          {/* Map chat toggle (talk to other people on this map) */}
-          {showPanel('mapChat') && (
-          <button
-            onClick={() => {
-              if (!mapChatOpen) {
-                setMapChatOpen(true);
-                setMapChatMinimised(false);
-                if (aiChatOpen && !aiChatMinimised) setAiChatMinimised(true);
-              } else if (mapChatMinimised) {
-                setMapChatMinimised(false);
-                if (aiChatOpen && !aiChatMinimised) setAiChatMinimised(true);
-              } else {
-                setMapChatOpen(false);
-              }
-            }}
-            title={
-              mapChatUnread > 0
-                ? `Map chat — ${mapChatUnread} new`
-                : 'Chat with others on this map'
-            }
-            style={{
-              position: 'relative',
-              padding: '3px 10px',
-              borderRadius: 4,
-              border: '1px solid #e2e8f0',
-              fontSize: 11,
-              fontWeight: 600,
-              fontFamily: 'inherit',
-              cursor: 'pointer',
-              background: mapChatOpen ? '#0ea5e9' : '#fff',
-              color: mapChatOpen ? '#fff' : '#0ea5e9',
-              transition: 'all 0.15s',
-            }}
-          >
-            Map chat
-            {mapChatUnread > 0 && !mapChatOpen && (
-              <span
-                style={{
-                  position: 'absolute',
-                  top: -5,
-                  right: -5,
-                  minWidth: 16,
-                  height: 16,
-                  padding: '0 4px',
-                  borderRadius: 8,
-                  background: '#dc2626',
-                  color: '#fff',
-                  fontSize: 10,
-                  fontWeight: 700,
-                  lineHeight: '16px',
-                  textAlign: 'center',
-                  boxShadow: '0 0 0 1.5px #fff',
-                }}
-              >
-                {mapChatUnread > 99 ? '99+' : mapChatUnread}
-              </span>
-            )}
-          </button>
-          )}
-
-          <div style={{ width: 1, height: 20, background: '#e2e8f0' }} />
-
-          {/* User avatar dropdown — absorbs Share, Import/Export, Trash, GitHub, Settings, Sign out */}
-          <UserMenu
-            user={user}
-            onShare={() => setShareDialogOpen(true)}
-            onImportExport={() => setImportExportOpen(true)}
-            onTrash={() => setTrashDialogOpen(true)}
-            onGitHub={() => setGithubSettingsOpen(true)}
-            onSettings={openWorkspaceSettings}
-            onNotifications={() => setNotificationsOpen(true)}
-            onLogout={logout}
-            viewOnly={viewOnly}
-          />
-        </div>
+        {/* Right: the map's buttons, in this order; `fold` = which moves into "More tools" first */}
+        <HeaderActions
+          leftRef={headerLeftRef}
+          tabs={tabWidths}
+          actions={[
+            // New ticket (AI intake)
+            ...(ticketIntakeAvailable ? [{
+              key: 'ticket', fold: 11, late: true,
+              node: (
+                <button
+                  onClick={() => setTicketIntakeOpen(true)}
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: 4,
+                    border: '1px solid #bfdbfe',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontFamily: 'inherit',
+                    cursor: 'pointer',
+                    background: '#fff',
+                    color: '#2563eb',
+                    transition: 'all 0.15s',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                  onMouseOver={(e) => {
+                    e.currentTarget.style.background = '#eff6ff';
+                    e.currentTarget.style.borderColor = '#93c5fd';
+                  }}
+                  onMouseOut={(e) => {
+                    e.currentTarget.style.background = '#fff';
+                    e.currentTarget.style.borderColor = '#bfdbfe';
+                  }}
+                  title="Describe a ticket in prose — the AI drafts it against this plan and asks before creating"
+                >
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                    <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                  </svg>
+                  Ticket
+                </button>
+              ),
+            }] : []),
+            // Search button
+            {
+              key: 'search', fold: 10, late: true,
+              node: (
+                <button
+                  onClick={() => setCommandPaletteOpen(true)}
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: 4,
+                    border: '1px solid #e2e8f0',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontFamily: 'inherit',
+                    cursor: 'pointer',
+                    background: '#fff',
+                    color: '#64748b',
+                    transition: 'all 0.15s',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                  onMouseOver={(e) => {
+                    e.currentTarget.style.background = '#eef2ff';
+                    e.currentTarget.style.borderColor = '#c7d2fe';
+                    e.currentTarget.style.color = '#4f46e5';
+                  }}
+                  onMouseOut={(e) => {
+                    e.currentTarget.style.background = '#fff';
+                    e.currentTarget.style.borderColor = '#e2e8f0';
+                    e.currentTarget.style.color = '#64748b';
+                  }}
+                  title="Search wiki pages, files and tickets  ( /  or  Ctrl+K )"
+                >
+                  <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                    <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
+                    <path d="M10.5 10.5l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  </svg>
+                  Search
+                  <span
+                    style={{
+                      marginLeft: 4,
+                      padding: '0 4px',
+                      borderRadius: 3,
+                      background: '#f1f5f9',
+                      color: '#94a3b8',
+                      fontFamily: 'monospace',
+                      fontSize: 10,
+                      fontWeight: 600,
+                      border: '1px solid #e2e8f0',
+                    }}
+                  >
+                    /
+                  </span>
+                </button>
+              ),
+            },
+            {
+              key: 'help', fold: 5,
+              menuText: 'Help',
+              node: (
+                <button
+                  onClick={() => setHelpOpen(true)}
+                  title="Help / User Guide"
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 4,
+                    border: '1px solid #e2e8f0',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    fontFamily: 'inherit',
+                    cursor: 'pointer',
+                    background: '#fff',
+                    color: '#64748b',
+                    transition: 'all 0.15s',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 0,
+                  }}
+                  onMouseOver={(e) => {
+                    e.currentTarget.style.background = '#eef2ff';
+                    e.currentTarget.style.borderColor = '#c7d2fe';
+                    e.currentTarget.style.color = '#4f46e5';
+                  }}
+                  onMouseOut={(e) => {
+                    e.currentTarget.style.background = '#fff';
+                    e.currentTarget.style.borderColor = '#e2e8f0';
+                    e.currentTarget.style.color = '#64748b';
+                  }}
+                >
+                  ?
+                </button>
+              ),
+            },
+            // Combined Version + Sprint + Phase filters
+            {
+              key: 'filters', fold: 8, late: hasActiveFilter, divider: true, keepsMenuOpen: true,
+              node: (
+                <FiltersPopover
+                  versions={versions}
+                  activeVersionFilter={activeVersionFilter}
+                  onVersionFilterChange={setActiveVersionFilter}
+                  cycles={cycles}
+                  activeCycleFilter={activeCycleFilter}
+                  onCycleFilterChange={setActiveCycleFilter}
+                  phases={sortedPhases}
+                  activePhaseFilter={activePhaseFilter}
+                  onPhaseFilterChange={setActivePhaseFilter}
+                />
+              ),
+            },
+            // Sprints panel toggle (opens the right-dock panel — distinct from the sprint filter)
+            ...(showPanel('sprint') ? [{
+              key: 'sprints', fold: 1,
+              node: (
+                <button
+                  onClick={() => {
+                    setSprintPanelOpen(!sprintPanelOpen);
+                    if (!sprintPanelOpen) {
+                      setBlockedPanelOpen(false);
+                      // Mutual-exclusion fix from Ray's #100 review: Sprint must
+                      // close Triage on open (symmetric with the Blocked/Triage
+                      // handlers below).
+                      setTriagePanelOpen(false);
+                      setPlanHealthPanelOpen(false);
+                    }
+                  }}
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: 4,
+                    border: sprintPanelOpen ? '1px solid #4f46e5' : '1px solid #e2e8f0',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontFamily: 'inherit',
+                    cursor: 'pointer',
+                    background: sprintPanelOpen ? '#eef2ff' : '#fff',
+                    color: sprintPanelOpen ? '#4f46e5' : '#64748b',
+                    transition: 'all 0.15s',
+                  }}
+                >
+                  Sprints
+                </button>
+              ),
+            }] : []),
+            // Blocked indicator
+            ...(showPanel('blocked') ? [{
+              key: 'blocked', fold: 3, divider: true, attention: blocked.total > 0,
+              node: (
+                <BlockedIndicator
+                  count={blocked.total}
+                  panelOpen={blockedPanelOpen}
+                  onOpenPanel={() => {
+                    setBlockedPanelOpen(!blockedPanelOpen);
+                    if (!blockedPanelOpen) {
+                      setSprintPanelOpen(false);
+                      setTriagePanelOpen(false);
+                      setPlanHealthPanelOpen(false);
+                    }
+                  }}
+                />
+              ),
+            }] : []),
+            // Triage indicator (#94)
+            ...(showPanel('triage') ? [{
+              key: 'triage', fold: 2, divider: true, attention: triagePendingCount > 0,
+              node: (
+                <TriageIndicator
+                  count={triagePendingCount}
+                  panelOpen={triagePanelOpen}
+                  onOpenPanel={() => {
+                    setTriagePanelOpen(!triagePanelOpen);
+                    if (!triagePanelOpen) {
+                      setSprintPanelOpen(false);
+                      setBlockedPanelOpen(false);
+                      setPlanHealthPanelOpen(false);
+                    }
+                  }}
+                />
+              ),
+            }] : []),
+            // Plan-health panel toggle (pull-based lint, docs/plan-linter.md)
+            ...(showPanel('planHealth') ? [{
+              key: 'planHealth', fold: 0, divider: true,
+              node: (
+                <button
+                  onClick={() => {
+                    setPlanHealthPanelOpen(!planHealthPanelOpen);
+                    if (!planHealthPanelOpen) {
+                      setSprintPanelOpen(false);
+                      setBlockedPanelOpen(false);
+                      setTriagePanelOpen(false);
+                    }
+                  }}
+                  title="Check the plan's hygiene (estimates, chunk size, stale progress, overdue re-planning) and whether the map agrees with its issues and code"
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: 4,
+                    border: planHealthPanelOpen ? '1px solid #4f46e5' : '1px solid #e2e8f0',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontFamily: 'inherit',
+                    cursor: 'pointer',
+                    background: planHealthPanelOpen ? '#eef2ff' : '#fff',
+                    color: planHealthPanelOpen ? '#4f46e5' : '#64748b',
+                    transition: 'all 0.15s',
+                  }}
+                >
+                  🩺 Plan health
+                </button>
+              ),
+            }] : []),
+            // Combined status readout: nodes / progress / effort / health / connection
+            {
+              key: 'health', fold: 9, divider: true, attention: !wsConnected, keepsMenuOpen: true,
+              node: (
+                <HealthChip
+                  nodeCount={nodeCount}
+                  progress={progress}
+                  effort={effort}
+                  health={health}
+                  connected={wsConnected}
+                  onShowHealthList={setHealthListHealth}
+                />
+              ),
+            },
+            // AI Chat toggle
+            ...(aiChatAvailable ? [{
+              key: 'aiChat', fold: 4, divider: true,
+              node: (
+                <button
+                  onClick={() => {
+                    // Three states: closed → fully open, minimised → restore,
+                    // open → close. Bringing AI Chat fully on screen force-minimises
+                    // (not closes) a fully-open Map chat — both 380px right-docks
+                    // overlap, but its conversation is preserved.
+                    if (!aiChatOpen) {
+                      setAiChatOpen(true);
+                      setAiChatMinimised(false);
+                      if (mapChatOpen && !mapChatMinimised) setMapChatMinimised(true);
+                    } else if (aiChatMinimised) {
+                      setAiChatMinimised(false);
+                      if (mapChatOpen && !mapChatMinimised) setMapChatMinimised(true);
+                    } else {
+                      setAiChatOpen(false);
+                    }
+                  }}
+                  style={{
+                    padding: '3px 10px',
+                    borderRadius: 4,
+                    border: '1px solid #e2e8f0',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontFamily: 'inherit',
+                    cursor: 'pointer',
+                    background: aiChatOpen ? '#3b82f6' : '#fff',
+                    color: aiChatOpen ? '#fff' : '#3b82f6',
+                    transition: 'all 0.15s',
+                  }}
+                >
+                  AI Chat
+                </button>
+              ),
+            }] : []),
+            // Map chat toggle (talk to other people on this map)
+            ...(showPanel('mapChat') ? [{
+              key: 'mapChat', fold: 6, divider: !aiChatAvailable, attention: mapChatUnread > 0,
+              node: (
+                <button
+                  onClick={() => {
+                    if (!mapChatOpen) {
+                      setMapChatOpen(true);
+                      setMapChatMinimised(false);
+                      if (aiChatOpen && !aiChatMinimised) setAiChatMinimised(true);
+                    } else if (mapChatMinimised) {
+                      setMapChatMinimised(false);
+                      if (aiChatOpen && !aiChatMinimised) setAiChatMinimised(true);
+                    } else {
+                      setMapChatOpen(false);
+                    }
+                  }}
+                  title={
+                    mapChatUnread > 0
+                      ? `Map chat — ${mapChatUnread} new`
+                      : 'Chat with others on this map'
+                  }
+                  style={{
+                    position: 'relative',
+                    padding: '3px 10px',
+                    borderRadius: 4,
+                    border: '1px solid #e2e8f0',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    fontFamily: 'inherit',
+                    cursor: 'pointer',
+                    background: mapChatOpen ? '#0ea5e9' : '#fff',
+                    color: mapChatOpen ? '#fff' : '#0ea5e9',
+                    transition: 'all 0.15s',
+                  }}
+                >
+                  Map chat
+                  {mapChatUnread > 0 && !mapChatOpen && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: -5,
+                        right: -5,
+                        minWidth: 16,
+                        height: 16,
+                        padding: '0 4px',
+                        borderRadius: 8,
+                        background: '#dc2626',
+                        color: '#fff',
+                        fontSize: 10,
+                        fontWeight: 700,
+                        lineHeight: '16px',
+                        textAlign: 'center',
+                        boxShadow: '0 0 0 1.5px #fff',
+                      }}
+                    >
+                      {mapChatUnread > 99 ? '99+' : mapChatUnread}
+                    </span>
+                  )}
+                </button>
+              ),
+            }] : []),
+            // User avatar dropdown — absorbs Share, Import/Export, Trash, GitHub, Settings, Sign out
+            {
+              key: 'user', fold: null, divider: true,
+              node: (
+                <UserMenu
+                  user={user}
+                  onShare={() => setShareDialogOpen(true)}
+                  onImportExport={() => setImportExportOpen(true)}
+                  onTrash={() => setTrashDialogOpen(true)}
+                  onGitHub={() => setGithubSettingsOpen(true)}
+                  onSettings={openWorkspaceSettings}
+                  onNotifications={() => setNotificationsOpen(true)}
+                  onLogout={logout}
+                  viewOnly={viewOnly}
+                />
+              ),
+            },
+          ]}
+        />
       </div>
 
       {/* Archived banner — the map is on hold, nothing automated runs */}
