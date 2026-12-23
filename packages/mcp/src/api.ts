@@ -907,6 +907,10 @@ export async function proposeWikiStructure(mapId: string): Promise<WikiTopicSugg
   ).suggestion;
 }
 
+export async function getWikiTopicSuggestion(mapId: string): Promise<WikiTopicSuggestion | null> {
+  return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/topic-suggestion`)).suggestion;
+}
+
 export function getWikiSetup(mapId: string): Promise<WikiSetupStatus> {
   return request(`/api/maps/${encodeURIComponent(mapId)}/wiki-setup`);
 }

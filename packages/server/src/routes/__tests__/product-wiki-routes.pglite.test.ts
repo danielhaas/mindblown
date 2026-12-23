@@ -604,8 +604,9 @@ describe('the name of a shared topic: AI', () => {
       betaRepo.files = { ...betaRepo.files, [`docs/late${n}.md`]: `# Late ${n}` };
       _resetRepoDocsCacheForTests();
       state.complete.mockClear();
+      // The sort, and once two pages fit nowhere the structure check: `sent` holds both questions.
       await sortNewWikiPages(beta);
-      expect(state.complete).toHaveBeenCalledTimes(1);
+      expect(state.complete).toHaveBeenCalled();
     };
     await late(1);
     expect(sent(state.complete)).toContain('Install');
@@ -774,6 +775,41 @@ describe('Suggest topics for the product', () => {
       expect(s.topics).toEqual(['Install', 'Quality']);
       expect((await map(ids.owner, alpha, 'POST', `/wiki/topic-suggestion/${s.id}/approve`, { topics: s.topics, pages: s.pages })).statusCode).toBe(200);
       expect(await sorted(ids.owner)).toMatchObject({ 'Alpha:docs/checks.md': 'Quality', 'Alpha:docs/hosting.md': 'Quality' });
+    });
+
+    it('a split of a topic waits for the owner too, and the check gets only names this map’s AI may know', async () => {
+      await share();
+      const [install] = (await product(ids.owner, 'POST', '/topics', { names: ['Install'] })).json().topics as WikiTopic[];
+      const [, secret] = (await product(ids.owner, 'POST', '/topics', { names: ['Secret'] })).json().topics as WikiTopic[];
+      // Not marked and from no known map: no AI gets this name, nor is a page in it asked about.
+      await product(ids.owner, 'PATCH', `/topics/${secret.id}`, { forProduct: false });
+      const many = Object.fromEntries(Array.from({ length: 13 }, (_, i) => [`docs/m${i}.md`, `# M${i}`]));
+      alphaRepo.files = { ...alphaRepo.files, ...many };
+      _resetRepoDocsCacheForTests();
+      for (const path of [...Object.keys(many), 'docs/same.md']) await map(ids.editor, alpha, 'PUT', '/wiki/page-topic', { path, topicId: install.id });
+      for (const path of ['docs/checks.md', 'docs/hosting.md']) await map(ids.owner, alpha, 'PUT', '/wiki/page-topic', { path, topicId: secret.id });
+      state.complete.mockResolvedValue(JSON.stringify({ topics: ['Manuals'], pages: { P1: 'Manuals', P2: 'Manuals' }, reason: 'Manuals are read by others.' }));
+      await sortNewWikiPages(alpha);
+      expect(state.complete).toHaveBeenCalledTimes(1);
+      const [[question]] = state.complete.mock.calls;
+      expect(JSON.stringify(question)).not.toMatch(/Secret|docs\/checks/);
+      expect((await map(ids.editor, alpha, 'GET', '/wiki/topic-suggestion')).json().suggestion).toBeNull();
+      const s = (await map(ids.owner, alpha, 'GET', '/wiki/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+      expect(s.reason).toBe('Manuals are read by others.');
+      expect(s.pages.map((p) => [p.topic, p.from])).toEqual([1, 2].map(() => ['Manuals', { topicId: install.id, name: 'Install', byPerson: true }]));
+      expect((await map(ids.editor, alpha, 'POST', `/wiki/topic-suggestion/${s.id}/approve`, { topics: s.topics, pages: s.pages })).statusCode).toBe(403);
+      expect((await map(ids.owner, alpha, 'POST', `/wiki/topic-suggestion/${s.id}/approve`, { topics: s.topics, pages: s.pages })).statusCode).toBe(200);
+      expect(Object.values(await sorted(ids.owner)).filter((t) => t === 'Manuals')).toHaveLength(2);
+    });
+
+    it('what the owner drops for the product does not come back on one of its maps', async () => {
+      await share();
+      await product(ids.owner, 'POST', '/topics', { names: ['Install'] });
+      answer(['Quality'], { Checks: 'Quality', Hosting: 'Quality' });
+      const s = (await product(ids.owner, 'POST', '/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+      expect((await product(ids.owner, 'DELETE', `/topic-suggestion/${s.id}`)).statusCode).toBe(204);
+      await sortNewWikiPages(alpha);
+      expect((await map(ids.owner, alpha, 'GET', '/wiki/topic-suggestion')).json().suggestion).toBeNull();
     });
 
     it('a page the owner took out of a product suggestion is not sorted by the AI later', async () => {

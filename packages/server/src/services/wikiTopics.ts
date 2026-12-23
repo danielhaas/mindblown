@@ -17,7 +17,9 @@
  *     what the map has none of — topics, "Start here" pages, or both.
  *
  * New pages are sorted into the topics there are without a click:
- * services/wikiTopicSort.
+ * services/wikiTopicSort. It also stores suggestions of its own, which may
+ * move pages that have a topic; what a person drops or leaves out of any
+ * suggestion is remembered, so it does not come back unchanged.
  *
  * All but the list need edit on the map: the route / chat guard checks it.
  * An editor sees every page, so a suggestion shows them nothing new.
@@ -52,9 +54,11 @@ import {
   wikiTopicsMessage,
   WIKI_START_HERE_MAX,
   WIKI_SUGGEST_PAGES_MAX,
+  WIKI_TOPIC_LARGE,
   WIKI_TOPICS_MAX,
   WIKI_TOPICS_SYSTEM_PROMPT,
   type MindMap,
+  type WikiDroppedPage,
   type WikiStructureMissing,
   type WikiSuggestPage,
   type WikiTopic,
@@ -115,7 +119,7 @@ export async function docsWithTopicIds(mapId: string, viewer: string | null) {
   const docs = list.docs.map((d): RepoDocsList['docs'][number] => {
     const row = canHaveWikiTopic(d.path) ? byPath.get(d.path) : undefined;
     if (!row?.topicId) return d;
-    return { ...d, topicId: row.topicId, ...(row.setBy === 'ai' && !reader ? { topicByAi: true as const } : {}) };
+    return { ...d, topicId: row.topicId, ...(row.setBy === 'ai' && !reader ? { topicByAi: true as const, ...(row.weakFit ? { topicWeakFit: true as const } : {}) } : {}) };
   });
   return { list, docs, topicList, product, reader };
 }
@@ -143,15 +147,22 @@ export async function listDocsWithTopics(mapId: string, viewer: string | null, a
 
 /**
  * The map's suggestion that waits, without the pages that are gone or have
- * a topic by now, and without "Start here" once the team has pinned
- * something; null when nothing is left to decide.
+ * another topic by now than when it was made, and without "Start here" once
+ * the team has pinned something; null when nothing is left to decide.
+ * `topics`: those whose names the answer may hold.
  */
-export async function openSuggestion(scope: db.SuggestionScope, docs: RepoDocsList['docs']): Promise<WikiTopicSuggestion | null> {
+export async function openSuggestion(scope: db.SuggestionScope, docs: RepoDocsList['docs'], topics: readonly WikiTopic[] = []): Promise<WikiTopicSuggestion | null> {
   const s = await db.getSuggestion(scope);
   if (!s) return null;
-  const open = new Set(docs.filter((d) => !d.topicId).map((d) => d.path));
-  const pages = s.pages.filter((p) => open.has(p.path));
   const there = new Map(docs.map((d) => [d.path, d]));
+  const names = new Map(topics.map((t) => [t.id, t.name]));
+  const pages = s.pages.flatMap((p) => {
+    const doc = there.get(p.path);
+    if (!doc || doc.topicId !== p.from?.topicId) return [];
+    if (!p.from) return [p];
+    const name = names.get(p.from.topicId);
+    return [{ ...p, from: { topicId: p.from.topicId, ...(name === undefined ? {} : { name }), ...(doc.topicByAi ? {} : { byPerson: true as const }) } }];
+  });
   const startHere = scope.mapId && s.startHere.length > 0 && (await db.countStartHere(scope.mapId)) === 0
     ? s.startHere.flatMap(({ path, reason }) => {
         const doc = there.get(path);
@@ -192,8 +203,12 @@ function suggestionAsSeen(s: WikiTopicSuggestion, mine: readonly WikiTopic[], is
   const all = new Set(inList.map((t) => wikiTopicKey(t.name)));
   const isNew = (name: string) => !all.has(wikiTopicKey(name));
   if (!isOwner && s.pages.some((p) => p.topic !== null && !names.has(wikiTopicKey(p.topic)))) return null;
+  // The reason may name topics: it goes only to who gets every name it was written with.
+  const { reason, ...rest } = s;
+  const knowsAll = s.topics.every((name) => isNew(name) || names.has(wikiTopicKey(name)));
   return {
-    ...s,
+    ...rest,
+    ...(reason && knowsAll ? { reason } : {}),
     topics: [...names.values(), ...(isOwner ? s.topics.filter(isNew) : [])],
     pages: s.pages.flatMap((p) => {
       if (p.topic === null || isNew(p.topic)) return [p];
@@ -205,7 +220,7 @@ function suggestionAsSeen(s: WikiTopicSuggestion, mine: readonly WikiTopic[], is
 
 /** The map's suggestion that waits, as the person whose list `asSeen` is gets it. */
 async function suggestionFor(scope: db.SuggestionScope, asSeen: RepoDocsList): Promise<WikiTopicSuggestion | null> {
-  const s = await openSuggestion(scope, asSeen.docs);
+  const s = await openSuggestion(scope, asSeen.docs, asSeen.topics);
   if (!s || !asSeen.sharedTopics) return s;
   return suggestionAsSeen(s, asSeen.topics ?? [], asSeen.sharedTopics.canEdit, await db.listTopics(scope.list));
 }
@@ -394,11 +409,7 @@ const AI_TIMEOUT_MS = 120_000;
 const START_HERE_TOKENS = 600;
 
 /** `interactive`: a person waits for the answer. */
-export function askForTopics(provider: ChatProvider, topics: readonly string[], pages: readonly WikiSuggestPage[], interactive: boolean): Promise<string> {
-  return ask(provider, WIKI_TOPICS_SYSTEM_PROMPT, wikiTopicsMessage(topics, pages), wikiTopicsMaxTokens(pages.length), interactive);
-}
-
-async function ask(provider: ChatProvider, systemPrompt: string, text: string, maxTokens: number, interactive: boolean): Promise<string> {
+export async function askWikiAi(provider: ChatProvider, systemPrompt: string, text: string, maxTokens: number, interactive: boolean): Promise<string> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), AI_TIMEOUT_MS);
   try {
@@ -450,7 +461,7 @@ const unusable = () => new WikiTopicError(502, 'AI_FAILED', 'The AI gave no usab
 
 /** One map's pages, one question to its own model. */
 async function suggestFor(mapId: string, provider: ChatProvider, topics: string[], pages: WikiSuggestPage[]): Promise<Pick<WikiTopicSuggestion, 'topics' | 'pages'>> {
-  const raw = await askForTopics(provider, topics, pages, true).catch((err) => {
+  const raw = await askWikiAi(provider, WIKI_TOPICS_SYSTEM_PROMPT, wikiTopicsMessage(topics, pages), wikiTopicsMaxTokens(pages.length), true).catch((err) => {
     throw noAnswer(mapId, err);
   });
   const reply = parseWikiTopicsReply(raw, topics, pages.map((p) => p.path));
@@ -483,7 +494,10 @@ export async function suggestWikiTopics(mapId: string, userId: string, ai: AiCon
     if (reply.pages.every((p) => p.topic === null)) throw new WikiTopicError(502, 'AI_FAILED', "The AI found no page that fits the product's topics. Sort the pages by hand, or ask the product's owner to add topics.");
   }
   // "Start here" pages that wait were not asked about: they still wait.
-  await db.saveSuggestion({ list, mapId }, { ...reply, startHere: (await getWikiTopicSuggestion(mapId, userId))?.startHere ?? [] });
+  const before = await openSuggestion({ list, mapId }, await listDocsWithTopicIds(mapId, userId));
+  await db.saveSuggestion({ list, mapId }, { ...reply, startHere: before?.startHere ?? [] });
+  // Nobody decided on the moves it replaces: the structure check asks again.
+  if (before?.pages.some((p) => p.from)) await db.setStructureAskedFor(list, mapId, null);
   changed(mapId);
   return getWikiTopicSuggestion(mapId, userId, ai);
 }
@@ -510,7 +524,7 @@ export async function suggestWikiStructure(mapId: string, userId: string, ai: Ai
   }
   const asSeen = await listDocsWithTopics(mapId, userId, ai);
   const { docs } = asSeen;
-  const waiting = await openSuggestion({ list, mapId }, docs);
+  const waiting = await openSuggestion({ list, mapId }, docs, asSeen.topics);
   if (waiting && proposesMissing(waiting, missing)) {
     // Topics in it that are not this person's to approve are not in the answer.
     return product ? (suggestionAsSeen(waiting, asSeen.topics ?? [], !fixed, topics) ?? { ...waiting, topics: [], pages: [] }) : waiting;
@@ -518,14 +532,14 @@ export async function suggestWikiStructure(mapId: string, userId: string, ai: Ai
 
   const pages = await pagesToAsk(mapId, docs, new Set());
   if (pages.length === 0) throw new WikiTopicError(409, 'NOTHING_TO_SORT', 'The wiki has no pages yet.');
-  const raw = await ask(provider, wikiStructurePrompt(missing), wikiStructureMessage(map, pages), wikiTopicsMaxTokens(pages.length) + START_HERE_TOKENS, true).catch((err) => {
+  const raw = await askWikiAi(provider, wikiStructurePrompt(missing), wikiStructureMessage(map, pages), wikiTopicsMaxTokens(pages.length) + START_HERE_TOKENS, true).catch((err) => {
     throw noAnswer(mapId, err);
   });
   const reply = parseWikiStructureReply(raw, missing, pages.map((p) => p.path));
   if (!reply) throw unusable();
   // New topics that wait on a map with topics were not asked about: they still wait.
   const before = missing.topics ? null : await openSuggestion({ list, mapId }, await listDocsWithTopicIds(mapId, userId));
-  await db.saveSuggestion({ list, mapId }, before ? { ...reply, topics: before.topics, pages: before.pages } : reply);
+  await db.saveSuggestion({ list, mapId }, before ? { ...reply, topics: before.topics, pages: before.pages, reason: before.reason } : reply);
   changed(mapId);
   return getWikiTopicSuggestion(mapId, userId, ai);
 }
@@ -555,7 +569,48 @@ function reviewed(input: { topics?: unknown; pages?: unknown }): Pick<WikiTopicS
 /** The paths of the map a topic can be set on, as this person sees them. */
 const sortablePaths = async (mapId: string, userId: string) => new Set((await listRepoDocs(mapId, userId)).docs.map((d) => d.path).filter(canHaveWikiTopic));
 
-/** Apply what the person reviewed: their topic names, the pages they gave a topic (`topic: null` = leave it unsorted), and the paths to pin under "Start here" (none when absent). */
+type SuggestedPages = WikiTopicSuggestion['pages'];
+
+/**
+ * These pages of a map as they are now, for "a person said no to this": what
+ * brings the suggestion back is a change against it. `whole`: all of it was
+ * refused, so for a large topic that includes the pages that would have
+ * stayed; splitting it the other way round is the same suggestion.
+ */
+async function refusedPages(list: db.TopicList, mapId: string, pages: SuggestedPages, whole: boolean): Promise<WikiDroppedPage[]> {
+  const refused = new Set(pages.filter((p) => p.topic !== null).map((p) => p.path));
+  if (refused.size === 0) return [];
+  const [{ docs }, rows, topics] = await Promise.all([listRepoDocs(mapId, undefined, { titles: true }), db.pageTopics(list, mapId), db.listTopics(list)]);
+  const state = pageStates(docs, rows, topics);
+  const split = new Set(whole ? state.filter((p) => refused.has(p.path) && p.fromPages > WIKI_TOPIC_LARGE).map((p) => p.from) : []);
+  return state.filter((p) => refused.has(p.path) || (p.from !== null && split.has(p.from)));
+}
+
+/** Every page that can have a topic, as `isDroppedWikiSuggestion` compares it. */
+export function pageStates(docs: RepoDocsList['docs'], rows: ReadonlyMap<string, db.PageTopicRow>, topics: readonly WikiTopic[]): WikiDroppedPage[] {
+  const names = new Map(topics.map((t) => [t.id, wikiTopicKey(t.name)]));
+  const pages = docs.filter((d) => canHaveWikiTopic(d.path)).map((d) => ({ ...d, from: names.get(rows.get(d.path)?.topicId ?? '') ?? null }));
+  const count = new Map<string | null, number>();
+  for (const p of pages) count.set(p.from, (count.get(p.from) ?? 0) + 1);
+  return pages.map((p) => ({ path: p.path, title: p.title ?? wikiTitle(p.path, null), size: p.size, from: p.from, fromPages: p.from === null ? 0 : count.get(p.from)! }));
+}
+
+/** `refusedPages`, but a repo that can't be read never stops a person from deciding; then the check only knows what it asked. */
+const refusedOrNone = (list: db.TopicList, mapId: string, pages: SuggestedPages, whole: boolean) =>
+  refusedPages(list, mapId, pages, whole).catch((err) => {
+    if (!(err instanceof RepoDocsError)) throw err;
+    return [];
+  });
+
+/** Of a suggestion, the pages that did not get a new topic, and whether that is all of them. */
+function leftOut(suggested: SuggestedPages, approved: ReadonlyArray<{ path: string; topic: string | null }>): { pages: SuggestedPages; whole: boolean } {
+  const given = new Set(approved.filter((p) => p.topic !== null).map((p) => p.path));
+  const proposed = suggested.filter((p) => p.topic !== null);
+  const pages = proposed.filter((p) => !given.has(p.path));
+  return { pages, whole: pages.length === proposed.length };
+}
+
+/** Apply what the person reviewed: their topic names, the pages they gave a topic (`topic: null` = leave it as it is: unsorted, or in the topic it has), and the paths to pin under "Start here" (none when absent). */
 export async function approveWikiTopicSuggestion(mapId: string, userId: string, id: string, input: { topics?: unknown; pages?: unknown; startHere?: unknown }, ai: AiConsumer | null = null): Promise<WikiTopic[]> {
   const { topics, pages } = reviewed(input);
   const pins = input.startHere ?? [];
@@ -574,18 +629,27 @@ export async function approveWikiTopicSuggestion(mapId: string, userId: string, 
   // A name that is on the list but not for this person is refused like one that is not on it: the answer confirms neither.
   const fixed = product !== null && product.ownerId !== userId;
   const mine = new Set(fixed ? ((await listDocsWithTopics(mapId, userId)).topics ?? []).map((t) => wikiTopicKey(t.name)) : []);
+  // As it is before the approval moves the others.
+  const suggested = await db.getSuggestion({ list, mapId });
+  const rest = leftOut(suggested?.id === id ? suggested.pages : [], pages);
+  const refused = await refusedOrNone(list, mapId, rest.pages, rest.whole);
   const ok = await db.applySuggestion({ list, mapId }, id, approved, (current, added) => {
     if (fixed && (added.length > 0 || topics.some((name) => !mine.has(wikiTopicKey(name))))) throw ownerOnly(product.name);
     checkNew(added, current);
   });
   if (!ok) throw decided();
+  if (refused.length > 0) await db.addDroppedPages(list, mapId, refused);
   await listChanged(list);
   return product ? ((await listDocsWithTopics(mapId, userId, ai)).topics ?? []) : db.listTopics(list);
 }
 
 export async function dropWikiTopicSuggestion(mapId: string, id: string): Promise<void> {
   const { list } = await db.topicListOf(mapId);
-  if (!UUID.test(id) || !(await db.dropSuggestion({ list, mapId }, id))) throw decided();
+  const suggested = await db.getSuggestion({ list, mapId });
+  if (!UUID.test(id) || suggested?.id !== id) throw decided();
+  const refused = await refusedOrNone(list, mapId, suggested.pages, true);
+  if (!(await db.dropSuggestion({ list, mapId }, id))) throw decided();
+  if (refused.length > 0) await db.addDroppedPages(list, mapId, refused);
   changed(mapId);
 }
 
@@ -678,6 +742,18 @@ export async function approveProductTopicSuggestion(productId: string, userId: s
 
 export async function dropProductTopicSuggestion(productId: string, userId: string, id: string): Promise<void> {
   const { list } = await ownedList(productId, userId);
-  if (!UUID.test(id) || !(await db.dropSuggestion({ list, mapId: null }, id))) throw decided();
+  const suggested = await db.getSuggestion({ list, mapId: null });
+  if (!UUID.test(id) || suggested?.id !== id || !(await db.dropSuggestion({ list, mapId: null }, id))) throw decided();
+  // The check of each map must not bring its part back.
+  const byMap = new Map<string, SuggestedPages>();
+  for (const p of suggested.pages) {
+    const at = parseProductPageKey(p.path);
+    if (at) byMap.set(at.mapId, [...(byMap.get(at.mapId) ?? []), { path: at.path, topic: p.topic }]);
+  }
+  const members = new Set(await listProductMapIds(productId));
+  for (const [mapId, pages] of byMap) {
+    const refused = members.has(mapId) ? await refusedOrNone(list, mapId, pages, true) : [];
+    if (refused.length > 0) await db.addDroppedPages(list, mapId, refused);
+  }
   await listChanged(list);
 }

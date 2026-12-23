@@ -328,6 +328,48 @@ describe('Suggest topics', () => {
     expect((review.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('a split: seen without opening "Edit topics", with why, before and after; a page can stay where it is', async () => {
+    const stored = m.listRepoDocs.getMockImplementation()!;
+    m.listRepoDocs.mockImplementation(async () => {
+      const list = await stored();
+      return { ...list, topicSuggestionWaits: true, docs: list.docs.map((d: { path: string }) => (d.path === 'docs/servers.md' ? { ...d, topicByAi: true, topicWeakFit: true } : d)) };
+    });
+    pages = { 'docs/servers.md': 't-ops', 'docs/checks.md': 't-ops', 'docs/ops/loose.md': 't-ops' };
+    const from = { topicId: 't-ops', name: 'Infrastructure' };
+    m.getWikiTopicSuggestion.mockResolvedValue({
+      ...SUGGESTION,
+      topics: ['Testing', 'Infrastructure', 'Manuals'],
+      pages: [
+        { path: 'docs/servers.md', topic: 'Manuals', from },
+        { path: 'docs/checks.md', topic: 'Manuals', from: { ...from, byPerson: true } },
+      ],
+      reason: 'Manuals have other readers.',
+    });
+    m.approveWikiTopicSuggestion.mockResolvedValue([]);
+    await open();
+    expect(within(sidebar()).getByRole('img', { name: 'sorted by AI, only half fits' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Topic suggestion waits: review it' }));
+    const review = within(await within(await pane()).findByRole('region', { name: 'Suggested topics' }));
+    expect(review.getByText('Why: Manuals have other readers.')).toBeTruthy();
+    const changes = () => within(review.getByRole('list', { name: 'Topics before and after' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(changes()).toEqual(['Infrastructure: 3 pages now, 1 after', 'Manuals (new): 2 pages']);
+    const rows = within(review.getByRole('list', { name: 'Suggested topic per page' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(rows[0]).toMatch(/^ServersNow in Infrastructure→/);
+    expect(rows[1]).toMatch(/^ChecksNow in Infrastructure · put there by a person→/);
+
+    const checks = review.getByLabelText('Topic of Checks') as HTMLSelectElement;
+    expect([...checks.options].map((o) => o.textContent)).toEqual(['Stays in Infrastructure', 'Testing', 'Manuals']);
+    fireEvent.change(checks, { target: { value: '' } });
+    expect(changes()).toEqual(['Infrastructure: 3 pages now, 2 after', 'Manuals (new): 1 page']);
+    fireEvent.click(review.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(m.approveWikiTopicSuggestion).toHaveBeenCalled());
+    expect(m.approveWikiTopicSuggestion.mock.calls[0][2]).toEqual({
+      topics: ['Testing', 'Infrastructure', 'Manuals'],
+      pages: [{ path: 'docs/servers.md', topic: 'Manuals' }, { path: 'docs/checks.md', topic: null }],
+      startHere: [],
+    });
+  });
+
   it('one that waits is there on opening, and can be dropped', async () => {
     m.getWikiTopicSuggestion.mockResolvedValue(SUGGESTION);
     m.dropWikiTopicSuggestion.mockResolvedValue(undefined);
