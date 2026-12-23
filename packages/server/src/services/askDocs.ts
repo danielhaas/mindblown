@@ -71,6 +71,7 @@ import * as docChangesDb from '../db/docChanges.js';
 import { getMapAiPolicy, resolveProviderForMap } from '../ai/policy.js';
 import type { ChatProvider } from '../ai/providers/types.js';
 import { getForgeContextForMap } from '../lib/githubContext.js';
+import { mergeOnForge } from '../lib/mergeOnForge.js';
 import { broadcast } from '../ws.js';
 import { readerRepoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
 import { mapMergeRiskPolicy } from './mergeRiskPolicy.js';
@@ -223,7 +224,7 @@ export async function tryMerge(mapId: string, prNumber: number, headSha: string)
   const { forge, owner, repo } = ctx;
   try {
     const settings = await forge.getRepoMergeSettings(owner, repo);
-    await forge.mergePullRequest(owner, repo, prNumber, { method: settings.defaultMethod, headSha });
+    await mergeOnForge(forge, owner, repo, prNumber, { method: settings.defaultMethod, headSha });
   } catch (err) {
     const detail = err instanceof ForgeApiError ? `${err.status}: ${err.body.slice(0, 200)}` : err instanceof Error ? err.message : String(err);
     // 405: not mergeable yet (required checks running, protection) — worth another try.

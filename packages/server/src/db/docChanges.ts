@@ -154,10 +154,10 @@ export async function listWaiting(mapIds: string[]): Promise<DocChange[]> {
   return rows.map((r) => toChange(r.row, r.name ?? null));
 }
 
-/** Wiki edits of this map that are not live yet: waiting for a person, or for the forge to allow the merge. Oldest first. */
-export async function listPendingEdits(mapId: string): Promise<DocChange[]> {
+/** Wiki edits (of this map; default all) that are not live yet: waiting for a person, or for the forge to allow the merge. Oldest first. */
+export async function listPendingEdits(mapId?: string): Promise<DocChange[]> {
   const rows = await withName()
-    .where(and(eq(docChanges.mapId, mapId), eq(docChanges.source, 'edit'), inArray(docChanges.status, ['waiting', 'merging'])))
+    .where(and(mapId ? eq(docChanges.mapId, mapId) : undefined, eq(docChanges.source, 'edit'), inArray(docChanges.status, ['waiting', 'merging'])))
     .orderBy(docChanges.createdAt);
   return rows.map((r) => toChange(r.row, r.name ?? null));
 }

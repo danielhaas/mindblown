@@ -27,7 +27,7 @@ import { createApiKey } from '../../lib/apiKeys.js';
 import { registerAuthMiddleware } from '../../middleware/auth.js';
 import { _resetRepoDocsCacheForTests } from '../../services/repoDocs.js';
 import { retryDocChangeMerges } from '../../services/askDocs.js';
-import { forgetPrStates } from '../../services/docPrInbox.js';
+import { forgetPrStates, settleLandedEdits } from '../../services/docPrInbox.js';
 import { createChatBackend } from '../../ai/backend.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import { docPrRoutes } from '../docPrs.js';
@@ -48,6 +48,8 @@ function fakeForge(kind: 'github' | 'gitea') {
   const merges: Array<{ number: number; headSha: string }> = [];
   const self = {
     refuse: [] as Array<{ status: number; message: string } | undefined>,
+    /** The merge is done, but its answer is this instead. */
+    garble: null as { status: number; text: string } | null,
     branches,
     prs,
     merges,
@@ -98,7 +100,7 @@ function fakeForge(kind: 'github' | 'gitea') {
     if ((m = /^\/pulls\/(\d+)(\/merge)?$/.exec(path))) {
       const pr = prs[Number(m[1]) - 1];
       if (!m[2] && method === 'PATCH') pr.state = body.state;
-      if (!m[2]) return [200, { number: pr.number, state: pr.state, merged: pr.merged, merged_at: pr.merged ? '2026-12-23T10:00:00Z' : null, merge_commit_sha: pr.merged ? `merge-${pr.number}` : null }];
+      if (!m[2]) return [200, { number: pr.number, state: pr.state, merged: pr.merged, merged_at: pr.merged ? '2026-12-23T10:00:00Z' : null, merge_commit_sha: pr.merged ? `merge-${pr.number}` : null, head: { ref: pr.head, sha: headOf(pr.head) } }];
       expect(method).toBe(kind === 'github' ? 'PUT' : 'POST');
       const headSha = body.sha ?? body.head_commit_id;
       merges.push({ number: pr.number, headSha });
@@ -106,7 +108,8 @@ function fakeForge(kind: 'github' | 'gitea') {
       if (no) return [no.status, { message: no.message }];
       if (headOf(pr.head) !== headSha) return [409, { message: 'Head branch was modified.' }];
       self.mergeByHand(pr.number);
-      return [200, {}];
+      // Gitea answers a merge with 200 and no body at all.
+      return [200, kind === 'gitea' ? undefined : { merged: true, sha: `merge-${pr.number}` }];
     }
     throw new Error(`the fake forge has no ${method} ${path}`);
   };
@@ -114,7 +117,8 @@ function fakeForge(kind: 'github' | 'gitea') {
     const u = new URL(url);
     const path = u.pathname.replace(/^(\/api\/v[13])?\/repos\/o\/navy/, '');
     const [status, data] = answer(init.method ?? 'GET', path, init.body ? JSON.parse(String(init.body)) : {});
-    return new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
+    if (self.garble && path.endsWith('/merge')) return new Response(self.garble.text, { status: self.garble.status });
+    return new Response(data === undefined ? '' : JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
   };
   const client = createForgeClient({ kind, token: 't', apiBaseUrl: kind === 'github' ? 'https://api.example' : 'https://git.example/api/v1', webBaseUrl: 'https://web.example' } as never, fetchImpl as never);
   return Object.assign(self, { ctx: { forge: client, owner: 'o', repo: 'navy', token: 't' } });
@@ -177,6 +181,7 @@ describe.each(['github', 'gitea'] as const)('saving a wiki page on %s', (kind) =
   it('a new page is listed at once and keeps its topic', async () => {
     const [topic] = (await call(session('editor'), 'POST', '/wiki/topics', { names: ['Operations'] })).json().topics as WikiTopic[];
     expect((await save(session('editor'), newPage({ topicId: topic.id }))).json().live).toBe(true);
+    expect(await textOf('viewer', 'docs/servers.md')).toBe('# Our servers\n\nweb-1');
     const { docs } = (await call(session('viewer'), 'GET', '/docs')).json();
     expect(docs).toContainEqual(expect.objectContaining({ path: 'docs/servers.md', topicId: topic.id }));
   });
@@ -237,6 +242,37 @@ describe.each(['github', 'gitea'] as const)('saving a wiki page on %s', (kind) =
     await retryDocChangeMerges();
     expect(forge.merges).toHaveLength(1);
     expect(await waiting('editor')).toHaveLength(1);
+  });
+
+  it('a 409 from the forge: not live, with its reason', async () => {
+    forge.refuse = [{ status: 409, message: 'Merge conflict' }];
+    expect((await save(session('editor'), edit('# Guide\n\nNew text.'))).json()).toMatchObject({ live: false, reason: 'it clashes with another change, so a person has to merge it (Merge conflict)' });
+    expect(await waiting('editor')).toHaveLength(1);
+  });
+
+  it('the merge is done but its answer is lost: the PR is read, and the page is live', async () => {
+    forge.garble = { status: 502, text: '<html>Bad gateway</html>' };
+    expect((await save(session('editor'), edit('# Guide\n\nNew text.'))).json().live).toBe(true);
+    expect(await textOf('viewer', 'docs/guide.md')).toBe('# Guide\n\nNew text.');
+    expect(await waiting('editor')).toEqual([]);
+  });
+
+  it('the merge fails with a server error and the PR is still open: not live', async () => {
+    forge.refuse = [{ status: 500, message: 'boom' }];
+    expect((await save(session('editor'), edit('# Guide\n\nNew text.'))).json()).toMatchObject({ live: false, reason: 'the merge failed, so a person has to do it (boom)' });
+  });
+
+  it('merged on the forge while nobody looks: the timer settles the waiting row, an open one stays', async () => {
+    await needApproval();
+    await save(session('editor'), newPage());
+    await save(session('editor'), edit('# Guide\n\nNew text.'));
+    expect(await settleLandedEdits()).toBe(0);
+    forge.mergeByHand(1);
+    forgetPrStates();
+    expect(await settleLandedEdits()).toBe(1);
+    const rows = await db.select().from(docChanges);
+    expect(rows.map((r) => [r.prNumber, r.status, r.mergeCommit]).sort()).toEqual([[1, 'merged', 'merge-1'], [2, 'waiting', null]]);
+    expect(await paths('viewer')).toContain('docs/servers.md');
   });
 
   it('a waiting change merged or closed on the forge by hand stops waiting', async () => {

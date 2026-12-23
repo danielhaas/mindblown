@@ -21,6 +21,7 @@ import { runSprintAutomation } from './sync/sprintAutomation.js';
 import { runBriefDrafts } from './services/briefDrafts.js';
 import { runDocDriftSweep } from './services/docDrift.js';
 import { retryDocChangeMerges } from './services/askDocs.js';
+import { settleLandedEdits } from './services/docPrInbox.js';
 import { runProposalShipping } from './services/proposalLoop.js';
 import { askDocsRoutes } from './routes/askDocs.js';
 import { myPageRoutes } from './routes/myPage.js';
@@ -719,7 +720,8 @@ async function main(): Promise<void> {
   // ── Docs written from questions (services/askDocs.ts) ────────
   // Every 2 min: a doc change every guard cleared, whose merge the forge
   // refused only because required checks were still running, is tried
-  // again; after an hour it waits for a person.
+  // again; after an hour it waits for a person. Then the wiki edits whose
+  // PR landed in the meantime stop waiting.
   const DOC_CHANGE_MERGE_INTERVAL_MS = 2 * 60 * 1000;
   let docChangeMergeRunning = false;
   setInterval(async () => {
@@ -728,6 +730,8 @@ async function main(): Promise<void> {
     try {
       const r = await retryDocChangeMerges();
       if (r.merged || r.waiting) console.log(`[ask-docs] retried merges: merged=${r.merged} waiting=${r.waiting}`);
+      const settled = await settleLandedEdits();
+      if (settled) console.log(`[wiki] edits settled on the forge already: ${settled}`);
     } catch (err) {
       console.error('[ask-docs] merge retry caught unexpected error:', err);
     } finally {

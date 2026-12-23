@@ -590,10 +590,12 @@ export class GiteaForge implements ForgeClient {
 
   /** Gitea: POST with `Do` + `head_commit_id`; a moved head is a 409 as on GitHub. */
   async mergePullRequest(owner: string, repo: string, prNumber: number, input: MergePullRequestInput): Promise<void> {
-    await this.requestJson(`/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
+    // 200 with an empty body: not read as JSON.
+    const res = await this.request(`/repos/${owner}/${repo}/pulls/${prNumber}/merge`, {
       method: 'POST',
-      body: { Do: input.method, head_commit_id: input.headSha },
+      body: JSON.stringify({ Do: input.method, head_commit_id: input.headSha }),
     });
+    if (!isOk(res)) throw new ForgeApiError(res.status, await res.text(), 'gitea');
   }
 
   /**

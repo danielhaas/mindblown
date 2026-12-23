@@ -76,6 +76,7 @@ import * as reviewDb from '../db/mergeReviews.js';
 import * as approvalDb from '../db/prMergeApprovals.js';
 import { isMapArchived } from '../db/archived.js';
 import { getGitHubContextForMap, type ForgeMapContext } from '../lib/githubContext.js';
+import { mergeOnForge } from '../lib/mergeOnForge.js';
 import { handlePrClosed } from '../sync/prSync.js';
 import { applyMergedPr } from '../sync/prMerged.js';
 import { recordMergedPr } from '../sync/mergedPrCatchup.js';
@@ -357,7 +358,7 @@ export async function mergePr(userId: string, mapId: string, nodeId: string, inp
 
   const method = input.method ?? settings.defaultMethod;
   try {
-    await ctx.forge.mergePullRequest(ctx.owner, ctx.repo, number, { method, headSha: detail.headSha });
+    await mergeOnForge(ctx.forge, ctx.owner, ctx.repo, number, { method, headSha: detail.headSha });
   } catch (err) {
     const r = err instanceof ForgeApiError ? forgeRefusal(err, number, detail.base) : null;
     return r ? refused(r) : forgeError(err, `merge PR #${number}`);
