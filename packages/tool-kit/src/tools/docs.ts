@@ -72,7 +72,7 @@ export const readDocTool = defineTool({
 export const proposeDocEditTool = defineTool({
   name: 'propose_doc_edit',
   description:
-    "Propose a change to one markdown document of the map's connected repo, or a new one (#552). Opens a pull request: MindBlown creates a fresh branch off the default branch, commits the new text and opens a PR back — the default branch itself is never written. To EDIT, pass the WHOLE new file text and the `sha` read_doc printed for the version you edited; if the doc changed since, nothing is created and you get a conflict — read it again and redo the edit. To CREATE a page that does not exist yet, pass baseSha: null and a new path; if a page is already there (upper/lower case does not count), nothing is created — read that one and edit it instead. A new page shows in the wiki once its PR is merged. Needs edit permission on the map.",
+    "Propose a change to one markdown document of the map's connected repo, or a new one (#552). Opens a pull request: MindBlown creates a fresh branch off the default branch, commits the new text and opens a PR back — the default branch itself is never written. The PR is NOT merged by this call: an agent's edit waits until a person merges it (Approvals page or the forge), and the result says so. To EDIT, pass the WHOLE new file text and the `sha` read_doc printed for the version you edited; if the doc changed since, nothing is created and you get a conflict — read it again and redo the edit. To CREATE a page that does not exist yet, pass baseSha: null and a new path; if a page is already there (upper/lower case does not count), nothing is created — read that one and edit it instead. A new page shows in the wiki once its PR is merged. Needs edit permission on the map.",
   schema: {
     mapId: z.string().describe('The map ID'),
     path: z
@@ -107,7 +107,9 @@ export const proposeDocEditTool = defineTool({
     const res = await backend.proposeRepoDocEdit(args.mapId, { path: args.path, text: args.text, baseSha: args.baseSha, message: args.message, topicId: args.topicId });
     return (
       `Opened PR #${res.pullRequest.number} for ${args.baseSha === null ? 'the new page ' : ''}${res.path}: ${res.pullRequest.url}\nbranch ${res.branch} · commit ${res.commitSha.slice(0, 7)}` +
-      (args.baseSha === null ? '\nThe page appears in the wiki once the PR is merged.' : '')
+      (res.live
+        ? '\nMerged: it is live now.'
+        : `\nNot live yet${res.reason ? `: ${res.reason}` : ' — the PR waits for a merge'}.` + (args.baseSha === null ? ' The page appears in the wiki once the PR is merged.' : ''))
     );
   },
 });

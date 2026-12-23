@@ -184,12 +184,42 @@ async function docsUnderDocs(mapId: string): Promise<{ docs: Array<{ path: strin
   return { docs, sample, all };
 }
 
-export type MergeTry = { status: 'merged'; mergeCommit: string | null } | { status: 'merging' | 'waiting'; reason: string };
+export type MergeTry =
+  | { status: 'merged'; mergeCommit: string | null }
+  | {
+      status: 'merging' | 'waiting';
+      reason: string;
+      /** The same for somebody who knows no pull requests: after "Saved, not live yet: ". */
+      plain: string;
+      /** The forge asks to try again in a moment: it is still working the new PR out. */
+      soon?: boolean;
+    };
+
+/** The forge's own sentence out of its error answer. */
+function forgeSaid(err: unknown): string {
+  let text = err instanceof ForgeApiError ? err.body : err instanceof Error ? err.message : String(err);
+  try {
+    const message = (JSON.parse(text) as { message?: unknown } | null)?.message;
+    if (typeof message === 'string') text = message;
+  } catch {
+    // Not JSON: said as it is.
+  }
+  text = text.replace(/\s+/g, ' ').trim().slice(0, 200);
+  return text ? ` (${text})` : '';
+}
+
+function plainMergeProblem(err: unknown): string {
+  const status = err instanceof ForgeApiError ? err.status : null;
+  if (status === 405) return `the repository does not allow the merge yet${forgeSaid(err)}`;
+  if (status === 401 || status === 403 || status === 404) return `MindBlown may not merge in this repository, so a person has to${forgeSaid(err)}`;
+  if (status === 409) return `it clashes with another change, so a person has to merge it${forgeSaid(err)}`;
+  return `the merge failed, so a person has to do it${forgeSaid(err)}`;
+}
 
 /** Merge as the map's automation, pinned to the head the guards saw. Also the docs fill's merge (services/docsFill.ts). */
 export async function tryMerge(mapId: string, prNumber: number, headSha: string): Promise<MergeTry> {
   const ctx = await getForgeContextForMap(mapId).catch(() => null);
-  if (!ctx) return { status: 'waiting', reason: 'the map has no forge connection to merge with' };
+  if (!ctx) return { status: 'waiting', reason: 'the map has no forge connection to merge with', plain: 'MindBlown has no connection to the repository right now' };
   const { forge, owner, repo } = ctx;
   try {
     const settings = await forge.getRepoMergeSettings(owner, repo);
@@ -197,8 +227,12 @@ export async function tryMerge(mapId: string, prNumber: number, headSha: string)
   } catch (err) {
     const detail = err instanceof ForgeApiError ? `${err.status}: ${err.body.slice(0, 200)}` : err instanceof Error ? err.message : String(err);
     // 405: not mergeable yet (required checks running, protection) — worth another try.
-    if (err instanceof ForgeApiError && err.status === 405) return { status: 'merging', reason: `the forge has not merged it yet (${detail})` };
-    return { status: 'waiting', reason: `the forge refused the merge (${detail})` };
+    const plain = plainMergeProblem(err);
+    if (err instanceof ForgeApiError && err.status === 405) {
+      // Gitea: "Please try again later" while it checks a new PR for conflicts; GitHub: "Base branch was modified. Review and try the merge again."
+      return { status: 'merging', reason: `the forge has not merged it yet (${detail})`, plain, soon: /try (the merge )?again/i.test(err.body) };
+    }
+    return { status: 'waiting', reason: `the forge refused the merge (${detail})`, plain };
   }
   let mergeCommit: string | null = null;
   try {
@@ -724,9 +758,13 @@ export async function retryDocChangeMerges(now: Date = new Date()): Promise<{ me
       await docChangesDb.updateDocChange(change.id, { status: 'merged', reasons: [], mergeCommit: r.mergeCommit, mergedAt: now });
       merged++;
     } else if (r.status === 'waiting' || now.getTime() - Date.parse(change.createdAt) > MERGE_RETRY_WINDOW_MS) {
-      const why = r.status === 'waiting' ? r.reason : `the forge did not merge it within an hour — ${r.reason}`;
+      const why =
+        change.source === 'edit'
+          ? r.status === 'waiting' ? r.plain : `an hour of trying was not enough, so a person has to merge it: ${r.plain}`
+          : r.status === 'waiting' ? r.reason : `the forge did not merge it within an hour — ${r.reason}`;
       await docChangesDb.updateDocChange(change.id, { status: 'waiting', reasons: [why] });
       waiting++;
+      if (change.source === 'edit') broadcast(change.mapId, { type: 'docs:updated' });
     } else {
       continue;
     }
@@ -752,7 +790,8 @@ export async function revertDocChange(mapId: string, userId: string, changeId: s
   if (typeof reason === 'string' && reason.length > MAX_REVERT_REASON) throw new AskDocsError(400, 'VALIDATION_ERROR', `reason is at most ${MAX_REVERT_REASON} characters`);
   const why = typeof reason === 'string' && reason.trim() ? reason.trim() : null;
   const change = await docChangesDb.getDocChange(mapId, changeId);
-  if (!change) throw new AskDocsError(404, 'NOT_FOUND', `Doc change ${changeId} not found`);
+  // A wiki edit is a whole page: there is no section to take out (its PR is reverted on the forge).
+  if (!change || change.source === 'edit') throw new AskDocsError(404, 'NOT_FOUND', `Doc change ${changeId} not found`);
   if (change.status !== 'merged') throw new AskDocsError(409, 'NOT_MERGED', 'Only a merged doc change can be reverted — close its PR instead.');
   if (change.revertPr) throw new AskDocsError(409, 'ALREADY_REVERTING', `A revert PR is open already: #${change.revertPr.number}`);
   forgetRepoTree(mapId);

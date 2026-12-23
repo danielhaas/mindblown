@@ -169,6 +169,8 @@ export const AUDITED_MAP_FIELDS = [
   'fleetCanEditCi',
   // From which merge-risk level a fleet PR waits for a person (#740).
   'mergeRisk',
+  // Whether wiki edits go live without anybody looking at them.
+  'wikiEditsNeedApproval',
   // Archive flips are the loudest setting of all: every automation goes
   // quiet on the map. Journal who did it and when.
   'archivedAt',

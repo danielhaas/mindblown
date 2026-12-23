@@ -2,6 +2,11 @@
  * Docs written from questions (Showcase 15, services/askDocs.ts): one row
  * per "Add this to the docs" — the change, its PR, the second check, and
  * whether it merged on its own or waits for a person.
+ *
+ * A wiki edit that could not go live at once (source 'edit',
+ * services/wikiEdits.ts) has a row too, for the merge retry, the Approvals
+ * page and the page's "not live yet". It is nobody's question: `written`
+ * keeps it out of the review, the mails and the per-reader limit.
  */
 import { and, desc, eq, gte, inArray, ne } from 'drizzle-orm';
 import { docSectionAnchor, type DocChange, type DocChangeCheck, type DocChangeStatus } from '@mindblown/core';
@@ -16,7 +21,7 @@ function toChange(r: Row, askedByName: string | null): DocChange {
   return {
     id: r.id,
     mapId: r.mapId,
-    source: r.source === 'fill' || r.source === 'wrong' || r.source === 'proposal' ? r.source : 'ask',
+    source: r.source === 'fill' || r.source === 'wrong' || r.source === 'proposal' || r.source === 'edit' ? r.source : 'ask',
     askedBy: r.askedBy ?? null,
     askedByName,
     topic: r.topic,
@@ -42,13 +47,16 @@ function toChange(r: Row, askedByName: string | null): DocChange {
   };
 }
 
+/** Text MindBlown wrote, not a page a person or an agent saved whole. */
+const written = () => ne(docChanges.source, 'edit');
+
 const withName = () =>
   db.select({ row: docChanges, name: users.name }).from(docChanges).leftJoin(users, eq(users.id, docChanges.askedBy));
 
 export interface NewDocChange {
   mapId: string;
   /** Default 'ask'. */
-  source?: 'ask' | 'fill' | 'wrong' | 'proposal';
+  source?: DocChange['source'];
   /** Null for a fill. */
   askedBy: string | null;
   topic: string;
@@ -108,7 +116,7 @@ export async function deleteUnmergedForPr(mapId: string, prNumber: number): Prom
 
 /** A map's doc changes, newest first. */
 export async function listDocChanges(mapId: string, opts: { statuses?: DocChangeStatus[]; limit?: number } = {}): Promise<DocChange[]> {
-  const where = opts.statuses ? and(eq(docChanges.mapId, mapId), inArray(docChanges.status, opts.statuses)) : eq(docChanges.mapId, mapId);
+  const where = and(eq(docChanges.mapId, mapId), written(),opts.statuses ? inArray(docChanges.status, opts.statuses) : undefined);
   const rows = await withName().where(where).orderBy(desc(docChanges.createdAt)).limit(opts.limit ?? 100);
   return rows.map((r) => toChange(r.row, r.name ?? null));
 }
@@ -118,7 +126,7 @@ export async function countByReaderSince(mapId: string, userId: string, since: D
   const rows = await db
     .select({ id: docChanges.id })
     .from(docChanges)
-    .where(and(eq(docChanges.mapId, mapId), eq(docChanges.askedBy, userId), gte(docChanges.createdAt, since)));
+    .where(and(eq(docChanges.mapId, mapId), written(),eq(docChanges.askedBy, userId), gte(docChanges.createdAt, since)));
   return rows.length;
 }
 
@@ -132,7 +140,7 @@ export async function listMerging(): Promise<DocChange[]> {
 export async function mergedSince(mapIds: string[], since: Date): Promise<DocChange[]> {
   if (mapIds.length === 0) return [];
   const rows = await withName()
-    .where(and(inArray(docChanges.mapId, mapIds), eq(docChanges.status, 'merged'), gte(docChanges.mergedAt, since)))
+    .where(and(inArray(docChanges.mapId, mapIds), written(),eq(docChanges.status, 'merged'), gte(docChanges.mergedAt, since)))
     .orderBy(desc(docChanges.mergedAt));
   return rows.map((r) => toChange(r.row, r.name ?? null));
 }
@@ -146,7 +154,15 @@ export async function listWaiting(mapIds: string[]): Promise<DocChange[]> {
   return rows.map((r) => toChange(r.row, r.name ?? null));
 }
 
-/** Settle every waiting row of one PR (merged or closed by a person). */
+/** Wiki edits of this map that are not live yet: waiting for a person, or for the forge to allow the merge. Oldest first. */
+export async function listPendingEdits(mapId: string): Promise<DocChange[]> {
+  const rows = await withName()
+    .where(and(eq(docChanges.mapId, mapId), eq(docChanges.source, 'edit'), inArray(docChanges.status, ['waiting', 'merging'])))
+    .orderBy(docChanges.createdAt);
+  return rows.map((r) => toChange(r.row, r.name ?? null));
+}
+
+/** Settle every open row of one PR (merged or closed by a person). */
 export async function settlePr(
   mapId: string,
   prNumber: number,
@@ -155,5 +171,5 @@ export async function settlePr(
   await db
     .update(docChanges)
     .set(patch.status === 'merged' ? { ...patch, reasons: [] } : patch)
-    .where(and(eq(docChanges.mapId, mapId), eq(docChanges.prNumber, prNumber), eq(docChanges.status, 'waiting')));
+    .where(and(eq(docChanges.mapId, mapId), eq(docChanges.prNumber, prNumber), inArray(docChanges.status, ['waiting', 'merging'])));
 }

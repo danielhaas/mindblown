@@ -65,7 +65,7 @@ export interface WeeklyDocChange {
   path: string;
   heading: string;
   created: boolean;
-  source: 'ask' | 'fill' | 'wrong' | 'proposal';
+  source: 'ask' | 'fill' | 'wrong' | 'proposal' | 'edit';
   mergedAt: string | null;
   /** Taken back since: not a change any more. */
   reverted: boolean;
@@ -171,6 +171,7 @@ const DOC_KIND: Record<WeeklyDocChange['source'], string> = {
   fill: 'filled from the code',
   wrong: 'a paragraph fixed',
   proposal: 'updated after a proposal shipped',
+  edit: 'edited',
 };
 
 function section(key: WeeklySectionKey, title: string, lines: WeeklyLine[]): WeeklySection | null {

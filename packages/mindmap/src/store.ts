@@ -39,6 +39,8 @@ const BROADCAST_MAP_SETTINGS = [
   'holidayOverrides',
   // Deploy probe — the Fleet tab's "merged, not live" follows it.
   'deployProbe',
+  // "Wiki edits need approval first" — the switch in the Wiki tab.
+  'wikiEditsNeedApproval',
   // Archive flips in another tab must land here: the banner and the
   // agent-refusal state follow the server, never an optimistic edit.
   'archivedAt',
@@ -88,6 +90,8 @@ export type SearchRequest =
   | { view: 'wiki'; action: 'page'; path: string; hash: string | null }
   | { view: 'wiki'; action: 'filter'; query: string }
   | { view: 'wiki'; action: 'new-page'; title: string }
+  /** A new page that is saved but not live yet, by its waiting change. */
+  | { view: 'wiki'; action: 'waiting-page'; id: string }
   | { view: 'wiki'; action: 'ask'; text: string }
   /** `ids`: what the search found — the tab lists these until its box is changed. */
   | { view: 'files' | 'list'; action: 'filter'; query: string; ids: string[] };
@@ -228,7 +232,7 @@ export interface MindmapState {
    * write moves the fleet within ~2 min, so callers apply explicitly, never
    * on-change.
    */
-  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
+  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'wikiEditsNeedApproval' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
   /**
    * Append a new phase (PhaseDef) to the current map's phases list and
    * persist via PUT /api/maps/:id. Returns the new phase's id (so callers

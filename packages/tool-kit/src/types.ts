@@ -196,6 +196,8 @@ export interface MapDetail {
     fleetShare?: number;
     /** The fleet's repo token may change CI workflows. */
     fleetCanEditCi?: boolean;
+    /** Wiki edits by people wait for approval instead of going live at once. */
+    wikiEditsNeedApproval?: boolean;
     /** Products epic — the product the map belongs to; null/absent = none. */
     productId?: string | null;
     productName?: string | null;

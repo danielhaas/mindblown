@@ -286,8 +286,8 @@ describe('New page and search', () => {
     fireEvent.click(form.getByRole('button', { name: 'Start writing' }));
     expect(valueOf(screen.getByLabelText('Topic'))).toBe('t-ops');
     fireEvent.change(screen.getByLabelText('Edit docs/mail.md'), { target: { value: '# Mail\n\nx' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Propose page' }));
-    await screen.findByText(/appears in the wiki once the change is merged/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save page' }));
+    await screen.findByText(/Saved, not live yet/);
     expect(m.proposeRepoDocEdit).toHaveBeenCalledWith('m1', expect.objectContaining({ path: 'docs/mail.md', baseSha: null, topicId: 't-ops' }));
   });
 

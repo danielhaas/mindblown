@@ -1104,6 +1104,7 @@ const SOURCE_LABEL: Record<WaitingDocPr['changes'][number]['source'], string> = 
   wrong: 'This is wrong',
   fill: 'Docs fill',
   proposal: 'Shipped proposal',
+  edit: 'Wiki edit',
 };
 
 /** One docs PR waiting for a person: what it changes, why it waits, the PR — and for a decider Merge / Close. */

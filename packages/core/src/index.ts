@@ -949,6 +949,8 @@ export {
   docChangeLabel,
   groupWaitingDocChanges,
   waitingDocFixLabel,
+  wikiEditHold,
+  WIKI_EDIT_NEEDS_APPROVAL,
 } from './askDocs.js';
 export type {
   DocChange,
@@ -961,6 +963,7 @@ export type {
   WaitingDocPr,
   WaitingDocPrList,
   WaitingDocChange,
+  WaitingDocText,
   DocPrDecision,
 } from './askDocs.js';
 // Fill the docs (Showcase 16; server services/docsFill.ts)

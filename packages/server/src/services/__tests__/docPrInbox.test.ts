@@ -39,6 +39,9 @@ vi.mock('../approvals.js', () => ({
     { id: OTHER, name: 'Atlas', archived: false },
   ],
 }));
+// The wiki edits (source 'edit') are tested on the real routes: routes/__tests__/wiki-edits-routes.pglite.test.ts.
+vi.mock('../readerVisibility.js', () => ({ isReader: async () => true }));
+vi.mock('../repoDocs.js', () => ({ forgetRepoTree: () => {} }));
 vi.mock('../askDocs.js', () => ({ tryMerge: (...a: unknown[]) => tryMerge(...a) }));
 vi.mock('../proposals.js', () => ({ deciderRefusal: async (_u: string, mapId: string) => (mapId === OTHER ? { status: 403, code: 'FORBIDDEN', message: 'Edit access to the map required to decide' } : state.refused) }));
 
@@ -134,7 +137,7 @@ describe('listWaitingDocPrs', () => {
 describe('listWaitingDocChanges (the wiki marker)', () => {
   it('a fix carries the paragraph it replaces; a new section the page only', async () => {
     state.waiting = [change(), change({ id: 'a1', source: 'ask', replaced: null, pr: { number: 7, url: 'u7' } }), change({ id: 'np', pr: null })];
-    expect(await listWaitingDocChanges(MAP)).toEqual([
+    expect(await listWaitingDocChanges(MAP, 'u1')).toEqual([
       { id: 'c1', path: 'docs/api.md', source: 'wrong', quote: 'old text', pr: { number: 3, url: 'https://github.com/o/r/pull/3' } },
       { id: 'a1', path: 'docs/api.md', source: 'ask', quote: null, pr: { number: 7, url: 'u7' } },
     ]);

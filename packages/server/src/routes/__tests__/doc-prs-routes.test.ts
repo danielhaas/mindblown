@@ -71,7 +71,7 @@ describe('GET /api/maps/:id/docs/waiting-changes', () => {
     const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP}/docs/waiting-changes` });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ items: [{ id: 'c1', path: 'docs/a.md', source: 'wrong', quote: 'q', pr }] });
-    expect(svc.waiting).toHaveBeenCalledWith(MAP);
+    expect(svc.waiting).toHaveBeenCalledWith(MAP, 'u1');
     state.perm = {};
     expect((await app.inject({ method: 'GET', url: `/api/maps/${MAP}/docs/waiting-changes` })).statusCode).toBe(403);
   });

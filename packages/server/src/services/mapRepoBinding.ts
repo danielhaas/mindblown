@@ -107,3 +107,25 @@ export async function authorizeFleetCiChange(
   }
   return null;
 }
+
+/**
+ * `wikiEditsNeedApproval` decides whether an editor's wiki save goes live
+ * without anybody looking at it: a map admin's call, never a fleet key's.
+ * An editor may resend the value it has (a settings form).
+ */
+export async function authorizeWikiApprovalChange(
+  userId: string,
+  mapId: string,
+  input: { wikiEditsNeedApproval?: unknown },
+): Promise<RepoBindingError | null> {
+  if (input.wikiEditsNeedApproval === undefined) return null;
+  if (typeof input.wikiEditsNeedApproval !== 'boolean') {
+    return { status: 400, code: 'VALIDATION_ERROR', message: 'wikiEditsNeedApproval must be true or false' };
+  }
+  const [current] = await db.select({ on: maps.wikiEditsNeedApproval }).from(maps).where(eq(maps.id, mapId)).limit(1);
+  if (!current || current.on === input.wikiEditsNeedApproval) return null;
+  if (!permDb.hasPermission(await permDb.getPermission(mapId, userId), 'admin') || (await isFleetUser(userId))) {
+    return { status: 403, code: 'FORBIDDEN', message: 'Only map admins can change whether wiki edits need approval first' };
+  }
+  return null;
+}

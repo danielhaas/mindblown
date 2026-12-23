@@ -380,6 +380,7 @@ export function MobileViewer({ map }: Props) {
         onOpenFile={(row) => openAttachment(row.attachment.url)}
         onOpenTicket={openFromWiki}
         onCreatePage={canEdit ? (title) => setWiki({ view: 'wiki', action: 'new-page', title }) : undefined}
+        onOpenWaitingPage={(id) => setWiki({ view: 'wiki', action: 'waiting-page', id })}
         onAsk={aiChat ? (text) => setWiki({ view: 'wiki', action: 'ask', text }) : undefined}
       />
       {wiki && (

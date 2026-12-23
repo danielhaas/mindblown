@@ -1141,6 +1141,13 @@ export interface MindMap {
    */
   docsFill?: boolean;
   /**
+   * "Wiki edits need approval first" (default false): what a person saves in
+   * the Wiki tab waits as a PR on the Approvals page instead of going live
+   * at once (server services/wikiEdits.ts). Changed by map admins only.
+   * Server source: `maps.wiki_edits_need_approval`.
+   */
+  wikiEditsNeedApproval?: boolean;
+  /**
    * The daily self-check's auto-fixes (server lint/daily.ts), opt-in: rule
    * id → true switches that rule's safe fix on; missing or false = off, its
    * findings become asks. No rule on = the map is not in the daily run. Only rules whose handling is `auto`
