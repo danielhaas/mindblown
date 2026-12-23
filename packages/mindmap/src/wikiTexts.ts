@@ -4,7 +4,7 @@
  * blob whose sha moved. Only pages in `docs` — the server's list for this
  * person — are read or handed on, so a page hidden from readers never shows.
  */
-import { buildWiki, wikiReadsText, type WikiPageLink, type WikiStructure } from '@mindblown/core';
+import { buildWiki, wikiReadsText, wikiSidebarPages, type WikiPageLink, type WikiStructure } from '@mindblown/core';
 import * as api from './api.js';
 
 /** Pages read for titles and search: larger ones are listed by file name and found by path only. */
@@ -36,11 +36,16 @@ export async function readPageTexts(mapId: string, docs: api.RepoDocsList['docs'
   return cancelled() ? null : next;
 }
 
-export function wikiOf(docs: api.RepoDocsList['docs'], texts: PageTexts): WikiStructure {
-  return buildWiki(docs.map((d) => ({ path: d.path, text: texts.get(d.path)?.text ?? null })));
+export function wikiOf(list: Pick<api.RepoDocsList, 'docs' | 'topics'>, texts: PageTexts): WikiStructure {
+  return buildWiki(list.docs.map((d) => ({ path: d.path, text: texts.get(d.path)?.text ?? null, topicId: d.topicId })), list.topics);
+}
+
+/** Path → name of its topic, for the pages that have one. */
+export function topicNames(wiki: WikiStructure): Map<string, string> {
+  return new Map(wiki.topics.flatMap(({ topic, pages }) => (topic ? pages.map((p) => [p.path, topic.name] as const) : [])));
 }
 
 /** Every page of the wiki with its text, in sidebar order: what the search indexes. */
 export function searchablePages(wiki: WikiStructure, texts: PageTexts): Array<WikiPageLink & { text: string | null }> {
-  return [...wiki.reference, ...wiki.groups.flatMap((g) => g.pages), ...wiki.other].map((p) => ({ ...p, text: texts.get(p.path)?.text ?? null }));
+  return [...wikiSidebarPages(wiki), ...wiki.other].map((p) => ({ ...p, text: texts.get(p.path)?.text ?? null }));
 }

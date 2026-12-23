@@ -5,9 +5,10 @@
  * The plan lives in the map, but its specs, ADRs and READMEs live in the
  * repo; reading one meant leaving for the forge. The tab opens on the
  * overview page. The sidebar, top to bottom: search and "New page"; "Start
- * here" and "My bookmarks"; the pages — the reference pages in the docs
- * fill's order, then the other `docs/` pages by subfolder (core wiki.ts
- * holds those rules); and one collapsed "More" (WikiMore.tsx) for all the
+ * here" and "My bookmarks"; the pages — by the map's topics (WikiTopics.tsx),
+ * or on a map without topics the reference pages in the docs fill's order,
+ * then the other `docs/` pages by subfolder (core wiki.ts holds those
+ * rules); and one collapsed "More" (WikiMore.tsx) for all the
  * rest, the markdown outside `docs/` and the admins' tools included. Search
  * runs over the titles and text of the pages, read once per blob sha
  * (core wikiSearch.ts).
@@ -102,6 +103,10 @@ import {
   type WikiPageLink,
   type WikiSearchHit,
   type WikiBookmark,
+  type WikiTopic,
+  canHaveWikiTopic,
+  wikiSidebarPages,
+  WIKI_UNSORTED,
 } from '@mindblown/core';
 import {
   clearQueuedDoc,
@@ -113,7 +118,7 @@ import {
 } from './docs.js';
 import { MARKDOWN_CSS, Markdown, MarkdownPre } from './Markdown.js';
 import { Marked } from './Marked.js';
-import { readPageTexts, searchablePages, wikiOf, type PageTexts } from './wikiTexts.js';
+import { readPageTexts, searchablePages, topicNames, wikiOf, type PageTexts } from './wikiTexts.js';
 import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 import { ShowcaseView } from './ShowcaseView.js';
@@ -135,6 +140,7 @@ import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, useDecide
 import { CanYouHelp } from './CanYouHelp.js';
 import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
 import { PeoplePane } from './WikiPeople.js';
+import { TopicSelect, WikiTopicsPane } from './WikiTopics.js';
 import { WikiMore, WIKI_MORE_CSS } from './WikiMore.js';
 import { landsOnTour } from './InviteWelcome.js';
 
@@ -152,6 +158,7 @@ const DANGER = '#b91c1c';
 const WARN = '#b45309';
 
 const POLL_MS = 60_000;
+const NO_TOPICS: WikiTopic[] = [];
 /** The wiki's Ask panel names no showcase chapters (an open tour's does). */
 const NO_CHAPTERS: [] = [];
 
@@ -167,6 +174,8 @@ interface EditState {
   raw?: string;
   message: string;
   preview: boolean;
+  /** A new page's topic; none = not sorted. */
+  topicId?: string | null;
 }
 
 /**
@@ -203,6 +212,9 @@ function writeDraft(mapId: string, edit: EditState | null) {
     }
   }
 }
+
+/** The topics of a list and which page has which — they change without a commit. */
+const topicsKey = (list: api.RepoDocsList) => JSON.stringify([list.topics ?? [], list.docs.map((d) => d.topicId ?? null)]);
 
 const MARKDOWN_PLUGINS = [remarkGfm, remarkHeadingIds];
 
@@ -250,6 +262,8 @@ export function DocsView() {
   const isAdmin = useIsMapAdmin();
   // "Ask about this project": only where the map's AI policy lets the chat run.
   const [askOn, setAskOn] = useState(false);
+  /** The same for "Suggest topics". */
+  const [canSuggestTopics, setCanSuggestTopics] = useState(false);
   /** The main pane shows "Docs written from questions" instead of the page (admins). */
   const [showChanges, setShowChanges] = useState(false);
   /** The main pane shows "What readers may see" (admins, Team onboarding 2/6). */
@@ -278,8 +292,11 @@ export function DocsView() {
   }, [openProposalId, setWikiProposal]);
   /** The main pane shows the Decisions page (Onboarding 4/6). */
   const [showDecisions, setShowDecisions] = useState(false);
-  /** The main pane shows the People page (Onboarding 6/6). */
-  const [showPeople, setShowPeople] = useState(false);
+  /** The main pane shows the People page (Onboarding 6/6), or "Edit topics" (edit). One state: closing People closes both. */
+  const [sidePane, setSidePane] = useState<'people' | 'topics' | null>(null);
+  const showPeople = sidePane === 'people';
+  const showTopics = sidePane === 'topics' && canEdit;
+  const setShowPeople = (on: boolean) => setSidePane(on ? 'people' : null);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [saving, setSaving] = useState(false);
   const [editError, setEditError] = useState<{ code?: string; message: string } | null>(null);
@@ -356,8 +373,8 @@ export function DocsView() {
       const next = await api.listRepoDocs(mapId);
       // The map changed while this was in flight — not this view's list.
       if (mapRef.current !== mapId) return;
-      // Same tree = nothing changed; keeping the object keeps the open doc mounted.
-      setList((prev) => (prev && prev.treeSha === next.treeSha && prev.repo.branch === next.repo.branch ? prev : next));
+      // Same tree and same topics = nothing changed; keeping the object keeps the open doc mounted.
+      setList((prev) => (prev && prev.treeSha === next.treeSha && prev.repo.branch === next.repo.branch && topicsKey(prev) === topicsKey(next) ? prev : next));
       setListError(null);
     } catch (err) {
       if (mapRef.current !== mapId) return;
@@ -438,7 +455,7 @@ export function DocsView() {
   };
 
   /** The editor on a page that isn't there yet. The page read before stays selected: Cancel goes back to it. */
-  const startNewPage = (title: string, path: string) => {
+  const startNewPage = (title: string, path: string, topicId: string | null) => {
     if (!mapId || (edit && !leaveEdit())) return;
     setWikiTour(null);
     setShowChanges(false);
@@ -450,7 +467,7 @@ export function DocsView() {
     setNewTitle('');
     setFilter('');
     const text = `# ${title.trim().replace(/\s+/g, ' ')}\n\n`;
-    setEdit({ mapId, path, baseSha: null, original: text, draft: text, message: '', preview: false });
+    setEdit({ mapId, path, baseSha: null, original: text, draft: text, message: '', preview: false, topicId });
     setEditError(null);
     setProposed(null);
     setRestored(false);
@@ -499,6 +516,8 @@ export function DocsView() {
       text: edit.raw === undefined ? edit.draft : restoreLineEndings(edit.raw, edit.draft),
       baseSha: edit.baseSha,
       message: edit.message.trim() || undefined,
+      // A topic deleted since the draft was begun is left out, as is one for a file outside the wiki.
+      topicId: creating && canHaveWikiTopic(edit.path) ? topics.find((t) => t.id === edit.topicId)?.id : undefined,
     });
     void awaitProposal(mapId, p);
   };
@@ -592,6 +611,7 @@ export function DocsView() {
 
   useEffect(() => {
     setAskOn(false);
+    setCanSuggestTopics(false);
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
@@ -599,7 +619,9 @@ export function DocsView() {
     if (!mapId) return;
     api.aiConfig(mapId).then(
       (cfg) => {
-        if (mapRef.current === mapId) setAskOn(cfg.capabilities.chat);
+        if (mapRef.current !== mapId) return;
+        setAskOn(cfg.capabilities.chat);
+        setCanSuggestTopics(cfg.capabilities.structured);
       },
       () => {},
     );
@@ -632,9 +654,13 @@ export function DocsView() {
   }, [mapId, list]);
 
   const wiki = useMemo(
-    () => (list ? wikiOf(list.docs, texts) : null),
+    () => (list ? wikiOf(list, texts) : null),
     [list, texts],
   );
+  const topics = list?.topics ?? NO_TOPICS;
+  const topicOf = useMemo(() => (wiki ? topicNames(wiki) : new Map<string, string>()), [wiki]);
+  /** The topic a new page starts with: the one of the page on screen. */
+  const viewedTopic = list?.docs.find((d) => d.path === selected)?.topicId ?? null;
   // Deferred: the letter shows in the box before the list is worked out.
   const query = useDeferredValue(filter);
   // Converted once per set of texts, and only while somebody searches; each keystroke then only compares.
@@ -1008,7 +1034,7 @@ export function DocsView() {
   /** A doc a chapter names: the tour closes, the page opens. */
   const openFromTour = (path: string, hash: string | null) => void openFromAsk(path, hash);
   const titles = new Map<string, string>();
-  if (wiki) for (const p of [...wiki.reference, ...wiki.groups.flatMap((g) => g.pages), ...wiki.other]) titles.set(p.path, p.title);
+  if (wiki) for (const p of [...wikiSidebarPages(wiki), ...wiki.other]) titles.set(p.path, p.title);
   /** No showcase yet: an admin's "Draft a tour" opens the tour, which builds the quick version first. */
   const draftTour = showcase && !showcase.showcase && isAdmin && (
     <div style={{ padding: '2px 14px 8px', fontSize: 12, color: MUTED, lineHeight: 1.5 }}>
@@ -1116,6 +1142,38 @@ export function DocsView() {
       </button>
     </nav>
   );
+  const topicsSection = canEdit && (
+    <nav aria-label="Topics" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
+      <button
+        type="button"
+        className="mb-docs-item"
+        onClick={() => {
+          if (edit && !leaveEdit()) return;
+          setWikiTour(null);
+          setShowChanges(false);
+          setShowVisibility(false);
+          setProposalPane(null);
+          setShowDecisions(false);
+          setSidePane('topics');
+          bodyRef.current?.scrollTo({ top: 0 });
+        }}
+        aria-current={showTopics ? 'page' : undefined}
+        style={{ background: showTopics ? ACCENT_SOFT : 'transparent', color: showTopics ? ACCENT : INK, fontWeight: 600 }}
+      >
+        Edit topics
+      </button>
+    </nav>
+  );
+  /** The open page's topic, changed on the page itself. */
+  const changeTopic = (path: string, topicId: string | null) => {
+    if (!mapId) return;
+    // Shown at once; the list read after it is the truth, also after a refusal.
+    setList((prev) => prev && { ...prev, docs: prev.docs.map((d) => (d.path === path ? { ...d, topicId: topicId ?? undefined } : d)) });
+    api
+      .setWikiPageTopic(mapId, path, topicId)
+      .catch((err) => showToast(err instanceof Error ? err.message : String(err), undefined, { warn: true }))
+      .finally(() => void loadList());
+  };
   // "Your input" (Contributions 5/5): what became of this reader's proposals and +1s; nothing when none.
   const yourInputSection = mapId && (
     <YourInput
@@ -1267,7 +1325,7 @@ export function DocsView() {
     );
   }
 
-  const structure = wiki ?? { home: null, reference: [], groups: [], other: [], missing: [] };
+  const structure = wiki ?? { home: null, topics: [], reference: [], groups: [], other: [], missing: [] };
   const exactHits = hits?.filter((h) => !h.close) ?? [];
   const closeHits = hits?.filter((h) => h.close) ?? [];
   const otherOpen = structure.other.some((p) => p.path === selected);
@@ -1286,6 +1344,7 @@ export function DocsView() {
   const insideMore =
     tour !== null ? `tour:${tour}`
     : showPeople ? 'people'
+    : showTopics ? 'topics'
     : showDecisions ? 'decisions'
     : proposalPane ? 'proposals'
     : showVisibility ? 'visibility'
@@ -1325,11 +1384,14 @@ export function DocsView() {
     pageButton(
       h,
       14,
-      h.snippet && (
-        <span style={{ display: 'block', fontSize: 11, color: MUTED, fontWeight: 400, whiteSpace: 'normal' }}>
-          <Marked text={h.snippet} marks={h.marks} />
-        </span>
-      ),
+      <>
+        {topicOf.has(h.path) && <span style={{ marginLeft: 6, fontSize: 11, color: MUTED, fontWeight: 400 }}>{topicOf.get(h.path)}</span>}
+        {h.snippet && (
+          <span style={{ display: 'block', fontSize: 11, color: MUTED, fontWeight: 400, whiteSpace: 'normal' }}>
+            <Marked text={h.snippet} marks={h.marks} />
+          </span>
+        )}
+      </>,
     );
   // The clash itself is told above the editor, with the page to open — once the fresh list has it.
   const shownEditError = editError && !(creating && editError.code === 'EXISTS' && findDocPath(docPaths, edit.path)) ? editError : null;
@@ -1457,6 +1519,8 @@ export function DocsView() {
                 key={`${mapId}:${newTitle}`}
                 docPaths={docPaths}
                 initialTitle={newTitle}
+                topics={topics}
+                initialTopicId={viewedTopic}
                 onCreate={startNewPage}
                 onOpen={(path) => {
                   setAskTitle(false);
@@ -1511,7 +1575,7 @@ export function DocsView() {
                     {canEdit && textsLoaded && (
                       <button
                         type="button"
-                        onClick={() => startNewPage(filter, suggestDocPath(filter, docPaths))}
+                        onClick={() => startNewPage(filter, suggestDocPath(filter, docPaths), viewedTopic)}
                         style={{ ...linkButtonStyle, display: 'block', marginTop: 6, textAlign: 'left', overflowWrap: 'anywhere' }}
                       >
                         Create a page called '{filter.trim()}'
@@ -1522,6 +1586,12 @@ export function DocsView() {
               </>
             ) : (
               <>
+                {structure.topics.map(({ topic, pages }) => (
+                  <div key={topic?.id ?? 'unsorted'} role="group" aria-label={topic?.name ?? WIKI_UNSORTED}>
+                    <div style={dirStyle}>{topic?.name ?? WIKI_UNSORTED}</div>
+                    {pages.map((p) => pageButton(p, 24))}
+                  </div>
+                ))}
                 {structure.reference.map((p) => pageButton(p, 14))}
                 {structure.groups.map((g) => (
                   <div key={g.dir} role="group" aria-label={g.dir || 'docs'}>
@@ -1530,7 +1600,7 @@ export function DocsView() {
                   </div>
                 ))}
                 {/* Nothing under docs/: say where the files are rather than show an empty list. */}
-                {structure.reference.length === 0 && structure.groups.length === 0 && structure.other.length > 0 && (
+                {wikiSidebarPages(structure).length === 0 && structure.other.length > 0 && (
                   <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No pages in docs/ yet. The repo's other files are under More.</div>
                 )}
               </>
@@ -1548,6 +1618,7 @@ export function DocsView() {
             {proposalsSection}
             {decisionsSection}
             {peopleSection}
+            {topicsSection}
             {yourInputSection}
             {mapId && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => void openFromAsk(path, null)} style={{ display: 'block', padding: '10px 14px 6px' }} />}
             {structure.other.length > 0 && (
@@ -1633,6 +1704,21 @@ export function DocsView() {
           )}
           {showPeople && mapId ? (
             <PeoplePane mapId={mapId} onBack={() => setShowPeople(false)} links={decisionLinks} />
+          ) : showTopics && mapId ? (
+            <div style={{ maxWidth: 860 }}>
+              <button type="button" onClick={() => setSidePane(null)} style={{ ...linkButtonStyle, marginBottom: 12 }}>
+                ← Back to the page
+              </button>
+              <WikiTopicsPane
+                key={mapId}
+                mapId={mapId}
+                topics={topics}
+                pageCount={(id) => list.docs.filter((d) => d.topicId === id).length}
+                pageTitle={(path) => titles.get(path) ?? path}
+                canSuggest={canSuggestTopics}
+                onChanged={loadList}
+              />
+            </div>
           ) : showDecisions && mapId ? (
             <DecisionsPane items={decisions} open={openDecisionList} onBack={() => setShowDecisions(false)} links={decisionLinks} />
           ) : proposalPane && mapId ? (
@@ -1686,6 +1772,11 @@ export function DocsView() {
             <>
               <div style={{ ...docHeaderStyle, display: 'block' }}>
                 <strong style={{ fontSize: 14, color: INK }}>New page</strong>
+                {topics.length > 0 && canHaveWikiTopic(edit.path) && (
+                  <div style={{ marginTop: 6 }}>
+                    <TopicSelect topics={topics} value={edit.topicId ?? null} disabled={saving} onChange={(topicId) => setEdit({ ...edit, topicId })} />
+                  </div>
+                )}
                 <NewPagePath
                   path={edit.path}
                   disabled={saving}
@@ -1755,6 +1846,7 @@ export function DocsView() {
                 <PinButton docPath={doc.path} headingId={null} label={pageLabel} />
                 <span style={{ fontFamily: 'Menlo, Monaco, monospace', fontSize: 12, color: MUTED }}>{doc.path}</span>
                 <span style={{ fontSize: 11, color: FAINT }}>{formatSize(doc.size)}</span>
+                {canEdit && topics.length > 0 && canHaveWikiTopic(doc.path) && <TopicSelect topics={topics} value={viewedTopic} onChange={(topicId) => changeTopic(doc.path, topicId)} />}
                 <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'baseline' }}>
                   {mapId && !edit && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => void openFromAsk(path, null)} />}
                   {canEdit && !edit && doc.utf8 !== false && (

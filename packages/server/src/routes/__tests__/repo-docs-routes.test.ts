@@ -42,6 +42,12 @@ vi.mock('../../services/repoDocs.js', () => {
   };
 });
 
+// The docs routes go through the topics layer; what it adds is tested in wiki-topics-routes.pglite.test.ts.
+vi.mock('../../services/wikiTopics.js', () => ({
+  listDocsWithTopics: mocks.listRepoDocs,
+  proposeDocWithTopic: mocks.proposeRepoDocEdit,
+  WikiTopicError: class WikiTopicError extends Error {},
+}));
 vi.mock('../../services/repoCode.js', () => ({ readRepoFile: mocks.readRepoFile, searchRepo: mocks.searchRepo }));
 vi.mock('../../ai/policy.js', () => {
   class AiPolicyError extends Error {
@@ -145,6 +151,17 @@ describe('POST /api/maps/:id/docs/propose (#552)', () => {
     expect(res.statusCode).toBe(201);
     expect(res.json()).toEqual(result);
     expect(mocks.proposeRepoDocEdit).toHaveBeenCalledWith('m1', body, 'name-of-user-1');
+  });
+
+  it('hands on the topic of a new page; one that is not a string is a 400', async () => {
+    mocks.permission = 'edit';
+    mocks.proposeRepoDocEdit.mockResolvedValue({});
+    const app = await buildApp();
+    const page = { ...body, baseSha: null, topicId: 't1' };
+    expect((await app.inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: { ...page, topicId: 1 } })).statusCode).toBe(400);
+    expect(mocks.proposeRepoDocEdit).not.toHaveBeenCalled();
+    expect((await app.inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: page })).statusCode).toBe(201);
+    expect(mocks.proposeRepoDocEdit).toHaveBeenCalledWith('m1', page, 'name-of-user-1');
   });
 
   it('validates the body', async () => {

@@ -1448,6 +1448,42 @@ export const wikiBookmarks = pgTable(
   (t) => [index('wiki_bookmarks_map_user_idx').on(t.mapId, t.userId)],
 );
 
+// ── Wiki topics (core wikiTopics.ts, services/wikiTopics.ts) ──────
+// The map's ordered topic list. Positions are renumbered 1…n on a move.
+export const wikiTopics = pgTable(
+  'wiki_topics',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    position: integer('position').notNull(),
+  },
+  (t) => [index('wiki_topics_map_idx').on(t.mapId, t.position)],
+);
+
+// The topic of a page, by path; no row = not sorted. A row may name a path
+// that is not in the repo (a new page whose PR is open, a deleted file):
+// it is never listed, only applied to the files that are there.
+export const wikiPageTopics = pgTable(
+  'wiki_page_topics',
+  {
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    docPath: text('doc_path').notNull(),
+    topicId: uuid('topic_id').notNull().references(() => wikiTopics.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.docPath] })],
+);
+
+// The AI's suggestion that waits for a person — one per map, gone once
+// approved or dropped. topics: string[]; pages: { path, topic }[].
+export const wikiTopicSuggestions = pgTable('wiki_topic_suggestions', {
+  mapId: uuid('map_id').primaryKey().references(() => maps.id, { onDelete: 'cascade' }),
+  id: uuid('id').notNull().defaultRandom(),
+  topics: jsonb('topics').notNull(),
+  pages: jsonb('pages').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ── Setup suggestions (#723) ──────────────────────────────────────
 // One row per (person, map, suggestion key): what the last sweep found
 // (`suggestion`, `holds`), when it was first shown, and the person's

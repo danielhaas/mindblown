@@ -1,7 +1,7 @@
 /**
  * Repo docs (#550) — the Docs tab and the list_docs / read_doc tools.
  *
- *   GET /api/maps/:id/docs                 → the markdown files on the default branch
+ *   GET /api/maps/:id/docs                 → the markdown files on the default branch, with the map's wiki topics (services/wikiTopics)
  *   GET /api/maps/:id/docs/file?path=      → one of them, as text
  *   GET /api/maps/:id/docs/image?path=     → an image a doc embeds by relative path
  *   POST /api/maps/:id/docs/propose        → branch + commit + PR with an edited doc (#552), or a new one (baseSha: null)
@@ -24,13 +24,14 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { AiPolicyError } from '../ai/policy.js';
 import { readRepoFile, searchRepo } from '../services/repoCode.js';
-import { listRepoDocs, proposeRepoDocEdit, proposerName, readerVisibilityView, readRepoDoc, readRepoImage, RepoDocsError } from '../services/repoDocs.js';
+import { proposerName, readerVisibilityView, readRepoDoc, readRepoImage, RepoDocsError } from '../services/repoDocs.js';
 import { ReaderVisibilityError, saveReaderVisibility } from '../services/readerVisibility.js';
+import { listDocsWithTopics, proposeDocWithTopic, WikiTopicError } from '../services/wikiTopics.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
 
 function sendError(reply: FastifyReply, err: unknown) {
-  if (err instanceof RepoDocsError || err instanceof ReaderVisibilityError) {
+  if (err instanceof RepoDocsError || err instanceof ReaderVisibilityError || err instanceof WikiTopicError) {
     return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
   }
   if (err instanceof AiPolicyError) {
@@ -58,7 +59,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
 
   app.get<{ Params: { id: string } }>('/api/maps/:id/docs', async (req, reply) => {
     try {
-      return reply.send(await listRepoDocs(req.params.id, req.userId ?? null));
+      return reply.send(await listDocsWithTopics(req.params.id, req.userId ?? null));
     } catch (err) {
       return sendError(reply, err);
     }
@@ -140,11 +141,11 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
 
   // Edit on the map (a POST — the guard's default). The body carries a
   // whole doc, so the limit sits above the 2 MB doc cap plus JSON escaping.
-  app.post<{ Params: { id: string }; Body: { path?: unknown; text?: unknown; baseSha?: unknown; message?: unknown } }>(
+  app.post<{ Params: { id: string }; Body: { path?: unknown; text?: unknown; baseSha?: unknown; message?: unknown; topicId?: unknown } }>(
     '/api/maps/:id/docs/propose',
     { bodyLimit: 5 * 1024 * 1024 },
     async (req, reply) => {
-      const { path, text, baseSha, message } = req.body ?? {};
+      const { path, text, baseSha, message, topicId } = req.body ?? {};
       // A missing baseSha is refused, never read as null: an edit must not turn into a create.
       const base = baseSha === null || (typeof baseSha === 'string' && baseSha) ? baseSha : undefined;
       if (typeof path !== 'string' || !path || typeof text !== 'string' || base === undefined || (message !== undefined && typeof message !== 'string')) {
@@ -152,8 +153,11 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
           .status(400)
           .send({ error: { code: 'VALIDATION_ERROR', message: 'path, text and baseSha are required strings (baseSha: null creates a new page); message is an optional string' } });
       }
+      if (topicId !== undefined && (typeof topicId !== 'string' || !topicId)) {
+        return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'topicId is an optional topic id, for a new page' } });
+      }
       try {
-        const res = await proposeRepoDocEdit(req.params.id, { path, text, baseSha: base, message }, await proposerName(req.userId!));
+        const res = await proposeDocWithTopic(req.params.id, { path, text, baseSha: base, message, topicId }, await proposerName(req.userId!));
         return reply.status(201).send(res);
       } catch (err) {
         return sendError(reply, err);

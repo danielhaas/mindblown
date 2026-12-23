@@ -1,10 +1,13 @@
 /**
- * "New page" in the Wiki tab: a title is all it asks. Where the page is
+ * "New page" in the Wiki tab: it asks for a title and, on a map with
+ * topics, which one it belongs to (optional, set to the topic being
+ * viewed). Where the page is
  * saved follows from the title (core suggestDocPath) and hides under
  * "Advanced". The editor and the pull request are DocsView's own.
  */
 import { useState } from 'react';
-import { docPathForTitle, findDocPath, newDocPathProblem, suggestDocPath } from '@mindblown/core';
+import { canHaveWikiTopic, docPathForTitle, findDocPath, newDocPathProblem, suggestDocPath, type WikiTopic } from '@mindblown/core';
+import { TopicSelect } from './WikiTopics.js';
 
 const INK = '#1e293b';
 const MUTED = '#64748b';
@@ -45,6 +48,8 @@ export function NewPagePath({ path, onChange, disabled }: { path: string; onChan
 export function NewPageForm({
   docPaths,
   initialTitle = '',
+  topics,
+  initialTopicId,
   onCreate,
   onOpen,
   onCancel,
@@ -52,11 +57,18 @@ export function NewPageForm({
   docPaths: ReadonlySet<string>;
   /** Typed already, in the map-wide search. */
   initialTitle?: string;
-  onCreate: (title: string, path: string) => void;
+  /** The map's wiki topics; none = not asked. */
+  topics: readonly WikiTopic[];
+  /** The topic being viewed. */
+  initialTopicId: string | null;
+  onCreate: (title: string, path: string, topicId: string | null) => void;
   onOpen: (path: string) => void;
   onCancel: () => void;
 }) {
   const [title, setTitle] = useState(initialTitle);
+  /** Picked here; undefined = the topic being viewed. */
+  const [topicId, setTopicId] = useState<string | null | undefined>(undefined);
+  const topic = topicId === undefined ? initialTopicId : topicId;
   /** Typed under Advanced; null = follows the title. */
   const [ownPath, setOwnPath] = useState<string | null>(null);
   const named = title.trim() !== '';
@@ -68,7 +80,7 @@ export function NewPageForm({
       aria-label="New page"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready) onCreate(title, path);
+        if (ready) onCreate(title, path, topic);
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') onCancel();
@@ -85,6 +97,11 @@ export function NewPageForm({
           <button type="button" onClick={() => onOpen(sameName)} style={linkStyle}>
             Open the existing page
           </button>
+        </div>
+      )}
+      {topics.length > 0 && (path === '' || canHaveWikiTopic(path)) && (
+        <div style={{ marginTop: 8 }}>
+          <TopicSelect topics={topics} value={topic} onChange={setTopicId} />
         </div>
       )}
       <NewPagePath path={path} onChange={setOwnPath} />

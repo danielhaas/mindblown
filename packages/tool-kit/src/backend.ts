@@ -10,7 +10,7 @@
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
 import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -707,6 +707,15 @@ export interface ToolBackend {
   removeWikiBookmark(mapId: string, bookmarkId: string): Promise<void>;
   /** Rename and/or move one of the caller's own, or a team one (edit) — `PATCH …/wiki/bookmarks/:bookmarkId`. */
   updateWikiBookmark(mapId: string, bookmarkId: string, input: { label?: string; position?: number }): Promise<WikiBookmark>;
+  // ── Wiki topics (edit on the map; read them with listRepoDocs). Each change answers the whole list, in order. ──
+  /** Add topics at the end — `POST /api/maps/:id/wiki/topics`. Throws when a name is there already. */
+  addWikiTopics(mapId: string, names: string[]): Promise<WikiTopic[]>;
+  /** Rename and/or move (position 1 = first) — `PATCH …/wiki/topics/:topicId`. */
+  updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]>;
+  /** Its pages lose their topic; no page is deleted — `DELETE …/wiki/topics/:topicId`. */
+  deleteWikiTopic(mapId: string, topicId: string): Promise<WikiTopic[]>;
+  /** One page's topic, null = none — `PUT …/wiki/page-topic`. */
+  setWikiPageTopic(mapId: string, path: string, topicId: string | null): Promise<{ path: string; topic: WikiTopic | null }>;
   /** The Wiki setup card — map admins (REST GET /api/maps/:id/wiki-setup): every step before the wiki is ready for readers. */
   getWikiSetup(mapId: string): Promise<WikiSetupStatus>;
   /**
@@ -1042,8 +1051,11 @@ export interface RepoDocsList {
    * Sorted by path. `sha` is the blob's — it changes exactly when the file does.
    * `readerHidden`: why users below edit do not see it (only edit and admin
    * users get such a doc at all — for readers it is left out).
+   * `topicId`: the page's wiki topic, one of `topics`; absent = not sorted.
    */
-  docs: { path: string; sha: string; size: number; readerHidden?: string }[];
+  docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string }[];
+  /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. */
+  topics?: WikiTopic[];
   /** The forge cut a very large tree short; `docs` is incomplete. */
   truncated: boolean;
 }
@@ -1079,6 +1091,8 @@ export interface ProposeDocEditInput {
   baseSha: string | null;
   /** Commit message and PR title; defaults to `docs: update <path>` (`docs: add <path>` for a new page). */
   message?: string;
+  /** New pages only: the wiki topic it gets once it is merged. */
+  topicId?: string;
 }
 
 export interface ProposeDocEditResult {

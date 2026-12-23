@@ -263,6 +263,15 @@ Everything we have covered so far happens on the mindmap -- and the mindmap is a
 
 A node tagged into V1, assigned to Sprint 3, and living under `Compliance > Reporting` appears everywhere the moment you add the tag. You never file the same work in two places.
 
+### Grouping wiki pages by topic
+
+The Wiki sidebar can group its pages by topic instead of by folder. Each map has its own topics, in its own order; no file in the repository is moved or changed. With edit permission, open **More > Edit topics** to add, rename, reorder or delete them. Deleting a topic never deletes a page: its pages move to **Not sorted yet** at the end of the sidebar.
+
+- A page has one topic or none. Change it at the top of the page itself. **New page** asks for it too; it applies once the page is merged.
+- **Suggest topics** lets the map's AI read the title and start of every page without a topic and propose one. You see all of it at once, change what you like, then approve or drop it. Nothing changes before you approve. With AI off, everything else works by hand.
+- A renamed file counts as a new page: it shows under **Not sorted yet**.
+- AI agents use the `list_wiki_topics`, `set_page_topic` and `edit_wiki_topics` MCP tools. Suggesting and approving stay in the app.
+
 ### Sharing files
 
 Any node can carry **attachments** -- files you upload, or links to somewhere else -- from the Attachments section of its property panel. The **Files** view collects all of them across the map, newest first, with the node each one hangs on; click the node to jump to it in the mindmap. Filter by files or links, or search titles, URLs and node names.

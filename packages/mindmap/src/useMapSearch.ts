@@ -3,7 +3,7 @@ import { indexWiki, type Node, type WikiPageLink } from '@mindblown/core';
 import * as api from './api.js';
 import { collectFileRows, type FileRow } from './files.js';
 import { indexFiles, indexTickets, searchGroups, type SearchGroup, type SearchKind } from './mapSearch.js';
-import { readPageTexts, searchablePages, wikiOf, type PageTexts } from './wikiTexts.js';
+import { readPageTexts, searchablePages, topicNames, wikiOf, type PageTexts } from './wikiTexts.js';
 
 /** 'none': no repository is connected, so the map has no wiki. */
 type WikiStatus = 'loading' | 'ready' | 'none' | 'error';
@@ -15,6 +15,7 @@ interface WikiPages {
   mapId: string;
   status: WikiStatus;
   pages: Array<WikiPageLink & { text: string | null }>;
+  topics: Map<string, string>;
 }
 
 export interface MapSearch {
@@ -23,6 +24,8 @@ export interface MapSearch {
   query: string;
   wiki: WikiStatus;
   pageText: (path: string) => string | null;
+  /** Its wiki topic's name; undefined when it has none. */
+  pageTopic: (path: string) => string | undefined;
   file: (attachmentId: string) => FileRow | undefined;
   /** Every match of one kind, best first. */
   allIds: (kind: SearchKind) => string[];
@@ -69,9 +72,10 @@ export function useMapSearch({
         const texts = await readPageTexts(mapId, list.docs, kept.current?.mapId === mapId ? kept.current.texts : new Map(), () => cancelled);
         if (!texts) return;
         kept.current = { mapId, texts };
-        setLoaded({ mapId, status: 'ready', pages: searchablePages(wikiOf(list.docs, texts), texts) });
+        const found = wikiOf(list, texts);
+        setLoaded({ mapId, status: 'ready', pages: searchablePages(found, texts), topics: topicNames(found) });
       } catch (err) {
-        if (!cancelled) setLoaded({ mapId, status: err instanceof api.ApiError && err.code === 'NO_REPO' ? 'none' : 'error', pages: [] });
+        if (!cancelled) setLoaded({ mapId, status: err instanceof api.ApiError && err.code === 'NO_REPO' ? 'none' : 'error', pages: [], topics: new Map() });
       }
     })();
     return () => {
@@ -92,6 +96,7 @@ export function useMapSearch({
     query: started ? query : '',
     wiki: wiki?.status ?? 'loading',
     pageText: (path) => wiki?.pages.find((p) => p.path === path)?.text ?? null,
+    pageTopic: (path) => wiki?.topics.get(path),
     file: (id) => files.find((r) => r.attachment.id === id),
     allIds: (kind) => searchGroups({ [kind]: indexes[kind] }, query, new Set([kind])).flatMap((g) => g.hits.map((h) => h.path)),
   };

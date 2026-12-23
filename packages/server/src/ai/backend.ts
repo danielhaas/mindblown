@@ -15,6 +15,7 @@ import * as readerAsks from '../services/readerAsks.js';
 import * as docsFill from '../services/docsFill.js';
 import * as wikiSetup from '../services/wikiSetup.js';
 import * as wikiBookmarks from '../services/wikiBookmarks.js';
+import * as wikiTopics from '../services/wikiTopics.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, pageDecisions, parseTickWindow, searchDecisions, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -78,7 +79,7 @@ import { readAttachmentText } from '../lib/attachmentText.js';
 import { checkMapAccess } from '../lib/mapAccess.js';
 import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap as moveNodeToMapService } from '../services/moveToMap.js';
-import { listRepoDocs, proposeRepoDocEdit, proposerName, readRepoDoc, readerVisibilityView } from '../services/repoDocs.js';
+import { proposerName,readRepoDoc, readerVisibilityView } from '../services/repoDocs.js';
 import { saveReaderVisibility } from '../services/readerVisibility.js';
 import { readRepoFile, searchRepo } from '../services/repoCode.js';
 import * as docDriftRunsDb from '../db/docDriftRuns.js';
@@ -422,6 +423,11 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     bookmarkWikiPage: (mapId, input) => wikiBookmarks.addWikiBookmark(mapId, userId, input),
     removeWikiBookmark: (mapId, bookmarkId) => wikiBookmarks.removeWikiBookmark(mapId, userId, bookmarkId),
     updateWikiBookmark: (mapId, bookmarkId, input) => wikiBookmarks.updateWikiBookmark(mapId, userId, bookmarkId, input),
+    // Wiki topics: writes, so the chat guard asks edit; the list itself comes with listRepoDocs.
+    addWikiTopics: (mapId, names) => wikiTopics.addWikiTopics(mapId, names),
+    updateWikiTopic: (mapId, topicId, input) => wikiTopics.updateWikiTopic(mapId, topicId, input),
+    deleteWikiTopic: (mapId, topicId) => wikiTopics.deleteWikiTopic(mapId, topicId),
+    setWikiPageTopic: (mapId, path, topicId) => wikiTopics.setWikiPageTopic(mapId, userId, { path, topicId }),
     async getWikiSetup(mapId) {
       const status = await wikiSetup.wikiSetupStatus(mapId);
       if (!status) throw new Error(`Map ${mapId} not found`);
@@ -910,10 +916,10 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
         : { ...res, attachmentId, url: attachment.url };
     },
     // What readers may see (Onboarding 2/6): the chat's user is the viewer — below edit, hidden files do not exist.
-    listRepoDocs: (mapId) => listRepoDocs(mapId, userId),
+    listRepoDocs: (mapId) => wikiTopics.listDocsWithTopics(mapId, userId),
     readRepoDoc: (mapId, path) => readRepoDoc(mapId, path, userId),
     // Not a read: the chat guard asks edit on the map.
-    proposeRepoDocEdit: async (mapId, input) => proposeRepoDocEdit(mapId, input, await proposerName(userId)),
+    proposeRepoDocEdit: async (mapId, input) => wikiTopics.proposeDocWithTopic(mapId, input, await proposerName(userId)),
     // Repo code: the map's AI policy is checked in the service, against the provider this chat runs on.
     readRepoFile: (mapId, path, readOpts) => readRepoFile(mapId, path, readOpts ?? {}, aiConsumer, userId),
     searchRepo: (mapId, query, pathGlob) => searchRepo(mapId, query, pathGlob, aiConsumer, userId),
