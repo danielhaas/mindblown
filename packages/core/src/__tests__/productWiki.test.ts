@@ -39,7 +39,7 @@ describe('productWikiStructure', () => {
   const pages = [page('m1', 'docs/same.md', 'Setup', OPS.id), page('m1', 'docs/x.md', 'Loose'), page('m2', 'docs/same.md', 'Setup', OPS.id)];
 
   it('one list: by topic in its order, equal titles told apart by their map, the rest last, empty topics left out', () => {
-    const s = productWikiStructure({ sharedTopics: true, topics: [HOW, OPS], maps, pages });
+    const s = productWikiStructure({ sharedTopics: true, topics: [HOW, OPS], maps, pages, mainPages: [] });
     expect(s.topics.map((t) => [t.topic?.name ?? null, t.pages.map((p) => `${p.title}|${p.label}|${p.path}`)])).toEqual([
       ['Operations', ['Setup|Alpha|m1/docs/same.md', 'Setup|Beta|m2/docs/same.md']],
       [null, ['Loose|Alpha|m1/docs/x.md']],
@@ -48,8 +48,14 @@ describe('productWikiStructure', () => {
   });
 
   it('no shared list: by map', () => {
-    const s = productWikiStructure({ sharedTopics: false, topics: [], maps, pages });
+    const s = productWikiStructure({ sharedTopics: false, topics: [], maps, pages, mainPages: [] });
     expect(s.topics).toEqual([]);
     expect(s.groups.map((g) => [g.dir, g.pages.length])).toEqual([['Alpha', 2], ['Beta', 1]]);
+  });
+
+  it('a main page stands before the page it covers', () => {
+    const mainPages = [{ id: 'g', mapId: 'm1', path: 'docs/same.md', main: { mapId: 'm2', path: 'docs/same.md', title: 'Setup' } }];
+    const s = productWikiStructure({ sharedTopics: true, topics: [HOW, OPS], maps, pages, mainPages });
+    expect(s.topics[0].pages.map((p) => p.label)).toEqual(['Beta', 'Alpha']);
   });
 });

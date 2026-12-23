@@ -23,6 +23,7 @@ import { runScopeDrafts } from './services/scopeDrafts.js';
 import { runDocDriftSweep } from './services/docDrift.js';
 import { retryDocChangeMerges } from './services/askDocs.js';
 import { settleLandedEdits } from './services/docPrInbox.js';
+import { advanceOverlaps } from './services/wikiOverlaps.js';
 import { runWikiTopicSort } from './services/wikiTopicSort.js';
 import { runProposalShipping } from './services/proposalLoop.js';
 import { askDocsRoutes } from './routes/askDocs.js';
@@ -750,7 +751,8 @@ async function main(): Promise<void> {
   // Every 2 min: a doc change every guard cleared, whose merge the forge
   // refused only because required checks were still running, is tried
   // again; after an hour it waits for a person. Then the wiki edits whose
-  // PR landed in the meantime stop waiting.
+  // PR landed in the meantime stop waiting, and pages that wait for their
+  // main page are shortened once it is live (services/wikiOverlaps.ts).
   const DOC_CHANGE_MERGE_INTERVAL_MS = 2 * 60 * 1000;
   let docChangeMergeRunning = false;
   setInterval(async () => {
@@ -761,6 +763,7 @@ async function main(): Promise<void> {
       if (r.merged || r.waiting) console.log(`[ask-docs] retried merges: merged=${r.merged} waiting=${r.waiting}`);
       const settled = await settleLandedEdits();
       if (settled) console.log(`[wiki] edits settled on the forge already: ${settled}`);
+      await advanceOverlaps();
     } catch (err) {
       console.error('[ask-docs] merge retry caught unexpected error:', err);
     } finally {

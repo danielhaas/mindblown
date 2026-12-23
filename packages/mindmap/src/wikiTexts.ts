@@ -4,7 +4,7 @@
  * blob whose sha moved. Only pages in `docs` — the server's list for this
  * person — are read or handed on, so a page hidden from readers never shows.
  */
-import { buildWiki, wikiReadsText, wikiSidebarPages, type WikiPageLink, type WikiStructure } from '@mindblown/core';
+import { buildWiki, mainPagesFirst, wikiReadsText, wikiSidebarPages, type WikiPageLink, type WikiStructure } from '@mindblown/core';
 import * as api from './api.js';
 
 /** Pages read for the search: larger ones are found by title and path only. */
@@ -37,7 +37,16 @@ export async function readPageTexts(mapId: string, docs: api.RepoDocsList['docs'
 }
 
 export function wikiOf(list: Pick<api.RepoDocsList, 'docs' | 'topics'>, texts: PageTexts): WikiStructure {
-  return buildWiki(list.docs.map((d) => ({ path: d.path, title: d.title, text: texts.get(d.path)?.text ?? null, topicId: d.topicId })), list.topics);
+  const wiki = buildWiki(list.docs.map((d) => ({ path: d.path, title: d.title, text: texts.get(d.path)?.text ?? null, topicId: d.topicId })), list.topics);
+  const mainOf = mainPageOf(list);
+  const ordered = (pages: WikiPageLink[]) => mainPagesFirst(pages, (p) => p.path, mainOf);
+  return { ...wiki, topics: wiki.topics.map((t) => ({ ...t, pages: ordered(t.pages) })), groups: wiki.groups.map((g) => ({ ...g, pages: ordered(g.pages) })) };
+}
+
+/** Path → its main page's path, when that is on this map too. */
+export function mainPageOf(list: Pick<api.RepoDocsList, 'docs'>): (path: string) => string | undefined {
+  const mains = new Map(list.docs.flatMap((d) => (d.mainPage && !d.mainPage.mapName ? [[d.path, d.mainPage.path] as const] : [])));
+  return (path) => mains.get(path);
 }
 
 /** Path → name of its topic, for the pages that have one. */

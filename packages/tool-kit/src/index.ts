@@ -65,6 +65,8 @@ export type {
   // Markdown timeline + wiki publish (#637)
   ExportMarkdownOptions,
   WikiPublishResult,
+  // Pages on the same subject
+  WikiOverlapDecideInput,
 } from './backend.js';
 export type { ToolSpec } from './spec.js';
 export { defineTool } from './spec.js';
@@ -107,7 +109,8 @@ import { showcaseTools } from './tools/showcase.js';
 import { wikiSetupTools } from './tools/wikiSetup.js';
 import { wikiBookmarkTools } from './tools/wikiBookmarks.js';
 import { wikiTopicTools } from './tools/wikiTopics.js';
-export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, productTools, docsTools, repoCodeTools, docDriftTools, priorArtTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools, wikiSetupTools, wikiBookmarkTools, wikiTopicTools };
+import { wikiOverlapTools } from './tools/wikiOverlaps.js';
+export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, productTools, docsTools, repoCodeTools, docDriftTools, priorArtTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools, wikiSetupTools, wikiBookmarkTools, wikiTopicTools, wikiOverlapTools };
 export { renderAskList } from './tools/asks.js';
 export { renderPendingApprovals } from './tools/approvals.js';
 
@@ -145,4 +148,5 @@ export const allTools = [
   ...wikiSetupTools,
   ...wikiBookmarkTools,
   ...wikiTopicTools,
+  ...wikiOverlapTools,
 ];

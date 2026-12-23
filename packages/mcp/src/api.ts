@@ -14,8 +14,8 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion } from '@mindblown/core';
-import type { PriorArtRunView, FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion, WikiOverlaps, WikiOverlapDraft, WikiPageRef } from '@mindblown/core';
+import type { WikiOverlapDecideInput, PriorArtRunView, FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
 /**
@@ -657,6 +657,26 @@ export function getProductWiki(productId: string): Promise<ProductWiki> {
 
 export function searchProductWiki(productId: string, query: string): Promise<ProductWikiSearch> {
   return request<ProductWikiSearch>(`${productWikiPath(productId)}/search?q=${encodeURIComponent(query)}`);
+}
+
+export function getWikiOverlaps(productId: string): Promise<WikiOverlaps> {
+  return request<WikiOverlaps>(`${productWikiPath(productId)}/overlaps`);
+}
+
+export function checkWikiOverlaps(productId: string): Promise<WikiOverlaps> {
+  return request<WikiOverlaps>(`${productWikiPath(productId)}/overlaps/check`, { method: 'POST', body: '{}' });
+}
+
+export function draftWikiOverlap(productId: string, groupId: string, input: { decision: 'main' | 'merge'; main: WikiPageRef; covered?: WikiPageRef[] }): Promise<WikiOverlapDraft> {
+  return request<WikiOverlapDraft>(`${productWikiPath(productId)}/overlaps/${encodeURIComponent(groupId)}/draft`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function decideWikiOverlap(productId: string, groupId: string, input: WikiOverlapDecideInput): Promise<WikiOverlaps> {
+  return request<WikiOverlaps>(`${productWikiPath(productId)}/overlaps/${encodeURIComponent(groupId)}/decide`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function removeWikiMainPage(productId: string, mapId: string, path: string): Promise<void> {
+  return request<void>(`${productWikiPath(productId)}/main-page?${new URLSearchParams({ mapId, path })}`, { method: 'DELETE' });
 }
 
 export async function setProductSharedTopics(productId: string, on: boolean): Promise<WikiTopic[]> {

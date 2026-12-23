@@ -12,6 +12,7 @@ import * as api from './api.js';
 import { docsCss } from './DocsView.js';
 import { productPageHref } from './mapOrder.js';
 import { go, MissingMaps, ProductWikiRail, useProductWiki } from './ProductWiki.js';
+import { WikiOverlapsSection } from './WikiOverlaps.js';
 import { WikiStart } from './WikiStart.js';
 import { productTopicStore, WikiTopicsPane } from './WikiTopics.js';
 
@@ -40,6 +41,14 @@ export function ProductWikiPage({ productId }: { productId: string }) {
     if (wiki) document.title = `MB: ${wiki.product.name} wiki`;
   }, [wiki]);
 
+  // The link a shortened page carries names only the decision (`&main=<id>`): its text is also read by people without access to the main page.
+  const [wantedMain] = useState(() => new URLSearchParams(window.location.search).get('main'));
+  const wantedPage = wantedMain ? wiki?.mainPages.find((m) => m.id === wantedMain)?.main : undefined;
+  const wantedHref = wantedPage && productPageHref(productId, wantedPage.mapId, wantedPage.path);
+  useEffect(() => {
+    if (wantedHref) go.to(wantedHref);
+  }, [wantedHref]);
+
   const open = (key: string, headingId: string | null = null) => {
     const at = parseProductPageKey(key);
     if (at) go.to(productPageHref(productId, at.mapId, at.path, headingId));
@@ -59,6 +68,11 @@ export function ProductWikiPage({ productId }: { productId: string }) {
             <ProductTopics wiki={wiki} onChanged={state.reload} onBack={() => setEditTopics(false)} />
           ) : (
             <>
+              {wantedMain && !wantedPage && (
+                <p role="note" style={{ maxWidth: 830, margin: '0 0 16px', fontSize: 13, color: INK }}>
+                  The main page you followed a link to can't be opened: you may not have access to its map, or the link is out of date.
+                </p>
+              )}
               <WikiStart
                 name={wiki.product.name}
                 description={null}
@@ -80,6 +94,7 @@ export function ProductWikiPage({ productId }: { productId: string }) {
               <div style={{ maxWidth: 860, margin: '0 -14px' }}>
                 <MissingMaps missing={wiki.missing} />
               </div>
+              {(wiki.product.isOwner || wiki.maps.some((m) => m.canEdit)) && <WikiOverlapsSection wiki={wiki} onChanged={state.reload} />}
               {wiki.product.isOwner && <TopicListSwitch wiki={wiki} onChanged={state.reload} onEdit={() => setEditTopics(true)} />}
             </>
           )}

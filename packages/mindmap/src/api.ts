@@ -91,7 +91,7 @@ import type {
 import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
-import type { ProductWiki, ProductWikiSearch, WikiBookmark, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
+import type { ProductWiki, ProductWikiSearch, WikiBookmark, WikiOverlapDecision, WikiOverlapDraft, WikiOverlaps, WikiPageRef, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList, WaitingDocText } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
@@ -3650,8 +3650,9 @@ export interface RepoDocsList {
    * `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc.
    * `title`: a wiki page's own title; absent for other files.
    * `topicByAi` (editors only): the map's AI chose the topic and no person has confirmed it.
+   * `mainPage`: the page that explains this one's subject in full; `mapName` when it is on another map.
    */
-  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string; topicByAi?: true }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; topicByAi?: true }[];
   /** The map's wiki topics, in order; a reader gets only those with a page they may see. Of a product's shared list only its owner gets all. */
   topics?: WikiTopic[];
   /** The topics are the product's, one list for all its maps. `canEdit`: this person may change that list. */
@@ -3787,6 +3788,33 @@ export function getProductWiki(productId: string): Promise<ProductWiki> {
 
 export function searchProductWiki(productId: string, query: string): Promise<ProductWikiSearch> {
   return request<ProductWikiSearch>(`${productWikiUrl(productId)}/search?q=${encodeURIComponent(query)}`);
+}
+
+/** Pages that cover the same subject: the last check, and the groups that wait or are being saved. */
+export function getWikiOverlaps(productId: string): Promise<WikiOverlaps> {
+  return request<WikiOverlaps>(`${productWikiUrl(productId)}/overlaps`);
+}
+
+/** Owner only. It runs in the background: ask `getWikiOverlaps` until it is done. */
+export function checkWikiOverlaps(productId: string): Promise<WikiOverlaps> {
+  return request<WikiOverlaps>(`${productWikiUrl(productId)}/overlaps/check`, { method: 'POST', body: '{}' });
+}
+
+/** Saves nothing. */
+export function draftWikiOverlap(productId: string, groupId: string, input: { decision: 'main' | 'merge'; main: WikiPageRef; covered: WikiPageRef[] }): Promise<WikiOverlapDraft> {
+  return request<WikiOverlapDraft>(`${productWikiUrl(productId)}/overlaps/${encodeURIComponent(groupId)}/draft`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function decideWikiOverlap(
+  productId: string,
+  groupId: string,
+  input: { decision: WikiOverlapDecision; main?: WikiPageRef; changes?: Array<WikiPageRef & { baseSha: string; text: string }> },
+): Promise<WikiOverlaps> {
+  return request<WikiOverlaps>(`${productWikiUrl(productId)}/overlaps/${encodeURIComponent(groupId)}/decide`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+export async function removeWikiMainPage(productId: string, page: WikiPageRef): Promise<void> {
+  await request<void>(`${productWikiUrl(productId)}/main-page?${new URLSearchParams({ mapId: page.mapId, path: page.path })}`, { method: 'DELETE' });
 }
 
 /** Owner only, like every change to the product's list. On: seeded from the maps' lists. Off: the product's list is deleted, each map has its own again. */

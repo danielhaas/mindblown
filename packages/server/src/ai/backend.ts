@@ -17,6 +17,7 @@ import * as wikiSetup from '../services/wikiSetup.js';
 import * as wikiBookmarks from '../services/wikiBookmarks.js';
 import * as wikiTopics from '../services/wikiTopics.js';
 import * as productWiki from '../services/productWiki.js';
+import * as wikiOverlaps from '../services/wikiOverlaps.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, pageDecisions, parseTickWindow, searchDecisions, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -342,6 +343,12 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if ('status' in found) throw new Error(found.message);
       return found;
     },
+    // Overlapping pages: who sees and decides what is asked in the service. An agent's saves wait for a person.
+    getWikiOverlaps: (productId) => wikiOverlaps.getWikiOverlaps(productId, userId),
+    checkWikiOverlaps: (productId) => wikiOverlaps.startWikiOverlapCheck(productId, userId),
+    draftWikiOverlap: (productId, groupId, input) => wikiOverlaps.draftWikiOverlap(productId, userId, groupId, input),
+    decideWikiOverlap: (productId, groupId, input) => wikiOverlaps.decideWikiOverlap(productId, { userId, webSession: false }, groupId, input),
+    removeWikiMainPage: (productId, mapId, path) => wikiOverlaps.removeWikiMainPage(productId, userId, { mapId, path }),
     setProductSharedTopics: (productId, on) => wikiTopics.setProductSharedTopics(productId, userId, on, aiConsumer),
     addProductWikiTopics: (productId, names) => wikiTopics.addProductWikiTopics(productId, userId, names, aiConsumer),
     updateProductWikiTopic: (productId, topicId, input) => wikiTopics.updateProductWikiTopic(productId, userId, topicId, input, aiConsumer),
@@ -1115,6 +1122,12 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   // The product wiki: per map what the user may see (services/productWiki); its topic list asks for the owner (services/wikiTopics).
   'getProductWiki',
   'searchProductWiki',
+  // Overlapping pages: services/wikiOverlaps asks for the owner, or edit on each map that is changed.
+  'getWikiOverlaps',
+  'checkWikiOverlaps',
+  'draftWikiOverlap',
+  'decideWikiOverlap',
+  'removeWikiMainPage',
   'setProductSharedTopics',
   'addProductWikiTopics',
   'updateProductWikiTopic',

@@ -7,8 +7,10 @@
  *   - Each map's pages and titles follow its own wiki's rules (wiki.ts).
  *   - With one topic list for the whole product, the pages of all maps are
  *     grouped by it; before that is switched on, by map.
+ *   - A main page stands before the pages it covers (wikiOverlaps.ts).
  */
 import { buildWiki, byTitle, wikiSidebarPages, type WikiDocInput, type WikiPageLink, type WikiStructure } from './wiki.js';
+import { mainPagesFirst, type WikiMainPageLink } from './wikiOverlaps.js';
 import type { WikiSearchHit } from './wikiSearch.js';
 import type { WikiTopic } from './wikiTopics.js';
 
@@ -43,12 +45,16 @@ export interface ProductWiki {
   missing: Array<{ id: string; name: string; noRepo: boolean; reason: string }>;
   pages: ProductWikiPage[];
   startHere: ProductWikiStartLink[];
+  /** Pages whose subject another page explains in full (wikiOverlaps.ts); only where this reader can open both. */
+  mainPages: WikiMainPageLink[];
 }
 
 /** One found page; `path` is the path in the map's repository. */
 export interface ProductWikiHit extends WikiSearchHit {
   mapId: string;
   mapName: string;
+  /** The main page on this page's subject, when the reader can open it. It stands before this hit when both match. */
+  mainPage?: WikiMainPageLink['main'];
 }
 
 /** GET /api/products/:id/wiki/search, best match first. */
@@ -78,20 +84,22 @@ export function productWikiPages(mapId: string, docs: readonly WikiDocInput[], t
  * The product wiki in the shape the wiki's sidebar and start page draw:
  * each page's `path` is its key and `label` its map's name.
  */
-export function productWikiStructure(wiki: Pick<ProductWiki, 'sharedTopics' | 'topics' | 'maps' | 'pages'>): WikiStructure {
+export function productWikiStructure(wiki: Pick<ProductWiki, 'sharedTopics' | 'topics' | 'maps' | 'pages' | 'mainPages'>): WikiStructure {
+  const mainOf = new Map(wiki.mainPages.map((m) => [productPageKey(m.mapId, m.path), productPageKey(m.main.mapId, m.main.path)]));
+  const ordered = (pages: WikiPageLink[]) => mainPagesFirst(pages, (p) => p.path, (key) => mainOf.get(key));
   const names = new Map(wiki.maps.map((m) => [m.id, m.name]));
   const link = (p: ProductWikiPage): WikiPageLink => ({ path: productPageKey(p.mapId, p.path), title: p.title, label: names.get(p.mapId) ?? '' });
   const none: WikiStructure = { overview: null, topics: [], reference: [], groups: [], other: [], missing: [] };
   if (!wiki.sharedTopics) {
-    return { ...none, groups: wiki.maps.map((m) => ({ dir: m.name, pages: wiki.pages.filter((p) => p.mapId === m.id).map(link) })).filter((g) => g.pages.length > 0) };
+    return { ...none, groups: wiki.maps.map((m) => ({ dir: m.name, pages: ordered(wiki.pages.filter((p) => p.mapId === m.id).map(link)) })).filter((g) => g.pages.length > 0) };
   }
   const known = new Set(wiki.topics.map((t) => t.id));
   const topics = [...wiki.topics, null].map((topic) => ({
     topic,
-    pages: wiki.pages
+    pages: ordered(wiki.pages
       .filter((p) => (p.topicId !== null && known.has(p.topicId) ? p.topicId : null) === (topic?.id ?? null))
       .map(link)
-      .sort((a, b) => byTitle(a, b) || a.label!.localeCompare(b.label!)),
+      .sort((a, b) => byTitle(a, b) || a.label!.localeCompare(b.label!))),
   }));
   return { ...none, topics: topics.filter((t) => t.pages.length > 0) };
 }

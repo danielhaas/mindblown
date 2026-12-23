@@ -72,6 +72,7 @@ import { readable } from './products.js';
 import { isReader } from './readerVisibility.js';
 import { listRepoDocs, proposeRepoDocEdit, readListedDocTexts, readRepoDoc, RepoDocsError } from './repoDocs.js';
 import { defaultLabel, LABEL_MAX } from './wikiBookmarks.js';
+import { mainPagesFor } from './wikiMainPages.js';
 import { sharedTopicsForOwner, sharedTopicsOnMap, topicsForAi } from './wikiTopicSharing.js';
 
 export class WikiTopicError extends Error {
@@ -83,6 +84,7 @@ export class WikiTopicError extends Error {
       | 'NOT_FOUND'
       | 'PRODUCT_NOT_FOUND'
       | 'EXISTS'
+      | 'CONFLICT'
       | 'ARCHIVED'
       | 'NOT_SHARED'
       | 'NOTHING_TO_SORT'
@@ -105,8 +107,8 @@ async function listChanged(list: db.TopicList): Promise<void> {
   for (const mapId of list.of === 'map' ? [list.id] : await listProductMapIds(list.id)) changed(mapId);
 }
 
-/** The docs this person may see, each with its topic's id. */
-async function docsWithTopicIds(mapId: string, viewer: string | null) {
+/** The docs this person may see, each with its topic's id. The product's wiki asks this too: it finds the topics' names and main pages itself. */
+export async function docsWithTopicIds(mapId: string, viewer: string | null) {
   const { list: topicList, product } = await db.topicListOf(mapId);
   const [list, byPath] = await Promise.all([listRepoDocs(mapId, viewer, { titles: true }), db.pageTopics(topicList, mapId)]);
   const reader = !viewer || (await isReader(mapId, viewer));
@@ -118,12 +120,16 @@ async function docsWithTopicIds(mapId: string, viewer: string | null) {
   return { list, docs, topicList, product, reader };
 }
 
-/** For the product's wiki, which finds the topics' names itself: one map's docs, each with its topic's id. */
-export const listDocsWithTopicIds = async (mapId: string, viewer: string): Promise<RepoDocsList['docs']> => (await docsWithTopicIds(mapId, viewer)).docs;
+const listDocsWithTopicIds = async (mapId: string, viewer: string): Promise<RepoDocsList['docs']> => (await docsWithTopicIds(mapId, viewer)).docs;
 
-/** `listRepoDocs` for a person (null = not signed in), with the pages' titles and the topics they may see. */
+/** `listRepoDocs` for a person (null = not signed in), with the pages' titles, their main pages and the topics they may see. */
 export async function listDocsWithTopics(mapId: string, viewer: string | null, ai: AiConsumer | null = null): Promise<RepoDocsList> {
-  const { list, docs, topicList, product, reader } = await docsWithTopicIds(mapId, viewer);
+  const { list, docs: sorted, topicList, product, reader } = await docsWithTopicIds(mapId, viewer);
+  const mainPages = await mainPagesFor(mapId, viewer, list.docs);
+  const docs = sorted.map((d) => {
+    const mainPage = mainPages.get(d.path);
+    return mainPage ? { ...d, mainPage } : d;
+  });
   const seen = new Set(docs.map((d) => d.topicId));
   const res: RepoDocsList = {
     ...list,

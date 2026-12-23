@@ -2455,6 +2455,51 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE wiki_topic_suggestions ADD COLUMN IF NOT EXISTS start_here JSONB NOT NULL DEFAULT '[]'::jsonb`);
   await db.execute(sql`ALTER TABLE wiki_product_topic_suggestions ADD COLUMN IF NOT EXISTS start_here JSONB NOT NULL DEFAULT '[]'::jsonb`);
 
+  // ── Pages that cover the same subject ───────────────────────────
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_overlap_checks (
+      product_id UUID PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+      status TEXT NOT NULL,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      finished_at TIMESTAMPTZ,
+      error TEXT,
+      left_out JSONB NOT NULL DEFAULT '[]'::jsonb,
+      local_only BOOLEAN NOT NULL DEFAULT FALSE,
+      not_asked INTEGER NOT NULL DEFAULT 0
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_overlap_groups (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      pages JSONB NOT NULL,
+      about TEXT NOT NULL DEFAULT '',
+      about_from JSONB NOT NULL DEFAULT '[]'::jsonb,
+      problem TEXT,
+      decision TEXT,
+      decided_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      decided_at TIMESTAMPTZ,
+      web_session BOOLEAN NOT NULL DEFAULT FALSE,
+      main JSONB,
+      changes JSONB NOT NULL DEFAULT '[]'::jsonb,
+      sketches JSONB NOT NULL DEFAULT '{}'::jsonb,
+      settled BOOLEAN NOT NULL DEFAULT FALSE,
+      busy_until TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_overlap_groups_product_idx ON wiki_overlap_groups (product_id)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_main_pages (
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      doc_path TEXT NOT NULL,
+      main_map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      main_path TEXT NOT NULL,
+      group_id UUID NOT NULL REFERENCES wiki_overlap_groups(id) ON DELETE CASCADE,
+      PRIMARY KEY (map_id, doc_path)
+    )
+  `);
+
   // ── Who gets the names of a product's wiki topics ───────────────
   // Lists from before count as not marked. Where a name came from is read
   // once (from_maps NULL) off the maps' own lists, which are still there;

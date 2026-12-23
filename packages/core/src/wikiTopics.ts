@@ -139,7 +139,7 @@ export function wikiTopicsMessage(topics: readonly string[], pages: readonly Wik
 
 export const wikiTopicsMaxTokens = (pages: number): number => 400 + pages * 20;
 
-function readJsonObject(raw: string): Record<string, unknown> | null {
+export function readJsonObject(raw: string): Record<string, unknown> | null {
   try {
     const reply: unknown = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
     return reply && typeof reply === 'object' ? (reply as Record<string, unknown>) : null;

@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ProductWiki } from '@mindblown/core';
+import type { ProductWiki, WikiOverlapGroup, WikiOverlaps } from '@mindblown/core';
 
 const m = vi.hoisted(() => ({
   getProductWiki: vi.fn(),
@@ -18,6 +18,11 @@ const m = vi.hoisted(() => ({
   getWikiTopicSuggestion: vi.fn(),
   listRepoDocs: vi.fn(),
   aiConfig: vi.fn(),
+  getWikiOverlaps: vi.fn(),
+  checkWikiOverlaps: vi.fn(),
+  draftWikiOverlap: vi.fn(),
+  decideWikiOverlap: vi.fn(),
+  removeWikiMainPage: vi.fn(),
 }));
 vi.mock('../api.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api.js')>()),
@@ -51,8 +56,26 @@ const wiki = (over: Partial<ProductWiki> = {}): ProductWiki => ({
     { mapId: 'm2', path: 'docs/other.md', title: 'Berths', topicId: null },
   ],
   startHere: [{ id: 'b1', mapId: 'm2', path: 'docs/other.md', headingId: 'rules', label: 'Read the rules' }],
+  mainPages: [],
   ...over,
 });
+const COVERED = { id: 'g0', mapId: 'm1', path: 'docs/same.md', main: { mapId: 'm2', path: 'docs/other.md', title: 'Berths' } };
+const overlaps = (over: Partial<WikiOverlaps> = {}, check: Partial<WikiOverlaps['check']> = {}): WikiOverlaps => ({
+  check: { status: 'done', finishedAt: '2026-12-01T10:00:00Z', error: null, leftOut: [], localOnly: false, notAsked: 0, ...check },
+  canCheck: true,
+  groups: [],
+  ...over,
+});
+const GROUP: WikiOverlapGroup = {
+  id: 'g1',
+  pages: [
+    { mapId: 'm1', path: 'docs/same.md', title: 'Install', mapName: 'Alpha', canEdit: true },
+    { mapId: 'm2', path: 'docs/same.md', title: 'Install', mapName: 'Beta', canEdit: true },
+  ],
+  about: 'Both explain the setup.',
+  problem: null,
+  running: null,
+};
 const href = (map: string, path: string) => `/?${new URLSearchParams({ product: 'p1', map, view: 'wiki', page: path })}`;
 const sidebar = () => screen.getByRole('navigation', { name: 'Product wiki pages' });
 const links = () => within(sidebar()).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')]);
@@ -69,6 +92,7 @@ beforeEach(() => {
   m.getWikiTopicSuggestion.mockResolvedValue(null);
   m.setProductSharedTopics.mockResolvedValue({});
   m.addProductWikiTopics.mockResolvedValue({});
+  m.getWikiOverlaps.mockResolvedValue(overlaps());
   went = [];
   vi.spyOn(go, 'to').mockImplementation((to) => void went.push(to));
 });
@@ -189,6 +213,105 @@ describe("the product's Wiki page", () => {
   });
 });
 
+describe('pages on the same subject', () => {
+  const section = () => screen.getByRole('region', { name: 'Pages on the same subject' });
+
+  it('the owner starts the check; a map without AI is named; others only see the result', async () => {
+    m.getWikiOverlaps.mockResolvedValue(overlaps({}, { status: 'never', finishedAt: null }));
+    m.checkWikiOverlaps.mockResolvedValue(overlaps({}, { status: 'running' }));
+    await openPage(wiki());
+    const start = await within(section()).findByRole('button', { name: 'Check for overlaps' });
+    m.getWikiOverlaps.mockResolvedValue(overlaps({ groups: [GROUP] }, { leftOut: [{ id: 'm3', name: 'Gamma' }], localOnly: true }));
+    fireEvent.click(start);
+    // It asks again on its own while the check runs.
+    await within(section()).findByRole('group', { name: 'Both explain the setup.' }, { timeout: 8000 });
+    expect(m.checkWikiOverlaps).toHaveBeenCalledWith('p1');
+    expect(section().textContent).toContain('their AI policy allows no AI: Gamma.');
+    expect(section().textContent).toContain('the local AI does the whole check');
+
+    cleanup();
+    m.getWikiOverlaps.mockResolvedValue(overlaps({ canCheck: false }));
+    await openPage(wiki());
+    await within(section()).findByText('No pages wait for a decision.');
+    expect(within(section()).queryByRole('button', { name: /Check/ })).toBeNull();
+  });
+
+  it('merge: pick the main page, read and change both texts, save; nothing is saved before', async () => {
+    m.getWikiOverlaps.mockResolvedValue(overlaps({ groups: [GROUP] }));
+    const change = (mapId: string, mapName: string, role: 'main' | 'covered') => ({ mapId, mapName, path: 'docs/same.md', title: 'Install', role, baseSha: `sha-${mapId}`, before: 'old', after: `new ${mapId}` });
+    m.draftWikiOverlap.mockResolvedValue({ changes: [change('m2', 'Beta', 'main'), change('m1', 'Alpha', 'covered')], notes: ['Read this.'] });
+    m.decideWikiOverlap.mockResolvedValue(overlaps());
+    await openPage(wiki());
+    const merge = await within(section()).findByRole('button', { name: 'Merge into the main page' });
+    expect((merge as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(section()).getByRole('radio', { name: 'Install (Beta) is the main page' }));
+    fireEvent.click(merge);
+    fireEvent.change(await within(section()).findByRole('textbox', { name: 'New text of Install (Alpha)' }), { target: { value: 'my words' } });
+    expect(section().textContent).toContain('Read this.');
+    const main = { mapId: 'm2', path: 'docs/same.md' };
+    expect(m.draftWikiOverlap).toHaveBeenCalledWith('p1', 'g1', { decision: 'merge', main, covered: [{ mapId: 'm1', path: 'docs/same.md' }] });
+    expect(m.decideWikiOverlap).not.toHaveBeenCalled();
+    fireEvent.click(within(section()).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(m.decideWikiOverlap).toHaveBeenCalledWith('p1', 'g1', { decision: 'merge', main, changes: [{ ...main, baseSha: 'sha-m2', text: 'new m2' }, { mapId: 'm1', path: 'docs/same.md', baseSha: 'sha-m1', text: 'my words' }] }));
+  });
+
+  it('keep both; without edit rights on a map its page cannot be shortened', async () => {
+    m.getWikiOverlaps.mockResolvedValue(overlaps({ groups: [GROUP] }));
+    m.decideWikiOverlap.mockResolvedValue(overlaps());
+    await openPage(wiki());
+    fireEvent.click(await within(section()).findByRole('button', { name: 'Keep both' }));
+    await waitFor(() => expect(m.decideWikiOverlap).toHaveBeenCalledWith('p1', 'g1', { decision: 'keep' }));
+
+    cleanup();
+    m.getWikiOverlaps.mockResolvedValue(overlaps({ groups: [{ ...GROUP, pages: [GROUP.pages[0], { ...GROUP.pages[1], canEdit: false }] }] }));
+    await openPage(wiki());
+    fireEvent.click(await within(section()).findByRole('radio', { name: 'Install (Alpha) is the main page' }));
+    for (const name of ['Merge into the main page', 'Only shorten the others', 'Keep both']) expect((within(section()).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true);
+    expect(section().textContent).toContain("You can't edit Beta");
+  });
+
+  it('a change that waits is shown with what still depends on it; one that failed with the reason', async () => {
+    const [a, b] = GROUP.pages.map(({ mapId, path }) => ({ mapId, path }));
+    m.getWikiOverlaps.mockResolvedValue(
+      overlaps({
+        groups: [
+          { ...GROUP, running: { decision: 'merge', main: a, changes: [{ ...a, role: 'main', state: 'waiting', pr: { number: 4, url: 'https://f/4' }, reason: null }, { ...b, role: 'covered', state: 'queued', pr: null, reason: null }] } },
+          { ...GROUP, id: 'g2', problem: 'The main page was not changed.' },
+        ],
+      }),
+    );
+    await openPage(wiki());
+    const g = await within(section()).findByRole('group', { name: 'Being saved: Both explain the setup.' });
+    expect(g.textContent).toContain('saved, not live yet');
+    expect(g.textContent).toContain('waits until the main page is live');
+    expect(within(g).getByRole('link', { name: 'View change' }).getAttribute('href')).toBe('https://f/4');
+    expect(section().textContent).toContain('The main page was not changed.');
+  });
+
+  it('in the sidebar and the search a covered page names its main page', async () => {
+    m.searchProductWiki.mockResolvedValue({ hits: [{ mapId: 'm1', mapName: 'Alpha', path: 'docs/same.md', title: 'Install', snippet: '', marks: [], close: false }], more: false, missing: [] });
+    m.removeWikiMainPage.mockResolvedValue(undefined);
+    await openPage(wiki({ mainPages: [COVERED] }));
+    const link = () => within(sidebar()).getByRole('link', { name: 'Main page: Berths' }).getAttribute('href');
+    expect(link()).toBe(href('m2', 'docs/other.md'));
+    fireEvent.click(await within(section()).findByRole('button', { name: 'Take the main page away from Install', hidden: true }));
+    await waitFor(() => expect(m.removeWikiMainPage).toHaveBeenCalledWith('p1', COVERED));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the product wiki' }), { target: { value: 'install' } });
+    await waitFor(() => expect(m.searchProductWiki).toHaveBeenCalled());
+    await waitFor(() => expect(link()).toBe(href('m2', 'docs/other.md')));
+  });
+
+  it('the link in a shortened page opens the main page, or says that it cannot be opened, and no more', async () => {
+    window.history.replaceState({}, '', '/?product=p1&tab=wiki&main=g0');
+    await openPage(wiki({ mainPages: [COVERED] }));
+    await waitFor(() => expect(went).toEqual([href('m2', 'docs/other.md')]));
+    cleanup();
+    await openPage(wiki());
+    expect(screen.getByText(/The main page you followed a link to can't be opened/)).toBeTruthy();
+    expect(went).toHaveLength(1);
+  });
+});
+
 describe("a map's Wiki tab in a product", () => {
   beforeEach(() => {
     m.getProductWiki.mockResolvedValue(wiki());
@@ -228,6 +351,18 @@ describe("a map's Wiki tab in a product", () => {
     await screen.findByRole('heading', { name: /Text of docs\/other.md/ });
     expect(went).toEqual([]);
     expect(screen.queryByRole('navigation', { name: 'Wiki pages' })).toBeNull();
+  });
+
+  it('a covered page says which page is its main page, in the sidebar and above its text', async () => {
+    const list = await m.listRepoDocs();
+    list.docs[0].mainPage = { mapId: 'm1', path: 'docs/main.md', title: 'All about it', mapName: 'Alpha' };
+    m.listRepoDocs.mockResolvedValue(list);
+    window.history.replaceState({}, '', '/?map=m2&view=wiki');
+    render(<DocsView />);
+    const note = await screen.findByRole('note', { name: 'Main page' });
+    expect(note.textContent).toContain('All about it');
+    expect(within(note).getByRole('link').getAttribute('href')).toBe(href('m1', 'docs/main.md'));
+    expect(within(screen.getByRole('navigation', { name: 'Wiki pages' })).getByRole('link', { name: 'Main page: All about it' })).toBeTruthy();
   });
 
   it('opened as such: its own sidebar, and a link to the product wiki', async () => {

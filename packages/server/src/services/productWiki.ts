@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import {
   canHaveWikiTopic,
   indexWiki,
+  mainHitsFirst,
   parseProductPageKey,
   productPageKey,
   productWikiPages,
@@ -24,15 +25,17 @@ import {
   type ProductWikiPage,
   type ProductWikiSearch,
   type ProductWikiStartLink,
+  type WikiMainPageLink,
   type WikiSearchIndex,
 } from '@mindblown/core';
+import type { RepoDocsList } from '@mindblown/tool-kit';
 import type { AiConsumer } from '../ai/policy.js';
-import { hasSharedTopics, listTopics, topicListOf } from '../db/wikiTopics.js';
+import { mainPagesIn } from '../db/wikiOverlaps.js';
+import { hasSharedTopics, listTopics } from '../db/wikiTopics.js';
 import { listWikiBookmarks } from '../db/wikiBookmarks.js';
 import { readable, type ProductAccessError } from './products.js';
-import { isReader } from './readerVisibility.js';
 import { readListedDocTexts, RepoDocsError } from './repoDocs.js';
-import { listDocsWithTopicIds } from './wikiTopics.js';
+import { docsWithTopicIds } from './wikiTopics.js';
 import { sharedTopicsOnProduct } from './wikiTopicSharing.js';
 
 /** One map's pages with their texts. `key` changes when a page, its text or its topic does. */
@@ -67,13 +70,16 @@ export function _resetProductWikiForTests(): void {
 }
 
 interface ReadMap extends MapPages {
+  /** The files behind the pages, as this reader's doc list has them. */
+  docs: Map<string, RepoDocsList['docs'][number]>;
+  repoUrl: string;
   canEdit: boolean;
   startHere: ProductWikiStartLink[];
 }
 
 async function readMap(m: MindMap, userId: string): Promise<ReadMap> {
-  const [list, reader, bookmarks, { list: topicList }] = await Promise.all([listDocsWithTopicIds(m.id, userId), isReader(m.id, userId), listWikiBookmarks(m.id, userId), topicListOf(m.id)]);
-  const docs = list.filter((d) => canHaveWikiTopic(d.path));
+  const [{ list, docs: all, topicList, reader }, bookmarks] = await Promise.all([docsWithTopicIds(m.id, userId), listWikiBookmarks(m.id, userId)]);
+  const docs = all.filter((d) => canHaveWikiTopic(d.path));
   // Order the pages; the names go no further than the key.
   const topics = await listTopics(topicList);
   const key = createHash('sha256')
@@ -86,9 +92,11 @@ async function readMap(m: MindMap, userId: string): Promise<ReadMap> {
     // A text that could not be read is asked for again next time.
     if (docs.every((d) => texts.has(d.path))) remember(mapPages, MAP_PAGES_MAX, key, read);
   }
-  const visible = new Set(list.map((d) => d.path));
+  const visible = new Set(all.map((d) => d.path));
   return {
     ...read,
+    docs: new Map(docs.map((d) => [d.path, d])),
+    repoUrl: list.repo.webUrl,
     canEdit: !reader,
     startHere: bookmarks
       .filter((b) => b.scope === 'team' && visible.has(b.docPath))
@@ -96,13 +104,23 @@ async function readMap(m: MindMap, userId: string): Promise<ReadMap> {
   };
 }
 
-interface Loaded {
+export interface LoadedProductWiki {
   product: Product;
   read: Array<{ map: MindMap; data: ReadMap }>;
   missing: ProductWiki['missing'];
 }
 
-async function load(userId: string, productId: string): Promise<Loaded | ProductAccessError> {
+/** The main pages where this reader can open both pages; `id` is the decision's. */
+async function mainPagesOf(l: LoadedProductWiki): Promise<WikiMainPageLink[]> {
+  const titles = new Map(l.read.flatMap(({ data }) => data.pages.map((p) => [productPageKey(p.mapId, p.path), p.title])));
+  return (await mainPagesIn(l.read.map(({ map }) => map.id))).flatMap((m) => {
+    const title = titles.get(productPageKey(m.mainMapId, m.mainPath));
+    return title === undefined || !titles.has(productPageKey(m.mapId, m.docPath)) ? [] : [{ id: m.groupId, mapId: m.mapId, path: m.docPath, main: { mapId: m.mainMapId, path: m.mainPath, title } }];
+  });
+}
+
+/** Every page of the product this person can open, with its text. */
+export async function loadProductWiki(userId: string, productId: string): Promise<LoadedProductWiki | ProductAccessError> {
   const r = await readable(userId, productId);
   if ('status' in r) return r;
   const maps = r.visible.filter((m) => m.productId === r.product.id).sort((a, b) => a.name.localeCompare(b.name));
@@ -124,7 +142,7 @@ async function load(userId: string, productId: string): Promise<Loaded | Product
 
 /** `ai`: an AI asks for the person; a page's topic it may not get the name of is not in `topics`. */
 export async function getProductWiki(userId: string, productId: string, ai: AiConsumer | null = null): Promise<ProductWiki | ProductAccessError> {
-  const l = await load(userId, productId);
+  const l = await loadProductWiki(userId, productId);
   if ('status' in l) return l;
   const isOwner = l.product.ownerId === userId;
   const sharedTopics = await hasSharedTopics(l.product.id);
@@ -140,6 +158,7 @@ export async function getProductWiki(userId: string, productId: string, ai: AiCo
     missing: l.missing,
     pages,
     startHere: l.read.flatMap(({ data }) => data.startHere),
+    mainPages: await mainPagesOf(l),
   };
 }
 
@@ -147,7 +166,7 @@ const HITS_MAX = 50;
 
 /** The pages that match, best first whichever map they are in — the Wiki tab's own search (core wikiSearch.ts). */
 export async function searchProductWiki(userId: string, productId: string, query: string): Promise<ProductWikiSearch | ProductAccessError> {
-  const l = await load(userId, productId);
+  const l = await loadProductWiki(userId, productId);
   if ('status' in l) return l;
   const names = new Map(l.read.map(({ map }) => [map.id, map.name]));
   const key = l.read.map(({ data }) => data.key).join();
@@ -160,10 +179,16 @@ export async function searchProductWiki(userId: string, productId: string, query
     if (complete) remember(indexes, INDEXES_MAX, key, index);
   }
   const found = searchWiki(index, query, HITS_MAX + 1);
+  const mainOf = new Map((await mainPagesOf(l)).map((m) => [productPageKey(m.mapId, m.path), m.main]));
+  const mainKey = (key: string) => {
+    const main = mainOf.get(key);
+    return main && productPageKey(main.mapId, main.path);
+  };
   return {
-    hits: found.slice(0, HITS_MAX).map((h) => {
+    hits: mainHitsFirst(found.slice(0, HITS_MAX), mainKey).map((h) => {
       const { mapId, path } = parseProductPageKey(h.path)!;
-      return { ...h, path, mapId, mapName: names.get(mapId)! };
+      const mainPage = mainOf.get(h.path);
+      return { ...h, path, mapId, mapName: names.get(mapId)!, ...(mainPage ? { mainPage } : {}) };
     }),
     more: found.length > HITS_MAX,
     missing: l.missing,
