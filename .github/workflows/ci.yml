@@ -2,6 +2,7 @@
 # they touched (CLAUDE.md, Sanity check); this is where the whole set runs. Fleet workers merge a trusted PR once this is
 # green (claude-fleet#74); without CI they leave it for a person.
 # DB-backed tests skip themselves without a database URL, as they do locally.
+# The jobs run side by side; `check` at the end is the one branch protection and the fleet look at.
 name: CI
 
 on:
@@ -17,9 +18,26 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  run:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false # one run shows everything that is broken
+      matrix:
+        include:
+          - name: typecheck and build
+            command: pnpm turbo typecheck && VITE_API_URL= pnpm turbo build
+          # Every package but server, so a new package is tested without a change here.
+          - name: tests
+            command: pnpm turbo test --filter='!@mindblown/server'
+          # server has most of the test time: split by file.
+          - name: server tests 1/3
+            command: pnpm turbo test --filter=@mindblown/server -- --shard=1/3
+          - name: server tests 2/3
+            command: pnpm turbo test --filter=@mindblown/server -- --shard=2/3
+          - name: server tests 3/3
+            command: pnpm turbo test --filter=@mindblown/server -- --shard=3/3
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -28,8 +46,15 @@ jobs:
           node-version: 20 # prod runs Node 20
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo typecheck
-      - run: pnpm turbo test
-      - run: pnpm turbo build
+      - run: ${{ matrix.command }}
+
+  # Required on master. `always()`: a job that is skipped would count as passed there.
+  check:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
         env:
-          VITE_API_URL: ''
+          RESULT: ${{ needs.run.result }} # success only when every job above passed
