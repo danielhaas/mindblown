@@ -77,6 +77,9 @@
  * asks and reverted doc changes, newest first, searchable — and "Decisions
  * about this page" at the foot of a page (WikiDecisions.tsx).
  *
+ * A question under "To confirm" says who was asked and since when; editors
+ * get the answers and "Questions on pages" under More (WikiQuestions.tsx).
+ *
  * Freshness (Wiki 5/5): the doc-drift sweep's stored runs say which pages
  * contradict the code (core wikiFreshness.ts) — a flagged page shows "May
  * be out of date" with the reason and its ticket, and a dot in the sidebar;
@@ -154,6 +157,7 @@ import { useIsMapAdmin } from './SetupView.js';
 import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
 import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, useDecidedSinceLastVisit, type ProposalsPaneState } from './WikiProposals.js';
 import { CanYouHelp } from './CanYouHelp.js';
+import { QuestionNote, questionOfItem, useWikiQuestions, WikiQuestionsPane } from './WikiQuestions.js';
 import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
 import { PeoplePane } from './WikiPeople.js';
 import { mapTopicStore, TopicSelect, WikiTopicsPane } from './WikiTopics.js';
@@ -320,9 +324,10 @@ export function DocsView() {
   /** The main pane shows the Decisions page (Onboarding 4/6). */
   const [showDecisions, setShowDecisions] = useState(false);
   /** The main pane shows the People page (Onboarding 6/6), "Edit topics" (edit), or the text of a save that is not live yet (its change's id). One state: closing People closes all. */
-  const [sidePane, setSidePane] = useState<'people' | 'topics' | { waiting: string } | null>(null);
+  const [sidePane, setSidePane] = useState<'people' | 'topics' | 'questions' | { waiting: string } | null>(null);
   const showPeople = sidePane === 'people';
   const showTopics = sidePane === 'topics' && canEdit;
+  const showQuestions = sidePane === 'questions' && canEdit;
   const setShowPeople = (on: boolean) => setSidePane(on ? 'people' : null);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [saving, setSaving] = useState(false);
@@ -995,6 +1000,12 @@ export function DocsView() {
   const changeAiSorts = async (on: boolean) => {
     if (!(await updateMapSettings({ aiSortWikiPages: on }))) showToast('The setting could not be saved', undefined, { warn: true });
   };
+  // "Ask people the open questions on wiki pages" (map admins).
+  const asksQuestions = useMindmapStore((s) => s.currentMap?.askWikiQuestions === true);
+  const changeAsksQuestions = async (on: boolean) => {
+    if (!(await updateMapSettings({ askWikiQuestions: on }))) showToast('The setting could not be saved', undefined, { warn: true });
+  };
+  const { list: questionList, reload: reloadQuestions } = useWikiQuestions(mapId, asksQuestions);
   const [changeRequests, setChangeRequests] = useState<ShowcaseChangeRequest[]>([]);
   const loadChangeRequests = useCallback(async () => {
     if (!mapId) return;
@@ -1126,6 +1137,8 @@ export function DocsView() {
     onFiled,
     openDoc: (path: string) => void openFromAsk(path, null),
     openProposals: openParagraphProposals,
+    questions: questionList?.items ?? [],
+    openQuestions: canEdit ? () => openQuestions() : undefined,
   };
   const live = useRef(liveNow);
   live.current = liveNow;
@@ -1318,6 +1331,36 @@ export function DocsView() {
     setSidePane('topics');
     bodyRef.current?.scrollTo({ top: 0 });
   };
+  const openQuestions = () => {
+    if (edit && !leaveEdit()) return;
+    setWikiTour(null);
+    setShowChanges(false);
+    setShowVisibility(false);
+    setProposalPane(null);
+    setShowDecisions(false);
+    setSidePane('questions');
+    bodyRef.current?.scrollTo({ top: 0 });
+  };
+  /** What an editor has to do there: send the first ones off, or name somebody who knows. */
+  const questionsToSettle = (questionList?.items ?? []).filter((q) => q.state === 'held' || q.needsPerson).length;
+  const questionsSection = canEdit && asksQuestions && (
+    <nav aria-label="Questions on pages" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
+      <button
+        type="button"
+        className="mb-docs-item"
+        onClick={openQuestions}
+        aria-current={showQuestions ? 'page' : undefined}
+        style={{ background: showQuestions ? ACCENT_SOFT : 'transparent', color: showQuestions ? ACCENT : INK, fontWeight: 600 }}
+      >
+        Questions on pages
+        {questionsToSettle > 0 && (
+          <span aria-label={`${questionsToSettle} to look at`} style={pendingBadgeStyle}>
+            {questionsToSettle}
+          </span>
+        )}
+      </button>
+    </nav>
+  );
   const topicsSection = canEdit && (
     <nav aria-label="Topics" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
       <button
@@ -1439,6 +1482,17 @@ export function DocsView() {
           {wrongRow(node)}
         </>
       ),
+      // A question under "To confirm": who was asked, since when.
+      li: ({ node, children, ...props }) => {
+        const { doc, questions, openQuestions } = live.current;
+        const question = doc ? questionOfItem(questions, doc.path, node) : null;
+        return (
+          <li {...props}>
+            {children}
+            {question && <QuestionNote question={question} onManage={openQuestions} />}
+          </li>
+        );
+      },
       // A code block (a Mermaid one draws as a diagram) — then its own link.
       pre: (props) => (
         <>
@@ -1546,6 +1600,7 @@ export function DocsView() {
     tour !== null ? `tour:${tour}`
     : showPeople ? 'people'
     : showTopics ? 'topics'
+    : showQuestions ? 'questions'
     : showDecisions ? 'decisions'
     : proposalPane ? 'proposals'
     : showVisibility ? 'visibility'
@@ -1554,7 +1609,7 @@ export function DocsView() {
     : null;
   const atStart = insideMore === null && !edit && !selected && !openPending;
   /** The badges inside "More", added up. */
-  const waitingInMore = helpCount + openCount + freshDecided.size + (isAdmin && tours.length > 0 ? showcasePending : 0);
+  const waitingInMore = helpCount + questionsToSettle + openCount + freshDecided.size + (isAdmin && tours.length > 0 ? showcasePending : 0);
   const mainPages = new Map(list.docs.flatMap((d) => (d.mainPage ? [[d.path, d.mainPage] as const] : [])));
   const mainPageLink = (path: string) => {
     const main = mainPages.get(path);
@@ -1877,6 +1932,7 @@ export function DocsView() {
             {decisionsSection}
             {peopleSection}
             {topicsSection}
+            {questionsSection}
             {yourInputSection}
             {mapId && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => void openFromAsk(path, null)} style={{ display: 'block', padding: '10px 14px 6px' }} />}
             {structure.other.length > 0 && (
@@ -1938,6 +1994,19 @@ export function DocsView() {
                         : aiSorts
                           ? 'A page without a topic gets one of the map’s topics. A new topic waits for your approval.'
                           : `Off: a new page stays under "${WIKI_UNSORTED}".`}
+                    </span>
+                  </span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 8, fontSize: 12, color: INK, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={asksQuestions} onChange={(e) => void changeAsksQuestions(e.target.checked)} />
+                  <span>
+                    Ask people the open questions on pages
+                    <span style={{ display: 'block', fontSize: 11, color: MUTED }}>
+                      {asksQuestions
+                        ? questionList && !questionList.sentAt
+                          ? 'Nobody is asked until you send the first ones off under "Questions on pages".'
+                          : 'Questions under "To confirm" go to the person who knows, at most 3 at a time.'
+                        : 'Off: a question under "To confirm" stays on its page.'}
                     </span>
                   </span>
                 </label>
@@ -2015,6 +2084,17 @@ export function DocsView() {
                 onPinned={bookmarks.reload}
               />
             </div>
+          ) : showQuestions && mapId ? (
+            <WikiQuestionsPane
+              key={mapId}
+              mapId={mapId}
+              list={questionList}
+              isAdmin={isAdmin}
+              pageTitle={(path) => titles.get(path) ?? path}
+              onOpenDoc={(path) => void openFromAsk(path, null)}
+              onChanged={reloadQuestions}
+              onBack={() => setSidePane(null)}
+            />
           ) : showDecisions && mapId ? (
             <DecisionsPane items={decisions} open={openDecisionList} onBack={() => setShowDecisions(false)} links={decisionLinks} />
           ) : proposalPane && mapId ? (

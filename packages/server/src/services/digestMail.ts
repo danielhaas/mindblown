@@ -25,6 +25,9 @@
  * notification. And, to a person an ask was routed to (Onboarding 3/6,
  * services/askRouting.ts), one "Can you help?" line per routed ask they
  * have not heard about — once; the ask is not listed again after that.
+ * The same for a question on a wiki page asked of them
+ * (services/wikiQuestions.ts), and one line per map to its editors when
+ * somebody asked could not answer.
  * Nothing open and no hygiene line, no mail.
  * Fleet service users get none; a person can switch it off
  * (routes/digestMail.ts).
@@ -61,6 +64,7 @@ import { listPendingApprovals } from './approvals.js';
 import { listOpenProposals } from './proposals.js';
 import { fleetInbox } from './asksInbox.js';
 import { markRoutedNotified, pendingRoutedAsks, wikiUrl } from './askRouting.js';
+import { markWikiQuestionNotified, wikiQuestionsForDigest, wikiQuestionsReturned } from './wikiQuestions.js';
 import { listFleetsForUser } from './fleets.js';
 import { latestProbeResult, overThreshold } from './deployProbe.js';
 import type { DeployDrift } from './deployDrift.js';
@@ -103,6 +107,8 @@ export interface DigestItem {
   url: string;
   /** An ask routed to this person (Onboarding 3/6): marked told once the digest went out. */
   routed?: { mapId: string; askId: string };
+  /** A question on a wiki page asked of this person: marked told the same way. */
+  wikiQuestionId?: string;
 }
 
 const fleetTab = (mapId: string) => `${FRONTEND_URL}/?map=${mapId}&view=fleet`;
@@ -146,6 +152,35 @@ export function routedItems(list: Array<{ row: AskRow; mapName: string; route: {
       since: x.row.firstSeenAt ?? null,
       url: wikiUrl(x.route.mapId),
       routed: { mapId: x.route.mapId, askId: x.route.askId },
+    }));
+}
+
+/** Questions on wiki pages asked of this person (services/wikiQuestions already left out what they can't open): one line each, once. */
+export function wikiQuestionItems(list: Awaited<ReturnType<typeof wikiQuestionsForDigest>>, maps: Map<string, string>): DigestItem[] {
+  return list
+    .filter((q) => maps.has(q.mapId))
+    .map((q) => ({
+      groupId: q.mapId,
+      groupName: maps.get(q.mapId)!,
+      question: `Can you help? ${q.question}`,
+      title: `${q.docPath}, ${q.section}`,
+      since: q.since,
+      url: `${wikiUrl(q.mapId)}&page=${encodeURIComponent(q.docPath)}`,
+      wikiQuestionId: q.id,
+    }));
+}
+
+/** One line per map to its editors: somebody asked could not answer. */
+export function returnedQuestionItems(list: Array<{ mapId: string; count: number }>, maps: Map<string, string>): DigestItem[] {
+  return list
+    .filter((r) => maps.has(r.mapId))
+    .map((r) => ({
+      groupId: r.mapId,
+      groupName: maps.get(r.mapId)!,
+      question: `${r.count === 1 ? 'A question on a wiki page came' : `${r.count} questions on wiki pages came`} back: the person asked could not answer. Who knows?`,
+      title: null,
+      since: null,
+      url: wikiUrl(r.mapId),
     }));
 }
 
@@ -609,6 +644,9 @@ export async function openItemsForUser(
   }
   // Best effort: a failed read leaves them for the next digest.
   items.push(...routedItems(await pendingRoutedAsks(userId).catch(() => []), live));
+  items.push(...wikiQuestionItems(await wikiQuestionsForDigest(userId).catch(() => []), live));
+  // An hour more than a day: the ticks drift, and twice is better than never.
+  items.push(...returnedQuestionItems(await wikiQuestionsReturned(userId, [...live.keys()], new Date(now.getTime() - 25 * 3_600_000)).catch(() => []), live));
   const approvals = await listPendingApprovals(userId, {});
   if (!('status' in approvals)) items.push(...approvalItems(approvals.items, live));
   // Best effort like the suggestions: a failed read leaves the proposals out, not the mail.
@@ -756,7 +794,10 @@ export async function runDigestMails(now: Date = new Date(), cfg: DigestConfig =
     if (mailTaken || slackTaken) out.checked++;
     // Their one message about each routed ask went out (Onboarding 3/6).
     if (out.sent + out.slackSent > delivered) {
-      for (const i of items) if (i.routed) await markRoutedNotified(i.routed.mapId, i.routed.askId).catch(() => false);
+      for (const i of items) {
+        if (i.routed) await markRoutedNotified(i.routed.mapId, i.routed.askId).catch(() => false);
+        if (i.wikiQuestionId) await markWikiQuestionNotified(i.wikiQuestionId).catch(() => {});
+      }
     }
   }
   return out;

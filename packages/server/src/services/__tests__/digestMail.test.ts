@@ -120,6 +120,17 @@ vi.mock('../askRouting.js', () => ({
   },
   wikiUrl: (mapId: string) => `http://app/?map=${mapId}&view=wiki`,
 }));
+/** Questions on wiki pages (services/wikiQuestions): asked of a person, and come back to an editor; `told` records the marks. */
+const wiki = vi.hoisted(() => ({
+  pending: {} as Record<string, Array<{ id: string; mapId: string; docPath: string; section: string; question: string; since: string }>>,
+  returned: {} as Record<string, Array<{ mapId: string; count: number }>>,
+  told: [] as string[],
+}));
+vi.mock('../wikiQuestions.js', () => ({
+  wikiQuestionsForDigest: async (u: string) => wiki.pending[u] ?? [],
+  wikiQuestionsReturned: async (u: string) => wiki.returned[u] ?? [],
+  markWikiQuestionNotified: async (id: string) => void wiki.told.push(id),
+}));
 vi.mock('../asksInbox.js', () => ({
   fleetInbox: async (u: string, fleetId: string) => ({ items: (state.asks[`${u}|${fleetId}`] ?? []) }),
 }));
@@ -257,6 +268,9 @@ beforeEach(() => {
   proposalState.open = {};
   routing.pending = {};
   routing.notified = [];
+  wiki.pending = {};
+  wiki.returned = {};
+  wiki.told = [];
   sendEmail.mockReset();
   sendEmail.mockImplementation(async () => ({ ok: true }));
   state.smtp = true;
@@ -405,6 +419,21 @@ describe('once a day', () => {
     sendEmail.mockImplementation(async () => ({ ok: false, error: 'smtp down' }));
     await runDigestMails(MORNING, CFG);
     expect(routing.notified).toEqual([]);
+  });
+
+  it('a question on a wiki page: one line with page and section, marked told only when the mail went out', async () => {
+    wiki.pending.u1 = [{ id: 'q1', mapId: 'm1', docPath: 'docs/a b.md', section: 'To confirm', question: 'Which address?', since: MORNING.toISOString() }];
+    wiki.returned.u1 = [{ mapId: 'm1', count: 2 }];
+    sendEmail.mockImplementationOnce(async () => ({ ok: false, error: 'smtp down' }));
+    await runDigestMails(MORNING, CFG);
+    expect(wiki.told).toEqual([]);
+    await runDigestMails(new Date(MORNING.getTime() + 10 * 60_000), CFG);
+    const mail = (sendEmail.mock.calls[1] as unknown as [{ text: string }])[0];
+    expect(mail.text).toContain('Can you help? Which address?');
+    expect(mail.text).toContain('docs/a b.md, To confirm');
+    expect(mail.text).toContain('&view=wiki&page=docs%2Fa%20b.md');
+    expect(mail.text).toContain('2 questions on wiki pages came back');
+    expect(wiki.told).toEqual(['q1']);
   });
 
   it('counts approvals with the questions', async () => {

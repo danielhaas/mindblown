@@ -1164,6 +1164,13 @@ export interface MindMap {
    */
   aiSortWikiPages?: boolean;
   /**
+   * "Ask people the open questions on wiki pages" (default false): the
+   * questions under "To confirm", "Open questions" or "Offene Fragen" are
+   * collected and put to a person (server services/wikiQuestions.ts).
+   * Changed by map admins only. Server source: `maps.ask_wiki_questions`.
+   */
+  askWikiQuestions?: boolean;
+  /**
    * "Hold tickets on the same files" (default true, 23.12.2026): a ready
    * ticket whose scopes overlap with what a ticket in flight changes waits
    * for it — the pull hands out the next ready ticket without overlap

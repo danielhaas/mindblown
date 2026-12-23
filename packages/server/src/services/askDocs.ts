@@ -76,7 +76,7 @@ import { broadcast } from '../ws.js';
 import { readerRepoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
 import { mapMergeRiskPolicy } from './mergeRiskPolicy.js';
 import { forgetRepoTree, hiddenPathsCited, listRepoDocs, openDocPr, proposerName, readRepoDoc, RepoDocsError, snapshot } from './repoDocs.js';
-import { sortNewWikiPagesSoon } from './wikiTopicQueue.js';
+import { readWikiSoon } from './wikiTopicQueue.js';
 
 export class AskDocsError extends Error {
   constructor(
@@ -245,7 +245,7 @@ export async function tryMerge(mapId: string, prNumber: number, headSha: string)
   // The next ask (and the Docs tab) reads the branch as it is now.
   forgetRepoTree(mapId);
   broadcast(mapId, { type: 'docs:updated' });
-  sortNewWikiPagesSoon(mapId);
+  readWikiSoon(mapId);
   return { status: 'merged', mergeCommit };
 }
 

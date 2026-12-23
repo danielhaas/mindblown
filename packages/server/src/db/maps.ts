@@ -249,6 +249,7 @@ export interface UpdateMapInput {
   wikiEditsNeedApproval?: boolean;
   /** The AI sorts new wiki pages into the map's topics. Admin only, checked in the same place. */
   aiSortWikiPages?: boolean;
+  askWikiQuestions?: boolean;
   /** The pull holds tickets on the same files as work in flight (core sameFilesHolds). */
   holdSameFiles?: boolean;
   /** Daily self-check auto-fixes per rule (core LintAutoFix) — full replacement. */
@@ -357,6 +358,9 @@ export async function updateMap(
   if (typeof input.docsFill === 'boolean') updates.docsFill = input.docsFill;
   if (typeof input.wikiEditsNeedApproval === 'boolean') updates.wikiEditsNeedApproval = input.wikiEditsNeedApproval;
   if (typeof input.aiSortWikiPages === 'boolean') updates.aiSortWikiPages = input.aiSortWikiPages;
+  if (typeof input.askWikiQuestions === 'boolean') updates.askWikiQuestions = input.askWikiQuestions;
+  // Switched on, or another repo's pages: an admin looks at the questions first, then sends them off.
+  if ((input.askWikiQuestions === true && !before.askWikiQuestions) || repoBindingChanges(before, input)) updates.wikiQuestionsSentAt = null;
   if (typeof input.holdSameFiles === 'boolean') updates.holdSameFiles = input.holdSameFiles;
   if (input.lintAutoFix !== undefined) updates.lintAutoFix = sanitizeLintAutoFix(input.lintAutoFix);
   // CI access was granted for one repo; another repo may hold secrets.

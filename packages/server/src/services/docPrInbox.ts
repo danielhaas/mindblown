@@ -33,7 +33,7 @@ import { tryMerge } from './askDocs.js';
 import { deciderRefusal } from './proposals.js';
 import { isReader } from './readerVisibility.js';
 import { forgetRepoTree } from './repoDocs.js';
-import { sortNewWikiPagesSoon } from './wikiTopicQueue.js';
+import { readWikiSoon } from './wikiTopicQueue.js';
 
 export interface DocPrError {
   status: 400 | 403 | 404 | 409 | 429 | 502;
@@ -85,7 +85,7 @@ async function settle(mapId: string, prNumber: number, state: Exclude<PrState, {
   // Merged by hand: the wiki re-lists on the broadcast below and must see the branch as it is now.
   if (state.state === 'merged') {
     forgetRepoTree(mapId);
-    sortNewWikiPagesSoon(mapId);
+    readWikiSoon(mapId);
   }
   // The Approvals list refetches on asks:updated, the review on showcase:updated, the wiki (and its marker) on docs:updated.
   broadcast(mapId, { type: 'asks:updated', kind: 'doc-pr', prNumber });
