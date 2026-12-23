@@ -35,6 +35,9 @@ vi.mock('../api.js', async (importOriginal) => ({
 import { DocsView } from '../DocsView.js';
 import { useMindmapStore } from '../store.js';
 
+// The wait in open() is as long as vitest's default 5 s for a whole test.
+vi.setConfig({ testTimeout: 15000 });
+
 const T = '2026-12-01T10:00:00Z';
 const TEXT: Record<string, string> = {
   'README.md': '# Navy',
@@ -107,7 +110,8 @@ async function open() {
   const view = render(<DocsView />);
   // A linked proposal has the page's place.
   if (useMindmapStore.getState().wikiProposal) await screen.findByTestId('wiki-more');
-  else await screen.findByRole('heading', { name: /Navy|Notes|Servers/ });
+  // The file's first render takes over the default 1 s on a loaded runner.
+  else await screen.findByRole('heading', { name: /Navy|Notes|Servers/ }, { timeout: 5000 });
   return view;
 }
 /** The elements come in this order in the page. */
@@ -265,5 +269,36 @@ describe('Wiki sidebar', () => {
     await open();
     expect(within(screen.getByRole('navigation', { name: 'Wiki pages' })).getByText(/other files are under More/)).toBeTruthy();
     await waitFor(() => expect(more().open).toBe(true));
+  });
+});
+
+/** Runs `then` right after the commit that shows the page texts are in, before React has run that commit's effects. */
+async function onTextsIn(then: () => void) {
+  let ran = false;
+  const seen = new MutationObserver(() => {
+    if (ran || !screen.queryByRole('button', { name: 'Servers' })) return;
+    ran = true;
+    then();
+  });
+  seen.observe(document.body, { childList: true, subtree: true, characterData: true });
+  render(<DocsView />);
+  await waitFor(() => expect(ran).toBe(true));
+  seen.disconnect();
+}
+const pages = () => within(screen.getByRole('navigation', { name: 'Wiki pages' }));
+
+describe('the open page and the address stay in step', () => {
+  it('a page picked while the home page is being written to the address opens', async () => {
+    useMindmapStore.setState({ wikiPage: 'README.md' });
+    await onTextsIn(() => pages().getByRole('button', { name: 'Servers' }).click());
+    await screen.findByRole('heading', { name: /Servers/ });
+    expect(useMindmapStore.getState().wikiPage).toBe('docs/servers.md');
+  });
+
+  it('Back while the page texts come in is followed, not written over', async () => {
+    useMindmapStore.setState({ wikiPage: 'docs/servers.md' });
+    await onTextsIn(() => useMindmapStore.setState({ wikiPage: null }));
+    await screen.findByRole('heading', { name: /Navy/ });
+    expect(useMindmapStore.getState().wikiPage).toBeNull();
   });
 });

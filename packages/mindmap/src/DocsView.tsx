@@ -661,18 +661,25 @@ export function DocsView() {
   // The open page goes to the URL (`?page=`); the home page is the bare `?view=wiki`.
   useEffect(() => {
     if (!textsLoaded || !selected || !list?.docs.some((d) => d.path === selected)) return;
+    const live = useMindmapStore.getState().wikiPage;
+    // Back or a link came in since the last render: don't write over it, the effect below follows it.
+    if (live !== wrotePage.current) return;
     const page = selected === home ? null : selected;
     wrotePage.current = page;
-    if (useMindmapStore.getState().wikiPage !== page) setWikiPage(page);
+    if (live !== page) setWikiPage(page);
   }, [selected, home, textsLoaded, list, setWikiPage]);
 
   // …and back: Back / Forward, or a link, changed the page.
   useEffect(() => {
-    if (storePage === wrotePage.current) return;
-    wrotePage.current = storePage;
+    // The store as it is now, not as rendered: the effect above may just have
+    // written, and its previous value would look like a link — the two would
+    // then undo each other without end.
+    const live = useMindmapStore.getState().wikiPage;
+    if (live === wrotePage.current) return;
+    wrotePage.current = live;
     // Home before the texts are in: `home` is not known yet — clear the
     // selection and the first-list effect picks the home page once it is.
-    const target = storePage ?? home;
+    const target = live ?? home;
     if (target !== selected && leaveRef.current()) {
       setDocError(null);
       pendingHash.current = useMindmapStore.getState().wikiAt;
