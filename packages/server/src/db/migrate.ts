@@ -2500,6 +2500,14 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── Ask in the product wiki: reader_asks of a product, not of a map ──
+  await db.execute(sql`ALTER TABLE reader_asks ALTER COLUMN map_id DROP NOT NULL`);
+  await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS product_id UUID REFERENCES products(id) ON DELETE CASCADE`);
+  await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS used_map_ids JSONB`);
+  await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS sources JSONB`);
+  await db.execute(sql`ALTER TABLE reader_asks ADD COLUMN IF NOT EXISTS docs_map_id UUID REFERENCES maps(id) ON DELETE SET NULL`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS reader_asks_product_idx ON reader_asks (product_id, created_at)`);
+
   // ── Who gets the names of a product's wiki topics ───────────────
   // Lists from before count as not marked. Where a name came from is read
   // once (from_maps NULL) off the maps' own lists, which are still there;

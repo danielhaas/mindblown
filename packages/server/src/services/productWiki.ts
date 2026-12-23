@@ -111,7 +111,7 @@ export interface LoadedProductWiki {
 }
 
 /** The main pages where this reader can open both pages; `id` is the decision's. */
-async function mainPagesOf(l: LoadedProductWiki): Promise<WikiMainPageLink[]> {
+export async function mainPagesOf(l: LoadedProductWiki): Promise<WikiMainPageLink[]> {
   const titles = new Map(l.read.flatMap(({ data }) => data.pages.map((p) => [productPageKey(p.mapId, p.path), p.title])));
   return (await mainPagesIn(l.read.map(({ map }) => map.id))).flatMap((m) => {
     const title = titles.get(productPageKey(m.mainMapId, m.mainPath));

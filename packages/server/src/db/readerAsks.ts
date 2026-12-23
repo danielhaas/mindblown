@@ -3,7 +3,7 @@
  * project" — question, final answer, the tools it called (no results),
  * how it ended, and what became of it in the docs (#814).
  */
-import { and, desc, eq, gte, inArray } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, or } from 'drizzle-orm';
 import type { ReaderAsk, ReaderAskDocs, ReaderAskOutcome, ReaderAskRating } from '@mindblown/core';
 import { db } from './connection.js';
 import { readerAsks, users } from './schema.js';
@@ -21,6 +21,7 @@ function toAsk(r: Row, userName: string | null, now = Date.now()): ReaderAsk {
   return {
     id: r.id,
     mapId: r.mapId,
+    ...(r.productId ? { product: { id: r.productId, mapIds: r.usedMapIds ?? [], sources: r.sources ?? [], docsMapId: r.docsMapId } } : {}),
     userId: r.userId ?? null,
     userName,
     question: r.question,
@@ -53,6 +54,7 @@ export async function insertReaderAsk(input: NewReaderAsk): Promise<ReaderAsk> {
     .insert(readerAsks)
     .values({
       mapId: input.mapId,
+      ...(input.product ? { productId: input.product.id, usedMapIds: input.product.mapIds, sources: input.product.sources, docsMapId: input.product.docsMapId } : {}),
       userId: input.userId,
       question: input.question,
       answer: input.answer,
@@ -73,21 +75,25 @@ export async function insertReaderAsk(input: NewReaderAsk): Promise<ReaderAsk> {
   return toAsk(row, null);
 }
 
-export async function updateReaderAskDocs(id: string, fields: { docs: ReaderAskDocs; docsNote?: string | null; docChangeId?: string | null }): Promise<void> {
+export async function updateReaderAskDocs(id: string, fields: { docs: ReaderAskDocs; docsNote?: string | null; docChangeId?: string | null; docsMapId?: string }): Promise<void> {
   await db
     .update(readerAsks)
-    .set({ docs: fields.docs, docsNote: fields.docsNote ?? null, ...(fields.docChangeId !== undefined ? { docChangeId: fields.docChangeId } : {}) })
+    .set({ docs: fields.docs, docsNote: fields.docsNote ?? null, ...(fields.docChangeId !== undefined ? { docChangeId: fields.docChangeId } : {}), ...(fields.docsMapId ? { docsMapId: fields.docsMapId } : {}) })
     .where(eq(readerAsks.id, id));
 }
 
-export async function getReaderAsk(mapId: string, id: string): Promise<ReaderAsk | null> {
-  const [r] = await withName().where(and(eq(readerAsks.mapId, mapId), eq(readerAsks.id, id)));
+/** Where a question was asked: on a map (its id), or in the wiki of a product. */
+export type AskedIn = string | { productId: string };
+const askedIn = (where: AskedIn) => (typeof where === 'string' ? eq(readerAsks.mapId, where) : eq(readerAsks.productId, where.productId));
+
+export async function getReaderAsk(where: AskedIn, id: string): Promise<ReaderAsk | null> {
+  const [r] = await withName().where(and(askedIn(where), eq(readerAsks.id, id)));
   return r ? toAsk(r.row, r.name ?? null) : null;
 }
 
 /** Newest first; `userId` = only that person's own. */
-export async function listReaderAsks(mapId: string, opts: { userId?: string; limit?: number } = {}): Promise<ReaderAsk[]> {
-  const where = opts.userId ? and(eq(readerAsks.mapId, mapId), eq(readerAsks.userId, opts.userId)) : eq(readerAsks.mapId, mapId);
+export async function listReaderAsks(asked: AskedIn, opts: { userId?: string; limit?: number } = {}): Promise<ReaderAsk[]> {
+  const where = opts.userId ? and(askedIn(asked), eq(readerAsks.userId, opts.userId)) : askedIn(asked);
   const rows = await withName().where(where).orderBy(desc(readerAsks.createdAt)).limit(opts.limit ?? 100);
   return rows.map((r) => toAsk(r.row, r.name ?? null));
 }
@@ -111,7 +117,7 @@ export async function listAddingSince(mapId: string, since: Date): Promise<Array
   return db
     .select({ question: readerAsks.question, answer: readerAsks.answer })
     .from(readerAsks)
-    .where(and(eq(readerAsks.mapId, mapId), eq(readerAsks.docs, 'adding'), gte(readerAsks.createdAt, since)));
+    .where(and(or(eq(readerAsks.mapId, mapId), eq(readerAsks.docsMapId, mapId)), eq(readerAsks.docs, 'adding'), gte(readerAsks.createdAt, since)));
 }
 
 /** The asker's thumbs (#819): rating and note; the ticket it filed, when one was. */

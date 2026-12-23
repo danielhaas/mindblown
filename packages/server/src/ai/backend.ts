@@ -18,6 +18,7 @@ import * as wikiBookmarks from '../services/wikiBookmarks.js';
 import * as wikiTopics from '../services/wikiTopics.js';
 import * as productWiki from '../services/productWiki.js';
 import * as wikiOverlaps from '../services/wikiOverlaps.js';
+import { listProductAsks } from '../services/productAsk.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, pageDecisions, parseTickWindow, searchDecisions, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -442,6 +443,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     addAnswerToDocs: (mapId, question) => askDocs.addAnswerToDocs(mapId, userId, { question }),
     listDocChanges: (mapId) => askDocs.listDocChanges(mapId),
     listReaderAsks: (mapId) => readerAsks.listReaderAsks(mapId, userId === 'system' ? null : userId),
+    listProductReaderAsks: (productId) => listProductAsks(userId, productId),
     async getDocsFill(mapId) {
       const ready = await docsFill.docsFillReadiness(mapId);
       if (!ready) throw new Error(`Map ${mapId} not found`);
@@ -1122,6 +1124,8 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   // The product wiki: per map what the user may see (services/productWiki); its topic list asks for the owner (services/wikiTopics).
   'getProductWiki',
   'searchProductWiki',
+  // Questions asked in it: services/productAsk asks for every map an answer used.
+  'listProductReaderAsks',
   // Overlapping pages: services/wikiOverlaps asks for the owner, or edit on each map that is changed.
   'getWikiOverlaps',
   'checkWikiOverlaps',

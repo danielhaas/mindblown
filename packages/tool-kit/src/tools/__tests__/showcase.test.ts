@@ -350,4 +350,17 @@ describe('list_reader_asks (#811)', () => {
     const empty = { listReaderAsks: async () => [] } as unknown as ToolBackend;
     expect(await listReaderAsksTool.handler(empty, { mapId: 'm1' } as never)).toBe('No reader questions you may see on this map.');
   });
+
+  it('with a product: the questions asked in its wiki', async () => {
+    const calls: string[] = [];
+    const backend = {
+      listProductReaderAsks: async (productId: string) => {
+        calls.push(productId);
+        return [];
+      },
+    } as unknown as ToolBackend;
+    expect(await listReaderAsksTool.handler(backend, { productId: 'p1' } as never)).toBe('No reader questions you may see on this product.');
+    expect(calls).toEqual(['p1']);
+    await expect(listReaderAsksTool.handler(backend, {} as never)).rejects.toThrow('mapId is required');
+  });
 });

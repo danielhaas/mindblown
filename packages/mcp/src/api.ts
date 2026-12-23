@@ -849,6 +849,10 @@ export async function listReaderAsks(mapId: string): Promise<ReaderAsk[]> {
   return (await request<{ asks: ReaderAsk[] }>(`/api/maps/${encodeURIComponent(mapId)}/reader-asks`)).asks;
 }
 
+export async function listProductReaderAsks(productId: string): Promise<ReaderAsk[]> {
+  return (await request<{ asks: ReaderAsk[] }>(`${productWikiPath(productId)}/asks`)).asks;
+}
+
 export function getDocsFill(mapId: string): Promise<DocsFillReadiness> {
   return request(`/api/maps/${encodeURIComponent(mapId)}/showcase/docs-fill`);
 }

@@ -64,6 +64,7 @@ export const httpBackend: ToolBackend = {
   addAnswerToDocs: (mapId, question) => api.addAnswerToDocs(mapId, question),
   listDocChanges: (mapId) => api.listDocChanges(mapId),
   listReaderAsks: (mapId) => api.listReaderAsks(mapId),
+  listProductReaderAsks: (productId) => api.listProductReaderAsks(productId),
   getDocsFill: (mapId) => api.getDocsFill(mapId),
   startDocsFill: (mapId) => api.startDocsFill(mapId),
   listWikiBookmarks: (mapId) => api.listWikiBookmarks(mapId),

@@ -10,6 +10,7 @@ import type { ProductWiki, WikiOverlapGroup, WikiOverlaps } from '@mindblown/cor
 
 const m = vi.hoisted(() => ({
   getProductWiki: vi.fn(),
+  getProductAskInfo: vi.fn(),
   searchProductWiki: vi.fn(),
   setProductSharedTopics: vi.fn(),
   addProductWikiTopics: vi.fn(),
@@ -88,6 +89,7 @@ beforeEach(() => {
   sessionStorage.clear();
   for (const f of Object.values(m)) f.mockReset();
   m.aiConfig.mockResolvedValue({ capabilities: { chat: false, structured: false, embeddings: false } });
+  m.getProductAskInfo.mockResolvedValue({ available: false, localOnly: false, notCovered: [] });
   m.getProductWikiTopicSuggestion.mockResolvedValue(null);
   m.getWikiTopicSuggestion.mockResolvedValue(null);
   m.setProductSharedTopics.mockResolvedValue({});
