@@ -18,7 +18,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { FleetWithMaps } from '@mindblown/core';
-import { FLEET_SHARE_MAX, FLEET_SHARE_MIN } from '@mindblown/core';
+import { DEFAULT_MERGE_RISK_POLICY, FLEET_SHARE_MAX, FLEET_SHARE_MIN } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import { claimRows } from './dispatch.js';
@@ -171,6 +171,19 @@ export function MapFleetPanel({ variant = 'settings', readOnly = false }: { vari
     if (!ok) failed('Saving the CI setting failed');
   };
 
+  // Merge risk (#740): a migration that only adds may merge without a person. The server checks the diff and
+  // refuses this switch to any API key; the whole policy is sent (the server replaces it).
+  const additiveOn = map.mergeRisk?.additiveDbMayMerge === true;
+  const toggleAdditive = async (on: boolean) => {
+    if (busy) return;
+    if (on && !window.confirm('Let fleet PRs whose database change only adds things (new tables, new nullable or defaulted columns, indexes, DROP NOT NULL) merge without a person?\n\nMindBlown checks the diff itself; anything else in the migration, another sensitive file or a large change still waits. Each such merge is listed in the daily mail.')) return;
+    setBusy(true);
+    setError(null);
+    const ok = await updateMapSettings({ mergeRisk: { ...(map.mergeRisk ?? DEFAULT_MERGE_RISK_POLICY), additiveDbMayMerge: on } });
+    setBusy(false);
+    if (!ok) failed('Saving the merge setting failed');
+  };
+
   const dirty = draft === CREATE ? newName.trim() !== '' : draft !== PAIR && draft !== (fleetId ?? NONE);
   const showShare = fleetId !== null && canEditMap && current?.isOwner === true && shareApplies(current, map.id);
   const otherMaps = current ? current.maps.filter((m) => m.id !== map.id) : [];
@@ -291,6 +304,15 @@ export function MapFleetPanel({ variant = 'settings', readOnly = false }: { vari
           />
           Fleet may change CI workflows (.github/workflows, .gitea/workflows)
           {!map.fleetCanEditCi && map.createdBy !== user?.id && <span style={{ color: '#94a3b8' }}>· only the map&apos;s creator can turn this on</span>}
+        </label>
+      )}
+
+      {/* Additive database changes may merge by themselves — off by default, map admins in the browser only. */}
+      {variant === 'settings' && !readOnly && isMapAdmin && (
+        <label style={{ ...row, marginTop: 10, fontSize: 12, color: '#334155' }} data-testid="map-fleet-additive-db">
+          <input type="checkbox" checked={additiveOn} disabled={busy} onChange={(e) => void toggleAdditive(e.target.checked)} />
+          Additive database changes may merge by themselves
+          <span style={{ color: '#94a3b8' }}>· new tables, columns and indexes only; listed in the daily mail</span>
         </label>
       )}
 

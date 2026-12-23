@@ -43,7 +43,7 @@
  * mail's, with the same retry rule; maps muted for Slack DMs are left out
  * of it. Without SLACK_BOT_TOKEN no DM goes.
  */
-import { docChangeLabel, isNoQuestion, lintDigestLine, notLiveLabel, proposalDigestLine, showcaseSuggestionLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
+import { ADDITIVE_DB_REASON, docChangeLabel, isNoQuestion, lintDigestLine, notLiveLabel, proposalDigestLine, showcaseSuggestionLabel, slackEscape, slackSafeUrl, slackShorten, SLACK_TEXT_MAX } from '@mindblown/core';
 import type { AskRow, DocChange, LintRun, MergeReview, OpenProposal, PendingApproval, SlackMessage, SuggestionView } from '@mindblown/core';
 import { paginateGitHub } from '@mindblown/integrations';
 import * as digestDb from '../db/digestMails.js';
@@ -410,10 +410,12 @@ export function lowRiskItems(reviews: MergeReview[], maps: Map<string, string>):
   for (const r of newest.values()) {
     const name = maps.get(r.mapId);
     if (!name || r.decision !== 'merge-notify') continue;
+    // A migration that merged only because it was proven additive says what it added.
+    const additive = r.reasons.find((x) => x.startsWith(`${ADDITIVE_DB_REASON}:`));
     out.push({
       groupId: r.mapId,
       groupName: name,
-      question: `${r.repo}#${r.number} was cleared to merge without a person (low risk) — take a look?`,
+      question: `${r.repo}#${r.number} was cleared to merge without a person (low risk${additive ? `, ${additive}` : ''}) — take a look?`,
       title: r.summary ? r.summary.replace(/\s+/g, ' ').slice(0, 200) : null,
       since: r.reviewedAt,
       url: `${FRONTEND_URL}/?map=${r.mapId}&node=${r.nodeId}`,

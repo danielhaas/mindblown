@@ -10,6 +10,7 @@ import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { listMapsTool, updateMapTool } from '../map.js';
 import type { ToolBackend } from '../../backend.js';
+import { formatMergeRisk } from '../../formatters.js';
 
 function makeRecordingBackend(): {
   backend: ToolBackend;
@@ -403,6 +404,26 @@ describe('update_map tool — mergeRisk (#740)', () => {
     const out = await updateMapTool.handler(backend, { mapId: 'm1', mergeRisk: { highPaths: ['worker/merge*'] } } as never);
     expect(state.fields).toEqual({ mergeRisk: { highPaths: ['worker/merge*'] } });
     expect(out).toContain('Merge risk: high-risk PRs wait for a person (high paths: worker/merge*)');
+  });
+
+  it('additiveDbMayMerge: a boolean, forwarded, shown when on (get_map uses the same line)', async () => {
+    expect(schema.parse({ mapId: 'm1', mergeRisk: { additiveDbMayMerge: true } }).mergeRisk).toEqual({ additiveDbMayMerge: true });
+    expect(() => schema.parse({ mapId: 'm1', mergeRisk: { additiveDbMayMerge: 'yes' } })).toThrow();
+    const backend = {
+      updateMap: async (mapId: string) => ({ id: mapId, name: 'stub map', mergeRisk: { approvalAt: 'high', highPaths: [], safePaths: [], additiveDbMayMerge: true } }),
+    } as unknown as ToolBackend;
+    const out = await updateMapTool.handler(backend, { mapId: 'm1', mergeRisk: { additiveDbMayMerge: true } } as never);
+    expect(out).toContain('Merge risk: high-risk PRs wait for a person; additive database changes may merge by themselves');
+    expect(formatMergeRisk({ approvalAt: 'high', highPaths: [], safePaths: [], additiveDbMayMerge: false })).toBe('Merge risk: high-risk PRs wait for a person');
+  });
+
+  it('switching it on over an API key: the server refusal comes back as an error', async () => {
+    const backend = {
+      updateMap: async () => {
+        throw new Error('Letting additive database changes merge by themselves is switched on in the map settings, by a person in the browser — not with an API key');
+      },
+    } as unknown as ToolBackend;
+    await expect(updateMapTool.handler(backend, { mapId: 'm1', mergeRisk: { additiveDbMayMerge: true } } as never)).rejects.toThrow(/not with an API key/);
   });
 });
 

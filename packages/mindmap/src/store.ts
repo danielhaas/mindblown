@@ -34,6 +34,8 @@ const BROADCAST_MAP_SETTINGS = [
   'fleetId',
   'fleetShare',
   'fleetCanEditCi',
+  // Merge risk (#740) — "additive database changes may merge by themselves" in the Fleet settings follows it.
+  'mergeRisk',
   // Holiday calendar (#110): the Gantt's label and dates follow it.
   'holidayJurisdiction',
   'holidayOverrides',
@@ -234,7 +236,7 @@ export interface MindmapState {
    * write moves the fleet within ~2 min, so callers apply explicitly, never
    * on-change.
    */
-  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'wikiEditsNeedApproval' | 'aiSortWikiPages' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
+  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'wikiEditsNeedApproval' | 'aiSortWikiPages' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'mergeRisk' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
   /**
    * Append a new phase (PhaseDef) to the current map's phases list and
    * persist via PUT /api/maps/:id. Returns the new phase's id (so callers

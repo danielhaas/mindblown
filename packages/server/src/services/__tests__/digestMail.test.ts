@@ -960,6 +960,11 @@ describe('low-risk merges (#740)', () => {
     expect(items[0].url).toMatch(/\?map=m1&node=n1$/);
   });
 
+  it('a migration cleared as additive says what it added', () => {
+    const items = lowRiskItems([review({ reasons: ['additive database change: maps.ai_sort_wiki_pages, wiki_page_topics.set_by'] })], new Map([['m1', 'Navy App']]));
+    expect(items[0].question).toBe('o/r#12 was cleared to merge without a person (low risk, additive database change: maps.ai_sort_wiki_pages, wiki_page_topics.set_by) — take a look?');
+  });
+
   it("reaches an admin's mail for the last day, not an editor's", async () => {
     state.maps.u1 = [{ id: 'm1', name: 'Navy App', archivedAt: null }];
     mergeReviewsState.rows = [review(), review({ id: 'old', nodeId: 'n9', number: 9, reviewedAt: '2026-10-29T06:00:00Z' })];

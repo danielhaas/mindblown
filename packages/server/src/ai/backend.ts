@@ -271,7 +271,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if (ciDenied) throw new Error(ciDenied.message);
       const wikiDenied = await authorizeWikiSettingsChange(userId, mapId, fields);
       if (wikiDenied) throw new Error(wikiDenied.message);
-      const riskDenied = await authorizeMergeRiskChange(userId, mapId, fields);
+      // The chat is an agent: it can't switch additive database merges on (webSession false).
+      const riskDenied = await authorizeMergeRiskChange(userId, mapId, fields, { webSession: false });
       if (riskDenied) throw new Error(riskDenied.message);
       // Trust policy (#491): admin only, checked before anything is written.
       const trust = fields.trustPolicy !== undefined
