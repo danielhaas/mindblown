@@ -592,6 +592,7 @@ export function updateMap(
     aiBriefDrafts?: boolean;
     docDriftSweep?: boolean;
     docsFill?: boolean;
+    wikiEditsNeedApproval?: boolean;
     lintAutoFix?: Partial<Record<string, boolean>>;
     holidayJurisdiction?: string | null;
     holidayOverrides?: { add: string[]; remove: string[] };

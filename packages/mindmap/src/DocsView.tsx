@@ -30,15 +30,19 @@
  * push (and a re-list right away for the asker). The map's admins reach
  * "Docs written from questions" (with Revert) from the sidebar.
  *
- * Editing (#552) never writes the default branch: "Propose change" sends
- * the whole new text with the blob sha it was based on, and the server
- * opens a branch + pull request. A doc that moved on meanwhile is a
- * conflict, and the draft stays in the editor.
+ * Editing (#552): "Save" sends the whole new text with the blob sha it was
+ * based on; the server makes a branch and a pull request of it and merges
+ * that at once, so the page shows the new text right away. When it can't be
+ * merged yet (or the map wants approval first) the page says "Saved, not
+ * live yet" with the reason, for every editor and after a reload, and the
+ * waiting text can be opened (WikiWaiting.tsx). A doc that moved on
+ * meanwhile is a conflict, and the draft stays in the editor.
  *
  * "New page" (edit permission; WikiNewPage.tsx) asks for a title and opens
  * the same editor on a page that isn't there yet: `baseSha` is null, the
  * pull request adds the file. Offered in the sidebar, on a search that
- * finds nothing and on an empty wiki.
+ * finds nothing and on an empty wiki. One that waits is listed in the
+ * sidebar as not live yet, and the search finds it there.
  *
  * Tours (Wiki 3/5): the map's showcase, listed under "More" — one
  * tour, or one per audience — and read here (ShowcaseView, `?tour=`); the
@@ -108,6 +112,7 @@ import {
   type WikiTopic,
   canHaveWikiTopic,
   wikiSidebarPages,
+  wikiEditHold,
   WIKI_UNSORTED,
 } from '@mindblown/core';
 import {
@@ -131,6 +136,7 @@ import { showToast } from './toast.js';
 import { BookmarkStar, MyBookmarks, PinButton, StartHere, useWikiBookmarks, WikiBookmarksContext, WIKI_BOOKMARKS_CSS } from './WikiBookmarks.js';
 import { DocsFillButton } from './DocsFillButton.js';
 import { NewPageForm, NewPagePath, NewPagePathProblem } from './WikiNewPage.js';
+import { NotLiveBanner, pendingEdits, pendingPageHits, SavedBanner, type PendingEdit } from './WikiWaiting.js';
 import { WikiSetupCard } from './WikiSetupCard.js';
 import { ChangeRequestBadge, SHOWCASE_WRONG_CSS, ThisIsWrong, WaitingFixBadge } from './ShowcaseWrong.js';
 import { SuggestChangeLink, SuggestIdeaButton } from './SuggestProposal.js';
@@ -227,6 +233,8 @@ interface Proposed {
   baseSha: string | null;
   number: number;
   url: string;
+  /** Null = live. Else why it is not, yet. */
+  waits: string | null;
 }
 
 /**
@@ -246,7 +254,7 @@ function startProposal(mapId: string, input: Parameters<typeof api.proposeRepoDo
     // draft is already a different edit, begun while this one was in flight.
     const stored = readDraft(mapId);
     if (!stored || (stored.path === input.path && stored.baseSha === input.baseSha)) writeDraft(mapId, null);
-    const done = { path: res.path, baseSha: input.baseSha, ...res.pullRequest };
+    const done = { path: res.path, baseSha: input.baseSha, ...res.pullRequest, waits: res.live ? null : (res.reason ?? 'the change has to be merged first') };
     unseenProposals.set(mapId, done);
     return done;
   });
@@ -295,8 +303,8 @@ export function DocsView() {
   }, [openProposalId, setWikiProposal]);
   /** The main pane shows the Decisions page (Onboarding 4/6). */
   const [showDecisions, setShowDecisions] = useState(false);
-  /** The main pane shows the People page (Onboarding 6/6), or "Edit topics" (edit). One state: closing People closes both. */
-  const [sidePane, setSidePane] = useState<'people' | 'topics' | null>(null);
+  /** The main pane shows the People page (Onboarding 6/6), "Edit topics" (edit), or the text of a save that is not live yet (its change's id). One state: closing People closes all. */
+  const [sidePane, setSidePane] = useState<'people' | 'topics' | { waiting: string } | null>(null);
   const showPeople = sidePane === 'people';
   const showTopics = sidePane === 'topics' && canEdit;
   const setShowPeople = (on: boolean) => setSidePane(on ? 'people' : null);
@@ -506,6 +514,8 @@ export function DocsView() {
     setEditError(null);
     try {
       const done = await p;
+      // The new text, or the change that waits, is on screen when the editor closes.
+      const [, pending] = await Promise.all([done.waits === null ? loadList() : undefined, loadWaitingChanges()]);
       // Gone, or showing another map: the view showing this map next picks it up.
       if (!mounted.current || mapRef.current !== forMap) return;
       unseenProposals.delete(forMap);
@@ -516,6 +526,11 @@ export function DocsView() {
       if (!current || (current.path === done.path && current.baseSha === done.baseSha)) {
         setEdit(null);
         setRestored(false);
+        if (done.baseSha === null) {
+          const waiting = pending?.find((c) => c.edit && c.pr.number === done.number);
+          if (done.waits === null) setSelected(done.path);
+          else if (waiting) setSidePane({ waiting: waiting.id });
+        }
       }
     } catch (err) {
       if (!mounted.current || mapRef.current !== forMap) return;
@@ -531,8 +546,79 @@ export function DocsView() {
     }
   };
 
+  // Docs PRs waiting for a person: "A fix is waiting" on the paragraph a fix replaces, a banner for the rest of the page.
+  // For editors also the pages saved but not live yet.
+  const [waitingChanges, setWaitingChanges] = useState<WaitingDocChange[]>([]);
+  const loadWaitingChanges = useCallback(async () => {
+    if (!mapId) return null;
+    const next = await api.listWaitingDocChanges(mapId).catch(() => null);
+    if (next && mapRef.current === mapId) setWaitingChanges(next);
+    return next;
+  }, [mapId]);
+  useEffect(() => {
+    setWaitingChanges([]);
+    void loadWaitingChanges();
+    const onPush = () => void loadWaitingChanges();
+    // One merged by hand on the forge, without a push webhook.
+    const tick = setInterval(() => {
+      if (document.visibilityState === 'visible') void loadWaitingChanges();
+    }, POLL_MS);
+    window.addEventListener('ws:docs', onPush);
+    return () => {
+      clearInterval(tick);
+      window.removeEventListener('ws:docs', onPush);
+    };
+  }, [loadWaitingChanges]);
+  const pending = useMemo(() => pendingEdits(waitingChanges), [waitingChanges]);
+  // From here on the page's own "not live yet" says it, and goes away with the change.
+  useEffect(() => {
+    if (proposed && proposed.waits !== null && pending.some((c) => c.pr.number === proposed.number)) setProposed(null);
+  }, [proposed, pending]);
+  /** The waiting change whose text is on screen; gone from the list = live or closed, and the page behind it shows. */
+  const openPending = sidePane !== null && typeof sidePane === 'object' ? pending.find((c) => c.id === sidePane.waiting) : undefined;
+  const openPendingId = openPending?.id ?? null;
+  const [pendingText, setPendingText] = useState<{ id: string; path: string; text: string } | { id: string; error: string } | null>(null);
+  useEffect(() => {
+    setPendingText(null);
+    if (!mapId || !openPendingId) return;
+    let cancelled = false;
+    api.readWaitingDocText(mapId, openPendingId).then(
+      (t) => {
+        if (!cancelled) setPendingText(t);
+      },
+      (err) => {
+        if (!cancelled) setPendingText({ id: openPendingId, error: err instanceof Error ? err.message : String(err) });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [mapId, openPendingId]);
+  const showPending = (id: string) => {
+    if (edit && !leaveEdit()) return;
+    setWikiTour(null);
+    setShowChanges(false);
+    setShowVisibility(false);
+    setShowDecisions(false);
+    setProposalPane(null);
+    setAskTitle(false);
+    setNewTitle('');
+    setSidePane({ waiting: id });
+    bodyRef.current?.scrollTo({ top: 0 });
+  };
+  /** Where no new page can go: the pages there are, and the new ones that wait. */
+  const takenPaths = useMemo(
+    () => new Set([...(list?.docs.map((d) => d.path) ?? []), ...pending.filter((c) => c.edit.created).map((c) => c.path)]),
+    [list, pending],
+  );
+  const openTaken = (path: string) => {
+    const waiting = list?.docs.some((d) => d.path === path) ? undefined : pending.find((c) => c.edit.created && c.path === path);
+    if (waiting) showPending(waiting.id);
+    else select(path);
+  };
+
   /** Something was written, and a new page has a free, valid path. */
-  const canPropose = !!edit && dirty && (!creating || (!newDocPathProblem(edit.path) && !findDocPath(list?.docs.map((d) => d.path) ?? [], edit.path)));
+  const canPropose = !!edit && dirty && (!creating || (!newDocPathProblem(edit.path) && !findDocPath(takenPaths, edit.path)));
 
   const propose = () => {
     if (!mapId || !edit || !canPropose || inFlight.current || pendingProposals.has(mapId)) return;
@@ -846,6 +932,9 @@ export function DocsView() {
         setNewTitle(searchRequest.title);
         setAskTitle(true);
         break;
+      case 'waiting-page':
+        showPending(searchRequest.id);
+        break;
       case 'ask':
         // A tour has the page's place, and its own Ask box.
         setWikiTour(null);
@@ -854,6 +943,13 @@ export function DocsView() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchRequest, list]);
+
+  // "Wiki edits need approval first" (map admins).
+  const approvalFirst = useMindmapStore((s) => s.currentMap?.wikiEditsNeedApproval === true);
+  const updateMapSettings = useMindmapStore((s) => s.updateMapSettings);
+  const changeApprovalFirst = async (on: boolean) => {
+    if (!(await updateMapSettings({ wikiEditsNeedApproval: on }))) showToast('The setting could not be saved', undefined, { warn: true });
+  };
 
   // "This is wrong" (Wiki 4/5): the open tickets on wiki paragraphs, for the badges.
   const noAi = useMindmapStore((s) => s.currentMap?.aiPolicy === 'none');
@@ -870,20 +966,6 @@ export function DocsView() {
     window.addEventListener('ws:docs', onPush);
     return () => window.removeEventListener('ws:docs', onPush);
   }, [loadChangeRequests]);
-  // Docs PRs waiting for a person: "A fix is waiting" on the paragraph a fix replaces, a banner for the rest of the page.
-  const [waitingChanges, setWaitingChanges] = useState<WaitingDocChange[]>([]);
-  const loadWaitingChanges = useCallback(async () => {
-    if (!mapId) return;
-    const next = await api.listWaitingDocChanges(mapId).catch(() => null);
-    if (next && mapRef.current === mapId) setWaitingChanges(next);
-  }, [mapId]);
-  useEffect(() => {
-    setWaitingChanges([]);
-    void loadWaitingChanges();
-    const onPush = () => void loadWaitingChanges();
-    window.addEventListener('ws:docs', onPush);
-    return () => window.removeEventListener('ws:docs', onPush);
-  }, [loadWaitingChanges]);
   // Proposals (Contributions 3/5): the sidebar list and the paragraph markers.
   const [proposals, setProposals] = useState<Proposal[] | null>(null);
   const loadProposals = useCallback(async () => {
@@ -985,11 +1067,12 @@ export function DocsView() {
   // The renderers below read the current doc through this ref, so their
   // identities never change: a new identity makes React remount every
   // heading, link and image of the open doc (images blank and refetch).
+  const offBranch = creating ? { path: edit.path, text: edit.draft } : openPending && pendingText && 'text' in pendingText ? { path: pendingText.path, text: pendingText.text } : null;
   const liveNow = {
-    // A new page's preview: its links and images are relative to where it will be, not to the page behind it.
+    // A new page's preview, or a waiting text: its links and images are relative to where it will be, not to the page behind it.
     doc:
-      creating && list
-        ? { path: edit.path, sha: '', size: 0, text: edit.draft, utf8: true, webUrl: list.repo.fileWebUrlBase + edit.path.split('/').map(encodeURIComponent).join('/') }
+      list && offBranch
+        ? { ...offBranch, sha: '', size: 0, utf8: true, webUrl: list.repo.fileWebUrlBase + offBranch.path.split('/').map(encodeURIComponent).join('/') }
         : doc,
     docPaths,
     mapId,
@@ -1377,10 +1460,35 @@ export function DocsView() {
   // A waiting change that is no paragraph fix (a new section, a filled page): the page says so.
   const waitingHere =
     doc && doc.path === selected
-      ? [...new Map(waitingChanges.filter((c) => c.path === doc.path && c.quote === null).map((c) => [c.pr.number, c.pr])).values()]
+      ? [...new Map(waitingChanges.filter((c) => c.path === doc.path && c.quote === null && !c.edit).map((c) => [c.pr.number, c.pr])).values()]
       : [];
-  /** The page on screen — none while a new one is written. */
-  const current = creating ? null : selected;
+  /** What became of the save just made. */
+  const savedBanner = (p: Proposed) =>
+    p.waits === null ? (
+      <SavedBanner url={p.url} onDismiss={() => setProposed(null)} />
+    ) : (
+      <NotLiveBanner reason={p.waits} created={p.baseSha === null} url={p.url} onDismiss={() => setProposed(null)} />
+    );
+  const newPending = pending.filter((c) => c.edit.created);
+  const pendingHits = searching ? pendingPageHits(waitingChanges, query) : [];
+  const pendingButton = (c: PendingEdit) => (
+    <button
+      key={c.id}
+      type="button"
+      className="mb-docs-item"
+      onClick={() => showPending(c.id)}
+      title={`${c.path}: ${c.edit.reason}`}
+      aria-current={c.id === openPendingId ? 'page' : undefined}
+      style={{ paddingLeft: 14, background: c.id === openPendingId ? ACCENT_SOFT : 'transparent', color: c.id === openPendingId ? ACCENT : INK, fontWeight: c.id === openPendingId ? 600 : 400 }}
+    >
+      {c.edit.title}
+      <span style={{ marginLeft: 6, color: WARN, fontSize: 11, fontWeight: 400 }}>not live yet</span>
+    </button>
+  );
+  /** Why this save will not go live at once; the server decides again. */
+  const holds = edit ? wikiEditHold({ path: edit.path, byPerson: true, needsApproval: approvalFirst }) : null;
+  /** The page on screen — none while a new one is written, or a waiting text is read. */
+  const current = creating || openPending ? null : selected;
   /** With topics the overview sits in one of them; the sidebar lists it first instead. */
   const overview = structure.topics.flatMap((t) => t.pages).find((p) => p.path === structure.overview);
   /** What is on screen, when its sidebar entry sits inside "More". */
@@ -1392,9 +1500,9 @@ export function DocsView() {
     : proposalPane ? 'proposals'
     : showVisibility ? 'visibility'
     : showChanges ? 'changes'
-    : !creating && otherOpen ? `page:${selected}`
+    : !creating && !openPending && otherOpen ?`page:${selected}`
     : null;
-  const atStart = insideMore === null && !edit && !selected;
+  const atStart = insideMore === null && !edit && !selected && !openPending;
   /** The badges inside "More", added up. */
   const waitingInMore = helpCount + openCount + freshDecided.size + (isAdmin && tours.length > 0 ? showcasePending : 0);
   const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
@@ -1474,10 +1582,10 @@ export function DocsView() {
           type="button"
           onClick={propose}
           disabled={saving || !canPropose}
-          title={canPropose ? `Opens a pull request against ${list.repo.branch}` : creating && dirty ? 'The page needs another place to be saved' : creating ? 'Nothing written yet' : 'Nothing changed yet'}
+          title={canPropose ? (holds ? `Not live at once: ${holds}` : 'Everyone who can read this page sees it at once') : creating && dirty ? 'The page needs another place to be saved' : creating ? 'Nothing written yet' : 'Nothing changed yet'}
           style={{ ...primaryButtonStyle, opacity: saving || !canPropose ? 0.5 : 1 }}
         >
-          {saving ? 'Opening PR…' : creating ? 'Propose page' : 'Propose change'}
+          {saving ? 'Saving…' : creating ? 'Save page' : 'Save'}
         </button>
       </div>
       {restored && !shownEditError && (
@@ -1570,7 +1678,7 @@ export function DocsView() {
             {canEdit && askTitle && (
               <NewPageForm
                 key={`${mapId}:${newTitle}`}
-                docPaths={docPaths}
+                docPaths={takenPaths}
                 initialTitle={newTitle}
                 topics={topics}
                 initialTopicId={viewedTopic}
@@ -1578,7 +1686,7 @@ export function DocsView() {
                 onOpen={(path) => {
                   setAskTitle(false);
                   setNewTitle('');
-                  select(path);
+                  openTaken(path);
                 }}
                 onCancel={() => {
                   setAskTitle(false);
@@ -1615,20 +1723,21 @@ export function DocsView() {
             {hits ? (
               <>
                 {exactHits.map(hitButton)}
+                {pendingHits.map(pendingButton)}
                 {closeHits.length > 0 && (
                   <div role="group" aria-label="Close matches">
                     <div style={{ padding: '10px 14px 4px', fontSize: 11, color: MUTED }}>Close matches</div>
                     {closeHits.map(hitButton)}
                   </div>
                 )}
-                {exactHits.length === 0 && (
+                {exactHits.length === 0 && pendingHits.length === 0 && (
                   <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>
                     {closeHits.length === 0 && 'Nothing matches.'}
                     {/* Only once the texts are in: before that a match may still turn up. */}
                     {canEdit && textsLoaded && (
                       <button
                         type="button"
-                        onClick={() => startNewPage(filter, suggestDocPath(filter, docPaths), viewedTopic)}
+                        onClick={() => startNewPage(filter, suggestDocPath(filter, takenPaths), viewedTopic)}
                         style={{ ...linkButtonStyle, display: 'block', marginTop: 6, textAlign: 'left', overflowWrap: 'anywhere' }}
                       >
                         Create a page called '{filter.trim()}'
@@ -1639,6 +1748,12 @@ export function DocsView() {
               </>
             ) : (
               <>
+                {newPending.length > 0 && (
+                  <div role="group" aria-label="Not live yet" style={{ paddingBottom: 6 }}>
+                    <div style={dirStyle}>Not live yet</div>
+                    {newPending.map(pendingButton)}
+                  </div>
+                )}
                 {overview && pageButton(overview, 14)}
                 {structure.topics
                   .map(({ topic, pages }) => ({ topic, pages: pages.filter((p) => p !== overview) }))
@@ -1718,6 +1833,15 @@ export function DocsView() {
                 >
                   What readers may see
                 </button>
+                <label style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 8, fontSize: 12, color: INK, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={approvalFirst} onChange={(e) => void changeApprovalFirst(e.target.checked)} />
+                  <span>
+                    Wiki edits need approval first
+                    <span style={{ display: 'block', fontSize: 11, color: MUTED }}>
+                      {approvalFirst ? 'A saved page waits on the Approvals page.' : 'Off: a saved page is live at once.'}
+                    </span>
+                  </span>
+                </label>
               </div>
             )}
           </WikiMore>
@@ -1750,21 +1874,30 @@ export function DocsView() {
             />
             </div>
           )}
-          {/* A proposed new page has no page of its own to say it on; gone once the page is there. */}
-          {proposed && proposed.baseSha === null && !docPaths.has(proposed.path) && (
-            <div role="status" style={{ ...bannerStyle, maxWidth: 860, boxSizing: 'border-box' }}>
-              <span>
-                Your new page was sent for review. It appears in the wiki once the change is merged.
-              </span>
-              <a href={proposed.url} target="_blank" rel="noreferrer" style={{ color: ACCENT, fontWeight: 600, textDecoration: 'none' }}>
-                View PR #{proposed.number} ↗
-              </a>
-              <button type="button" aria-label="Dismiss" onClick={() => setProposed(null)} style={linkButtonStyle}>
-                ×
+          {/* A new page that is not listed (yet) has no page of its own to say it on. */}
+          {proposed && proposed.baseSha === null && !docPaths.has(proposed.path) && savedBanner(proposed)}
+          {openPending ? (
+            <div style={{ maxWidth: 860 }}>
+              <button type="button" onClick={() => setSidePane(null)} style={{ ...linkButtonStyle, marginBottom: 12 }}>
+                ← {openPending.edit.created ? 'Back' : 'Back to the page'}
               </button>
+              <NotLiveBanner reason={openPending.edit.reason} by={openPending.edit.by} created={openPending.edit.created} url={openPending.pr.url} />
+              <div style={docHeaderStyle}>
+                <span style={{ fontFamily: 'Menlo, Monaco, monospace', fontSize: 12, color: MUTED }}>{openPending.path}</span>
+              </div>
+              {pendingText === null ? (
+                <Placeholder title="Loading…" body="" />
+              ) : 'error' in pendingText ? (
+                <Placeholder title="Could not open the waiting text" body={pendingText.error} />
+              ) : (
+                <article className="mb-md" aria-label="Waiting text">
+                  <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
+                    {pendingText.text}
+                  </Markdown>
+                </article>
+              )}
             </div>
-          )}
-          {showPeople && mapId ? (
+          ) : showPeople && mapId ? (
             <PeoplePane mapId={mapId} onBack={() => setShowPeople(false)} links={decisionLinks} />
           ) : showTopics && mapId ? (
             <div style={{ maxWidth: 860 }}>
@@ -1848,25 +1981,18 @@ export function DocsView() {
                   }}
                 />
                 {/* Our own page landing under the open editor is not a clash to report while it is being sent. */}
-                {!saving && <NewPagePathProblem path={edit.path} docPaths={docPaths} onOpen={select} />}
+                {!saving && <NewPagePathProblem path={edit.path} docPaths={takenPaths} onOpen={openTaken} />}
               </div>
               {editor}
             </>
           ) : doc && doc.path === selected ? (
             <>
-              {proposed && proposed.baseSha !== null && proposed.path === doc.path && (
-                <div role="status" style={bannerStyle}>
-                  <span>
-                    Pull request #{proposed.number} opened — the change lands on {list.repo.branch} when it is merged.
-                  </span>
-                  <a href={proposed.url} target="_blank" rel="noreferrer" style={{ color: ACCENT, fontWeight: 600, textDecoration: 'none' }}>
-                    View PR ↗
-                  </a>
-                  <button type="button" aria-label="Dismiss" onClick={() => setProposed(null)} style={linkButtonStyle}>
-                    ×
-                  </button>
-                </div>
-              )}
+              {proposed && proposed.path === doc.path && savedBanner(proposed)}
+              {pending
+                .filter((c) => c.path === doc.path)
+                .map((c) => (
+                  <NotLiveBanner key={c.id} reason={c.edit.reason} by={c.edit.by} created={false} url={c.pr.url} onRead={() => showPending(c.id)} />
+                ))}
               {hiddenHere && (
                 <div role="note" aria-label="Readers don't see this" style={{ ...bannerStyle, background: '#f8fafc', borderColor: HAIRLINE }}>
                   <span>

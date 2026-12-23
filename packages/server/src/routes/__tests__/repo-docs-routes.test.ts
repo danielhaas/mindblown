@@ -45,9 +45,10 @@ vi.mock('../../services/repoDocs.js', () => {
 // The docs routes go through the topics layer; what it adds is tested in wiki-topics-routes.pglite.test.ts.
 vi.mock('../../services/wikiTopics.js', () => ({
   listDocsWithTopics: mocks.listRepoDocs,
-  proposeDocWithTopic: mocks.proposeRepoDocEdit,
   WikiTopicError: class WikiTopicError extends Error {},
 }));
+// What becomes of a save is tested in wiki-edits-routes.pglite.test.ts.
+vi.mock('../../services/wikiEdits.js', () => ({ saveWikiEdit: mocks.proposeRepoDocEdit }));
 vi.mock('../../services/repoCode.js', () => ({ readRepoFile: mocks.readRepoFile, searchRepo: mocks.searchRepo }));
 vi.mock('../../ai/policy.js', () => {
   class AiPolicyError extends Error {
@@ -143,14 +144,14 @@ describe('POST /api/maps/:id/docs/propose (#552)', () => {
     expect(mocks.proposeRepoDocEdit).not.toHaveBeenCalled();
   });
 
-  it('an editor gets 201 with the PR; the service gets the fields and the proposer name', async () => {
+  it('an editor gets 201 with the PR; the service gets the fields, who saved it and whether from a web session', async () => {
     mocks.permission = 'edit';
     const result = { path: 'docs/a.md', branch: 'mindblown/docs-a-x', commitSha: 'c1', pullRequest: { number: 3, url: 'u' } };
     mocks.proposeRepoDocEdit.mockResolvedValue(result);
     const res = await (await buildApp()).inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: body });
     expect(res.statusCode).toBe(201);
     expect(res.json()).toEqual(result);
-    expect(mocks.proposeRepoDocEdit).toHaveBeenCalledWith('m1', body, 'name-of-user-1');
+    expect(mocks.proposeRepoDocEdit).toHaveBeenCalledWith('m1', body, { userId: 'user-1', webSession: false });
   });
 
   it('hands on the topic of a new page; one that is not a string is a 400', async () => {
@@ -161,7 +162,7 @@ describe('POST /api/maps/:id/docs/propose (#552)', () => {
     expect((await app.inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: { ...page, topicId: 1 } })).statusCode).toBe(400);
     expect(mocks.proposeRepoDocEdit).not.toHaveBeenCalled();
     expect((await app.inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: page })).statusCode).toBe(201);
-    expect(mocks.proposeRepoDocEdit).toHaveBeenCalledWith('m1', page, 'name-of-user-1');
+    expect(mocks.proposeRepoDocEdit).toHaveBeenCalledWith('m1', page, { userId: 'user-1', webSession: false });
   });
 
   it('validates the body', async () => {
@@ -185,7 +186,7 @@ describe('POST /api/maps/:id/docs/propose (#552)', () => {
     expect(mocks.proposeRepoDocEdit).not.toHaveBeenCalled();
     const res = await app.inject({ method: 'POST', url: '/api/maps/m1/docs/propose', payload: { ...body, baseSha: null } });
     expect(res.statusCode).toBe(201);
-    expect(mocks.proposeRepoDocEdit).toHaveBeenCalledWith('m1', { ...body, baseSha: null }, 'name-of-user-1');
+    expect(mocks.proposeRepoDocEdit).toHaveBeenCalledWith('m1', { ...body, baseSha: null }, { userId: 'user-1', webSession: false });
   });
 
   it('a viewer cannot create a page', async () => {

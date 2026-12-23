@@ -23,6 +23,8 @@ import {
   removeDocSection,
   scanDocText,
   validateDocChangeInput,
+  WIKI_EDIT_NEEDS_APPROVAL,
+  wikiEditHold,
   withinDocChangeLimit,
 } from '../askDocs.js';
 import { parseShowcaseAnswer } from '../showcaseAsk.js';
@@ -34,6 +36,18 @@ const DRAFT = {
   body: 'The server registers its routes in `packages/server/src/index.ts`.',
   sources: ['packages/server/src/index.ts'],
 };
+
+describe('a page saved in the Wiki tab', () => {
+  const hold = (path: string, over: Partial<Parameters<typeof wikiEditHold>[0]> = {}) => wikiEditHold({ path, byPerson: true, needsApproval: false, ...over });
+  it('goes live at once: a page under docs/, saved by a person, on a map without the setting', () => {
+    expect(hold('docs/ops/servers.md')).toBeNull();
+    expect(hold('docs/servers.md', { needsApproval: true })).toBe(WIKI_EDIT_NEEDS_APPROVAL);
+    expect(hold('docs/servers.md', { byPerson: false })).toMatch(/agent or an API key/);
+  });
+  it('a file outside docs/, or one agents work by, waits for a person', () => {
+    for (const path of ['README.md', 'CLAUDE.md', '.claude/agents/a.md', 'docs/CLAUDE.md', 'docs/ops/AGENTS.md']) expect(hold(path)).toMatch(/only wiki pages under docs\//);
+  });
+});
 
 describe('isDocsMarkdownPath', () => {
   it('only markdown under docs/', () => {

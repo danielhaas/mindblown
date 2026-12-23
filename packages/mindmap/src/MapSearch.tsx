@@ -51,6 +51,8 @@ export interface MapSearchProps {
   onShowAll?: (kind: SearchKind, query: string, ids: string[]) => void;
   /** Absent: no edit permission. */
   onCreatePage?: (title: string) => void;
+  /** A new wiki page that is saved but not live yet, by its waiting change (the server lists those to editors only). */
+  onOpenWaitingPage?: (changeId: string) => void;
   /** Absent: no Ask on this map. */
   onAsk?: (text: string) => void;
   /** Rows after the results (the palette's commands). */
@@ -79,6 +81,7 @@ function OpenMapSearch({
   onOpenTicket,
   onShowAll,
   onCreatePage,
+  onOpenWaitingPage,
   onAsk,
   moreRows = [],
   onQueryChange,
@@ -173,12 +176,13 @@ function OpenMapSearch({
   const nothingExact = settled && groups.every((g) => g.close);
   const rows: SearchRow[] = [
     ...groups.filter((g) => !g.close).flatMap(groupRows),
+    ...search.waitingPages.map((c): SearchRow => ({ key: `waiting-${c.id}`, section: 'Wiki pages not live yet', label: c.edit.title, detail: c.edit.reason, run: () => onOpenWaitingPage?.(c.id) })),
     ...moreRows.filter((r) => r.strong),
     ...groups.filter((g) => g.close).flatMap(groupRows),
   ];
   // Both live in the wiki: without a readable repository there is no page to add and no Ask box.
   if (nothingExact && search.wiki === 'ready') {
-    if (onCreatePage) rows.push({ key: 'create-page', section: 'Not what you are looking for?', label: `Create a page called '${text}'`, run: () => onCreatePage(text) });
+    if (onCreatePage && search.waitingPages.length === 0) rows.push({ key: 'create-page', section: 'Not what you are looking for?', label: `Create a page called '${text}'`, run: () => onCreatePage(text) });
     if (onAsk) rows.push({ key: 'ask', section: 'Not what you are looking for?', label: `Ask '${text}'`, run: () => onAsk(text) });
   }
   const shown = new Set(rows.map((r) => r.key));

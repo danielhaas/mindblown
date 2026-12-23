@@ -4,7 +4,8 @@
  *   GET /api/maps/:id/docs                 → the markdown files on the default branch, with the map's wiki topics (services/wikiTopics)
  *   GET /api/maps/:id/docs/file?path=      → one of them, as text
  *   GET /api/maps/:id/docs/image?path=     → an image a doc embeds by relative path
- *   POST /api/maps/:id/docs/propose        → branch + commit + PR with an edited doc (#552), or a new one (baseSha: null)
+ *   POST /api/maps/:id/docs/propose        → branch + commit + PR with an edited doc (#552), or a new one (baseSha: null);
+ *                                            a person's save in the Wiki tab is merged at once (services/wikiEdits), `live` says so
  *   GET /api/maps/:id/repo/file?path=&offset=&limit=  → lines of any text file (read_repo_file)
  *   GET /api/maps/:id/repo/search?q=&pathGlob=        → matching lines (search_repo)
  *
@@ -24,9 +25,10 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { guardMapRoutes } from '../lib/mapAccess.js';
 import { AiPolicyError } from '../ai/policy.js';
 import { readRepoFile, searchRepo } from '../services/repoCode.js';
-import { proposerName, readerVisibilityView, readRepoDoc, readRepoImage, RepoDocsError } from '../services/repoDocs.js';
+import { readerVisibilityView, readRepoDoc, readRepoImage, RepoDocsError } from '../services/repoDocs.js';
 import { ReaderVisibilityError, saveReaderVisibility } from '../services/readerVisibility.js';
-import { listDocsWithTopics, proposeDocWithTopic, WikiTopicError } from '../services/wikiTopics.js';
+import { saveWikiEdit } from '../services/wikiEdits.js';
+import { listDocsWithTopics, WikiTopicError } from '../services/wikiTopics.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
 
@@ -157,7 +159,9 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
         return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'topicId is an optional topic id, for a new page' } });
       }
       try {
-        const res = await proposeDocWithTopic(req.params.id, { path, text, baseSha: base, message, topicId }, await proposerName(req.userId!));
+        // From how the request was authenticated, never from the body: an agent's edit waits for a person.
+        const webSession = req.authSource === 'jwt' && req.actor === 'person';
+        const res = await saveWikiEdit(req.params.id, { path, text, baseSha: base, message, topicId }, { userId: req.userId!, webSession });
         return reply.status(201).send(res);
       } catch (err) {
         return sendError(reply, err);

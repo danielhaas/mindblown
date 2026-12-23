@@ -238,6 +238,8 @@ export interface UpdateMapInput {
   docDriftSweep?: boolean;
   /** Fill the docs with the first showcase draft (Showcase 16). */
   docsFill?: boolean;
+  /** Wiki edits wait for approval. Admin only, checked by the callers (services/mapRepoBinding `authorizeWikiApprovalChange`). */
+  wikiEditsNeedApproval?: boolean;
   /** Daily self-check auto-fixes per rule (core LintAutoFix) — full replacement. */
   lintAutoFix?: LintAutoFix;
   /**
@@ -342,6 +344,7 @@ export async function updateMap(
   if (typeof input.aiBriefDrafts === 'boolean') updates.aiBriefDrafts = input.aiBriefDrafts;
   if (typeof input.docDriftSweep === 'boolean') updates.docDriftSweep = input.docDriftSweep;
   if (typeof input.docsFill === 'boolean') updates.docsFill = input.docsFill;
+  if (typeof input.wikiEditsNeedApproval === 'boolean') updates.wikiEditsNeedApproval = input.wikiEditsNeedApproval;
   if (input.lintAutoFix !== undefined) updates.lintAutoFix = sanitizeLintAutoFix(input.lintAutoFix);
   // CI access was granted for one repo; another repo may hold secrets.
   if (typeof input.fleetCanEditCi === 'boolean') updates.fleetCanEditCi = input.fleetCanEditCi;

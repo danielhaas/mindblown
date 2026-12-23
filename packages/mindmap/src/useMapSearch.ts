@@ -1,8 +1,9 @@
 import { useDeferredValue, useEffect, useMemo, useState, type RefObject } from 'react';
-import { indexWiki, type Node, type WikiPageLink } from '@mindblown/core';
+import { indexWiki, type Node, type WaitingDocChange, type WikiPageLink } from '@mindblown/core';
 import * as api from './api.js';
 import { collectFileRows, type FileRow } from './files.js';
 import { indexFiles, indexTickets, searchGroups, type SearchGroup, type SearchKind } from './mapSearch.js';
+import { pendingPageHits, type PendingEdit } from './WikiWaiting.js';
 import { readPageTexts, searchablePages, topicNames, wikiOf, type PageTexts } from './wikiTexts.js';
 
 /** 'none': no repository is connected, so the map has no wiki. */
@@ -16,6 +17,8 @@ interface WikiPages {
   status: WikiStatus;
   pages: Array<WikiPageLink & { text: string | null }>;
   topics: Map<string, string>;
+  /** Editors only: what is saved but not live yet. */
+  waiting: WaitingDocChange[];
 }
 
 export interface MapSearch {
@@ -23,6 +26,8 @@ export interface MapSearch {
   /** What the groups were searched for: follows the typed text a moment later. */
   query: string;
   wiki: WikiStatus;
+  /** New wiki pages that match but are not live yet. */
+  waitingPages: PendingEdit[];
   pageText: (path: string) => string | null;
   /** Its wiki topic's name; undefined when it has none. */
   pageTopic: (path: string) => string | undefined;
@@ -68,14 +73,14 @@ export function useMapSearch({
     setLoaded(null);
     void (async () => {
       try {
-        const list = await api.listRepoDocs(mapId);
+        const [list, waiting] = await Promise.all([api.listRepoDocs(mapId), api.listWaitingDocChanges(mapId).catch(() => [])]);
         const texts = await readPageTexts(mapId, list.docs, kept.current?.mapId === mapId ? kept.current.texts : new Map(), () => cancelled);
         if (!texts) return;
         kept.current = { mapId, texts };
         const found = wikiOf(list, texts);
-        setLoaded({ mapId, status: 'ready', pages: searchablePages(found, texts), topics: topicNames(found) });
+        setLoaded({ mapId, status: 'ready', pages: searchablePages(found, texts), topics: topicNames(found), waiting });
       } catch (err) {
-        if (!cancelled) setLoaded({ mapId, status: err instanceof api.ApiError && err.code === 'NO_REPO' ? 'none' : 'error', pages: [], topics: new Map() });
+        if (!cancelled) setLoaded({ mapId, status: err instanceof api.ApiError && err.code === 'NO_REPO' ? 'none' : 'error', pages: [], topics: new Map(), waiting: [] });
       }
     })();
     return () => {
@@ -91,8 +96,11 @@ export function useMapSearch({
   const indexes = useMemo(() => ({ pages: pageIndex, files: fileIndex, tickets: ticketIndex }), [pageIndex, fileIndex, ticketIndex]);
   const groups = useMemo(() => (query ? searchGroups(indexes, query, all) : []), [indexes, query, all]);
 
+  const waitingPages = useMemo(() => pendingPageHits(wiki?.waiting ?? [], query), [wiki, query]);
+
   return {
     groups,
+    waitingPages,
     query: started ? query : '',
     wiki: wiki?.status ?? 'loading',
     pageText: (path) => wiki?.pages.find((p) => p.path === path)?.text ?? null,

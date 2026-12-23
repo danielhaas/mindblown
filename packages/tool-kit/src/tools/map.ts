@@ -226,6 +226,10 @@ export const updateMapTool = defineTool({
       .boolean()
       .optional()
       .describe("Fill the docs (default true for maps created from Showcase 16 on, false before): the map's first showcase draft (draft_showcase) also puts a \"Fill the docs\" ticket on the map. The fleet checks the repo's markdown for six reference pages (overview, architecture with a mermaid diagram, API, data model, setup-run-test, glossary) and writes only the missing or thin ones from the code, each citing its source files; MindBlown checks the PR like an Ask doc change and merges it on its own when the check passes. false: the first draft does not fill the docs (fill_docs can still start one)."),
+    wikiEditsNeedApproval: z
+      .boolean()
+      .optional()
+      .describe("Wiki edits need approval first (default false). false: what a person with edit permission saves in the Wiki tab (a page under docs/) goes live at once, merged from its own PR. true: it waits on the Approvals page until a person merges it. Edits by agents and API keys (propose_doc_edit) always wait, whatever this says. Only map admins can change it."),
     lintAutoFix: z
       .record(z.enum(LINT_AUTO_RULES as [LintRuleId, ...LintRuleId[]]), z.boolean())
       .optional()
@@ -308,7 +312,7 @@ export const updateMapTool = defineTool({
       .optional()
       .describe('Who may run the fleet on this map (#491), REPLACE mode — send the whole policy; null goes back to the defaults. A ticket\'s reporter decides its level: trusted (on the lists, or reporter unknown) runs fully automatic and is the only work ever deployed automatically; known and external follow their dispatch ("auto" | "approval") and merge ("auto" | "pr-only") knobs. Safe default for both: approval + pr-only. Needs admin on the map.'),
   },
-  handler: async (backend, { mapId, name, description, wipLimit, projectStartDate, hoursPerDay, workerCount, focusFactor, maxActiveClaims, dispatchGate, dispatchPolicy, profilePolicy, fleetId, fleetShare, fleetCanEditCi, productId, autoImportNewIssues, aiPolicy, aiEstimateDrafts, aiBriefDrafts, docDriftSweep, docsFill, lintAutoFix, holidayJurisdiction, holidayOverrides, workers, deployProbe, phases, archived, setupCompleted, trustPolicy, mergeRisk }) => {
+  handler: async (backend, { mapId, name, description, wipLimit, projectStartDate, hoursPerDay, workerCount, focusFactor, maxActiveClaims, dispatchGate, dispatchPolicy, profilePolicy, fleetId, fleetShare, fleetCanEditCi, productId, autoImportNewIssues, aiPolicy, aiEstimateDrafts, aiBriefDrafts, docDriftSweep, docsFill, wikiEditsNeedApproval, lintAutoFix, holidayJurisdiction, holidayOverrides, workers, deployProbe, phases, archived, setupCompleted, trustPolicy, mergeRisk }) => {
     const fields: {
       name?: string;
       description?: string | null;
@@ -331,6 +335,7 @@ export const updateMapTool = defineTool({
       aiBriefDrafts?: boolean;
       docDriftSweep?: boolean;
       docsFill?: boolean;
+      wikiEditsNeedApproval?: boolean;
       lintAutoFix?: Partial<Record<LintRuleId, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };
@@ -363,6 +368,7 @@ export const updateMapTool = defineTool({
     if (aiBriefDrafts !== undefined) fields.aiBriefDrafts = aiBriefDrafts;
     if (docDriftSweep !== undefined) fields.docDriftSweep = docDriftSweep;
     if (docsFill !== undefined) fields.docsFill = docsFill;
+    if (wikiEditsNeedApproval !== undefined) fields.wikiEditsNeedApproval = wikiEditsNeedApproval;
     if (lintAutoFix !== undefined) fields.lintAutoFix = lintAutoFix;
     if (holidayJurisdiction !== undefined) fields.holidayJurisdiction = holidayJurisdiction;
     if (holidayOverrides !== undefined) fields.holidayOverrides = holidayOverrides;

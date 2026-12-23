@@ -49,9 +49,11 @@ export interface DocChange {
    * ask: "Add this to the docs" under an answer (Showcase 15); fill: a page of a docs fill the fleet wrote (Showcase 16, docsFill.ts);
    * wrong: "This is wrong" on a wiki paragraph that misdescribes the code — the paragraph replaced (Wiki 4/5);
    * proposal: the docs update when a reader's proposal shipped, with the credit line (Contributions 5/5) —
-   * a change proposal's paragraph replaced, an addition's section written.
+   * a change proposal's paragraph replaced, an addition's section written;
+   * edit: a page somebody edited or created whole and whose PR did not merge at once (server services/wikiEdits.ts) —
+   * `heading` is the page's title, `topic` the change summary, `section` empty. Only in the waiting lists.
    */
-  source: 'ask' | 'fill' | 'wrong' | 'proposal';
+  source: 'ask' | 'fill' | 'wrong' | 'proposal' | 'edit';
   /** Who asked (user id); null when the account is gone, and for a fill. */
   askedBy: string | null;
   askedByName: string | null;
@@ -134,6 +136,24 @@ export function isDocsMarkdownPath(path: string): boolean {
   if (path.toLowerCase() === SHOWCASE_DRAFT_PATH) return false;
   if (!/^docs\/[\w.\-/]+\.(md|markdown)$/i.test(path)) return false;
   return path.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..' && !seg.startsWith('.'));
+}
+
+/** What a person's save in the Wiki tab says while the map asks for approval first. */
+export const WIKI_EDIT_NEEDS_APPROVAL = 'waits for approval';
+
+/**
+ * Why a wiki edit is not merged at once, or null when it is. Not
+ * docChangeMergeDecision: that one is for text an AI wrote. What a person
+ * writes is not judged here, so a page full of internal addresses goes live
+ * (and stays hidden from readers by the map's reader visibility).
+ */
+export function wikiEditHold(edit: { path: string; byPerson: boolean; needsApproval: boolean }): string | null {
+  if (!edit.byPerson) return 'it came from an agent or an API key, so a person has to merge it';
+  // A CLAUDE.md steers agents wherever it is, under docs/ too.
+  if (!isDocsMarkdownPath(edit.path) || /(^|\/)(claude|agents)(\.local)?\.md$/i.test(edit.path)) {
+    return 'only wiki pages under docs/ go live at once, so a person has to merge this file';
+  }
+  return edit.needsApproval ? WIKI_EDIT_NEEDS_APPROVAL : null;
 }
 
 function jsonObject(raw: string): Record<string, unknown> | null {
@@ -625,12 +645,14 @@ export function docChangeLabel(change: Pick<DocChange, 'path' | 'heading' | 'cre
       ? `a paragraph ${change.heading ? `of "${change.heading}" ` : ''}in ${change.path} fixed`
       : change.created
         ? `${change.path} (new)`
-        : `"${change.heading}" in ${change.path}`;
+        : change.source === 'edit'
+          ? change.path
+          : `"${change.heading}" in ${change.path}`;
   const who =
     change.source === 'fill'
       ? ', filled from the code'
       : change.askedByName
-        ? `, ${change.source === 'wrong' ? 'marked wrong' : change.source === 'proposal' ? 'after a suggestion' : 'asked'} by ${change.askedByName}`
+        ? `, ${change.source === 'wrong' ? 'marked wrong' : change.source === 'proposal' ? 'after a suggestion' : change.source === 'edit' ? (change.created ? 'written' : 'edited') : 'asked'} by ${change.askedByName}`
         : '';
   return `${what}${who}${change.pr ? ` — PR #${change.pr.number}` : ''}`;
 }
@@ -669,6 +691,23 @@ export interface WaitingDocChange {
   /** A "This is wrong" fix: the paragraph it replaces (the marker sits on it). Null: the page as a whole. */
   quote: string | null;
   pr: { number: number; url: string };
+  /** source 'edit' only, and only for people who can edit the map: "Saved, not live yet: <reason>". */
+  edit?: {
+    /** The page's title in the waiting text. */
+    title: string;
+    /** The page is new: it is not in the wiki until this is merged. */
+    created: boolean;
+    reason: string;
+    /** Who saved it; null when the account is gone. */
+    by: string | null;
+  };
+}
+
+/** GET /api/maps/:id/docs/waiting-changes/:changeId — the page as it will be once the change is live (edit). */
+export interface WaitingDocText {
+  id: string;
+  path: string;
+  text: string;
 }
 
 /** Waiting doc changes grouped by PR, oldest PR first; rows without a PR are left out. */

@@ -338,6 +338,16 @@ describe('update_map tool — lintAutoFix', () => {
   });
 });
 
+describe('update_map tool — wikiEditsNeedApproval', () => {
+  it('forwards the switch, off included', async () => {
+    const recorder = makeRecordingBackend();
+    for (const on of [true, false]) {
+      await updateMapTool.handler(recorder.backend, z.object(updateMapTool.schema).parse({ mapId: 'm1', wikiEditsNeedApproval: on }) as never);
+      expect(recorder.lastUpdate?.fields).toEqual({ wikiEditsNeedApproval: on });
+    }
+  });
+});
+
 // Personal leave (#664): who does the map's work, through the MCP surface.
 describe('update_map tool — workers', () => {
   it('forwards the workers list to the backend', async () => {

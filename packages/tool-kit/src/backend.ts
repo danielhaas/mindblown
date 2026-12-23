@@ -591,6 +591,8 @@ export interface ToolBackend {
       aiBriefDrafts?: boolean;
       docDriftSweep?: boolean;
       docsFill?: boolean;
+      /** Admin only: wiki edits by people wait for approval instead of going live at once. */
+      wikiEditsNeedApproval?: boolean;
       lintAutoFix?: Partial<Record<string, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };
@@ -1100,6 +1102,10 @@ export interface ProposeDocEditResult {
   branch: string;
   commitSha: string;
   pullRequest: { number: number; url: string };
+  /** True: merged, readers see it now. False: the PR waits (`reason`). Absent from older servers, which never merged. */
+  live?: boolean;
+  /** Why it is not live yet, in plain words. */
+  reason?: string;
 }
 
 // ── Repo code (read-only, behind the map's AI policy) ──────────────

@@ -273,11 +273,24 @@ The **Wiki** view opens on a start page: the map's name and the first sentence o
 
 The page is generated, so there is nothing to maintain. **Home** at the top of the sidebar leads back to it. A link to a page or a section still opens that page directly. The overview document is a normal page, first in the sidebar.
 
+### Editing wiki pages
+
+With edit permission, open a page and click **Edit**, or click **New page**. **Save** puts the text live at once: everyone who can read the page sees it, and a new page is in the sidebar and in the search. The repository keeps a record of every save; **View change** opens it. If someone else changed the page while you were writing, nothing is saved, your text stays in the editor, and you are told so.
+
+Sometimes a save cannot go live yet, for example while the repository's checks are running. The page then says **Saved, not live yet** with the reason, also after a reload and for every other editor, and **Read the waiting text** shows what was saved. A new page that waits is listed under **Not live yet** in the sidebar. MindBlown keeps trying for an hour; after that a person merges it on the Approvals page. People who can only view the map do not see waiting changes.
+
+Two kinds of save always wait for a person:
+
+- a file outside `docs/` (such as the README), and any `CLAUDE.md` or `AGENTS.md`
+- an edit by an AI agent or with an API key (`propose_doc_edit`)
+
+To have every save looked at first, a map admin turns on **More > Wiki edits need approval first**, or sets `wikiEditsNeedApproval` with the `update_map` MCP tool. It is off by default. Saves then wait on the Approvals page.
+
 ### Grouping wiki pages by topic
 
 The Wiki sidebar can group its pages by topic instead of by folder. Each map has its own topics, in its own order; no file in the repository is moved or changed. With edit permission, open **More > Edit topics** to add, rename, reorder or delete them. Deleting a topic never deletes a page: its pages move to **Not sorted yet** at the end of the sidebar.
 
-- A page has one topic or none. Change it at the top of the page itself. **New page** asks for it too; it applies once the page is merged.
+- A page has one topic or none. Change it at the top of the page itself. **New page** asks for it too; it applies once the page is live.
 - **Suggest topics** lets the map's AI read the title and start of every page without a topic and propose one. You see all of it at once, change what you like, then approve or drop it. Nothing changes before you approve. With AI off, everything else works by hand.
 - A renamed file counts as a new page: it shows under **Not sorted yet**.
 - AI agents use the `list_wiki_topics`, `set_page_topic` and `edit_wiki_topics` MCP tools. Suggesting and approving stay in the app.

@@ -71,13 +71,14 @@ describe('list_docs / read_doc', () => {
       readRepoDoc: async () => ({ path: 'README.md', sha: 'a', size: 5, text: '# Hi\n', utf8: true, webUrl: 'u' }),
       proposeRepoDocEdit: async (mapId: string, input: unknown) => {
         calls.push([mapId, input]);
-        return { path: 'README.md', branch: 'mindblown/docs-readme-x', commitSha: 'c0ffee1234', pullRequest: { number: 12, url: 'https://github.com/o/r/pull/12' } };
+        return { path: 'README.md', branch: 'mindblown/docs-readme-x', commitSha: 'c0ffee1234', pullRequest: { number: 12, url: 'https://github.com/o/r/pull/12' }, live: false, reason: 'it came from an agent' };
       },
     } as unknown as ToolBackend;
     const out = await proposeDocEditTool.handler(backend, { mapId: 'm', path: 'README.md', text: '# Hi\n', baseSha: 'a' });
     expect(calls).toEqual([['m', { path: 'README.md', text: '# Hi\n', baseSha: 'a', message: undefined }]]);
     expect(out).toContain('Opened PR #12 for README.md: https://github.com/o/r/pull/12');
     expect(out).toContain('branch mindblown/docs-readme-x · commit c0ffee1');
+    expect(out).toContain('Not live yet: it came from an agent.');
   });
 
   it('propose_doc_edit with baseSha null creates a page: nothing is read first, null reaches the backend', async () => {

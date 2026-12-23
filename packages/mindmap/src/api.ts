@@ -92,7 +92,7 @@ import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindbl
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
 import type { WikiBookmark, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
-import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
+import type { DocPrDecision, WaitingDocChange, WaitingDocPrList, WaitingDocText } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
 
@@ -1857,6 +1857,11 @@ export function decideDocPr(mapId: string, prNumber: number, decision: 'merge' |
 /** One map's doc changes whose PR waits — the wiki's "a fix is waiting" marker (view). */
 export async function listWaitingDocChanges(mapId: string): Promise<WaitingDocChange[]> {
   return (await request<{ items: WaitingDocChange[] }>(`/api/maps/${mapId}/docs/waiting-changes`)).items;
+}
+
+/** The page's text in a wiki edit that is not live yet (edit). */
+export function readWaitingDocText(mapId: string, changeId: string): Promise<WaitingDocText> {
+  return request<WaitingDocText>(`/api/maps/${mapId}/docs/waiting-changes/${changeId}`);
 }
 
 /** Several proposals of one map at once: merge into one target, decline with one reason, or spam (edit). */
@@ -3732,11 +3737,11 @@ export function readRepoDoc(mapId: string, path: string): Promise<RepoDocText> {
   return request<RepoDocText>(`/api/maps/${mapId}/docs/file?path=${encodeURIComponent(path)}`);
 }
 
-/** #552 — branch + commit + PR; never the default branch. 409 CONFLICT when the doc moved on since `baseSha`. `baseSha: null` = a new page, with its `topicId` if it has one; 409 EXISTS when one is there. */
+/** #552 — branch + commit + PR, merged at once when `live`; else `reason` says why it waits. 409 CONFLICT when the doc moved on since `baseSha`. `baseSha: null` = a new page, with its `topicId` if it has one; 409 EXISTS when one is there. */
 export function proposeRepoDocEdit(
   mapId: string,
   input: { path: string; text: string; baseSha: string | null; message?: string; topicId?: string },
-): Promise<{ path: string; branch: string; commitSha: string; pullRequest: { number: number; url: string } }> {
+): Promise<{ path: string; branch: string; commitSha: string; pullRequest: { number: number; url: string }; live?: boolean; reason?: string }> {
   return request(`/api/maps/${mapId}/docs/propose`, { method: 'POST', body: JSON.stringify(input) });
 }
 

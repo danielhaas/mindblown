@@ -315,6 +315,7 @@ export function CommandPalette({ open, onClose, onFitToScreen, onZoomIn, onZoomO
         requestFromSearch({ view: 'list', action: 'filter', query: text, ids });
       }}
       onCreatePage={canEdit ? (title) => requestFromSearch({ view: 'wiki', action: 'new-page', title }) : undefined}
+      onOpenWaitingPage={(id) => requestFromSearch({ view: 'wiki', action: 'waiting-page', id })}
       onAsk={ai.chat ? (text) => requestFromSearch({ view: 'wiki', action: 'ask', text }) : undefined}
       moreRows={[...relatedRows, ...commandRows]}
     />

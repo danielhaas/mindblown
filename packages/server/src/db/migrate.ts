@@ -2411,5 +2411,9 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── Wiki edits go live at once ──────────────────────────────────
+  // On = what a person saves in the Wiki tab waits for approval first.
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS wiki_edits_need_approval BOOLEAN NOT NULL DEFAULT FALSE`);
+
   console.log('[db] Migrations complete.');
 }

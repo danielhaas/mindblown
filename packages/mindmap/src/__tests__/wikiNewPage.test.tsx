@@ -65,6 +65,8 @@ beforeEach(() => {
     branch: 'b',
     commitSha: 'c',
     pullRequest: { number: 7, url: 'https://f/o/r/pull/7' },
+    live: false,
+    reason: 'waits for approval',
   }));
   signInAs('edit');
 });
@@ -95,7 +97,7 @@ describe('Wiki tab — New page', () => {
     expect(newPageButton()).toBeNull();
   });
 
-  it('title → path, umlauts spelled out; the editor opens on the title and the PR creates the page', async () => {
+  it('title → path, umlauts spelled out; the editor opens on the title and saving sends the page', async () => {
     render(<DocsView />);
     await screen.findByRole('heading', { name: /Navy/ });
     fireEvent.click(newPageButton()!);
@@ -105,13 +107,13 @@ describe('Wiki tab — New page', () => {
 
     const box = editorBox('docs/server-uebersicht.md');
     expect(box.value).toBe('# Server-Übersicht\n\n');
-    const send = screen.getByRole('button', { name: 'Propose page' }) as HTMLButtonElement;
+    const send = screen.getByRole('button', { name: 'Save page' }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
     fireEvent.change(box, { target: { value: '# Server-Übersicht\n\nweb-1\n' } });
     fireEvent.click(send);
-    const note = await screen.findByText(/appears in the wiki once the change is merged/);
+    const note = await screen.findByRole('status', { name: 'Not live yet' });
     expect(proposeRepoDocEdit).toHaveBeenCalledWith('m1', { path: 'docs/server-uebersicht.md', text: '# Server-Übersicht\n\nweb-1\n', baseSha: null, message: undefined });
-    expect(within(note.parentElement!).getByRole('link').getAttribute('href')).toBe('https://f/o/r/pull/7');
+    expect(within(note).getByRole('link').getAttribute('href')).toBe('https://f/o/r/pull/7');
     // Back on the page read before.
     expect(screen.getByRole('heading', { name: /Navy/ })).toBeTruthy();
   });
@@ -157,14 +159,14 @@ describe('Wiki tab — New page', () => {
     fireEvent.change(editorBox('docs/runbook.md'), { target: { value: '# Runbook\n\nmine' } });
     proposeRepoDocEdit.mockRejectedValueOnce(new ApiError(409, "A page already exists at 'docs/Runbook.md' on main", 'EXISTS'));
     setRepo(['README.md', 'docs/Runbook.md', 'docs/servers.md']);
-    fireEvent.click(screen.getByRole('button', { name: 'Propose page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save page' }));
     await screen.findByText(/There is already a page at docs\/Runbook\.md/);
     expect(screen.getByRole('button', { name: 'Open the existing page' })).toBeTruthy();
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(editorBox('docs/runbook.md').value).toBe('# Runbook\n\nmine');
     fireEvent.change(screen.getByLabelText('Saved as'), { target: { value: 'docs/runbook-ops.md' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Propose page' }));
-    await screen.findByText(/appears in the wiki once the change is merged/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save page' }));
+    await screen.findByRole('status', { name: 'Not live yet' });
     expect(proposeRepoDocEdit).toHaveBeenLastCalledWith('m1', expect.objectContaining({ path: 'docs/runbook-ops.md', baseSha: null, text: '# Runbook\n\nmine' }));
   });
 
