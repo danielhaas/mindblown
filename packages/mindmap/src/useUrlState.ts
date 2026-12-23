@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMindmapStore, type ActiveView } from './store.js';
+import { useMindmapStore, viewPickCount, type ActiveView } from './store.js';
 import {
   EMPTY_URL_STATE,
   isNavChange,
@@ -20,11 +20,13 @@ import {
  * Owns three flows:
  *
  * 1. **Hydrate** — once, after auth: read the URL, load the map it names,
- *    then apply the rest *after* the load resolves. Ordering matters:
+ *    then apply the rest the moment the load resolves. Ordering matters:
  *    `loadMap` resets focus, depth and selection, so applying first would
- *    be silently undone. The Wiki needs the map id only, so it opens
- *    before the map is in (`openWikiAhead`); what the reader did there
- *    meanwhile wins over the landing URL.
+ *    be silently undone; applying later would undo what the person did on
+ *    the map meanwhile. What is known only later (the access level's view,
+ *    which filter ids exist) never replaces something they picked.
+ *    The Wiki needs the map id only, so it opens before the map is in
+ *    (`openWikiAhead`); what the reader did there wins as well.
  * 2. **Mirror** — subscribe to the store and write changes back to the URL.
  *    Navigation (map / view / focus / node) pushes a history entry; lens
  *    adjustments (depth, filters) replace, so the back stack doesn't fill
@@ -94,20 +96,25 @@ function applyToStore(state: UrlState): void {
   s.setWikiProposal(state.proposal ?? null);
   s.setWikiChapter(state.chapter ?? null);
   s.setWikiDive(state.dive ?? null);
-  s.setMaxDepth(resolveDepth(state.depth));
+  applyFilters(state);
+  applyPlace(state);
+}
+
+function applyFilters(state: UrlState): void {
+  const s = useMindmapStore.getState();
   s.setActiveVersionFilter(state.version);
   s.setActiveCycleFilter(state.sprint);
   s.setActivePhaseFilter(state.phase);
   s.setReqVersionFilter(state.reqVersion);
   s.setReqVersionMode(state.reqVersionMode === 'exact' ? 'exact' : 'cumulative');
-  s.setFocusNode(state.focus);
-  s.selectNode(state.node);
 }
 
-/** The view on screen and where its wiki is, for a wiki that opened before its map was in. */
-function openWiki(): Pick<UrlState, 'view' | 'page' | 'at' | 'tour' | 'proposal' | 'chapter' | 'dive'> {
-  const { view, page, at, tour, proposal, chapter, dive } = readStoreUrlState();
-  return { view, page, at, tour, proposal, chapter, dive };
+/** Where on the map: what `loadMap` resets. */
+function applyPlace(state: UrlState): void {
+  const s = useMindmapStore.getState();
+  s.setMaxDepth(resolveDepth(state.depth));
+  s.setFocusNode(state.focus);
+  s.selectNode(state.node);
 }
 
 /** Load the sprint/version lists a filter id has to be validated against. */
@@ -129,6 +136,8 @@ export function useUrlState(): boolean {
   /** The landing URL is replaced, not pushed — no duplicate history entry. */
   const firstWrite = useRef(true);
   const hydrateStarted = useRef(false);
+  /** The landing URL is still being applied; Back/Forward meanwhile ends that. */
+  const hydrating = useRef(false);
   /** Set once a map has been opened, so auto-open doesn't fight hydration. */
   const mapClaimed = useRef(false);
   /** True while the map named in the landing URL is still loading, so the
@@ -169,6 +178,14 @@ export function useUrlState(): boolean {
 
       if (target.map) {
         mapClaimed.current = true;
+        hydrating.current = true;
+        const picks = viewPickCount();
+        // The person left the map, or opened another one: the landing URL no longer applies.
+        let left = false;
+        const unwatch = useMindmapStore.subscribe((s, before) => {
+          if (before.currentMapId === target.map && s.currentMapId !== target.map) left = true;
+        });
+        const stillHere = () => hydrating.current && !left && useMindmapStore.getState().currentMapId === target.map;
         try {
           const store = useMindmapStore.getState();
           let loading = true;
@@ -181,26 +198,55 @@ export function useUrlState(): boolean {
             const access = target.view ? null : await store.loadMapAccess(target.map!);
             return landingView(target.view, access?.permission ?? null, useMindmapStore.getState().viewRole, access?.ideaGiver === true);
           };
-          const openAhead = (view: ActiveView): boolean => {
-            if (view !== 'wiki' || !loading) return false;
+          let ahead = false;
+          const openAhead = (view: ActiveView): void => {
+            if (view !== 'wiki' || !loading || !hydrating.current) return;
             const { page, at, tour, proposal, chapter, dive } = target;
-            const open = store.openWikiAhead(target.map!, { wikiPage: page, wikiAt: at ?? null, wikiTour: tour, wikiProposal: proposal ?? null, wikiChapter: chapter ?? null, wikiDive: dive ?? null });
-            if (open) setRestoring(false);
-            return open;
+            ahead = store.openWikiAhead(target.map!, { wikiPage: page, wikiAt: at ?? null, wikiTour: tour, wikiProposal: proposal ?? null, wikiChapter: chapter ?? null, wikiDive: dive ?? null });
+            if (!ahead) return;
+            // The header is there from now on, and `loadMap` leaves the filters alone.
+            applyFilters(target);
+            setRestoring(false);
           };
-          const landed = landing().then((view) => ({ view, ahead: openAhead(view) }));
+          const landed = landing().then((view) => {
+            openAhead(view);
+            return view;
+          });
           await loaded;
           // A dead map id leaves currentMapId unset and an error on the
           // store — surface that rather than applying view state onto
           // nothing.
-          if (useMindmapStore.getState().currentMapId === target.map) {
-            const { view, ahead } = await landed;
+          if (stillHere()) {
+            // At once, before the person can do anything on the map. The
+            // version and sprint ids are checked below, once their lists are in.
+            const { version, sprint, reqVersion } = target;
+            const state = { ...validateUrlState(target, buildContext()), version, sprint, reqVersion };
+            if (ahead) {
+              applyPlace({ ...state, node: useMindmapStore.getState().selectedNodeId ?? state.node });
+            } else if (target.view) {
+              applyToStore(state);
+            } else {
+              applyFilters(state);
+              applyPlace(state);
+              const view = await landed;
+              if (stillHere() && viewPickCount() === picks) useMindmapStore.getState().setActiveView(view);
+            }
+          }
+          if (stillHere()) {
             await loadScopeLists();
-            applyToStore(validateUrlState({ ...target, view, ...(ahead ? openWiki() : {}) }, buildContext()));
+            // A filter on something the map doesn't have would hide every node.
+            if (stillHere()) applyFilters(validateUrlState(readStoreUrlState(), buildContext()));
           }
         } finally {
+          unwatch();
           setRestoring(false);
         }
+        // Back/Forward took over: the URL is already the one it went to.
+        if (!hydrating.current) {
+          firstWrite.current = false;
+          return;
+        }
+        hydrating.current = false;
       }
 
       suspended.current = false;
@@ -248,16 +294,19 @@ export function useUrlState(): boolean {
     const onPopState = () => {
       const target = parseUrlState(window.location.search);
       suspended.current = true;
+      const landing = hydrating.current;
+      hydrating.current = false;
 
       void (async () => {
         try {
           const store = useMindmapStore.getState();
-          if (target.map && target.map !== store.currentMapId) {
+          // `!currentMap`: only its wiki is open, the map itself still loading.
+          if (target.map && (target.map !== store.currentMapId || !store.currentMap)) {
             mapClaimed.current = true;
             await store.loadMap(target.map);
             if (useMindmapStore.getState().currentMapId !== target.map) return;
             await loadScopeLists();
-          } else if (!target.map && store.currentMapId) {
+          } else if (!target.map && (store.currentMapId || landing)) {
             store.closeMap();
           }
           applyToStore(validateUrlState(target, buildContext()));
