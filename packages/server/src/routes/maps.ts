@@ -8,6 +8,7 @@ import type { ScheduleConstraint, NodeId, Node as CoreNode, MindMap, TrustPolicy
 import * as mapDb from '../db/maps.js';
 import * as permDb from '../db/permissions.js';
 import * as fleetService from '../services/fleets.js';
+import { getMapRollups } from '../services/mapRollups.js';
 import * as productService from '../services/products.js';
 import { authorizeFleetCiChange, authorizeMapRepoBinding, authorizeWikiSettingsChange } from '../services/mapRepoBinding.js';
 import * as trustService from '../services/trustPolicy.js';
@@ -211,24 +212,9 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
     }
     const allMaps = await mapDb.listMapsForUser(userId);
 
-    // For each map, compute aggregate progress and health
-    const results = await Promise.all(
-      allMaps.map(async (m) => {
-        const data = await mapDb.getMap(m.id);
-        if (!data || data.nodes.length === 0) {
-          return { ...m, computedProgress: 0, healthSignal: 'on_track' as const };
-        }
-        const computed = computeTree(data.nodes, m.healthThreshold);
-        const rootComputed = computed.get(m.rootNodeId);
-        return {
-          ...m,
-          computedProgress: rootComputed?.computedProgress ?? 0,
-          healthSignal: rootComputed?.healthSignal ?? 'on_track',
-        };
-      }),
-    );
-
-    return reply.send(results);
+    // Aggregate progress and health of each map, without loading its nodes in full
+    const rollups = await getMapRollups(allMaps);
+    return reply.send(allMaps.map((m) => ({ ...m, ...rollups.get(m.id) })));
   });
 
   // ── GET /api/maps/:id — Get map with all nodes + computed fields
