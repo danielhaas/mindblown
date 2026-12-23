@@ -10,7 +10,7 @@
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
 import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -720,6 +720,11 @@ export interface ToolBackend {
   deleteWikiTopic(mapId: string, topicId: string): Promise<WikiTopic[]>;
   /** One page's topic, null = none — `PUT …/wiki/page-topic`. */
   setWikiPageTopic(mapId: string, path: string, topicId: string | null): Promise<{ path: string; topic: WikiTopic | null }>;
+  /**
+   * "Propose a structure" — `POST …/wiki/topic-suggestion { structure: true }`: the map's AI proposes what the map has none of
+   * (topics, "Start here" pages). Only stored; a person approves it in the Wiki tab. One that waits comes back as it is.
+   */
+  proposeWikiStructure(mapId: string): Promise<WikiTopicSuggestion | null>;
   /** The Wiki setup card — map admins (REST GET /api/maps/:id/wiki-setup): every step before the wiki is ready for readers. */
   getWikiSetup(mapId: string): Promise<WikiSetupStatus>;
   /**

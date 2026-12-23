@@ -7,7 +7,7 @@
  * what readers may see (services/readerVisibility.ts).
  *
  *   wikiSetupStatus(mapId)          — every step, done / open / not possible (admin; the route asks)
- *   scanReaderCitations(mapId)      — step 8: what readers do not see, and the reader-visible docs
+ *   scanReaderCitations(mapId)      — what readers do not see, and the reader-visible docs
  *                                     and tour sections that name one of those files anyway
  *   fileReaderFix(mapId, userId)    — "File a fix": a ticket for the map's fleet to rewrite them
  *   setWikiSetupDismissed(mapId, …) — the steps the owner does not want
@@ -51,6 +51,7 @@ import { broadcast } from '../ws.js';
 import { computeDocsGap, docsFillReadiness } from './docsFill.js';
 import { getReaderVisibility } from './readerVisibility.js';
 import { blob, DOC_PATH, hiddenReasons, readerGateForMap, readerOnlyBriefRule, snapshot } from './repoDocs.js';
+import { wikiStructureState } from './wikiTopics.js';
 import { showcaseDraftReadiness } from './showcaseDraft.js';
 
 export class WikiSetupError extends Error {
@@ -83,7 +84,7 @@ async function hiddenAmong(gate: Awaited<ReturnType<typeof readerGateForMap>>, n
 }
 
 /**
- * Step 8: the repo's files hidden from readers, by reason, and every
+ * The `readers` step: the repo's files hidden from readers, by reason, and every
  * reader-visible doc, tour chapter and published dive that names one of
  * them — in its text, its links or its "Where this lives" / sources (the
  * leak the writers' gate closes for new text; this finds the old one).
@@ -188,7 +189,7 @@ export async function wikiSetupStatus(mapId: string): Promise<WikiSetupStatus | 
   const hasRepo = !!(map.githubRepoOwner && map.githubRepoName);
   const aiPolicy = map.aiPolicy ?? 'any';
 
-  const [forgeKind, problem, fleet, aiModel, docsFill, draft, showcase, weekly, dismissed] = await Promise.all([
+  const [forgeKind, problem, fleet, aiModel, docsFill, draft, showcase, weekly, dismissed, structure] = await Promise.all([
     getMapForgeKind(mapId).catch(() => null),
     hasRepo ? forgeProblemForMap(map).catch(() => null) : Promise.resolve(null),
     map.fleetId ? fleetDb.getFleet(map.fleetId) : Promise.resolve(null),
@@ -198,6 +199,7 @@ export async function wikiSetupStatus(mapId: string): Promise<WikiSetupStatus | 
     showcaseDb.getShowcase(mapId),
     weeklyDb.getMapWeekly(mapId),
     readDismissed(mapId),
+    map.archivedAt ? null : wikiStructureState(mapId),
   ]);
 
   // The repo reads: only when the map names a repo it can reach.
@@ -228,6 +230,7 @@ export async function wikiSetupStatus(mapId: string): Promise<WikiSetupStatus | 
     gap,
     gapError,
     docsFillTicket: docsFill?.openTicket ?? null,
+    structure,
     tour: showcase ? { status: showcase.status === 'published' ? 'published' : 'draft' } : null,
     tourTicket: draft?.openTicket ?? null,
     tourTicketDone: ticketOf(doneTickets(nodes, SHOWCASE_DRAFT_TAG, isDone)[0]),

@@ -221,6 +221,7 @@ function makeRecorder(): Recorder {
     bookmarkWikiPage: async () => { throw new Error('not used'); },
     removeWikiBookmark: async () => { throw new Error('not used'); },
     updateWikiBookmark: async () => { throw new Error('not used'); },
+    proposeWikiStructure: async () => { throw new Error('not used'); },
     addWikiTopics: async () => { throw new Error('not used'); },
     updateWikiTopic: async () => { throw new Error('not used'); },
     deleteWikiTopic: async () => { throw new Error('not used'); },

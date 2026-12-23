@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   getWikiSetup: vi.fn(),
   setWikiSetupDismissed: vi.fn(),
   fileWikiReaderFix: vi.fn(),
+  suggestWikiStructure: vi.fn(),
   startDocsFill: vi.fn(),
   draftShowcase: vi.fn(),
   importShowcaseDraft: vi.fn(),
@@ -31,6 +32,7 @@ const base: WikiSetupInput = {
   gap: { pages: [], toWrite: [{ kind: 'api', title: 'API', status: 'missing', doc: null, missing: [], target: 'docs/api.md' }] },
   gapError: null,
   docsFillTicket: null,
+  structure: { topics: 0, startHere: 0, pages: 4, waits: false },
   tour: null,
   tourTicket: null,
   tourTicketDone: null,
@@ -83,7 +85,7 @@ describe('WikiSetupCard', () => {
     setAdmin();
     render(<WikiSetupCard onOpenTour={vi.fn()} />);
     expect(await screen.findByTestId('wiki-setup-card')).toBeTruthy();
-    expect(screen.getByTestId('wiki-setup-summary').textContent).toBe('2 of 8 done');
+    expect(screen.getByTestId('wiki-setup-summary').textContent).toBe('2 of 9 done');
     expect(screen.getByTestId('wiki-setup-step-repo').dataset.state).toBe('done');
     expect(screen.getByTestId('wiki-setup-step-tourPublished').dataset.state).toBe('unavailable');
     expect(screen.getByTestId('wiki-setup-step-tourPublished').textContent).toContain('Not possible: no tour yet — draft it first.');
@@ -144,6 +146,39 @@ describe('WikiSetupCard', () => {
     expect(onOpenTour).toHaveBeenCalled();
   });
 
+  it('structure: "Propose a structure" asks the AI, then opens the review; one that waits is only opened; "Not now" dismisses it', async () => {
+    mocks.getWikiSetup.mockResolvedValue(status());
+    mocks.suggestWikiStructure.mockResolvedValue(null);
+    mocks.setWikiSetupDismissed.mockResolvedValue({ dismissed: ['structure'] });
+    setAdmin();
+    const onReview = vi.fn();
+    render(<WikiSetupCard onReviewStructure={onReview} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Propose a structure' }));
+    await waitFor(() => expect(onReview).toHaveBeenCalledTimes(1));
+    expect(mocks.suggestWikiStructure).toHaveBeenCalledWith('m1');
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Not now' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    await waitFor(() => expect(mocks.setWikiSetupDismissed).toHaveBeenCalledWith('m1', ['structure']));
+    cleanup();
+
+    mocks.getWikiSetup.mockResolvedValue(status({ structure: { topics: 0, startHere: 0, pages: 4, waits: true } }));
+    render(<WikiSetupCard onReviewStructure={onReview} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review the proposal' }));
+    expect(onReview).toHaveBeenCalledTimes(2);
+    expect(mocks.suggestWikiStructure).toHaveBeenCalledTimes(1);
+  });
+
+  it('structure: a refusal is shown on the step and opens nothing', async () => {
+    mocks.getWikiSetup.mockResolvedValue(status());
+    mocks.suggestWikiStructure.mockRejectedValue(new Error('The AI did not answer.'));
+    setAdmin();
+    const onReview = vi.fn();
+    render(<WikiSetupCard onReviewStructure={onReview} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Propose a structure' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('The AI did not answer.');
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
   it('a step can be dismissed; the rest done reads "Wiki ready ✓" and the card starts collapsed', async () => {
     mocks.getWikiSetup.mockResolvedValue(status());
     mocks.setWikiSetupDismissed.mockResolvedValue({ dismissed: ['weeklyMail'] });
@@ -155,7 +190,7 @@ describe('WikiSetupCard', () => {
     cleanup();
 
     mocks.getWikiSetup.mockResolvedValue(
-      status({ gap: { pages: [], toWrite: [] }, tour: { status: 'published' }, docDriftSweep: true, readers: { ...base.readers!, hits: [] }, dismissed: ['weeklyMail'] }),
+      status({ gap: { pages: [], toWrite: [] }, structure: { topics: 2, startHere: 3, pages: 4, waits: false }, tour: { status: 'published' }, docDriftSweep: true, readers: { ...base.readers!, hits: [] }, dismissed: ['weeklyMail'] }),
     );
     render(<WikiSetupCard />);
     expect((await screen.findByTestId('wiki-setup-summary')).textContent).toBe('Wiki ready ✓');
@@ -166,7 +201,7 @@ describe('WikiSetupCard', () => {
     mocks.getWikiSetup.mockResolvedValue(status());
     const { setActiveView } = setAdmin();
     render(<WikiSetupCard compact />);
-    expect((await screen.findByTestId('wiki-setup-line')).textContent).toContain('Wiki: 2 of 8 steps');
+    expect((await screen.findByTestId('wiki-setup-line')).textContent).toContain('Wiki: 2 of 9 steps');
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(setActiveView).toHaveBeenCalledWith('wiki');
   });

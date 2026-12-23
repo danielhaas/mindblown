@@ -433,6 +433,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     updateWikiTopic: (mapId, topicId, input) => wikiTopics.updateWikiTopic(mapId, topicId, input),
     deleteWikiTopic: (mapId, topicId) => wikiTopics.deleteWikiTopic(mapId, topicId),
     setWikiPageTopic: (mapId, path, topicId) => wikiTopics.setWikiPageTopic(mapId, userId, { path, topicId }),
+    proposeWikiStructure: (mapId) => wikiTopics.suggestWikiStructure(mapId, userId),
     async getWikiSetup(mapId) {
       const status = await wikiSetup.wikiSetupStatus(mapId);
       if (!status) throw new Error(`Map ${mapId} not found`);
