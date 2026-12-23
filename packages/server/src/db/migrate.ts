@@ -2542,5 +2542,33 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS hold_same_files BOOLEAN NOT NULL DEFAULT TRUE`);
   await db.execute(sql`ALTER TABLE nodes ADD COLUMN IF NOT EXISTS scopes_source TEXT`);
 
+  // ── Open questions on wiki pages (services/wikiQuestions.ts) ────
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS ask_wiki_questions BOOLEAN NOT NULL DEFAULT FALSE`);
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS wiki_questions_sent_at TIMESTAMPTZ`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_questions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      doc_path TEXT NOT NULL,
+      section TEXT NOT NULL,
+      question TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+      why TEXT,
+      asked_at TIMESTAMPTZ,
+      notified_at TIMESTAMPTZ,
+      returned_at TIMESTAMPTZ,
+      declines JSONB NOT NULL DEFAULT '[]'::jsonb,
+      answer TEXT,
+      answered_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      answered_by_name TEXT,
+      answered_at TIMESTAMPTZ,
+      closed_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_questions_map_idx ON wiki_questions (map_id)`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_questions_user_idx ON wiki_questions (user_id)`);
+
   console.log('[db] Migrations complete.');
 }

@@ -20,7 +20,7 @@ import { getForgeContextForMap } from '../lib/githubContext.js';
 import { broadcast } from '../ws.js';
 import { findDocPath, hiddenProbePath, newDocPathProblem, pathsNamedIn, READER_VISIBILITY_DEFAULT, readerHiddenEntries, readerOnlySourcesRule, wikiHeading, wikiReadsText, wikiTitle } from '@mindblown/core';
 import { _resetReaderScansForTests, getReaderVisibility, readerGate, type ReaderGate } from './readerVisibility.js';
-import { sortNewWikiPagesSoon } from './wikiTopicQueue.js';
+import { readWikiSoon } from './wikiTopicQueue.js';
 
 export const DOC_PATH = /\.(md|markdown)$/i;
 
@@ -601,7 +601,7 @@ export async function readRepoImage(mapId: string, path: string, viewer?: string
 /**
  * A push landed on `owner/name`. On its default branch, every map bound
  * to the repo drops its cached tree, its open Docs tabs re-list, and new
- * pages get a topic (services/wikiTopicQueue).
+ * pages get a topic and their open questions are collected (services/wikiTopicQueue).
  * Payload fields are the same on GitHub and Gitea (`ref`,
  * `repository.default_branch`).
  */
@@ -620,7 +620,7 @@ export async function onRepoPush(fullName: string, payload: { ref?: unknown; rep
   for (const { id } of rows) {
     trees.delete(id);
     broadcast(id, { type: 'docs:updated' });
-    sortNewWikiPagesSoon(id);
+    readWikiSoon(id);
   }
   return rows.length;
 }

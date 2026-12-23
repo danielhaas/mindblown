@@ -25,6 +25,7 @@ import { retryDocChangeMerges } from './services/askDocs.js';
 import { settleLandedEdits } from './services/docPrInbox.js';
 import { advanceOverlaps } from './services/wikiOverlaps.js';
 import { runWikiTopicSort } from './services/wikiTopicSort.js';
+import { runWikiQuestions } from './services/wikiQuestions.js';
 import { runProposalShipping } from './services/proposalLoop.js';
 import { askDocsRoutes } from './routes/askDocs.js';
 import { myPageRoutes } from './routes/myPage.js';
@@ -33,6 +34,7 @@ import { ideaOutcomeRoutes } from './routes/ideaOutcome.js';
 import { docPrRoutes } from './routes/docPrs.js';
 import { docsFillRoutes } from './routes/docsFill.js';
 import { wikiSetupRoutes } from './routes/wikiSetup.js';
+import { wikiQuestionRoutes } from './routes/wikiQuestions.js';
 import { docDriftRoutes } from './routes/docDrift.js';
 import { priorArtRoutes } from './routes/priorArt.js';
 import { runEstimateDrafts } from './sync/estimateDrafts.js';
@@ -252,6 +254,7 @@ async function main(): Promise<void> {
   await app.register(docPrRoutes);
   await app.register(docsFillRoutes);
   await app.register(wikiSetupRoutes);
+  await app.register(wikiQuestionRoutes);
   await app.register(deployDriftRoutes);
   await app.register(systemRoutes);
   await registerWebSocket(app);
@@ -728,7 +731,9 @@ async function main(): Promise<void> {
 
   // ── New wiki pages sort themselves (services/wikiTopicSort.ts) ──
   // Once a day, and a few minutes after a start: the backstop for repos
-  // that send no webhook. A map without new pages costs no AI call.
+  // that send no webhook. A map without new pages costs no AI call. Then
+  // the open questions on the pages of the maps that ask them
+  // (services/wikiQuestions.ts).
   const WIKI_SORT_INTERVAL_MS = 24 * 60 * 60 * 1000;
   let wikiSortRunning = false;
   const wikiSortTick = async (): Promise<void> => {
@@ -740,6 +745,12 @@ async function main(): Promise<void> {
       for (const err of r.errors.slice(0, 5)) console.warn(`[wiki-sort] ${err}`);
     } catch (err) {
       console.error('[wiki-sort] tick caught unexpected error:', err);
+    }
+    try {
+      const { errors } = await runWikiQuestions();
+      for (const err of errors.slice(0, 5)) console.warn(`[wiki-questions] ${err}`);
+    } catch (err) {
+      console.error('[wiki-questions] tick caught unexpected error:', err);
     } finally {
       wikiSortRunning = false;
     }

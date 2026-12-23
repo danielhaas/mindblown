@@ -14,6 +14,7 @@ import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
 import { isAgentRequest } from '../auth.js';
 import { visibleMapData } from '../services/proposalSpam.js';
+import { readWikiSoon } from '../services/wikiTopicQueue.js';
 import { isFleetUser } from '../db/fleets.js';
 import { checkMapAccess, guardMapRoutes } from '../lib/mapAccess.js';
 import { loadForeignPredecessors, foreignPredecessorsFor } from '../db/foreignDeps.js';
@@ -538,6 +539,8 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
         error: { code: 'MAP_NOT_FOUND', message: `Map ${req.params.id} not found` },
       });
     }
+    // Switched on: the first questions are there soon, not only after the next push.
+    if (body.askWikiQuestions === true) readWikiSoon(req.params.id);
     // Settings are shared state like nodes are: the orchestrator writes the
     // cap from a cron while a PM has the cockpit open, and the cockpit must
     // not keep showing the pre-write value. Map row only — no nodes.

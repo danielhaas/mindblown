@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup,fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-const m = vi.hoisted(() => ({ listRepoDocs: vi.fn(), readRepoDoc: vi.fn(), proposeRepoDocEdit: vi.fn(), listWaitingDocChanges: vi.fn(), readWaitingDocText: vi.fn() }));
+const m = vi.hoisted(() => ({ listRepoDocs: vi.fn(), readRepoDoc: vi.fn(), proposeRepoDocEdit: vi.fn(), listWaitingDocChanges: vi.fn(), readWaitingDocText: vi.fn(), listWikiQuestions: vi.fn() }));
 vi.mock('../api.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api.js')>()),
   ...m,
@@ -208,4 +208,26 @@ it('"Sort new pages with AI": on by default, map admins switch it, off and locke
   expect(updateMapSettings).toHaveBeenCalledWith({ aiSortWikiPages: false });
   act(() => useMindmapStore.setState((s) => ({ currentMap: { ...s.currentMap!, aiPolicy: 'none' } })));
   expect([box()!.checked, box()!.disabled]).toEqual([false, true]);
+});
+
+it('"Ask people the open questions on pages": off by default; on, the page shows who was asked and an editor opens the list', async () => {
+  const item = { id: 'q1', mapId: 'm1', docPath: 'docs/servers.md', section: 'To confirm', question: 'Who pays?', state: 'asked', person: { userId: 'u2', name: 'Rita' }, askedAt: '2026-12-20T08:00:00Z', answeredAt: null, declines: [], answer: null };
+  m.listWikiQuestions.mockReset().mockResolvedValue({ on: true, sentAt: '2026-12-20T08:00:00Z', items: [item], people: [] });
+  files['docs/servers.md'] = '# Servers\n\nOld text.\n\n## To confirm\n\n- Who pays?\n- Not collected yet?';
+  useMindmapStore.setState({ members: [{ userId: 'u1', name: 'Ann', email: 'a@x', permission: 'admin' }] });
+  render(<DocsView />);
+  await screen.findByText('Old text.');
+  const box = screen.getByRole('checkbox', { name: /Ask people the open questions on pages/, hidden: true }) as HTMLInputElement;
+  expect(box.checked).toBe(false);
+  fireEvent.click(box);
+  expect(updateMapSettings).toHaveBeenCalledWith({ askWikiQuestions: true });
+  expect(m.listWikiQuestions).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('wiki-question-note')).toBeNull();
+
+  act(() => useMindmapStore.setState((s) => ({ currentMap: { ...s.currentMap!, askWikiQuestions: true } })));
+  const note = await screen.findByTestId('wiki-question-note');
+  expect(note.textContent).toContain('Asked Rita, since');
+  fireEvent.click(within(note).getByRole('button', { name: 'Change person' }));
+  expect(await screen.findByRole('heading', { name: 'Questions on pages' })).toBeTruthy();
+  expect(screen.getByTestId('wiki-question-row').textContent).toContain('Who pays?');
 });

@@ -56,6 +56,8 @@ import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
 import { authorizeFleetCiChange, authorizeWikiSettingsChange } from '../services/mapRepoBinding.js';
 import { saveWikiEdit } from '../services/wikiEdits.js';
+import * as wikiQuestions from '../services/wikiQuestions.js';
+import { readWikiSoon } from '../services/wikiTopicQueue.js';
 import type { AskKey } from '../db/asks.js';
 import { answerAsk as answerAskService } from '../services/asks.js';
 import * as askRouting from '../services/askRouting.js';
@@ -234,6 +236,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
           fleetCanEditCi: data.map.fleetCanEditCi ?? false,
           wikiEditsNeedApproval: data.map.wikiEditsNeedApproval ?? false,
           aiSortWikiPages: data.map.aiSortWikiPages ?? true,
+          askWikiQuestions: data.map.askWikiQuestions ?? false,
           holdSameFiles: data.map.holdSameFiles ?? true,
           productId: data.map.productId,
           productName: await productService.productNameOf(data.map.productId),
@@ -286,6 +289,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       // authorizeMergeRiskChange replaced a sent (partial) mergeRisk with the full, checked policy.
       const updated = await mapDb.updateMap(mapId, fields as mapDb.UpdateMapInput, userId);
       if (!updated) throw new Error(`Map ${mapId} not found`);
+      if (fields.askWikiQuestions === true) readWikiSoon(mapId);
       broadcast(mapId, { type: 'map:updated', map: updated });
       if (trust) {
         const saved = await trustService.setTrustPolicy(mapId, trust.policy, userId);
@@ -452,6 +456,11 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     startDocsFill: (mapId) => docsFill.startDocsFill(mapId, userId),
     // Wiki bookmarks: the chat's user's own list (2/3) and the team's (3/3) — the same
     // service as REST, which asks edit on the map for a team bookmark.
+    listWikiQuestions: (mapId) => wikiQuestions.listWikiQuestions(mapId, userId),
+    listWikiQuestionsForMe: async (mapId) => ({ items: await wikiQuestions.wikiQuestionsForMe(mapId, userId) }),
+    sendWikiQuestions: (mapId) => wikiQuestions.sendWikiQuestions(mapId, userId),
+    setWikiQuestionPerson: async (mapId, questionId, input) => ({ question: await wikiQuestions.setWikiQuestionPerson(mapId, questionId, userId, input) }),
+    answerWikiQuestion: (mapId, questionId, input) => wikiQuestions.answerWikiQuestion(mapId, questionId, userId, input),
     listWikiBookmarks: (mapId) => wikiBookmarks.listWikiBookmarks(mapId, userId),
     bookmarkWikiPage: (mapId, input) => wikiBookmarks.addWikiBookmark(mapId, userId, input),
     removeWikiBookmark: (mapId, bookmarkId) => wikiBookmarks.removeWikiBookmark(mapId, userId, bookmarkId),
@@ -1047,6 +1056,9 @@ export const CHAT_BACKEND_READ_METHODS: ReadonlySet<keyof ToolBackend> = new Set
   // Reader questions (#811): services/readerAsks scopes them — admin all, else the person's own.
   'listReaderAsks',
   'listWikiBookmarks',
+  // Open questions on wiki pages: services/wikiQuestions decides what a reader gets.
+  'listWikiQuestions',
+  'listWikiQuestionsForMe',
 ]);
 
 /**
@@ -1066,11 +1078,15 @@ export const CHAT_BACKEND_VIEW_WRITE_METHODS: ReadonlySet<keyof ToolBackend> = n
   'bookmarkWikiPage',
   'removeWikiBookmark',
   'updateWikiBookmark',
+  // A question on a wiki page asked of them; services/wikiQuestions checks it is.
+  'answerWikiQuestion',
 ]);
 
 /** Backend methods that need admin on the map — what REST asks for the same action. */
 export const CHAT_BACKEND_ADMIN_METHODS: ReadonlySet<keyof ToolBackend> = new Set<keyof ToolBackend>([
   'deleteMap',
+  // POST /api/maps/:id/wiki/questions/send asks admin.
+  'sendWikiQuestions',
   // My page 1/7: PUT /api/maps/:id/permissions/:userId/idea-giver asks admin.
   'setIdeaGiver',
   // My page 3/7: the external-docs source and "Credit ideas" ask admin (REST does too).

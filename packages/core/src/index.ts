@@ -323,6 +323,8 @@ export {
 } from './askObsolete.js';
 export type { AskObsoleteHint, AskObsoleteVerdict } from './askObsolete.js';
 export { mayAnswerRouted, isUrgentAsk, matchMember, suggestAnswerers } from './askRouting.js';
+export { matchWikiQuestions, parseWikiQuestions, wikiQuestionKey, WIKI_ANSWER_MAX, WIKI_QUESTION_MAX, WIKI_QUESTIONS_PER_PERSON } from './wikiQuestions.js';
+export type { FoundWikiQuestion, WikiQuestion, WikiQuestionAnswerInput, WikiQuestionDecline, WikiQuestionDeclineKind, WikiQuestionForMe, WikiQuestionList, WikiQuestionState } from './wikiQuestions.js';
 export type { AskRouteView, RoutingMember, AttributionSignal, AnswererSuggestion, AskHelpItem, AskSuggestResult } from './askRouting.js';
 
 // Rich-text rendering

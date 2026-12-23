@@ -40,7 +40,7 @@ import { registerAuthMiddleware } from '../../middleware/auth.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import { forgetPrStates } from '../../services/docPrInbox.js';
 import { _resetRepoDocsCacheForTests } from '../../services/repoDocs.js';
-import { _runWaitingSortsForTests as runWaiting } from '../../services/wikiTopicQueue.js';
+import { _runWaitingForTests as runWaiting } from '../../services/wikiTopicQueue.js';
 import { runWikiTopicSort } from '../../services/wikiTopicSort.js';
 import { docPrRoutes } from '../docPrs.js';
 import { integrationRoutes } from '../integrations.js';

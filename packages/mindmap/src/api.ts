@@ -1,3 +1,4 @@
+import type { WikiQuestion, WikiQuestionAnswerInput, WikiQuestionForMe, WikiQuestionList } from '@mindblown/core';
 import type {
   DecideProposalsInput,
   DecideProposalsResult,
@@ -3733,6 +3734,30 @@ export function listDocDriftRuns(mapId: string, limit = 50): Promise<{ runs: Doc
 }
 
 // ── Wiki bookmarks — your own (2/3, view is enough) and the team's "Start here" (3/3, edit to change) ──
+
+const wikiQuestionsUrl = (mapId: string) => `/api/maps/${encodeURIComponent(mapId)}/wiki/questions`;
+
+/** The open questions on the map's wiki pages. */
+export function listWikiQuestions(mapId: string): Promise<WikiQuestionList> {
+  return request<WikiQuestionList>(wikiQuestionsUrl(mapId));
+}
+
+/** Those the caller is asked now. */
+export function listWikiQuestionsForMe(mapId: string): Promise<{ items: WikiQuestionForMe[] }> {
+  return request<{ items: WikiQuestionForMe[] }>(`${wikiQuestionsUrl(mapId)}/for-me`);
+}
+
+export function sendWikiQuestions(mapId: string): Promise<{ sent: number }> {
+  return request<{ sent: number }>(`${wikiQuestionsUrl(mapId)}/send`, { method: 'POST', body: '{}' });
+}
+
+export function setWikiQuestionPerson(mapId: string, questionId: string, input: { to: string } | { anyone: true }): Promise<{ question: WikiQuestion }> {
+  return request<{ question: WikiQuestion }>(`${wikiQuestionsUrl(mapId)}/${encodeURIComponent(questionId)}/person`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function answerWikiQuestion(mapId: string, questionId: string, input: WikiQuestionAnswerInput): Promise<{ state: 'answered' | 'returned' }> {
+  return request<{ state: 'answered' | 'returned' }>(`${wikiQuestionsUrl(mapId)}/${encodeURIComponent(questionId)}/answer`, { method: 'POST', body: JSON.stringify(input) });
+}
 
 /** The team's bookmarks, then your own (`scope` on each), each by position. */
 export async function listWikiBookmarks(mapId: string): Promise<WikiBookmark[]> {

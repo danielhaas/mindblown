@@ -45,6 +45,8 @@ const BROADCAST_MAP_SETTINGS = [
   'wikiEditsNeedApproval',
   // "Sort new pages with AI" — beside it.
   'aiSortWikiPages',
+  // "Ask people the open questions on wiki pages" — beside it too.
+  'askWikiQuestions',
   // "Hold tickets on the same files" — the Dispatch card's switch.
   'holdSameFiles',
   // Archive flips in another tab must land here: the banner and the
@@ -244,7 +246,7 @@ export interface MindmapState {
    * write moves the fleet within ~2 min, so callers apply explicitly, never
    * on-change.
    */
-  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'wikiEditsNeedApproval' | 'aiSortWikiPages' | 'holdSameFiles' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'mergeRisk' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
+  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'wikiEditsNeedApproval' | 'aiSortWikiPages' | 'askWikiQuestions' | 'holdSameFiles' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'mergeRisk' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
   /**
    * Append a new phase (PhaseDef) to the current map's phases list and
    * persist via PUT /api/maps/:id. Returns the new phase's id (so callers
@@ -1836,6 +1838,12 @@ function handleWsMessage(
   // A push landed on the repo's default branch (#550) — the Docs tab re-lists.
   if (msg.type === 'docs:updated') {
     window.dispatchEvent(new CustomEvent('ws:docs', { detail: msg }));
+    return;
+  }
+
+  // Questions on wiki pages: collected, asked or answered.
+  if (msg.type === 'wiki-questions:updated') {
+    window.dispatchEvent(new CustomEvent('ws:wiki-questions', { detail: msg }));
     return;
   }
 

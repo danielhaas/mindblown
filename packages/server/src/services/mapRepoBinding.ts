@@ -112,12 +112,13 @@ export async function authorizeFleetCiChange(
  * `wikiEditsNeedApproval` decides whether an editor's wiki save goes live
  * without anybody looking at it: a map admin's call, never a fleet key's.
  * `aiSortWikiPages` decides whether the AI changes the wiki's order on its
- * own: the same rule. An editor may resend the value it has (a settings form).
+ * own, `askWikiQuestions` whether people get questions in their mail: the
+ * same rule. An editor may resend the value it has (a settings form).
  */
 export async function authorizeWikiSettingsChange(
   userId: string,
   mapId: string,
-  input: { wikiEditsNeedApproval?: unknown; aiSortWikiPages?: unknown },
+  input: { wikiEditsNeedApproval?: unknown; aiSortWikiPages?: unknown; askWikiQuestions?: unknown },
 ): Promise<RepoBindingError | null> {
   const sent = WIKI_SETTINGS.filter(({ field }) => input[field] !== undefined);
   if (sent.length === 0) return null;
@@ -125,7 +126,7 @@ export async function authorizeWikiSettingsChange(
     if (typeof input[field] !== 'boolean') return { status: 400, code: 'VALIDATION_ERROR', message: `${field} must be true or false` };
   }
   const [current] = await db
-    .select({ wikiEditsNeedApproval: maps.wikiEditsNeedApproval, aiSortWikiPages: maps.aiSortWikiPages })
+    .select({ wikiEditsNeedApproval: maps.wikiEditsNeedApproval, aiSortWikiPages: maps.aiSortWikiPages, askWikiQuestions: maps.askWikiQuestions })
     .from(maps)
     .where(eq(maps.id, mapId))
     .limit(1);
@@ -140,4 +141,5 @@ export async function authorizeWikiSettingsChange(
 const WIKI_SETTINGS = [
   { field: 'wikiEditsNeedApproval', what: 'wiki edits need approval first' },
   { field: 'aiSortWikiPages', what: 'the AI sorts new wiki pages' },
+  { field: 'askWikiQuestions', what: 'people are asked the open questions on wiki pages' },
 ] as const;

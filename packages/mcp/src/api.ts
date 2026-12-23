@@ -12,6 +12,7 @@
  *   thread a config parameter through every signature.
  */
 
+import type { WikiQuestion, WikiQuestionAnswerInput, WikiQuestionForMe, WikiQuestionList } from '@mindblown/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion, WikiOverlaps, WikiOverlapDraft, WikiPageRef } from '@mindblown/core';
@@ -598,6 +599,7 @@ export function updateMap(
     docsFill?: boolean;
     wikiEditsNeedApproval?: boolean;
     aiSortWikiPages?: boolean;
+    askWikiQuestions?: boolean;
     holdSameFiles?: boolean;
     lintAutoFix?: Partial<Record<string, boolean>>;
     holidayJurisdiction?: string | null;
@@ -862,6 +864,30 @@ export function startDocsFill(mapId: string): Promise<DocsFillStart> {
 }
 
 // ── Wiki bookmarks (Wiki bookmarks 2/3) ─────────────────────────
+
+const wikiQuestionsUrl = (mapId: string) => `/api/maps/${encodeURIComponent(mapId)}/wiki/questions`;
+
+/** The open questions on the map's wiki pages. */
+export function listWikiQuestions(mapId: string): Promise<WikiQuestionList> {
+  return request<WikiQuestionList>(wikiQuestionsUrl(mapId));
+}
+
+/** Those the caller is asked now. */
+export function listWikiQuestionsForMe(mapId: string): Promise<{ items: WikiQuestionForMe[] }> {
+  return request<{ items: WikiQuestionForMe[] }>(`${wikiQuestionsUrl(mapId)}/for-me`);
+}
+
+export function sendWikiQuestions(mapId: string): Promise<{ sent: number }> {
+  return request<{ sent: number }>(`${wikiQuestionsUrl(mapId)}/send`, { method: 'POST', body: '{}' });
+}
+
+export function setWikiQuestionPerson(mapId: string, questionId: string, input: { to: string } | { anyone: true }): Promise<{ question: WikiQuestion }> {
+  return request<{ question: WikiQuestion }>(`${wikiQuestionsUrl(mapId)}/${encodeURIComponent(questionId)}/person`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function answerWikiQuestion(mapId: string, questionId: string, input: WikiQuestionAnswerInput): Promise<{ state: 'answered' | 'returned' }> {
+  return request<{ state: 'answered' | 'returned' }>(`${wikiQuestionsUrl(mapId)}/${encodeURIComponent(questionId)}/answer`, { method: 'POST', body: JSON.stringify(input) });
+}
 
 export async function listWikiBookmarks(mapId: string): Promise<WikiBookmark[]> {
   return (await request<{ bookmarks: WikiBookmark[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/bookmarks`)).bookmarks;
