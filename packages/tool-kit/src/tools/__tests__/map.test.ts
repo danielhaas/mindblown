@@ -338,12 +338,12 @@ describe('update_map tool — lintAutoFix', () => {
   });
 });
 
-describe('update_map tool — wikiEditsNeedApproval', () => {
+describe.each(['wikiEditsNeedApproval', 'aiSortWikiPages'])('update_map tool — %s', (field) => {
   it('forwards the switch, off included', async () => {
     const recorder = makeRecordingBackend();
     for (const on of [true, false]) {
-      await updateMapTool.handler(recorder.backend, z.object(updateMapTool.schema).parse({ mapId: 'm1', wikiEditsNeedApproval: on }) as never);
-      expect(recorder.lastUpdate?.fields).toEqual({ wikiEditsNeedApproval: on });
+      await updateMapTool.handler(recorder.backend, z.object(updateMapTool.schema).parse({ mapId: 'm1', [field]: on }) as never);
+      expect(recorder.lastUpdate?.fields).toEqual({ [field]: on });
     }
   });
 });

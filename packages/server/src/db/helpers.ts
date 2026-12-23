@@ -184,6 +184,7 @@ export function dbMapToCore(row: Record<string, unknown>): MindMap {
     docDriftSweep: (get('docDriftSweep', 'doc_drift_sweep') as boolean) ?? false,
     docsFill: (get('docsFill', 'docs_fill') as boolean) ?? false,
     wikiEditsNeedApproval: (get('wikiEditsNeedApproval', 'wiki_edits_need_approval') as boolean) ?? false,
+    aiSortWikiPages: (get('aiSortWikiPages', 'ai_sort_wiki_pages') as boolean) ?? true,
     lintAutoFix: sanitizeLintAutoFix(get('lintAutoFix', 'lint_auto_fix')),
     holidayJurisdiction: (get('holidayJurisdiction', 'holiday_jurisdiction') as string | null) ?? null,
     deployProbe: (get('deployProbe', 'deploy_probe') as string | null) ?? null,

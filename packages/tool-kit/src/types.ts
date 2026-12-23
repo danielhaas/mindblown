@@ -198,6 +198,8 @@ export interface MapDetail {
     fleetCanEditCi?: boolean;
     /** Wiki edits by people wait for approval instead of going live at once. */
     wikiEditsNeedApproval?: boolean;
+    /** The AI sorts new wiki pages into the map's topics; absent = on. */
+    aiSortWikiPages?: boolean;
     /** Products epic — the product the map belongs to; null/absent = none. */
     productId?: string | null;
     productName?: string | null;

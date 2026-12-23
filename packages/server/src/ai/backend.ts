@@ -52,7 +52,7 @@ import * as productDb from '../db/products.js';
 import { getProductOverview } from '../services/productOverview.js';
 import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
-import { authorizeFleetCiChange, authorizeWikiApprovalChange } from '../services/mapRepoBinding.js';
+import { authorizeFleetCiChange, authorizeWikiSettingsChange } from '../services/mapRepoBinding.js';
 import { saveWikiEdit } from '../services/wikiEdits.js';
 import type { AskKey } from '../db/asks.js';
 import { answerAsk as answerAskService } from '../services/asks.js';
@@ -231,6 +231,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
           fleetShare: data.map.fleetShare,
           fleetCanEditCi: data.map.fleetCanEditCi ?? false,
           wikiEditsNeedApproval: data.map.wikiEditsNeedApproval ?? false,
+          aiSortWikiPages: data.map.aiSortWikiPages ?? true,
           productId: data.map.productId,
           productName: await productService.productNameOf(data.map.productId),
           // The setup checklist (project_setup_status) reads these, as GET /api/maps/:id derives them.
@@ -269,7 +270,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if (productDenied) throw new Error(productDenied.message);
       const ciDenied = await authorizeFleetCiChange(userId, mapId, fields);
       if (ciDenied) throw new Error(ciDenied.message);
-      const wikiDenied = await authorizeWikiApprovalChange(userId, mapId, fields);
+      const wikiDenied = await authorizeWikiSettingsChange(userId, mapId, fields);
       if (wikiDenied) throw new Error(wikiDenied.message);
       const riskDenied = await authorizeMergeRiskChange(userId, mapId, fields);
       if (riskDenied) throw new Error(riskDenied.message);

@@ -22,6 +22,7 @@ import { runBriefDrafts } from './services/briefDrafts.js';
 import { runDocDriftSweep } from './services/docDrift.js';
 import { retryDocChangeMerges } from './services/askDocs.js';
 import { settleLandedEdits } from './services/docPrInbox.js';
+import { runWikiTopicSort } from './services/wikiTopicSort.js';
 import { runProposalShipping } from './services/proposalLoop.js';
 import { askDocsRoutes } from './routes/askDocs.js';
 import { myPageRoutes } from './routes/myPage.js';
@@ -718,6 +719,27 @@ async function main(): Promise<void> {
     setTimeout(docDriftTick, 5 * 60_000);
     setInterval(docDriftTick, DOC_DRIFT_INTERVAL_MS);
   }
+
+  // ── New wiki pages sort themselves (services/wikiTopicSort.ts) ──
+  // Once a day, and a few minutes after a start: the backstop for repos
+  // that send no webhook. A map without new pages costs no AI call.
+  const WIKI_SORT_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  let wikiSortRunning = false;
+  const wikiSortTick = async (): Promise<void> => {
+    if (wikiSortRunning) return;
+    wikiSortRunning = true;
+    try {
+      const r = await runWikiTopicSort();
+      if (r.sorted > 0 || r.errors.length > 0) console.log(`[wiki-sort] sorted=${r.sorted} errors=${r.errors.length}`);
+      for (const err of r.errors.slice(0, 5)) console.warn(`[wiki-sort] ${err}`);
+    } catch (err) {
+      console.error('[wiki-sort] tick caught unexpected error:', err);
+    } finally {
+      wikiSortRunning = false;
+    }
+  };
+  setTimeout(wikiSortTick, 4 * 60_000);
+  setInterval(wikiSortTick, WIKI_SORT_INTERVAL_MS);
 
   // ── Docs written from questions (services/askDocs.ts) ────────
   // Every 2 min: a doc change every guard cleared, whose merge the forge

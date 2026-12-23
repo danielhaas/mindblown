@@ -3646,12 +3646,17 @@ export interface RepoDocsList {
   /** `fileWebUrlBase` + an encoded repo path = that file on the branch, on the forge. */
   repo: { owner: string; name: string; branch: string; webUrl: string; fileWebUrlBase: string };
   treeSha: string;
-  /** `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc. */
-  docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string }[];
+  /**
+   * `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc.
+   * `topicByAi` (editors only): the map's AI chose the topic and no person has confirmed it.
+   */
+  docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string; topicByAi?: true }[];
   /** The map's wiki topics, in order; a reader gets only those with a page they may see. */
   topics?: WikiTopic[];
   /** The topics are the product's, one list for all its maps. `canEdit`: this person may change that list. */
   sharedTopics?: { productId: string; productName: string; canEdit: boolean };
+  /** Editors only: suggested topics wait for a review in "Edit topics". */
+  topicSuggestionWaits?: true;
   truncated: boolean;
 }
 

@@ -171,6 +171,8 @@ export const AUDITED_MAP_FIELDS = [
   'mergeRisk',
   // Whether wiki edits go live without anybody looking at them.
   'wikiEditsNeedApproval',
+  // Whether the AI sorts new wiki pages on its own.
+  'aiSortWikiPages',
   // Archive flips are the loudest setting of all: every automation goes
   // quiet on the map. Journal who did it and when.
   'archivedAt',

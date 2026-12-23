@@ -2422,7 +2422,9 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     CREATE TABLE IF NOT EXISTS wiki_product_page_topics (
       map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
       doc_path TEXT NOT NULL,
-      topic_id UUID NOT NULL REFERENCES wiki_topics(id) ON DELETE CASCADE,
+      topic_id UUID REFERENCES wiki_topics(id) ON DELETE CASCADE,
+      set_by TEXT NOT NULL DEFAULT 'person',
+      asked_for TEXT,
       PRIMARY KEY (map_id, doc_path)
     )
   `);
@@ -2440,6 +2442,14 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   // ── Wiki edits go live at once ──────────────────────────────────
   // On = what a person saves in the Wiki tab waits for approval first.
   await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS wiki_edits_need_approval BOOLEAN NOT NULL DEFAULT FALSE`);
+
+  // ── New wiki pages sort themselves ──────────────────────────────
+  // Who set a page's topic; every row from before was set by a person. A
+  // row without a topic: a person cleared it, or the AI found none that fits.
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS ai_sort_wiki_pages BOOLEAN NOT NULL DEFAULT TRUE`);
+  await db.execute(sql`ALTER TABLE wiki_page_topics ADD COLUMN IF NOT EXISTS set_by TEXT NOT NULL DEFAULT 'person'`);
+  await db.execute(sql`ALTER TABLE wiki_page_topics ADD COLUMN IF NOT EXISTS asked_for TEXT`);
+  await db.execute(sql`ALTER TABLE wiki_page_topics ALTER COLUMN topic_id DROP NOT NULL`);
 
   // ── "View as" log ───────────────────────────────────────────────
   await db.execute(sql`

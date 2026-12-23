@@ -53,7 +53,7 @@ export function renderProductWiki(w: ProductWiki): string {
 
 export const listWikiTopicsTool = defineTool({
   name: 'list_wiki_topics',
-  description: `The map's wiki topics in their order, with id and pages, as the Wiki sidebar groups them; pages without a topic come last under "${WIKI_UNSORTED}". Change a page's topic with set_page_topic, the list with edit_wiki_topics. With productId (instead of mapId): the wiki of the whole product, i.e. the pages of all its maps you can view, each with its map, by the product's topics.`,
+  description: `The map's wiki topics in their order, with id and pages, as the Wiki sidebar groups them; pages without a topic come last under "${WIKI_UNSORTED}". "(sorted by AI)", shown to callers with edit: the map's AI chose the topic and nobody has confirmed it. Change a page's topic with set_page_topic, the list with edit_wiki_topics. With productId (instead of mapId): the wiki of the whole product, i.e. the pages of all its maps you can view, each with its map, by the product's topics, without the AI mark.`,
   schema: {
     mapId: z.string().optional().describe('The map ID'),
     productId: PRODUCT_ID.describe('A product ID (list_products): the wiki of all its maps; mapId is then not used'),
@@ -65,7 +65,7 @@ export const listWikiTopicsTool = defineTool({
     if (topics.length === 0) return 'This map has no wiki topics: its pages are grouped by folder. Add topics with edit_wiki_topics.';
     const sortable = docs.filter((d) => canHaveWikiTopic(d.path));
     const has = new Set(topics.map((t) => t.id));
-    const pages = (list: typeof docs) => (list.length > 0 ? list.map((d) => `   - ${d.path}`).join('\n') : '   (no pages)');
+    const pages = (list: typeof docs) => (list.length > 0 ? list.map((d) => `   - ${d.path}${d.topicByAi ? ' (sorted by AI)' : ''}`).join('\n') : '   (no pages)');
     // Root-level Markdown without a topic is not a page of the wiki, except the README.
     const unsorted = sortable.filter((d) => !(d.topicId && has.has(d.topicId)) && (isWikiPagePath(d.path) || /^readme\./i.test(d.path)));
     return [
@@ -79,7 +79,7 @@ export const listWikiTopicsTool = defineTool({
 export const setPageTopicTool = defineTool({
   name: 'set_page_topic',
   description:
-    'Put one wiki page under a topic, or take its topic away. A page has one topic or none; the file itself is not touched. Works for pages under docs/ and Markdown files at the top of the repo. Needs edit permission on the map. In a product with one topic list, use the page\'s own mapId and a topic of the product.',
+    'Put one wiki page under a topic, or take its topic away. A page has one topic or none; the file itself is not touched. The AI that sorts new pages changes neither a topic set here nor "no topic" set here. Setting the topic a page already has confirms it. Works for pages under docs/ and Markdown files at the top of the repo. Needs edit permission on the map. In a product with one topic list, use the page\'s own mapId and a topic of the product.',
   schema: {
     mapId: z.string().describe('The map ID'),
     path: z.string().min(1).describe('Repo-relative path of the page, as list_docs prints it'),

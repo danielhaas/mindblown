@@ -39,6 +39,7 @@ import { repoDocsRoutes } from '../repoDocs.js';
 import { wikiTopicRoutes } from '../wikiTopics.js';
 import { _resetRepoDocsCacheForTests } from '../../services/repoDocs.js';
 import { _resetProductWikiForTests } from '../../services/productWiki.js';
+import { runWikiTopicSort, sortNewWikiPages } from '../../services/wikiTopicSort.js';
 import { deleteProductForUser } from '../../services/products.js';
 import { allTools } from '@mindblown/tool-kit';
 import { createChatBackend } from '../../ai/backend.js';
@@ -450,5 +451,82 @@ describe('Suggest topics for the product', () => {
     expect((await approve(['Install', 'Fresh'])).statusCode).toBe(403);
     expect((await approve(['Install'])).statusCode).toBe(200);
     expect(await sorted(ids.owner)).toMatchObject({ 'Alpha:docs/same.md': 'Install', 'Beta:docs/same.md': null });
+  });
+
+  describe('new pages that sort themselves', () => {
+    const docs = async (user: string, mapId: string) => (await map(user, mapId, 'GET', '/docs')).json() as { topicSuggestionWaits?: true; docs: Array<{ path: string; topicByAi?: true }> };
+    const byAi = async (mapId: string) => (await docs(ids.owner, mapId)).docs.filter((d) => d.topicByAi).map((d) => d.path);
+
+    it('go into the shared list, each map by its own setting; the maps’ own rows stay, and what a person decided', async () => {
+      await share();
+      const [install] = (await product(ids.owner, 'POST', '/topics', { names: ['Install'] })).json().topics as WikiTopic[];
+      await map(ids.editor, alpha, 'PUT', '/wiki/page-topic', { path: 'docs/checks.md', topicId: null });
+      answer([], { 'Set up Alpha': 'Install', Checks: 'Install', 'Set up Beta': 'Install' });
+      // Neither map has a topic of its own: the product's list is what counts.
+      expect(await runWikiTopicSort()).toEqual({ sorted: 2, errors: [] });
+      expect(await sorted(ids.owner)).toMatchObject({ 'Alpha:docs/same.md': 'Install', 'Alpha:docs/checks.md': null, 'Beta:docs/same.md': 'Install' });
+      expect([await byAi(alpha), await byAi(beta)]).toEqual([['docs/same.md'], ['docs/same.md']]);
+      expect(asked().join()).not.toContain('docs/checks.md');
+      expect(await db.select().from(wikiPageTopics)).toEqual([]);
+      // Confirmed by an editor of the map.
+      await map(ids.editor, alpha, 'PUT', '/wiki/page-topic', { path: 'docs/same.md', topicId: install.id });
+      expect(await byAi(alpha)).toEqual([]);
+
+      await db.update(maps).set({ aiSortWikiPages: false }).where(eq(maps.id, beta));
+      betaRepo.files = { ...betaRepo.files, 'docs/late.md': '# Late' };
+      _resetRepoDocsCacheForTests();
+      state.complete.mockClear();
+      await runWikiTopicSort();
+      expect(asked()).toEqual([]);
+    });
+
+    it('switching the shared list on keeps who sorted a page, and "no topic" set by a person', async () => {
+      await ownTopics(alpha, { Install: [] });
+      await map(ids.editor, alpha, 'PUT', '/wiki/page-topic', { path: 'docs/checks.md', topicId: null });
+      answer([], { 'Set up Alpha': 'Install', Checks: 'Install' });
+      expect((await runWikiTopicSort()).sorted).toBe(1);
+      state.complete.mockClear();
+      await share();
+      expect(await byAi(alpha)).toEqual(['docs/same.md']);
+      await product(ids.owner, 'POST', '/topics', { names: ['More'] });
+      await runWikiTopicSort();
+      expect(asked().join()).not.toContain('docs/checks.md');
+      expect(await sorted(ids.owner)).toMatchObject({ 'Alpha:docs/same.md': 'Install', 'Alpha:docs/checks.md': null });
+    });
+
+    it('a list switched on while the AI was thinking: nothing is stored, the next run asks again', async () => {
+      await ownTopics(alpha, { Install: [] });
+      state.complete.mockImplementationOnce(async () => {
+        await share();
+        return JSON.stringify({ topics: [], pages: { P1: 'Install' } });
+      });
+      expect(await sortNewWikiPages(alpha)).toBe(0);
+      expect(await db.select().from(wikiPageTopics)).toEqual([]);
+      answer([], { 'Set up Alpha': 'Install' });
+      expect(await sortNewWikiPages(alpha)).toBe(1);
+    });
+
+    it('a new topic they need waits for the product’s owner, not for the map’s other editors', async () => {
+      await share();
+      await product(ids.owner, 'POST', '/topics', { names: ['Install'] });
+      answer(['Quality'], { Checks: 'Quality', Hosting: 'Quality' });
+      await sortNewWikiPages(alpha);
+      expect([(await docs(ids.owner, alpha)).topicSuggestionWaits, (await docs(ids.editor, alpha)).topicSuggestionWaits]).toEqual([true, undefined]);
+      expect((await map(ids.editor, alpha, 'GET', '/wiki/topic-suggestion')).json().suggestion).toBeNull();
+      const s = (await map(ids.owner, alpha, 'GET', '/wiki/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+      expect(s.topics).toEqual(['Install', 'Quality']);
+      expect((await map(ids.owner, alpha, 'POST', `/wiki/topic-suggestion/${s.id}/approve`, { topics: s.topics, pages: s.pages })).statusCode).toBe(200);
+      expect(await sorted(ids.owner)).toMatchObject({ 'Alpha:docs/checks.md': 'Quality', 'Alpha:docs/hosting.md': 'Quality' });
+    });
+
+    it('a page the owner took out of a product suggestion is not sorted by the AI later', async () => {
+      await share();
+      answer(['Install'], { 'Set up Alpha': 'Install', 'Set up Beta': 'Install' });
+      const s = (await product(ids.owner, 'POST', '/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+      const pages = s.pages.map((p) => (p.path === `${alpha}/docs/same.md` ? { ...p, topic: null } : p));
+      await product(ids.owner, 'POST', `/topic-suggestion/${s.id}/approve`, { topics: s.topics, pages });
+      await runWikiTopicSort();
+      expect(await sorted(ids.owner)).toMatchObject({ 'Alpha:docs/same.md': null, 'Beta:docs/same.md': 'Install' });
+    });
   });
 });

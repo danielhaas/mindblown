@@ -9,7 +9,7 @@ import * as mapDb from '../db/maps.js';
 import * as permDb from '../db/permissions.js';
 import * as fleetService from '../services/fleets.js';
 import * as productService from '../services/products.js';
-import { authorizeFleetCiChange, authorizeMapRepoBinding, authorizeWikiApprovalChange } from '../services/mapRepoBinding.js';
+import { authorizeFleetCiChange, authorizeMapRepoBinding, authorizeWikiSettingsChange } from '../services/mapRepoBinding.js';
 import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
 import { visibleMapData } from '../services/proposalSpam.js';
@@ -510,7 +510,7 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
     const repoDenied =
       (await authorizeMapRepoBinding(userId, req.params.id, body)) ??
       (await authorizeFleetCiChange(userId, req.params.id, body)) ??
-      (await authorizeWikiApprovalChange(userId, req.params.id, body));
+      (await authorizeWikiSettingsChange(userId, req.params.id, body));
     if (repoDenied) {
       return reply.status(repoDenied.status).send({ error: { code: repoDenied.code, message: repoDenied.message } });
     }
