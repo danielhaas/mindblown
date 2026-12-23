@@ -14,7 +14,7 @@ import {
   index,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { ProductAskSource, WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
+import type { WikiQuestionDecline, ProductAskSource, WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
 
 // ── Users ──────────────────────────────────────────────────────────
 
@@ -168,6 +168,9 @@ export const maps = pgTable('maps', {
   wikiEditsNeedApproval: boolean('wiki_edits_need_approval').notNull().default(false),
   // "Sort new pages with AI" (services/wikiTopicSort.ts).
   aiSortWikiPages: boolean('ai_sort_wiki_pages').notNull().default(true),
+  // "Ask people the open questions on wiki pages" (services/wikiQuestions.ts) — opt-in. Null sent-at: collected, shown to the admin only.
+  askWikiQuestions: boolean('ask_wiki_questions').notNull().default(false),
+  wikiQuestionsSentAt: timestamp('wiki_questions_sent_at', { withTimezone: true }),
   // "Hold tickets on the same files" (core dispatch sameFilesHolds).
   holdSameFiles: boolean('hold_same_files').notNull().default(true),
   // Daily self-check (lint/daily.ts): rule id → false switches that rule's
@@ -1816,4 +1819,33 @@ export const proposalSupporters = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.nodeId, t.userId] })],
+);
+
+// Open questions on wiki pages (services/wikiQuestions.ts): one row per list
+// item under "To confirm". For people only — apart from `asks`, so they never
+// block a ticket or reach the fleet. A row whose question left its page is
+// closed, not deleted: put back, it is the same question.
+export const wikiQuestions = pgTable(
+  'wiki_questions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    docPath: text('doc_path').notNull(),
+    section: text('section').notNull(),
+    question: text('question').notNull(),
+    position: integer('position').notNull().default(0),
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }), // null = anyone who can edit the map
+    why: text('why'), // why MindBlown suggested this person; null once somebody chose
+    askedAt: timestamp('asked_at', { withTimezone: true }), // null = waits for a free place
+    notifiedAt: timestamp('notified_at', { withTimezone: true }), // their digest had it
+    returnedAt: timestamp('returned_at', { withTimezone: true }), // somebody asked could not answer; null once an editor chose again
+    declines: jsonb('declines').$type<WikiQuestionDecline[]>().notNull().default([]),
+    answer: text('answer'),
+    answeredBy: uuid('answered_by').references(() => users.id, { onDelete: 'set null' }),
+    answeredByName: text('answered_by_name'),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    closedAt: timestamp('closed_at', { withTimezone: true }), // gone from the page
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('wiki_questions_map_idx').on(t.mapId), index('wiki_questions_user_idx').on(t.userId)],
 );

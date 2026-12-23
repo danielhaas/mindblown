@@ -5,10 +5,12 @@
  * answer box; the answer goes through the same route as the Questions card
  * (`answer_ask` semantics — «Decision (name, date)» on the ticket and node,
  * where the fleet picks it up), recorded with the person's own name.
+ * Then the questions from wiki pages asked of this person (WikiQuestions.tsx):
+ * those have a route of their own, and "I don't know" is an answer too.
  * Renders nothing when there is nothing to help with.
  */
 import { useEffect, useState } from 'react';
-import type { AskHelpItem } from '@mindblown/core';
+import type { AskHelpItem, WikiQuestionForMe } from '@mindblown/core';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 
@@ -45,11 +47,27 @@ export function CanYouHelp({
     };
   }, [mapId, asksRev]);
 
-  const waiting = items.filter((i) => !done[i.askId]).length;
+  const [questions, setQuestions] = useState<WikiQuestionForMe[]>([]);
+  useEffect(() => {
+    let live = true;
+    const load = () =>
+      void api
+        .listWikiQuestionsForMe(mapId)
+        .then((r) => live && setQuestions(r.items))
+        .catch(() => live && setQuestions([]));
+    load();
+    window.addEventListener('ws:wiki-questions', load);
+    return () => {
+      live = false;
+      window.removeEventListener('ws:wiki-questions', load);
+    };
+  }, [mapId]);
+
+  const waiting = items.filter((i) => !done[i.askId]).length + questions.filter((q) => !done[q.id]).length;
   useEffect(() => onCount?.(waiting), [onCount, waiting]);
 
   const answered = Object.keys(done);
-  if (items.length === 0 && answered.length === 0) return null;
+  if (items.length === 0 && questions.length === 0 && answered.length === 0) return null;
   return (
     <nav aria-label="Can you help?" data-testid="can-you-help" style={{ padding: '6px 0 8px', borderBottom: `1px solid ${HAIRLINE}` }}>
       <div style={{ padding: '8px 14px 2px', fontSize: 11, fontWeight: 600, color: HELP }}>
@@ -65,6 +83,18 @@ export function CanYouHelp({
             onToggle={() => setOpen(open === i.askId ? null : i.askId)}
             onOpenDoc={onOpenDoc}
             onDone={(msg) => setDone((d) => ({ ...d, [i.askId]: msg }))}
+          />
+        ),
+      )}
+      {questions.map((q) =>
+        done[q.id] ? null : (
+          <QuestionEntry
+            key={q.id}
+            question={q}
+            open={open === q.id}
+            onToggle={() => setOpen(open === q.id ? null : q.id)}
+            onOpenDoc={onOpenDoc}
+            onDone={(msg) => setDone((d) => ({ ...d, [q.id]: msg }))}
           />
         ),
       )}
@@ -190,6 +220,90 @@ function HelpEntry({
           >
             {busy ? 'Sending…' : 'Answer'}
           </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A question from a wiki page. */
+function QuestionEntry({
+  question: q,
+  open,
+  onToggle,
+  onOpenDoc,
+  onDone,
+}: {
+  question: WikiQuestionForMe;
+  open: boolean;
+  onToggle: () => void;
+  onOpenDoc: (path: string) => void;
+  onDone: (msg: string) => void;
+}) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const label = q.question.split('\n')[0].slice(0, 80);
+
+  async function send(action: 'answered' | 'dont_know' | 'ask_else') {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.answerWikiQuestion(q.mapId, q.id, { action, text: text.trim() || undefined });
+      onDone(action === 'answered' ? `Thanks, answered: “${label.slice(0, 50)}”` : 'Thanks. The editors of this map will ask somebody else.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not send the answer');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ padding: '2px 14px 4px' }} data-testid="wiki-question-entry">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        style={{ display: 'block', width: '100%', textAlign: 'left', border: 'none', background: 'none', padding: '3px 0', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: INK }}
+      >
+        <span style={{ fontSize: 11, color: q.forMe ? HELP : MUTED, fontWeight: 600, marginRight: 6 }}>{q.forMe ? 'For you' : 'Anyone'}</span>
+        {label}
+      </button>
+      {open && (
+        <div style={{ fontSize: 12, color: INK, lineHeight: 1.5, padding: '4px 0 6px' }}>
+          <div style={{ whiteSpace: 'pre-wrap', margin: '2px 0 4px' }}>{q.question}</div>
+          <div style={{ color: MUTED, marginBottom: 6 }}>
+            <button type="button" onClick={() => onOpenDoc(q.docPath)} style={linkStyle}>
+              Page {q.docPath}
+            </button>
+            , section “{q.section}”
+          </div>
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.stopPropagation()}
+            aria-label="Your answer"
+            placeholder="Your answer, or whom to ask instead…"
+            rows={3}
+            maxLength={4000}
+            style={{ width: '100%', boxSizing: 'border-box', fontSize: 12, padding: 6, border: `1px solid ${HAIRLINE}`, borderRadius: 6, fontFamily: 'inherit' }}
+          />
+          {error && <div style={{ color: '#b91c1c' }}>{error}</div>}
+          <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap', marginTop: 4 }}>
+            <button
+              type="button"
+              disabled={busy || !text.trim()}
+              onClick={() => void send('answered')}
+              style={{ padding: '4px 12px', fontSize: 12, fontWeight: 600, borderRadius: 6, border: `1px solid ${ACCENT}`, background: ACCENT, color: '#fff', cursor: busy || !text.trim() ? 'default' : 'pointer', opacity: busy || !text.trim() ? 0.6 : 1 }}
+            >
+              {busy ? 'Sending…' : 'Answer'}
+            </button>
+            <button type="button" disabled={busy} onClick={() => void send('dont_know')} style={linkStyle}>
+              I don’t know
+            </button>
+            <button type="button" disabled={busy} onClick={() => void send('ask_else')} style={linkStyle}>
+              Ask somebody else
+            </button>
+          </div>
         </div>
       )}
     </div>

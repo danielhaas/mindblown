@@ -310,6 +310,20 @@ The Wiki sidebar can group its pages by topic instead of by folder. Each map has
 - A renamed file counts as a new page.
 - AI agents use the `list_wiki_topics`, `set_page_topic` and `edit_wiki_topics` MCP tools. `get_wiki_topic_suggestion` reads the suggestion that waits. `propose_wiki_structure` asks for a proposed structure; approving it stays in the app.
 
+### Open questions on wiki pages
+
+Write what is not settled as a list under a heading **To confirm**, **Open questions** or **Offene Fragen**. MindBlown can put each list item to the person who knows. This is off by default. A map admin turns it on with **More > Ask people the open questions on pages**, or sets `askWikiQuestions` with the `update_map` MCP tool.
+
+- **What counts.** One list item is one question; the points under it go along. Done items (`- [x]`) and code blocks are left out. The pages are read soon after every change and once a day, without AI.
+- **The first time, nobody is asked by surprise.** A map admin sees what was found under **More > Questions on pages**, with the person each question would go to. **Send** sends them off. After that, new questions go out by themselves. When you turn the setting off and on again, or connect another repository, an admin looks first again.
+- **Who is asked.** MindBlown suggests the person whose **knows about** entry on the People page fits, or who proposed or commented on that page. When it is not clear, the question is open to anyone who can edit the map. Editors change the person under **Questions on pages**. Somebody who can't open the page is never asked.
+- **Where they see it.** Under **Can you help?** in the wiki, with the page and the section, and once in their daily digest (mail or Slack, as they set it). A question open to anyone is not in the digest. One person gets at most 3 at a time; the rest wait until one is answered.
+- **Answering.** Type the answer, or click **I don't know** or **Ask somebody else**. Then the editors are told in their digest, and the same person is not asked that question again.
+- **On the page.** A small note at the question says who was asked and since when. Editors also see the answer there. The text of the page is not changed.
+- A question that moves on its page or is slightly reworded stays the same question. Remove it from the page or tick it off, and it is closed.
+
+These are questions for people: they never block a ticket and never go to the fleet. AI agents use `list_wiki_questions`, `answer_wiki_question`, `set_wiki_question_person` and `send_wiki_questions`.
+
 ### One wiki for all maps of a product
 
 A product has a **Wiki** of its own: open the product (its name in the map header, or in the map list) and click **Wiki**, or follow **Wiki of ...** in the sidebar of one of its maps. It shows the pages of every map of the product you can view, in one sidebar, with one search and one start page. A small label on each page names its map. If a map's repository cannot be read, the wiki says which one is missing and shows the rest.

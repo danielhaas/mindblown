@@ -8,6 +8,7 @@
  * Adding a new backend method requires adding it to both implementations.
  */
 
+import type { WikiQuestion, WikiQuestionAnswerInput, WikiQuestionForMe, WikiQuestionList } from '@mindblown/core';
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
 import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion, WikiOverlaps, WikiOverlapDraft, WikiPageRef } from '@mindblown/core';
@@ -609,6 +610,8 @@ export interface ToolBackend {
       wikiEditsNeedApproval?: boolean;
       /** Admin only: the AI sorts new wiki pages into the map's topics. */
       aiSortWikiPages?: boolean;
+      /** Admin only: people are asked the open questions on wiki pages. */
+      askWikiQuestions?: boolean;
       /** The pull holds tickets on the same files as work in flight (core sameFilesHolds). */
       holdSameFiles?: boolean;
       lintAutoFix?: Partial<Record<string, boolean>>;
@@ -740,6 +743,17 @@ export interface ToolBackend {
    * "Fill the docs" ticket for the map's fleet (none when every page is covered; an open one comes back as it is).
    */
   startDocsFill(mapId: string): Promise<DocsFillStart>;
+  // ── Open questions on wiki pages (services/wikiQuestions) ──
+  /** The questions on the map's pages: who is asked, and for editors the answers — `GET /api/maps/:id/wiki/questions`. */
+  listWikiQuestions(mapId: string): Promise<WikiQuestionList>;
+  /** Those the caller is asked now — `GET …/wiki/questions/for-me`. */
+  listWikiQuestionsForMe(mapId: string): Promise<{ items: WikiQuestionForMe[] }>;
+  /** Send the first collection off (admin) — `POST …/wiki/questions/send`. */
+  sendWikiQuestions(mapId: string): Promise<{ sent: number }>;
+  /** Choose who is asked (edit) — `PUT …/wiki/questions/:qid/person`. */
+  setWikiQuestionPerson(mapId: string, questionId: string, input: { to: string } | { anyone: true }): Promise<{ question: WikiQuestion }>;
+  /** Answer one, or hand it back — `POST …/wiki/questions/:qid/answer`. */
+  answerWikiQuestion(mapId: string, questionId: string, input: WikiQuestionAnswerInput): Promise<{ state: 'answered' | 'returned' }>;
   // ── Wiki bookmarks (2/3 own list, 3/3 team "Start here") — view for your own, edit for the team's ──
   /** The map's team bookmarks, then the caller's own, each by position — `GET /api/maps/:id/wiki/bookmarks`. */
   listWikiBookmarks(mapId: string): Promise<WikiBookmark[]>;

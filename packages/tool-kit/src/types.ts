@@ -202,6 +202,8 @@ export interface MapDetail {
     wikiEditsNeedApproval?: boolean;
     /** The AI sorts new wiki pages into the map's topics; absent = on. */
     aiSortWikiPages?: boolean;
+    /** People are asked the open questions on wiki pages; absent = off. */
+    askWikiQuestions?: boolean;
     /** The pull holds tickets on the same files as work in flight; absent = on. */
     holdSameFiles?: boolean;
     /** Products epic — the product the map belongs to; null/absent = none. */
