@@ -250,6 +250,8 @@ Imagine a feature called "Invoice export". In the tree it lives under `Complianc
 
 Everything we have covered so far happens on the mindmap -- and the mindmap is always the primary surface. But the same data renders as several other views when you need a different angle. Switch with the view picker in the top toolbar. There is no sync step and no data transformation; it is the same nodes, re-rendered.
 
+On a narrower window the header makes room in two steps. First the less used buttons on the right (Plan health, Sprints, Triage, Blocked and so on) move into the **⋯** menu; a red dot on it means something in there needs a look, such as a blocked ticket. Then the views that don't fit move under **More**, at the end of the row. **Wiki** and the view you are on always stay visible.
+
 | View        | When to use it                                                           |
 |-------------|--------------------------------------------------------------------------|
 | Mindmap     | Planning, restructuring, brainstorming -- the primary surface            |
