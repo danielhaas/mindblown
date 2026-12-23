@@ -23,6 +23,7 @@ vi.mock('../api.js', async (importOriginal) => ({
   aiConfig,
 }));
 
+import { resetAiCapabilities } from '../aiCapabilities.js';
 import { InviteWelcome, landsOnTour, tourCallToAction } from '../InviteWelcome.js';
 import { FROM_THE_TOUR, TourEnd } from '../ShowcaseView.js';
 import { OpenByArea } from '../LiveBlocks.js';
@@ -32,7 +33,10 @@ import { TOUR_DEFAULT } from '../urlState.js';
 import { useMindmapStore } from '../store.js';
 import { WORKFLOW } from './needsYouFixtures.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetAiCapabilities();
+});
 
 const words = (n: number) => Array.from({ length: n }, () => 'word').join(' ');
 

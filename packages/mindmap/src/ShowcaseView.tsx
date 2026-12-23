@@ -40,6 +40,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ShowcaseChapterView, ShowcaseSuggestion, ShowcaseView as ShowcaseData, FleetJournal } from '@mindblown/core';
 import { SHOWCASE_QUICK_NOTE, quickShowcaseReplaceNote } from '@mindblown/core';
+import { useAiCapabilities } from './aiCapabilities.js';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
 import { useIsMapAdmin } from './SetupView.js';
@@ -143,7 +144,7 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   // "Ask about this project": only where the map's AI policy lets the chat run.
-  const [askOn, setAskOn] = useState(false);
+  const askOn = useAiCapabilities(mapId).chat;
   const [marking, setMarking] = useState(false);
   const [freshError, setFreshError] = useState<string | null>(null);
   // The quick version (Showcase 13): built once per map when an admin opens an empty tab.
@@ -186,17 +187,10 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
       setChapterId(null);
     }
     setPublishError(null);
-    setAskOn(false);
     setMine([]);
     setMode('read');
     setJournal(null);
     if (!mapId) return;
-    api.aiConfig(mapId).then(
-      (cfg) => {
-        if (mapRef.current === mapId) setAskOn(cfg.capabilities.chat);
-      },
-      () => {},
-    );
     // Live blocks: what was delivered (with its PR) and which fleet holds a claim.
     // Unreadable: those numbers show "—", the rest still comes from the map.
     api.fetchFleetJournal(mapId, { from: new Date(Date.now() - LIVE_JOURNAL_DAYS * 86_400_000).toISOString() }).then(
@@ -217,11 +211,10 @@ export function ShowcaseView({ tour = null, onAudienceChange, onOpenDoc, pageTit
     );
   }, [mapId]);
 
-  // On every map, and again once the admin status settles: the server
-  // shows a draft to admins only, and the draft chapters with it.
+  // The server knows who asks: a draft, and its draft chapters, come to admins only.
   useEffect(() => {
     void load();
-  }, [isAdmin, load]);
+  }, [load]);
 
   useEffect(() => {
     if (!mapId || !isAdmin || !data || data.showcase || quickTried.current === mapId) return;

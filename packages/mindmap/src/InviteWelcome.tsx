@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { loadAiCapabilities } from './aiCapabilities.js';
 import * as api from './api.js';
+import { openingShowcase } from './openingShowcase.js';
 import { useMindmapStore } from './store.js';
 import { readerChapters, tourReadMinutes } from './showcase.js';
 import { focusAskBox } from './ShowcaseView.js';
@@ -72,14 +74,11 @@ export function InviteWelcome() {
     if (!showing || !mapId) return;
     let cancelled = false;
     void Promise.all([
-      api.getShowcase(mapId).then(
+      openingShowcase(mapId).then(
         (r) => (r.showcase?.status === 'published' ? tourReadMinutes(readerChapters(r.chapters, false)) : null),
         () => null,
       ),
-      api.aiConfig(mapId).then(
-        (cfg) => cfg.capabilities.chat,
-        () => false,
-      ),
+      loadAiCapabilities(mapId).then((ai) => ai.chat),
     ]).then(([tourMinutes, ask]) => {
       if (!cancelled) setExtras({ mapId, tourMinutes, ask });
     });

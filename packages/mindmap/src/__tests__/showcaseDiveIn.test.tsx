@@ -28,6 +28,7 @@ const m = vi.hoisted(() => ({
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...m }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
+import { resetAiCapabilities } from '../aiCapabilities.js';
 import { ShowcaseView } from '../ShowcaseView.js';
 import { useMindmapStore } from '../store.js';
 
@@ -149,7 +150,10 @@ beforeEach(() => {
   m.markShowcaseDiveOpened.mockResolvedValue(undefined);
   setMap('edit');
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  resetAiCapabilities();
+});
 
 describe('Dive in more', () => {
   it('a dive-in has a link of its own: opening one writes ?dive= (with its chapter); a link to it opens it', async () => {
@@ -287,6 +291,7 @@ describe('Dive in more', () => {
     expect((topic(box, /Who gets a push/) as HTMLButtonElement).disabled).toBe(false);
     expect(box.queryByRole('textbox', { name: 'Or dive into' })).toBeNull();
     cleanup();
+    resetAiCapabilities();
 
     setMap('edit');
     m.aiConfig.mockResolvedValue({ capabilities: { chat: false } });

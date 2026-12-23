@@ -33,6 +33,7 @@ vi.mock('../api.js', async (importOriginal) => ({
 
 import { wikiTitle } from '@mindblown/core';
 import { CommandPalette } from '../CommandPalette.js';
+import { resetAiCapabilities } from '../aiCapabilities.js';
 import { DocsView } from '../DocsView.js';
 import { useMindmapStore } from '../store.js';
 
@@ -93,6 +94,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetAiCapabilities();
   vi.restoreAllMocks();
 });
 
