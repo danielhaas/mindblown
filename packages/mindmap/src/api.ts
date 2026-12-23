@@ -3706,10 +3706,10 @@ export interface RepoDocsList {
   /**
    * `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc.
    * `title`: a wiki page's own title; absent for other files.
-   * `topicByAi` (editors only): the map's AI chose the topic and no person has confirmed it.
+   * `topicByAi` (editors only): the map's AI chose the topic and no person has confirmed it. `topicWeakFit`: and the page only half fits it.
    * `mainPage`: the page that explains this one's subject in full; `mapName` when it is on another map.
    */
-  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; topicByAi?: true }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; topicByAi?: true; topicWeakFit?: true }[];
   /** The map's wiki topics, in order; a reader gets only those with a page they may see. Of a product's shared list only its owner gets all. */
   topics?: WikiTopic[];
   /** The topics are the product's, one list for all its maps. `canEdit`: this person may change that list. */

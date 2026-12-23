@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildWiki, wikiSidebarPages, type WikiDocInput } from '../wiki.js';
-import { parseWikiStructureReply, parseWikiTopicsReply, splitWikiSortReply, wikiStructureMessage, wikiStructurePrompt, wikiTopicNameProblem, wikiTopicsMessage, wikiTopicSharingText, WIKI_START_TOPICS, type WikiTopic } from '../wikiTopics.js';
+import { isDroppedWikiSuggestion, parseWikiSplitReply, parseWikiStructureReply, parseWikiTopicsReply, splitWikiSortReply, wikiSplitMessage, wikiStructureMessage, wikiStructurePrompt, wikiTopicNameProblem, wikiTopicsMessage, wikiTopicSharingText, WIKI_START_TOPICS, type WikiDroppedPage, type WikiTopic } from '../wikiTopics.js';
 
 describe('wikiTopicSharingText', () => {
   it('says who gets the name and where it came from', () => {
@@ -124,10 +124,10 @@ describe('splitWikiSortReply', () => {
   it('sorts into own topics only; a new topic is a suggestion once two pages need it', () => {
     expect(split({ topics: ['Prices', 'Alone'], pages: { P1: 'boats', P2: 'Prices', P3: 'prices', P4: 'Alone' } })).toEqual({
       sorted: [
-        { path: 'a.md', topic: 'Boats' },
-        { path: 'b.md', topic: null },
-        { path: 'c.md', topic: null },
-        { path: 'd.md', topic: null },
+        { path: 'a.md', topic: 'Boats', weak: false },
+        { path: 'b.md', topic: null, weak: false },
+        { path: 'c.md', topic: null, weak: false },
+        { path: 'd.md', topic: null, weak: false },
       ],
       suggestion: {
         topics: ['Boats', 'Crew', 'Prices'],
@@ -139,9 +139,70 @@ describe('splitWikiSortReply', () => {
     });
   });
 
+  it('marks a page that only half fits, never one without a topic', () => {
+    const weak = (value: unknown) => split({ topics: [], pages: { P1: 'Boats', P2: 'Crew' }, weak: value })!.sorted.filter((p) => p.weak).map((p) => p.path);
+    expect(weak(['P2', 'P3', 'P9', 7, null])).toEqual(['b.md']);
+    expect(weak('P2')).toEqual([]);
+  });
+
   it('"none fits" is an answer, no JSON is not', () => {
     expect(split({ topics: [], pages: {} })).toMatchObject({ sorted: [{ topic: null }, { topic: null }, { topic: null }, { topic: null }], suggestion: null });
     expect(splitWikiSortReply('Sorry, no.', ['Boats'], ['a.md'])).toBeNull();
+  });
+});
+
+describe('the structure check', () => {
+  const taken = [{ name: 'Boats', pages: 14 }, { name: 'Crew', pages: 2 }];
+  const asked = [...Array.from({ length: 14 }, (_, i) => ({ path: `b${i + 1}.md`, topic: 'Boats' })), { path: 'c.md', topic: 'Crew' }, { path: 'n.md', topic: null }];
+  const parse = (topics: unknown, pages: object, room = 9) => parseWikiSplitReply(JSON.stringify({ topics, pages, reason: ' Mixed\n readers. ' }), taken, asked, room);
+  const refs = (from: number, to: number, topic: string) => Object.fromEntries(Array.from({ length: to - from + 1 }, (_, i) => [`P${from + i}`, topic]));
+
+  it('says which topic each page is in, how well it fits, and which topic is large', () => {
+    const text = wikiSplitMessage(taken, [
+      { path: 'a.md', title: 'A', text: 'x', topic: 'Boats', weak: false },
+      { path: 'b.md', title: 'B', text: null, topic: 'Crew', weak: true },
+      { path: 'c.md', title: 'C', text: null, topic: null, weak: true },
+    ]);
+    expect(text).toContain('- "Boats": 14 pages (large)\n- "Crew": 2 pages\n');
+    expect(text).toContain('P1 | a.md | A | in "Boats"\n    x\nP2 | b.md | B | in "Crew", half fits\nP3 | c.md | C | no topic');
+  });
+
+  it('keeps new topics with several pages, from any topic or none; not one for a single page, nor a move to a topic that is there', () => {
+    expect(parse(['Engines', 'Alone', 'boats'], { P1: 'engines', P15: 'Engines', P16: 'Engines', P2: 'Alone', P3: 'Crew', P4: 'Boats', P99: 'Engines' })).toEqual({
+      topics: ['Engines'],
+      pages: ['b1.md', 'c.md', 'n.md'].map((path) => ({ path, topic: 'Engines' })),
+      reason: 'Mixed readers.',
+    });
+  });
+
+  it('does not empty a large topic, brings at most three topics and no more than there is room for', () => {
+    expect(parse(['New'], refs(1, 13, 'New'))!.pages).toEqual([]);
+    expect(parse(['New'], refs(1, 12, 'New'))!.pages).toHaveLength(12);
+    const five = ['A', 'B', 'C', 'D', 'E'];
+    const pages = Object.assign({}, ...five.map((t, i) => refs(i * 2 + 1, i * 2 + 2, t)));
+    expect(parse(five, pages)!.topics).toEqual(['A', 'B', 'C']);
+    expect(parse(five, pages, 1)).toMatchObject({ topics: ['A'], pages: [{ path: 'b1.md' }, { path: 'b2.md' }] });
+  });
+
+  it('"nothing should change" is an answer, no JSON is not', () => {
+    expect(parse([], {})).toMatchObject({ topics: [], pages: [] });
+    expect(parseWikiSplitReply('No.', taken, asked, 9)).toBeNull();
+    expect(parseWikiSplitReply('{"topics":[]}', taken, asked, 9)).toBeNull();
+  });
+
+  it('a dropped suggestion is the same until half of its pages or their topic changed clearly', () => {
+    const page = (path: string, over: Partial<WikiDroppedPage> = {}): WikiDroppedPage => ({ path, title: path, size: 1000, from: 'boats', fromPages: 14, ...over });
+    const dropped = ['a', 'b', 'c', 'd'].map((p) => page(p));
+    const now = (over: Partial<WikiDroppedPage>, n: number) => dropped.map((p, i) => (i < n ? { ...p, ...over } : p));
+    expect(isDroppedWikiSuggestion(dropped, [])).toBe(false);
+    expect(isDroppedWikiSuggestion(dropped, dropped)).toBe(true);
+    expect(isDroppedWikiSuggestion(now({ size: 1250, fromPages: 20 }, 4), dropped)).toBe(true);
+    for (const over of [{ size: 1300 }, { size: 700 }, { title: 'New' }, { from: 'ships' }, { from: null }, { fromPages: 21 }]) {
+      expect(isDroppedWikiSuggestion(now(over, 1), dropped)).toBe(true);
+      expect(isDroppedWikiSuggestion(now(over, 2), dropped)).toBe(false);
+    }
+    expect(isDroppedWikiSuggestion([...dropped, page('e'), page('f'), page('g')], dropped)).toBe(true);
+    expect(isDroppedWikiSuggestion([...dropped, page('e'), page('f'), page('g'), page('h')], dropped)).toBe(false);
   });
 });
 

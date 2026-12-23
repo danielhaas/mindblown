@@ -1008,6 +1008,12 @@ export {
   WIKI_TOPICS_MAX,
   WIKI_SUGGEST_PAGES_MAX,
   WIKI_TOPICS_SYSTEM_PROMPT,
+  WIKI_TOPIC_LARGE,
+  WIKI_SORT_SYSTEM_PROMPT,
+  WIKI_SPLIT_SYSTEM_PROMPT,
+  wikiSplitMessage,
+  parseWikiSplitReply,
+  isDroppedWikiSuggestion,
   canHaveWikiTopic,
   cleanWikiTopicName,
   wikiTopicKey,
@@ -1022,7 +1028,7 @@ export {
   parseWikiStructureReply,
   wikiTopicSharingText,
 } from './wikiTopics.js';
-export type { WikiTopic, WikiTopicSharing,WikiTopicSuggestion, WikiStartHereProposal, WikiStructureMissing, WikiSuggestPage } from './wikiTopics.js';
+export type { WikiTopic, WikiTopicSharing,WikiTopicSuggestion, WikiSuggestedPage, WikiSplitPage, WikiDroppedPage, WikiStartHereProposal, WikiStructureMissing, WikiSuggestPage } from './wikiTopics.js';
 export { indexWiki, searchWiki } from './wikiSearch.js';
 export type { WikiSearchHit, WikiSearchIndex } from './wikiSearch.js';
 // Pages that cover the same subject: one is the main page (server services/wikiOverlaps.ts)

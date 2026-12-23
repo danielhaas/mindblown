@@ -10,10 +10,10 @@
  * `topicListOf` answers it; a map's own rows stay as they are, so they are
  * back when the product's list is switched off or the map leaves.
  */
-import { and, asc, eq, exists, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { parseProductPageKey, productPageKey, wikiTopicKey, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
+import { and, asc, eq, exists, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { parseProductPageKey, productPageKey, wikiTopicKey, type WikiDroppedPage, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
 import { db } from './connection.js';
-import { maps, products, wikiBookmarks, wikiPageTopics, wikiProductPageTopics, wikiProductTopicSuggestions, wikiTopics, wikiTopicSuggestions } from './schema.js';
+import { maps, products, wikiBookmarks, wikiPageTopics, wikiProductPageTopics, wikiProductTopicSuggestions, wikiStructureChecks, wikiTopics, wikiTopicSuggestions } from './schema.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -91,12 +91,14 @@ export interface PageTopicRow {
   topicId: string | null;
   setBy: 'person' | 'ai';
   askedFor: string | null;
+  /** The AI chose the topic, and it only half fits. */
+  weakFit: boolean;
 }
 
 /** One map's pages: path → what is stored for it — also paths that are not in the repo. No entry = nobody has looked at the page yet. */
 export async function pageTopics(list: TopicList, mapId: string): Promise<Map<string, PageTopicRow>> {
   const t = pageRows(list);
-  const rows = await db.select({ path: t.docPath, topicId: t.topicId, setBy: t.setBy, askedFor: t.askedFor }).from(t).where(eq(t.mapId, mapId));
+  const rows = await db.select({ path: t.docPath, topicId: t.topicId, setBy: t.setBy, askedFor: t.askedFor, weakFit: t.weakFit }).from(t).where(eq(t.mapId, mapId));
   return new Map(rows.map(({ path, ...row }) => [path, row]));
 }
 
@@ -139,7 +141,7 @@ export async function deleteTopic(list: TopicList, topicId: string): Promise<boo
 /** A person's decision, "no topic" (null) included: the AI never changes it. */
 export async function setPageTopic(list: TopicList, mapId: string, docPath: string, topicId: string | null, q: Tx | typeof db = db): Promise<void> {
   const t = pageRows(list);
-  const set = { topicId, setBy: 'person' as const, askedFor: null };
+  const set = { topicId, setBy: 'person' as const, askedFor: null, weakFit: false };
   await q
     .insert(t)
     .values({ mapId, docPath, ...set })
@@ -157,14 +159,14 @@ export async function forgetPageTopic(list: TopicList, mapId: string, docPath: s
  * it was thinking stays, and a topic deleted meanwhile is left out. Answers
  * how many pages got a topic.
  */
-export function savePagesSortedByAi(list: TopicList, mapId: string, pages: Array<{ path: string; topicId: string | null; askedFor: string }>): Promise<number> {
+export function savePagesSortedByAi(list: TopicList, mapId: string, pages: Array<{ path: string; topicId: string | null; askedFor: string; weakFit: boolean }>): Promise<number> {
   const t = pageRows(list);
   return locked(list, async (tx) => {
     const there = new Set((await topicsOf(tx, list)).map((topic) => topic.id));
     let sorted = 0;
-    for (const { path, topicId, askedFor } of pages) {
+    for (const { path, topicId, askedFor, weakFit } of pages) {
       if (topicId && !there.has(topicId)) continue;
-      const set = { topicId, setBy: 'ai' as const, askedFor };
+      const set = { topicId, setBy: 'ai' as const, askedFor, weakFit };
       const written = await tx
         .insert(t)
         .values({ mapId, docPath: path, ...set })
@@ -223,13 +225,13 @@ async function mergeMap(tx: Tx, productId: string, mapId: string): Promise<void>
     const id = shared.get(wikiTopicKey(t.name))!;
     await tx.execute(sql`UPDATE wiki_topics SET from_maps = COALESCE(from_maps, '[]'::jsonb) || to_jsonb(${mapId}::text) WHERE id = ${id} AND NOT COALESCE(from_maps, '[]'::jsonb) ? ${mapId}`);
     await tx.execute(sql`
-      INSERT INTO wiki_product_page_topics (map_id, doc_path, topic_id, set_by, asked_for)
-      SELECT map_id, doc_path, ${id}::uuid, set_by, asked_for FROM wiki_page_topics WHERE map_id = ${mapId} AND topic_id = ${t.id}
+      INSERT INTO wiki_product_page_topics (map_id, doc_path, topic_id, set_by, asked_for, weak_fit)
+      SELECT map_id, doc_path, ${id}::uuid, set_by, asked_for, weak_fit FROM wiki_page_topics WHERE map_id = ${mapId} AND topic_id = ${t.id}
     `);
   }
   await tx.execute(sql`
-    INSERT INTO wiki_product_page_topics (map_id, doc_path, topic_id, set_by, asked_for)
-    SELECT map_id, doc_path, NULL, set_by, asked_for FROM wiki_page_topics WHERE map_id = ${mapId} AND topic_id IS NULL
+    INSERT INTO wiki_product_page_topics (map_id, doc_path, topic_id, set_by, asked_for, weak_fit)
+    SELECT map_id, doc_path, NULL, set_by, asked_for, weak_fit FROM wiki_page_topics WHERE map_id = ${mapId} AND topic_id IS NULL
   `);
 }
 
@@ -248,6 +250,7 @@ export function setSharedTopics(productId: string, on: boolean): Promise<boolean
     } else {
       await tx.delete(wikiTopics).where(eq(wikiTopics.productId, productId));
       await tx.delete(wikiProductTopicSuggestions).where(eq(wikiProductTopicSuggestions.productId, productId));
+      await tx.delete(wikiStructureChecks).where(eq(wikiStructureChecks.listId, productId));
     }
     return true;
   });
@@ -259,6 +262,7 @@ export async function moveMapTopics(mapId: string, productId: string | null): Pr
   await locked({ of: productId ? 'product' : 'map', id: productId ?? mapId }, async (tx) => {
     await tx.delete(wikiProductPageTopics).where(eq(wikiProductPageTopics.mapId, mapId));
     await tx.delete(wikiProductTopicSuggestions).where(eq(wikiProductTopicSuggestions.scopeId, mapId));
+    await tx.delete(wikiStructureChecks).where(and(eq(wikiStructureChecks.mapId, mapId), ne(wikiStructureChecks.listId, mapId)));
     if (!productId) return;
     const [p] = await tx.select({ on: products.sharedWikiTopics }).from(products).where(eq(products.id, productId));
     if (p?.on) await mergeMap(tx, productId, mapId);
@@ -290,12 +294,16 @@ export async function getSuggestion(scope: SuggestionScope): Promise<WikiTopicSu
       ? await db.select().from(wikiTopicSuggestions).where(eq(wikiTopicSuggestions.mapId, scopeId(scope)))
       : await db.select().from(wikiProductTopicSuggestions).where(eq(wikiProductTopicSuggestions.scopeId, scopeId(scope)));
   if (!row) return null;
-  return { id: row.id, topics: row.topics as string[], pages: row.pages as WikiTopicSuggestion['pages'], startHere: row.startHere as WikiTopicSuggestion['startHere'], createdAt: new Date(row.createdAt).toISOString() };
+  return { id: row.id, topics: row.topics as string[], pages: row.pages as WikiTopicSuggestion['pages'], startHere: row.startHere as WikiTopicSuggestion['startHere'], ...(row.reason ? { reason: row.reason } : {}), createdAt: new Date(row.createdAt).toISOString() };
 }
 
+/** Of a page's topic only which one it is: its name and who set it are read when the suggestion is shown. */
+const storedPages = (pages: WikiTopicSuggestion['pages']): WikiTopicSuggestion['pages'] =>
+  pages.map(({ path, topic, from }) => ({ path, topic, ...(from ? { from: { topicId: from.topicId } } : {}) }));
+
 /** Takes the place of the earlier one. "Start here" is a map's: a product-wide suggestion has none. */
-export async function saveSuggestion(scope: SuggestionScope, s: Pick<WikiTopicSuggestion, 'topics' | 'pages' | 'startHere'>): Promise<void> {
-  const set = { id: sql`gen_random_uuid()`, topics: s.topics, pages: s.pages, startHere: scope.mapId ? s.startHere : [], createdAt: new Date() };
+export async function saveSuggestion(scope: SuggestionScope, s: Pick<WikiTopicSuggestion, 'topics' | 'pages' | 'startHere' | 'reason'>): Promise<void> {
+  const set = { id: sql`gen_random_uuid()`, topics: s.topics, pages: storedPages(s.pages), startHere: scope.mapId ? s.startHere : [], reason: s.reason ?? null, createdAt: new Date() };
   if (scope.list.of === 'map') {
     await db.insert(wikiTopicSuggestions).values({ mapId: scopeId(scope), ...set }).onConflictDoUpdate({ target: wikiTopicSuggestions.mapId, set });
   } else {
@@ -307,8 +315,8 @@ export async function saveSuggestion(scope: SuggestionScope, s: Pick<WikiTopicSu
 }
 
 /** False when one is there already: it stays. */
-export async function saveSuggestionIfNone(scope: SuggestionScope, s: Pick<WikiTopicSuggestion, 'topics' | 'pages'>): Promise<boolean> {
-  const set = { topics: s.topics, pages: s.pages };
+export async function saveSuggestionIfNone(scope: SuggestionScope, s: Pick<WikiTopicSuggestion, 'topics' | 'pages' | 'reason'>): Promise<boolean> {
+  const set = { topics: s.topics, pages: storedPages(s.pages), reason: s.reason ?? null };
   const saved =
     scope.list.of === 'map'
       ? await db.insert(wikiTopicSuggestions).values({ mapId: scopeId(scope), ...set }).onConflictDoNothing().returning({ id: wikiTopicSuggestions.id })
@@ -335,11 +343,49 @@ async function takeSuggestion(q: Tx | typeof db, scope: SuggestionScope, id: str
 /** False when it is no longer the one that waits. */
 export const dropSuggestion = async (scope: SuggestionScope, id: string): Promise<boolean> => (await takeSuggestion(db, scope, id)) !== null;
 
+// ── The structure check ───────────────────────────────────────────
+
+export interface StructureCheck {
+  /** The last question the AI answered (a hash); null = none, or it is to be asked again. */
+  askedFor: string | null;
+  /** The pages of suggestions a person dropped, as they were then. */
+  dropped: WikiDroppedPage[];
+}
+
+export async function getStructureCheck(list: TopicList, mapId: string): Promise<StructureCheck> {
+  const t = wikiStructureChecks;
+  const [row] = await db.select().from(t).where(and(eq(t.mapId, mapId), eq(t.listId, list.id)));
+  return { askedFor: row?.askedFor ?? null, dropped: (row?.dropped ?? []) as WikiDroppedPage[] };
+}
+
+async function setStructureCheck(q: Tx | typeof db, list: TopicList, mapId: string, set: Partial<StructureCheck>): Promise<void> {
+  const t = wikiStructureChecks;
+  await q
+    .insert(t)
+    .values({ mapId, listId: list.id, ...set })
+    .onConflictDoUpdate({ target: [t.mapId, t.listId], set });
+}
+
+export const setStructureAskedFor = (list: TopicList, mapId: string, askedFor: string | null): Promise<void> => setStructureCheck(db, list, mapId, { askedFor });
+
+/** Pages dropped earlier stay; of a page dropped again the later state counts. */
+export function addDroppedPages(list: TopicList, mapId: string, pages: WikiDroppedPage[]): Promise<void> {
+  return locked(list, async (tx) => {
+    const t = wikiStructureChecks;
+    const [row] = await tx.select({ dropped: t.dropped }).from(t).where(and(eq(t.mapId, mapId), eq(t.listId, list.id)));
+    const again = new Set(pages.map((p) => p.path));
+    const dropped = [...((row?.dropped ?? []) as WikiDroppedPage[]).filter((p) => !again.has(p.path)), ...pages];
+    await setStructureCheck(tx, list, mapId, { dropped });
+  });
+}
+
 /**
  * What a person approved, all or nothing: topics the list doesn't have yet
  * go to its end, each page gets its topic, the suggestion is gone. A page
  * the person took out of its suggested topic (null) stays unsorted for good,
- * one the AI had no topic for either is still open. The "Start here" pages
+ * one the AI had no topic for either is still open. A page that has a topic
+ * leaves it only for the one approved, and only while it is still where the
+ * suggestion showed it; null = it stays there. The "Start here" pages
  * are pinned for the map's team, unless someone has pinned something since:
  * a person's list stays as it is. False when it no longer waits — someone
  * else decided on it.
@@ -362,8 +408,9 @@ export function applySuggestion(
     const suggested = new Set(taken.filter((p) => p.topic !== null).map((p) => (scope.mapId ? productPageKey(scope.mapId, p.path) : p.path)));
     const t = pageRows(list);
     const mapIds = [...new Set(approved.pages.map((p) => p.mapId))];
-    const sorted = mapIds.length > 0 ? await tx.select({ mapId: t.mapId, path: t.docPath }).from(t).where(and(inArray(t.mapId, mapIds), isNotNull(t.topicId))) : [];
-    const hasTopic = new Set(sorted.map((r) => productPageKey(r.mapId, r.path)));
+    const movedFrom = new Map(taken.flatMap((p) => (p.from ? [[scope.mapId ? productPageKey(scope.mapId, p.path) : p.path, p.from.topicId] as const] : [])));
+    const sorted = mapIds.length > 0 ? await tx.select({ mapId: t.mapId, path: t.docPath, topicId: t.topicId }).from(t).where(and(inArray(t.mapId, mapIds), isNotNull(t.topicId))) : [];
+    const hasTopic = new Map(sorted.map((r) => [productPageKey(r.mapId, r.path), r.topicId]));
     const current = await topicsOf(tx, list);
     const have = new Set(current.map((t) => wikiTopicKey(t.name)));
     const added = approved.topics.filter((name) => !have.has(wikiTopicKey(name)));
@@ -380,6 +427,7 @@ export function applySuggestion(
     for (const p of approved.pages) {
       const topicId = p.topic === null ? null : ids.get(wikiTopicKey(p.topic));
       const key = productPageKey(p.mapId, p.path);
+      if (movedFrom.has(key) && hasTopic.get(key) !== movedFrom.get(key)) continue;
       if (topicId) await setPageTopic(list, p.mapId, p.path, topicId, tx);
       // Sorted by someone else since: that stays.
       else if (topicId === null && suggested.has(key) && !hasTopic.has(key)) await setPageTopic(list, p.mapId, p.path, null, tx);

@@ -3,7 +3,8 @@
  * asks too): the "Edit topics" pane — add, rename, reorder, delete — and
  * "Suggest topics", where the map's AI proposes a topic per page and a
  * person reviews all of it at once. The review also shows the "Start here"
- * pages of "Propose a structure" (WikiSetupCard). Nothing in the sidebar
+ * pages of "Propose a structure" (WikiSetupCard), and pages that would leave
+ * the topic they have (the structure check): before and after, and why. Nothing in the sidebar
  * moves before "Approve". `TopicSelect` is the picker on a page and on a new page.
  *
  * The topics and the pages come from the caller's list; every change goes to
@@ -21,6 +22,7 @@ const ACCENT = '#4f46e5';
 const DANGER = '#b91c1c';
 const WARN = '#b45309';
 
+const pagesText = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function TopicSelect({
@@ -55,7 +57,7 @@ export function TopicSelect({
 interface Review {
   id: string;
   topics: Array<{ key: string; name: string }>;
-  /** Path → the topic's key; null = leave it unsorted. */
+  /** Path → the topic's key; null = leave it as it is: unsorted, or in the topic it has. */
   pages: Map<string, string | null>;
   /** The "Start here" pages that are ticked. */
   pins: Set<string>;
@@ -186,6 +188,15 @@ export function WikiTopicsPane({
   const own = new Set(topics.map((t) => wikiTopicKey(t.name)));
   const reviewRows = suggestion && review ? suggestion.pages.filter((p) => review.pages.has(p.path)) : [];
   const startHere = suggestion?.startHere ?? [];
+  const moves = reviewRows.some((p) => p.from);
+  /** What the topics of the list become: pages now and after "Approve", those that change only. */
+  const changes = !moves || !review ? [] : review.topics.flatMap((t) => {
+    const id = topics.find((x) => wikiTopicKey(x.name) === wikiTopicKey(t.key))?.id;
+    const before = id === undefined ? 0 : pageCount(id);
+    const comes = reviewRows.filter((p) => review.pages.get(p.path) === t.key).length;
+    const goes = id === undefined ? 0 : reviewRows.filter((p) => p.from?.topicId === id && review.pages.get(p.path)).length;
+    return comes + goes === 0 ? [] : [{ key: t.key, name: t.name, isNew: id === undefined, before, after: before + comes - goes }];
+  });
   const names = review?.topics.map((t) => wikiTopicKey(t.name)) ?? [];
   const namesOk = names.every(Boolean) && new Set(names).size === names.length;
 
@@ -222,6 +233,14 @@ export function WikiTopicsPane({
         >
           <h2 style={{ fontSize: 18, color: INK, margin: '0 0 4px' }}>{startHere.length > 0 ? 'Proposed structure to review' : 'Suggested topics to review'}</h2>
           <p style={{ fontSize: 13, color: MUTED, margin: '0 0 12px' }}>The AI proposes this. Change what you like; nothing changes in the wiki until you approve.</p>
+          {suggestion?.reason && <p style={{ fontSize: 13, color: INK, margin: '0 0 12px', overflowWrap: 'anywhere' }}>Why: {suggestion.reason}</p>}
+          {changes.length > 0 && (
+            <ul aria-label="Topics before and after" style={{ margin: '0 0 12px', paddingLeft: 18, fontSize: 13, color: INK }}>
+              {changes.map((c) => (
+                <li key={c.key}>{c.isNew ? `${c.name} (new): ${pagesText(c.after)}` : `${c.name}: ${pagesText(c.before)} now, ${c.after} after`}</li>
+              ))}
+            </ul>
+          )}
           {startHere.length > 0 && (
             <div style={{ marginBottom: 16 }}>
               <h3 style={headingStyle}>Start here</h3>
@@ -274,7 +293,7 @@ export function WikiTopicsPane({
                         type="button"
                         disabled={busy}
                         aria-label={`Leave out ${t.key}`}
-                        title="Leave this topic out; its pages stay unsorted"
+                        title="Leave this topic out; its pages stay where they are"
                         onClick={() =>
                           setReview({
                             ...review,
@@ -291,11 +310,18 @@ export function WikiTopicsPane({
                 )}
               </div>
               <ul aria-label="Suggested topic per page" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {reviewRows.map(({ path }) => (
+                {reviewRows.map(({ path, from }) => (
                   <li key={path} style={rowStyle}>
                     <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }} title={path}>
                       {pageTitle(path)}
+                      {from && (
+                        <span style={{ display: 'block', fontSize: 12, color: MUTED }}>
+                          Now in {from.name ?? 'another topic'}
+                          {from.byPerson && <span style={{ color: WARN }}> · put there by a person</span>}
+                        </span>
+                      )}
                     </span>
+                    {from && <span aria-hidden="true">→</span>}
                     <select
                       aria-label={`Topic of ${pageTitle(path)}`}
                       value={review.pages.get(path) ?? ''}
@@ -303,8 +329,8 @@ export function WikiTopicsPane({
                       onChange={(e) => setReview({ ...review, pages: new Map(review.pages).set(path, e.target.value || null) })}
                       style={selectStyle}
                     >
-                      <option value="">{WIKI_UNSORTED}</option>
-                      {review.topics.map((t) => (
+                      <option value="">{from ? `Stays in ${from.name ?? 'its topic'}` : WIKI_UNSORTED}</option>
+                      {review.topics.filter((t) => !from?.name || wikiTopicKey(t.key) !== wikiTopicKey(from.name)).map((t) => (
                         <option key={t.key} value={t.key}>
                           {t.name}
                         </option>
@@ -353,7 +379,7 @@ export function WikiTopicsPane({
             <li key={t.id} style={{ ...rowStyle, flexWrap: 'wrap' }}>
               <TopicName key={t.name} name={t.name} disabled={busy || !canEditList} onRename={(name) => void run(() => store.update(t.id, { name }))} />
               <span style={{ fontSize: 12, color: MUTED, minWidth: 60 }}>
-                {pageCount(t.id)} {pageCount(t.id) === 1 ? 'page' : 'pages'}
+                {pagesText(pageCount(t.id))}
               </span>
               {canEditList && (
                 <>

@@ -238,7 +238,7 @@ function writeDraft(mapId: string, edit: EditState | null) {
 
 /** What changes in a list without a commit: the topics and whose list they are, which page has which and who chose it, and a title the server could not read before. */
 const topicsKey = (list: api.RepoDocsList) =>
-  JSON.stringify([list.topics ?? [], list.sharedTopics ?? null, list.docs.map((d) => [d.topicId ?? null, d.topicByAi ?? null, d.title ?? null]), list.topicSuggestionWaits ?? null]);
+  JSON.stringify([list.topics ?? [], list.sharedTopics ?? null, list.docs.map((d) => [d.topicId ?? null, d.topicByAi ?? null, d.topicWeakFit ?? null, d.title ?? null]), list.topicSuggestionWaits ?? null]);
 
 /** The text a save writes (LF endings), and the preview shows: the lines the person typed stay lines. */
 const savedText = (edit: EditState) => withLineBreaks(edit.marked ?? edit.original, edit.draft);
@@ -792,6 +792,8 @@ export function DocsView() {
   const topicOf = useMemo(() => (wiki ? topicNames(wiki) : new Map<string, string>()), [wiki]);
   /** Pages whose topic the AI chose and nobody confirmed; the server tells editors only. */
   const sortedByAi = useMemo(() => new Set(list?.docs.filter((d) => d.topicByAi).map((d) => d.path)), [list]);
+  /** Of those, the ones it found no good topic for. */
+  const weakFit = useMemo(() => new Set(list?.docs.filter((d) => d.topicWeakFit).map((d) => d.path)), [list]);
   /** The topic a new page starts with:the one of the page on screen, or the one open on the start page. */
   const viewedTopic = selected ? list?.docs.find((d) => d.path === selected)?.topicId ?? null : startTopic === START_UNSORTED ? null : startTopic;
   // Deferred: the letter shows in the box before the list is worked out.
@@ -1334,7 +1336,7 @@ export function DocsView() {
   const changeTopic = (path: string, topicId: string | null) => {
     if (!mapId) return;
     // Shown at once; the list read after it is the truth, also after a refusal.
-    setList((prev) => prev && { ...prev, docs: prev.docs.map((d) => (d.path === path ? { ...d, topicId: topicId ?? undefined, topicByAi: undefined } : d)) });
+    setList((prev) => prev && { ...prev, docs: prev.docs.map((d) => (d.path === path ? { ...d, topicId: topicId ?? undefined, topicByAi: undefined, topicWeakFit: undefined } : d)) });
     api
       .setWikiPageTopic(mapId, path, topicId)
       .catch((err) => showToast(err instanceof Error ? err.message : String(err), undefined, { warn: true }))
@@ -1588,8 +1590,13 @@ export function DocsView() {
         </span>
       )}
       {sortedByAi.has(p.path) && (
-        <span role="img" aria-label="sorted by AI" title="Sorted by AI: open the page to confirm or change its topic" style={{ marginLeft: 6, color: FAINT, fontSize: 11 }}>
-          AI
+        <span
+          role="img"
+          aria-label={weakFit.has(p.path) ? 'sorted by AI, only half fits' : 'sorted by AI'}
+          title={weakFit.has(p.path) ? 'Sorted by AI, but it only half fits this topic: open the page to confirm or change it' : 'Sorted by AI: open the page to confirm or change its topic'}
+          style={{ marginLeft: 6, color: weakFit.has(p.path) ? WARN : FAINT, fontSize: 11 }}
+        >
+          {weakFit.has(p.path) ? 'AI?' : 'AI'}
         </span>
       )}
       {extra}
@@ -1856,6 +1863,12 @@ export function DocsView() {
           </nav>
           </div>
           </>
+          )}
+          {/* Outside "More", which is folded for most people. */}
+          {canEdit && list.topicSuggestionWaits && !showTopics && (
+            <button type="button" className="mb-docs-item" onClick={openTopics} style={{ flexShrink: 0, padding: '8px 14px', borderTop: `1px solid ${HAIRLINE}`, color: WARN, fontWeight: 600, fontSize: 12 }}>
+              Topic suggestion waits: review it
+            </button>
           )}
           <WikiMore userId={userId} inside={insideMore} waiting={waitingInMore}>
             {toursSection}
@@ -2146,7 +2159,7 @@ export function DocsView() {
                 {canEdit && topics.length > 0 && canHaveWikiTopic(doc.path) && <TopicSelect topics={topics} value={viewedTopic} onChange={(topicId) => changeTopic(doc.path, topicId)} />}
                 {canEdit && viewedTopic && sortedByAi.has(doc.path) && (
                   <span style={{ fontSize: 11, color: MUTED, whiteSpace: 'nowrap' }} title="The map's AI chose this topic. Confirm it, or choose another one; after that the AI leaves the page alone.">
-                    sorted by AI{' '}
+                    sorted by AI{weakFit.has(doc.path) && <span style={{ color: WARN }}>, only half fits</span>}{' '}
                     <button type="button" aria-label="Confirm the topic" onClick={() => changeTopic(doc.path, viewedTopic)} style={{ ...linkButtonStyle, fontSize: 11 }}>
                       Confirm
                     </button>
