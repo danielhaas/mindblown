@@ -2,7 +2,7 @@ import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import { withMapLeave } from './leave.js';
 import { buildBaseline, capBaselines } from '../lib/mapSchedule.js';
 import { db } from './connection.js';
-import { maps, mapPermissions, nodes } from './schema.js';
+import { maps, mapPermissions, nodes, nodeColumns } from './schema.js';
 import { dbMapToCore, dbNodeToCore } from './helpers.js';
 import { notDeleted } from './nodes.js';
 import { recordMapFieldChanges } from './events.js';
@@ -59,7 +59,7 @@ export async function createMap(input: CreateMapInput): Promise<{ map: MindMap; 
     createdAt: now,
     updatedAt: now,
     createdBy: input.createdBy,
-  }).returning();
+  }).returning(nodeColumns);
 
   // Update map with rootNodeId
   const [updatedMap] = await db.update(maps)
@@ -115,7 +115,7 @@ export async function getMap(mapId: string): Promise<{ map: MindMap; nodes: Core
   if (!mapRow) return null;
 
   const nodeRows = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.mapId, mapId), notDeleted));
 
@@ -133,7 +133,7 @@ export async function getMap(mapId: string): Promise<{ map: MindMap; nodes: Core
 export async function getMapIncludingTrash(mapId: string): Promise<{ map: MindMap; nodes: CoreNode[] } | null> {
   const [mapRow] = await db.select().from(maps).where(eq(maps.id, mapId));
   if (!mapRow) return null;
-  const nodeRows = await db.select().from(nodes).where(eq(nodes.mapId, mapId));
+  const nodeRows = await db.select(nodeColumns).from(nodes).where(eq(nodes.mapId, mapId));
   return {
     map: dbMapToCore(mapRow as unknown as Record<string, unknown>),
     nodes: nodeRows.map((r) => dbNodeToCore(r as unknown as Record<string, unknown>)),

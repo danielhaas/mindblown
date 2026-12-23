@@ -14,7 +14,7 @@
 
 import { eq, and, asc, inArray, isNull, isNotNull, sql } from 'drizzle-orm';
 import { db } from '../db/connection.js';
-import { nodes, maps, cycles, fleets, users, versions } from '../db/schema.js';
+import { nodes, nodeColumns, maps, cycles, fleets, users, versions } from '../db/schema.js';
 import { dbNodeToCore } from '../db/helpers.js';
 import { notDeleted } from '../db/nodes.js';
 import { loadForeignPredecessors, foreignDoneOf } from '../db/foreignDeps.js';
@@ -148,7 +148,7 @@ export async function readyNodes(
   const gate = (mapRow.dispatchGate as string[] | null) ?? [];
 
   const allRows = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.mapId, mapId), notDeleted));
   const allNodes: CoreNode[] = allRows.map((r) =>
@@ -327,7 +327,7 @@ export async function claimNode(
   // first writer's claim and reports `warned: true`.
   const { previousClaim, previousClaimedAt, updatedNode } = await db.transaction(async (tx) => {
     const [row] = await tx
-      .select()
+      .select(nodeColumns)
       .from(nodes)
       .where(and(eq(nodes.id, nodeId), notDeleted))
       .for('update');
@@ -340,7 +340,7 @@ export async function claimNode(
       .update(nodes)
       .set({ claimedBySession: sessionId, claimedAt: now, updatedAt: now })
       .where(and(eq(nodes.id, nodeId), notDeleted))
-      .returning();
+      .returning(nodeColumns);
     if (!updatedRow) throw new OrchestrationNotFoundError(`Node ${nodeId} not found`);
 
     return {
@@ -402,7 +402,7 @@ export async function releaseNode(
   opts: { reason?: string | null } = {},
 ): Promise<ReleaseNodeResult> {
   const [row] = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.id, nodeId), notDeleted));
   if (!row) throw new OrchestrationNotFoundError(`Node ${nodeId} not found`);
@@ -434,7 +434,7 @@ export async function releaseNode(
     .update(nodes)
     .set({ claimedBySession: null, claimedAt: null, updatedAt: now })
     .where(and(eq(nodes.id, nodeId), notDeleted))
-    .returning();
+    .returning(nodeColumns);
   if (!updated) throw new OrchestrationNotFoundError(`Node ${nodeId} not found`);
 
   const updatedNode = dbNodeToCore(updated as unknown as Record<string, unknown>);
@@ -1099,7 +1099,7 @@ async function evaluateMapPull(
   fleetFull: boolean,
 ): Promise<MapPullEval> {
   const allRows = await tx
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.mapId, mapRow.id), notDeleted));
   const allNodes = allRows.map((r) => dbNodeToCore(r as unknown as Record<string, unknown>));
@@ -1132,7 +1132,7 @@ async function evaluateMapPull(
       .update(nodes)
       .set({ tags: [...n.tags, NEEDS_BRIEF_TAG], updatedAt: now })
       .where(and(eq(nodes.id, n.id), notDeleted))
-      .returning();
+      .returning(nodeColumns);
     if (row) tagged.push(dbNodeToCore(row as unknown as Record<string, unknown>));
   }
 
@@ -1205,7 +1205,7 @@ async function claimFromMap(
         ...(check ? { blockedReason: null, tags: candidate.tags.filter((t) => t !== FLEET_CHECK_TAG && t !== BLOCKED_TAG) } : {}),
       })
       .where(and(eq(nodes.id, candidate.id), notDeleted, isNull(nodes.claimedBySession)))
-      .returning();
+      .returning(nodeColumns);
     if (!row) continue; // claimed out from under us via claim_node — next
 
     const winner = dbNodeToCore(row as unknown as Record<string, unknown>);
@@ -1324,7 +1324,7 @@ export async function conflictScan(
   candidateNodeId?: string,
 ): Promise<ConflictScanResult> {
   const allRows = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.mapId, mapId), notDeleted));
   const all = allRows.map((r) => dbNodeToCore(r as unknown as Record<string, unknown>));

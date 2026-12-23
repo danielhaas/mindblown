@@ -46,7 +46,7 @@ import type { ExternalLink, Node } from '@mindblown/core';
 import { isForgeLink } from '@mindblown/core';
 
 import { db } from '../db/connection.js';
-import { nodes } from '../db/schema.js';
+import { nodes, nodeColumns } from '../db/schema.js';
 import * as nodeDb from '../db/nodes.js';
 import { broadcast } from '../ws.js';
 
@@ -197,7 +197,7 @@ export function updateChildPrsTailLine(
  */
 async function findNodesByExternalId(externalId: string): Promise<Node[]> {
   // Archived maps are frozen: their parents are never rolled up.
-  const rows = await db.select().from(nodes).where(and(nodeDb.notDeleted, nodeDb.onActiveMap, linksAnyExternalId([externalId])));
+  const rows = await db.select(nodeColumns).from(nodes).where(and(nodeDb.notDeleted, nodeDb.onActiveMap, linksAnyExternalId([externalId])));
   const out: Node[] = [];
   for (const row of rows) {
     const links = (row.externalLinks as ExternalLink[]) ?? [];

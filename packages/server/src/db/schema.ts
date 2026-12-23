@@ -14,6 +14,7 @@ import {
   index,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+import { getTableColumns } from 'drizzle-orm';
 import type { WikiQuestionDecline, ProductAskSource, WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
 
 // ── Users ──────────────────────────────────────────────────────────
@@ -466,6 +467,20 @@ export const nodes = pgTable('nodes', {
   // queue holds (fail-closed). Existing rows: services/approvalBackfill.ts.
   approval: jsonb('approval'),
 });
+
+/**
+ * The node columns without the AI search data. `embedding` is a float array
+ * per row; fetching and parsing it is most of what a full select of a map
+ * costs, on the event loop. Every read of whole node rows, `.returning()`
+ * included, passes this: `db.select(nodeColumns).from(nodes)`. Code that
+ * needs the embedding (ai/embeddings.ts) names the columns itself.
+ * Guarded by db/__tests__/nodeColumns.test.ts.
+ */
+const { embedding: _embedding, embeddingText: _embeddingText, ...withoutEmbedding } = getTableColumns(nodes);
+export const nodeColumns = withoutEmbedding;
+
+/** A row read with `nodeColumns`. */
+export type NodeRow = Omit<typeof nodes.$inferSelect, 'embedding' | 'embeddingText'>;
 
 // ── Map Permissions ───────────────────────────────────────────────
 

@@ -1,5 +1,5 @@
 import { db } from './connection.js';
-import { users, workspaces, maps, nodes, cycles, mapPermissions } from './schema.js';
+import { users, workspaces, maps, nodes, nodeColumns, cycles, mapPermissions } from './schema.js';
 import { sql } from 'drizzle-orm';
 import { hashPassword } from '../auth.js';
 
@@ -88,7 +88,7 @@ export async function seedIfEmpty(): Promise<void> {
       createdAt: now,
       updatedAt: now,
       createdBy: user.id,
-    }).returning();
+    }).returning(nodeColumns);
     return node;
   }
 
