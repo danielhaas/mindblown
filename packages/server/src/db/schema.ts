@@ -168,6 +168,8 @@ export const maps = pgTable('maps', {
   wikiEditsNeedApproval: boolean('wiki_edits_need_approval').notNull().default(false),
   // "Sort new pages with AI" (services/wikiTopicSort.ts).
   aiSortWikiPages: boolean('ai_sort_wiki_pages').notNull().default(true),
+  // "Hold tickets on the same files" (core dispatch sameFilesHolds).
+  holdSameFiles: boolean('hold_same_files').notNull().default(true),
   // Daily self-check (lint/daily.ts): rule id → false switches that rule's
   // auto-fix off. {} = every safe fix on.
   lintAutoFix: jsonb('lint_auto_fix').notNull().default({}),
@@ -444,6 +446,7 @@ export const nodes = pgTable('nodes', {
   claimedBySession: text('claimed_by_session'),
   claimedAt: timestamp('claimed_at', { withTimezone: true }),
   scopes: jsonb('scopes').notNull().default([]),
+  scopesSource: text('scopes_source'), // 'ai' = scopes drafted by AI; null = person
   // linked_pr: GH PR state mirrored onto the node so dispatch/review
   // automation (Kira) can read it without polling GitHub.
   // Populated by `pull_request.opened` / `.synchronize` / `.reopened` /
@@ -1479,6 +1482,11 @@ export const wikiTopics = pgTable(
     productId: uuid('product_id').references(() => products.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     position: integer('position').notNull(),
+    // A product's list only (services/wikiTopicSharing.ts): the owner marked
+    // the topic "for the whole product", and the maps its name came from
+    // (map ids; one that is deleted stays in it).
+    forProduct: boolean('for_product').notNull().default(false),
+    fromMaps: jsonb('from_maps').$type<string[]>().default([]),
   },
   (t) => [index('wiki_topics_map_idx').on(t.mapId, t.position), index('wiki_topics_product_idx').on(t.productId, t.position)],
 );

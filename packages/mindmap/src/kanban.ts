@@ -29,6 +29,8 @@ import {
   matchesDispatchGate,
   parseGateEntry,
   PROPOSAL_TAG,
+  sameFilesHolds,
+  sameFilesText,
   stepNotYetDue,
   type BlockedBy,
   type Node,
@@ -295,7 +297,7 @@ export function durationLabels(node: {
  * What a card shows: a manual block, a hold for a person, a dependency
  * wait, or nothing.
  */
-export type CardBlock = { kind: 'fleet' | 'blocked' | 'human' | 'waiting' | 'later' | 'brief' | 'session'; detail: string } | null;
+export type CardBlock = { kind: 'fleet' | 'blocked' | 'human' | 'waiting' | 'later' | 'files' | 'brief' | 'session'; detail: string } | null;
 
 interface BlockableNode {
   status: string | null;
@@ -470,6 +472,7 @@ export function nothingWaits(w: NodeWaits): boolean {
  *   - human: held for a person (`personHolds`), passed in as its hover text;
  *   - waiting: a finish-to-start predecessor that is not 100% done;
  *   - later: outside the dispatch gate (`outsideGate`), passed in as its hover text;
+ *   - files: waits for a ticket in flight on the same files (`sameFilesWaits`), passed in as its text;
  *   - session: tagged `session` — a Claude session builds it, the fleet stays off;
  *   - brief: no description and no linked issue (`needsBriefOnBoard`).
  * Done work is never shown as blocked.
@@ -482,6 +485,7 @@ export function cardBlockState(
   personHold: string | null = null,
   laterNote: string | null = null,
   needsBrief = false,
+  sameFilesNote: string | null = null,
 ): CardBlock {
   if (isDone) return null;
   // Handed back with "Fleet can fix it" (mindblown#539/#540): the fleet has
@@ -506,6 +510,7 @@ export function cardBlockState(
     return { kind: 'waiting', detail: `Waiting on: ${preds.map(titleOf).join(', ')}` };
   }
   if (laterNote) return { kind: 'later', detail: laterNote };
+  if (sameFilesNote) return { kind: 'files', detail: sameFilesNote };
   // A person's step whose start date is ahead (personHolds left it out): planned, not due.
   if (node.startDate && Date.parse(node.startDate) > Date.now() && dispatchSkipTag(node) !== null) {
     return { kind: 'later', detail: `A person's step, due from ${node.startDate.slice(0, 10)}` };
@@ -531,6 +536,34 @@ export function needsBriefOnBoard(
 ): boolean {
   if (columnCategory !== null && columnCategory !== 'todo') return false;
   return !hasBrief(node);
+}
+
+/**
+ * Open tickets the fleet holds back because a ticket in flight changes the
+ * same files (core `sameFilesHolds` — the pull's and ready_nodes' own
+ * predicate), keyed by id, with the card text: `Waits for "<ticket>": same
+ * files (<areas>)`. Only todo-category or no-status leaves, unclaimed, held
+ * for no person. Nothing when the map's `holdSameFiles` is off.
+ */
+export function sameFilesWaits(nodes: Node[], workflow: StatusDef[], enabled: boolean, now: Date = new Date()): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!enabled) return out;
+  const hold = sameFilesHolds(nodes, { workflow, enabled, now });
+  const nodeMap = new Map(nodes.map((n) => [n.id, n])) as NodeMap;
+  const ancestors = { nodeMap, isDone: buildIsDonePredicate(workflow) };
+  const todoIds = buildTodoIds(workflow);
+  const hasChild = new Set(nodes.map((n) => n.parentId).filter((p): p is string => p !== null));
+  for (const n of nodes) {
+    if (n.parentId === null || hasChild.has(n.id) || n.claimedBySession !== null) continue;
+    if (n.status !== null && !todoIds.has(n.status)) continue;
+    if (dispatchHold(n, ancestors) !== null) continue;
+    const h = hold(n);
+    if (h) {
+      const text = sameFilesText(h);
+      out.set(n.id, text.charAt(0).toUpperCase() + text.slice(1));
+    }
+  }
+  return out;
 }
 
 /**

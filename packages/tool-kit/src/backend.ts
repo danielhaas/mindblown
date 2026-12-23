@@ -264,6 +264,13 @@ export interface ReadyNodesResult {
    * Map-wide, not in `total`.
    */
   justFiled?: Array<{ id: string; text: string; pullableInSeconds: number }>;
+  /**
+   * Ready leaves that wait for a ticket in flight on the same files (core
+   * `sameFilesHolds`: their scopes overlap with its open PR's files or its
+   * scopes) — get_next_ticket passes them over. `reason` reads
+   * `waits for "<ticket>": same files (<areas>)`. Map-wide, not in `total`.
+   */
+  sameFiles?: Array<{ id: string; text: string; reason: string; waitsFor: { id: string; text: string }; areas: string[] }>;
 }
 
 export interface ClaimNodeResult {
@@ -393,11 +400,18 @@ export interface SkippedTicket {
    * needs-brief: no description and no linked issue; human-only: tagged for
    * a person (#266) or flagged with a blocker; awaiting-approval: not
    * approved yet (#492), on the ticket or an open ancestor; milestone: the
-   * gate `milestone:current` holds it until `waitingFor` is done (#675).
+   * gate `milestone:current` holds it until `waitingFor` is done (#675);
+   * same-files: a ticket in flight (`waitsFor`) changes the same files
+   * (`areas`) — it waits until that one is done, released, blocked or waits
+   * on a person for 2 hours (core sameFilesHolds).
    */
-  reason: 'needs-brief' | 'human-only' | 'awaiting-approval' | 'milestone';
-  /** The milestone a `milestone` ticket waits for. */
+  reason: 'needs-brief' | 'human-only' | 'awaiting-approval' | 'milestone' | 'same-files';
+  /** The milestone a `milestone` ticket waits for; the ticket's title a `same-files` one waits for. */
   waitingFor?: string;
+  /** same-files: the ticket in flight it waits for. */
+  waitsFor?: { id: string; text: string };
+  /** same-files: the files or narrow areas both touch. */
+  areas?: string[];
   /** The skip tag, for human-only. */
   tag?: string;
   /** The manual blocker text, for human-only. */
@@ -595,6 +609,8 @@ export interface ToolBackend {
       wikiEditsNeedApproval?: boolean;
       /** Admin only: the AI sorts new wiki pages into the map's topics. */
       aiSortWikiPages?: boolean;
+      /** The pull holds tickets on the same files as work in flight (core sameFilesHolds). */
+      holdSameFiles?: boolean;
       lintAutoFix?: Partial<Record<string, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };
@@ -637,7 +653,7 @@ export interface ToolBackend {
   setProductSharedTopics(productId: string, on: boolean): Promise<WikiTopic[]>;
   /** The product's topic list (owner); like the map ones below — `POST/PATCH/DELETE /api/products/:id/wiki/topics`. */
   addProductWikiTopics(productId: string, names: string[]): Promise<WikiTopic[]>;
-  updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]>;
+  updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]>;
   deleteProductWikiTopic(productId: string, topicId: string): Promise<WikiTopic[]>;
   /** Freeze the current projected schedule as a named baseline (#113). */
   freezeBaseline(mapId: string, name?: string): Promise<FrozenBaseline>;
@@ -734,8 +750,8 @@ export interface ToolBackend {
   // ── Wiki topics (edit on the map; read them with listRepoDocs). Each change answers the whole list, in order. ──
   /** Add topics at the end — `POST /api/maps/:id/wiki/topics`. Throws when a name is there already. */
   addWikiTopics(mapId: string, names: string[]): Promise<WikiTopic[]>;
-  /** Rename and/or move (position 1 = first) — `PATCH …/wiki/topics/:topicId`. */
-  updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]>;
+  /** Rename, move (position 1 = first) and/or, on a list a product's maps share, mark "for the whole product" — `PATCH …/wiki/topics/:topicId`. */
+  updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]>;
   /** Its pages lose their topic; no page is deleted — `DELETE …/wiki/topics/:topicId`. */
   deleteWikiTopic(mapId: string, topicId: string): Promise<WikiTopic[]>;
   /** One page's topic, null = none — `PUT …/wiki/page-topic`. */
@@ -1090,10 +1106,11 @@ export interface RepoDocsList {
    * `title`: a wiki page's first heading, else its file name; absent for
    * other files, and when it could not be read just now.
    * `topicId`: the page's wiki topic, one of `topics`; absent = not sorted.
+   * Not in `topics`: its name may not go to the AI that asked.
    * `mainPage`: the page that explains this one's subject in full; `mapName` when it is on another map. Only when the caller can open it.
    */
-  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string;/** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true }[];
-  /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. */
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true }[];
+  /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. Of a list a product's maps share, only the owner gets all. */
   topics?: WikiTopic[];
   /** Set when `topics` is the list all maps of the product share; `canEdit`: the caller owns the product and may change it. */
   sharedTopics?: { productId: string; productName: string; canEdit: boolean };

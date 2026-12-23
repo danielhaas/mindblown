@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { buildWiki, canHaveWikiTopic, splitWikiSortReply, wikiSidebarPages, wikiTitle, wikiTopicKey, WIKI_SUGGEST_PAGES_MAX, type WikiSuggestPage, type WikiTopic } from '@mindblown/core';
-import { AiPolicyError, resolveProviderForMap } from '../ai/policy.js';
+import { AiPolicyError, consumerOf, resolveProviderForMap } from '../ai/policy.js';
 import type { ChatProvider } from '../ai/providers/types.js';
 import { db } from '../db/connection.js';
 import { maps } from '../db/schema.js';
@@ -23,6 +23,7 @@ import * as topicsDb from '../db/wikiTopics.js';
 import { broadcast } from '../ws.js';
 import { forgetRepoTree, listRepoDocs, readRepoDoc, RepoDocsError } from './repoDocs.js';
 import { askForTopics, openSuggestion } from './wikiTopics.js';
+import { topicsForAi } from './wikiTopicSharing.js';
 
 const READS_AT_ONCE = 6;
 
@@ -51,12 +52,22 @@ async function readPages(mapId: string, paths: string[]): Promise<WikiSuggestPag
   return pages;
 }
 
+/**
+ * Of a product's shared topics, those a page of this map may get without a
+ * click: the map's AI may get the name, and it is for the whole product or
+ * the map's own (it came from it, or has a page of it). Any other would show
+ * its name to everyone who sees the page, and nobody would have decided that.
+ */
+async function topicsToOffer(productId: string, mapId: string, provider: ChatProvider, onMap: ReadonlySet<string | null | undefined>): Promise<WikiTopic[]> {
+  const known = (await topicsDb.listSharedTopics(productId)).filter((t) => t.forProduct || t.fromMaps.includes(mapId) || onMap.has(t.id));
+  return topicsForAi(known, consumerOf(provider));
+}
+
 async function sortNow(mapId: string): Promise<number> {
   const [map] = await db.select({ on: maps.aiSortWikiPages, archivedAt: maps.archivedAt, repo: maps.githubRepoName }).from(maps).where(eq(maps.id, mapId));
   if (!map?.on || map.archivedAt || !map.repo) return 0;
-  const { list } = await topicsDb.topicListOf(mapId);
-  const topics = await topicsDb.listTopics(list);
-  if (topics.length === 0) return 0;
+  const { list, product } = await topicsDb.topicListOf(mapId);
+  if ((await topicsDb.listTopics(list)).length === 0) return 0;
   let provider: ChatProvider;
   try {
     // Before any page is read: the policy may forbid AI.
@@ -68,6 +79,8 @@ async function sortNow(mapId: string): Promise<number> {
 
   forgetRepoTree(mapId);
   const [{ docs }, rows] = await Promise.all([listRepoDocs(mapId), topicsDb.pageTopics(list, mapId)]);
+  const topics = product ? await topicsToOffer(product.id, mapId, provider, new Set(docs.map((d) => rows.get(d.path)?.topicId))) : await topicsDb.listTopics(list);
+  if (topics.length === 0) return 0;
   const askedFor = new Map(docs.map((d) => [d.path, askedForKey(d.sha, topics)]));
   const isOpen = (path: string) => {
     const row = rows.get(path);

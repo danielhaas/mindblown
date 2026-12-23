@@ -29,13 +29,14 @@ import {
   type WikiSearchIndex,
 } from '@mindblown/core';
 import type { RepoDocsList } from '@mindblown/tool-kit';
+import type { AiConsumer } from '../ai/policy.js';
 import { mainPagesIn } from '../db/wikiOverlaps.js';
-import { listTopics, hasSharedTopics } from '../db/wikiTopics.js';
+import { hasSharedTopics, listTopics } from '../db/wikiTopics.js';
 import { listWikiBookmarks } from '../db/wikiBookmarks.js';
 import { readable, type ProductAccessError } from './products.js';
-import { isReader } from './readerVisibility.js';
 import { readListedDocTexts, RepoDocsError } from './repoDocs.js';
-import { listDocsWithTopics } from './wikiTopics.js';
+import { docsWithTopicIds } from './wikiTopics.js';
+import { sharedTopicsOnProduct } from './wikiTopicSharing.js';
 
 /** One map's pages with their texts. `key` changes when a page, its text or its topic does. */
 interface MapPages {
@@ -77,19 +78,21 @@ interface ReadMap extends MapPages {
 }
 
 async function readMap(m: MindMap, userId: string): Promise<ReadMap> {
-  const [list, reader, bookmarks] = await Promise.all([listDocsWithTopics(m.id, userId), isReader(m.id, userId), listWikiBookmarks(m.id, userId)]);
-  const docs = list.docs.filter((d) => canHaveWikiTopic(d.path));
+  const [{ list, docs: all, topicList, reader }, bookmarks] = await Promise.all([docsWithTopicIds(m.id, userId), listWikiBookmarks(m.id, userId)]);
+  const docs = all.filter((d) => canHaveWikiTopic(d.path));
+  // Order the pages; the names go no further than the key.
+  const topics = await listTopics(topicList);
   const key = createHash('sha256')
-    .update(JSON.stringify([m.id, docs.map((d) => [d.path, d.sha, d.topicId]), list.topics]))
+    .update(JSON.stringify([m.id, docs.map((d) => [d.path, d.sha, d.topicId]), topics]))
     .digest('hex');
   let read = mapPages.get(key);
   if (!read) {
     const texts = await readListedDocTexts(m.id, docs);
-    read = { key, texts, pages: productWikiPages(m.id, docs.map((d) => ({ path: d.path, text: texts.get(d.path) ?? null, topicId: d.topicId })), list.topics ?? []) };
+    read = { key, texts, pages: productWikiPages(m.id, docs.map((d) => ({ path: d.path, text: texts.get(d.path) ?? null, topicId: d.topicId })), topics) };
     // A text that could not be read is asked for again next time.
     if (docs.every((d) => texts.has(d.path))) remember(mapPages, MAP_PAGES_MAX, key, read);
   }
-  const visible = new Set(list.docs.map((d) => d.path));
+  const visible = new Set(all.map((d) => d.path));
   return {
     ...read,
     docs: new Map(docs.map((d) => [d.path, d])),
@@ -137,21 +140,20 @@ export async function loadProductWiki(userId: string, productId: string): Promis
   return { product: r.product, read: read.filter((x) => x !== null), missing: missing.sort((a, b) => a.name.localeCompare(b.name)) };
 }
 
-export async function getProductWiki(userId: string, productId: string): Promise<ProductWiki | ProductAccessError> {
+/** `ai`: an AI asks for the person; a page's topic it may not get the name of is not in `topics`. */
+export async function getProductWiki(userId: string, productId: string, ai: AiConsumer | null = null): Promise<ProductWiki | ProductAccessError> {
   const l = await loadProductWiki(userId, productId);
   if ('status' in l) return l;
   const isOwner = l.product.ownerId === userId;
   const sharedTopics = await hasSharedTopics(l.product.id);
-  const topics = sharedTopics ? await listTopics({ of: 'product', id: l.product.id }) : [];
-  const known = new Set(topics.map((t) => t.id));
+  const known = new Set(sharedTopics ? (await listTopics({ of: 'product', id: l.product.id })).map((t) => t.id) : []);
   // Off: a page's topic is its own map's, which means nothing here.
   const pages = l.read.flatMap(({ data }) => data.pages.map((p) => (p.topicId !== null && !known.has(p.topicId) ? { ...p, topicId: null } : p)));
   const used = new Set(pages.map((p) => p.topicId));
   return {
     product: { id: l.product.id, name: l.product.name, isOwner },
     sharedTopics,
-    // Who sorts pages needs all topics, as in their map's own Wiki tab.
-    topics: isOwner || l.read.some(({ data }) => data.canEdit) ? topics : topics.filter((t) => used.has(t.id)),
+    topics: sharedTopics ? await sharedTopicsOnProduct(l.product, { userId, canEdit: l.read.some(({ data }) => data.canEdit), ai }, used) : [],
     maps: l.read.map(({ map, data }) => ({ id: map.id, name: map.name, canEdit: data.canEdit })),
     missing: l.missing,
     pages,

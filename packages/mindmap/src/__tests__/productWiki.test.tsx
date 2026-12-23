@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   searchProductWiki: vi.fn(),
   setProductSharedTopics: vi.fn(),
   addProductWikiTopics: vi.fn(),
+  updateProductWikiTopic: vi.fn(),
   getProductWikiTopicSuggestion: vi.fn(),
   getWikiTopicSuggestion: vi.fn(),
   listRepoDocs: vi.fn(),
@@ -192,6 +193,23 @@ describe("the product's Wiki page", () => {
     fireEvent.change(within(pane).getByRole('textbox', { name: 'Name of the new topic' }), { target: { value: 'Testing' } });
     fireEvent.click(within(pane).getByRole('button', { name: 'Add topic' }));
     await waitFor(() => expect(m.addProductWikiTopics).toHaveBeenCalledWith('p1', ['Testing']));
+  });
+
+  it('the owner reads what sharing means, sees why a topic is not marked, and marks it', async () => {
+    const sharing = { forProduct: false, from: ['Beta'], fromOthers: 0, ai: 'local' as const };
+    m.updateProductWikiTopic.mockResolvedValue({});
+    await openPage(wiki({ product: { id: 'p1', name: 'Harbour', isOwner: true }, topics: [{ ...OPS, sharing }, { id: 't-new', name: 'Releases', sharing: { ...sharing, forProduct: true, from: [], ai: 'any' } }] }));
+    const means = screen.getByRole('list', { name: 'What sharing means' }).textContent;
+    expect(means).toContain('Who sees the names:');
+    expect(means).toContain('Which AI gets them:');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit topics' }));
+    const pane = screen.getByRole('region', { name: 'Edit topics' });
+    const box = (name: string) => within(pane).getByRole('checkbox', { name: `${name} is for the whole product` }) as HTMLInputElement;
+    expect([box('Operations').checked, box('Releases').checked]).toEqual([false, true]);
+    expect(pane.textContent).toContain('Came from Beta. Others see it only when they may see a page in it. Only a local AI gets the name.');
+    fireEvent.click(box('Operations'));
+    await waitFor(() => expect(m.updateProductWikiTopic).toHaveBeenCalledWith('p1', 't-ops', { forProduct: true }));
   });
 });
 

@@ -36,6 +36,8 @@ export interface NodeWithComputed {
   estimateSource?: 'ai' | null;
   /** 'ai' = the description is a brief drafted by AI; null/absent = a person's. */
   descriptionSource?: 'ai' | null;
+  /** 'ai' = the scopes are drafted by AI; null/absent = a person's. */
+  scopesSource?: 'ai' | null;
   /** How what was built differs from the idea, and why (My page 2/7). */
   ideaOutcomeNote?: string | null;
   /** 'ai' = the outcome note is an AI draft; null/absent = a person's. */
@@ -200,6 +202,8 @@ export interface MapDetail {
     wikiEditsNeedApproval?: boolean;
     /** The AI sorts new wiki pages into the map's topics; absent = on. */
     aiSortWikiPages?: boolean;
+    /** The pull holds tickets on the same files as work in flight; absent = on. */
+    holdSameFiles?: boolean;
     /** Products epic — the product the map belongs to; null/absent = none. */
     productId?: string | null;
     productName?: string | null;

@@ -390,6 +390,8 @@ export interface CreateNodeInput {
   description?: unknown;
   tags?: string[];
   scopes?: string[];
+  /** 'ai' = the scopes are an AI draft (same files, 23.12.2026). */
+  scopesSource?: 'ai' | null;
   versionId?: string | null;
   cycleId?: string | null;
 }
@@ -551,6 +553,7 @@ export async function createNode(
       description: input.description ?? null,
       tags: input.tags ?? [],
       scopes: input.scopes ?? [],
+      scopesSource: (input.scopes ?? []).length > 0 && input.scopesSource === 'ai' ? 'ai' : null,
       versionId: input.versionId ?? versionDefault?.id ?? null,
       cycleId: input.cycleId ?? null,
       customFields: {},
@@ -735,6 +738,17 @@ export function descriptionSourceUpdate(input: Pick<UpdateNodeInput, 'descriptio
 }
 
 /**
+ * The scopes_source an update writes, or undefined for "leave it": an
+ * explicit value wins; otherwise writing scopes makes them a person's (null),
+ * so an AI draft never outlives an edit.
+ */
+export function scopesSourceUpdate(input: Pick<UpdateNodeInput, 'scopes' | 'scopesSource'>): 'ai' | null | undefined {
+  if (input.scopesSource !== undefined) return input.scopesSource === 'ai' ? 'ai' : null;
+  if (input.scopes !== undefined) return null;
+  return undefined;
+}
+
+/**
  * The idea_outcome_note_source an update writes, or undefined for "leave it".
  * Same rule as the description: an explicit value wins; otherwise writing
  * the note makes it a person's (null).
@@ -823,6 +837,8 @@ export interface UpdateNodeInput {
   claimedBySession?: string | null;
   claimedAt?: string | null;
   scopes?: string[];
+  /** 'ai' = the scopes are an AI draft; omitted on a scopes write = a person's (scopesSourceUpdate). */
+  scopesSource?: 'ai' | null;
   // PR-state mirror written by the GH webhook handlers.
   linkedPr?: LinkedPrState | null;
 }
@@ -1019,6 +1035,8 @@ export async function updateNode(
   if (input.claimedBySession !== undefined) updates.claimedBySession = input.claimedBySession;
   if (input.claimedAt !== undefined) updates.claimedAt = input.claimedAt ? new Date(input.claimedAt) : null;
   if (input.scopes !== undefined) updates.scopes = input.scopes;
+  const scopesSource = scopesSourceUpdate(input);
+  if (scopesSource !== undefined) updates.scopesSource = scopesSource;
   if (input.expectedDoneAt !== undefined)
     updates.expectedDoneAt = input.expectedDoneAt ? new Date(input.expectedDoneAt) : null;
   if (input.linkedPr !== undefined) updates.linkedPr = input.linkedPr;

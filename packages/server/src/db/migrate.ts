@@ -2500,6 +2500,21 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── Who gets the names of a product's wiki topics ───────────────
+  // Lists from before count as not marked. Where a name came from is read
+  // once (from_maps NULL) off the maps' own lists, which are still there;
+  // [] = no map is known, and then no AI gets the name.
+  await db.execute(sql`ALTER TABLE wiki_topics ADD COLUMN IF NOT EXISTS for_product BOOLEAN NOT NULL DEFAULT FALSE`);
+  await db.execute(sql`ALTER TABLE wiki_topics ADD COLUMN IF NOT EXISTS from_maps JSONB`);
+  await db.execute(sql`
+    UPDATE wiki_topics t SET from_maps = COALESCE((
+      SELECT jsonb_agg(DISTINCT own.map_id)
+      FROM wiki_topics own JOIN maps m ON m.id = own.map_id
+      WHERE m.product_id = t.product_id AND lower(own.name) = lower(t.name)
+    ), '[]'::jsonb)
+    WHERE t.product_id IS NOT NULL AND t.from_maps IS NULL
+  `);
+
   // ── "View as" log ───────────────────────────────────────────────
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS view_as_sessions (
@@ -2511,6 +2526,13 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
       started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+
+  // ── Same files (23.12.2026) ─────────────────────────────────────
+  // maps.hold_same_files: the pull holds a ticket whose scopes overlap with
+  // work in flight (default on); nodes.scopes_source: 'ai' marks scopes the
+  // brief-draft job wrote.
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS hold_same_files BOOLEAN NOT NULL DEFAULT TRUE`);
+  await db.execute(sql`ALTER TABLE nodes ADD COLUMN IF NOT EXISTS scopes_source TEXT`);
 
   console.log('[db] Migrations complete.');
 }

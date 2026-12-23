@@ -11,7 +11,7 @@
  * back when the product's list is switched off or the map leaves.
  */
 import { and, asc, eq, exists, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { productPageKey, wikiTopicKey, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
+import { parseProductPageKey, productPageKey, wikiTopicKey, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
 import { db } from './connection.js';
 import { maps, products, wikiBookmarks, wikiPageTopics, wikiProductPageTopics, wikiProductTopicSuggestions, wikiTopics, wikiTopicSuggestions } from './schema.js';
 
@@ -56,7 +56,32 @@ function topicsOf(q: Tx | typeof db, list: TopicList): Promise<WikiTopic[]> {
     .orderBy(asc(wikiTopics.position), asc(wikiTopics.id));
 }
 
+/** The whole list. For a product's list, who gets which name is decided in services/wikiTopicSharing. */
 export const listTopics = (list: TopicList): Promise<WikiTopic[]> => topicsOf(db, list);
+
+/** A topic of a product's list, with what decides who gets its name. */
+export interface SharedTopic extends WikiTopic {
+  forProduct: boolean;
+  /** The maps the name came from (ids; also maps that left or are gone). Empty = none is known. */
+  fromMaps: string[];
+}
+
+export async function listSharedTopics(productId: string): Promise<SharedTopic[]> {
+  const rows = await db
+    .select({ id: wikiTopics.id, name: wikiTopics.name, forProduct: wikiTopics.forProduct, fromMaps: wikiTopics.fromMaps })
+    .from(wikiTopics)
+    .where(eq(wikiTopics.productId, productId))
+    .orderBy(asc(wikiTopics.position), asc(wikiTopics.id));
+  return rows.map((r) => ({ ...r, fromMaps: r.fromMaps ?? [] }));
+}
+
+/** The pages of a product's maps that have one of these topics, also paths that are not in the repo. */
+export async function pagesWithTopics(topicIds: string[]): Promise<Array<{ mapId: string; path: string; topicId: string }>> {
+  if (topicIds.length === 0) return [];
+  const t = wikiProductPageTopics;
+  const rows = await db.select({ mapId: t.mapId, path: t.docPath, topicId: t.topicId }).from(t).where(inArray(t.topicId, topicIds));
+  return rows.map((r) => ({ ...r, topicId: r.topicId! }));
+}
 
 /** Where a list keeps the topics of pages: two tables with the same columns, so one can stand in for the other. */
 const pageRows = (list: TopicList) => (list.of === 'map' ? wikiPageTopics : (wikiProductPageTopics as unknown as typeof wikiPageTopics));
@@ -75,26 +100,29 @@ export async function pageTopics(list: TopicList, mapId: string): Promise<Map<st
   return new Map(rows.map(({ path, ...row }) => [path, row]));
 }
 
-async function append(tx: Tx, list: TopicList, names: string[]): Promise<void> {
+type NewTopic = { name: string } & Partial<Pick<SharedTopic, 'forProduct' | 'fromMaps'>>;
+
+async function append(tx: Tx, list: TopicList, topics: NewTopic[]): Promise<void> {
   const [{ last }] = await tx.select({ last: sql<number>`COALESCE(MAX(${wikiTopics.position}), 0)::int` }).from(wikiTopics).where(inList(list));
   const owner = list.of === 'map' ? { mapId: list.id } : { productId: list.id };
-  await tx.insert(wikiTopics).values(names.map((name, i) => ({ ...owner, name, position: last + i + 1 })));
+  await tx.insert(wikiTopics).values(topics.map((t, i) => ({ ...owner, ...t, position: last + i + 1 })));
 }
 
-/** `check` sees the list as it is under the lock and throws to refuse the change. */
+/** What a person typed: on a product's list it is for the whole product. `check` sees the list as it is under the lock and throws to refuse the change. */
 export function addTopics(list: TopicList, names: string[], check: (current: WikiTopic[]) => void): Promise<void> {
   return locked(list, async (tx) => {
     check(await topicsOf(tx, list));
-    await append(tx, list, names);
+    await append(tx, list, names.map((name) => ({ name, forProduct: list.of === 'product' })));
   });
 }
 
-/** Rename and/or move to the 1-based `position` (past the end = last). */
-export function updateTopic(list: TopicList, topicId: string, patch: { name?: string; position?: number }, check: (current: WikiTopic[]) => void): Promise<void> {
+/** Rename, move to the 1-based `position` (past the end = last) and/or mark it for the whole product. */
+export function updateTopic(list: TopicList, topicId: string, patch: { name?: string; position?: number; forProduct?: boolean }, check: (current: WikiTopic[]) => void): Promise<void> {
   return locked(list, async (tx) => {
     const current = await topicsOf(tx, list);
     check(current);
     if (patch.name !== undefined) await tx.update(wikiTopics).set({ name: patch.name }).where(eq(wikiTopics.id, topicId));
+    if (patch.forProduct !== undefined) await tx.update(wikiTopics).set({ forProduct: patch.forProduct }).where(eq(wikiTopics.id, topicId));
     if (patch.position === undefined) return;
     const order = current.map((t) => t.id).filter((id) => id !== topicId);
     order.splice(patch.position - 1, 0, topicId);
@@ -179,21 +207,24 @@ export const countStartHere = (mapId: string, q: Tx | typeof db = db): Promise<n
  * A map's own topics go into its product's list: a name that is there
  * already (whatever its case) is the same topic, others go to the end; its
  * pages keep the topic they have on the map, and who set it. A page a person
- * left without a topic stays so. Reads the map's own rows only.
+ * left without a topic stays so. Reads the map's own rows only. The names
+ * stay noted as this map's; none is marked for the whole product by it.
  */
 async function mergeMap(tx: Tx, productId: string, mapId: string): Promise<void> {
   const list: TopicList = { of: 'product', id: productId };
   const own = await topicsOf(tx, { of: 'map', id: mapId });
   const have = new Set((await topicsOf(tx, list)).map((t) => wikiTopicKey(t.name)));
   const added = own.map((t) => t.name).filter((name) => !have.has(wikiTopicKey(name)));
-  if (added.length > 0) await append(tx, list, added);
+  if (added.length > 0) await append(tx, list, added.map((name) => ({ name })));
   await tx.delete(wikiProductPageTopics).where(eq(wikiProductPageTopics.mapId, mapId));
   const shared = new Map((await topicsOf(tx, list)).map((t) => [wikiTopicKey(t.name), t.id]));
   // One statement per topic of the map (30 at most), however many pages it has.
   for (const t of own) {
+    const id = shared.get(wikiTopicKey(t.name))!;
+    await tx.execute(sql`UPDATE wiki_topics SET from_maps = COALESCE(from_maps, '[]'::jsonb) || to_jsonb(${mapId}::text) WHERE id = ${id} AND NOT COALESCE(from_maps, '[]'::jsonb) ? ${mapId}`);
     await tx.execute(sql`
       INSERT INTO wiki_product_page_topics (map_id, doc_path, topic_id, set_by, asked_for)
-      SELECT map_id, doc_path, ${shared.get(wikiTopicKey(t.name))!}::uuid, set_by, asked_for FROM wiki_page_topics WHERE map_id = ${mapId} AND topic_id = ${t.id}
+      SELECT map_id, doc_path, ${id}::uuid, set_by, asked_for FROM wiki_page_topics WHERE map_id = ${mapId} AND topic_id = ${t.id}
     `);
   }
   await tx.execute(sql`
@@ -312,6 +343,10 @@ export const dropSuggestion = async (scope: SuggestionScope, id: string): Promis
  * are pinned for the map's team, unless someone has pinned something since:
  * a person's list stays as it is. False when it no longer waits — someone
  * else decided on it.
+ *
+ * On a product's list a new topic counts as from the maps whose pages it was
+ * proposed for or got: the AI made its name out of their texts. A name that
+ * was changed in the review counts as from every map that was asked about.
  */
 export function applySuggestion(
   scope: SuggestionScope,
@@ -333,7 +368,14 @@ export function applySuggestion(
     const have = new Set(current.map((t) => wikiTopicKey(t.name)));
     const added = approved.topics.filter((name) => !have.has(wikiTopicKey(name)));
     check(current, added);
-    if (added.length > 0) await append(tx, list, added);
+    const proposed = taken.map((p) => ({ topic: p.topic, mapId: scope.mapId ?? parseProductPageKey(p.path)?.mapId }));
+    const fromMaps = (name: string): string[] => {
+      const isIt = (p: { topic: string | null }) => p.topic !== null && wikiTopicKey(p.topic) === wikiTopicKey(name);
+      const asProposed = proposed.filter(isIt);
+      const from = [...(asProposed.length > 0 ? asProposed : proposed), ...approved.pages.filter(isIt)].map((p) => p.mapId);
+      return [...new Set(from.filter((id) => id !== undefined))];
+    };
+    if (added.length > 0) await append(tx, list, added.map((name) => (list.of === 'product' ? { name, fromMaps: fromMaps(name) } : { name })));
     const ids = new Map((await topicsOf(tx, list)).map((t) => [wikiTopicKey(t.name), t.id]));
     for (const p of approved.pages) {
       const topicId = p.topic === null ? null : ids.get(wikiTopicKey(p.topic));

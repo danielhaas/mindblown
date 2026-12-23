@@ -63,7 +63,7 @@ describe('riskFloor', () => {
     expect(riskFloor([]).tier).toBe('low');
   });
   it("the map's own high and safe paths count", () => {
-    const policy = { approvalAt: 'high' as const, highPaths: ['packages/server/src/lib/mapAccess.ts'], safePaths: ['fixtures/**'] };
+    const policy = { approvalAt: 'high' as const, highPaths: ['packages/server/src/lib/mapAccess.ts'], safePaths: ['fixtures/**'], additiveDbMayMerge: false };
     expect(riskFloor([f('packages/server/src/lib/mapAccess.ts')], policy).tier).toBe('high');
     expect(riskFloor([f('fixtures/a.json')], policy).tier).toBe('safe');
   });
@@ -122,7 +122,12 @@ describe('maxTier / mergeDecision', () => {
 
 describe('checkMergeRiskPolicy', () => {
   it('fills defaults and dedupes globs', () => {
-    expect(checkMergeRiskPolicy({ highPaths: ['a/**', 'a/**', ' b '] })).toEqual({ value: { approvalAt: 'high', highPaths: ['a/**', 'b'], safePaths: [] } });
+    expect(checkMergeRiskPolicy({ highPaths: ['a/**', 'a/**', ' b '] })).toEqual({ value: { approvalAt: 'high', highPaths: ['a/**', 'b'], safePaths: [], additiveDbMayMerge: false } });
+  });
+  it('additiveDbMayMerge is a boolean, off by default', () => {
+    expect(checkMergeRiskPolicy({ additiveDbMayMerge: true })).toEqual({ value: { ...DEFAULT_MERGE_RISK_POLICY, additiveDbMayMerge: true } });
+    expect(checkMergeRiskPolicy({ additiveDbMayMerge: 'yes' })).toHaveProperty('error');
+    expect(readMergeRiskPolicy({ approvalAt: 'high', highPaths: [], safePaths: [] }).additiveDbMayMerge).toBe(false);
   });
   it('null is back to defaults', () => {
     expect(checkMergeRiskPolicy(null)).toEqual({ value: null });

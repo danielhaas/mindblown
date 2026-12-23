@@ -25,6 +25,8 @@ export interface PrFileStat {
   deletions: number;
   /** A renamed file's old path — merge risk (#740) checks it too. */
   previousPath?: string;
+  /** The file's unified diff when the forge sent one — the additive database check (core additiveDb.ts) reads it. */
+  patch?: string;
 }
 
 /** pr_summary: everything a person needs to decide a merge. */

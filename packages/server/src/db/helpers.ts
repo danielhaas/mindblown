@@ -102,6 +102,7 @@ export function dbNodeToCore(row: Record<string, unknown>): CoreNode {
       ? (get('claimedAt', 'claimed_at') as Date).toISOString()
       : (get('claimedAt', 'claimed_at') as string)) ?? null,
     scopes: (get('scopes', 'scopes') as string[]) ?? [],
+    scopesSource: get('scopesSource', 'scopes_source') === 'ai' ? 'ai' : null,
     linkedPr: (get('linkedPr', 'linked_pr') as CoreNode['linkedPr']) ?? null,
     createdAt: (get('createdAt', 'created_at') instanceof Date
       ? (get('createdAt', 'created_at') as Date).toISOString()
@@ -185,6 +186,7 @@ export function dbMapToCore(row: Record<string, unknown>): MindMap {
     docsFill: (get('docsFill', 'docs_fill') as boolean) ?? false,
     wikiEditsNeedApproval: (get('wikiEditsNeedApproval', 'wiki_edits_need_approval') as boolean) ?? false,
     aiSortWikiPages: (get('aiSortWikiPages', 'ai_sort_wiki_pages') as boolean) ?? true,
+    holdSameFiles: (get('holdSameFiles', 'hold_same_files') as boolean) ?? true,
     lintAutoFix: sanitizeLintAutoFix(get('lintAutoFix', 'lint_auto_fix')),
     holidayJurisdiction: (get('holidayJurisdiction', 'holiday_jurisdiction') as string | null) ?? null,
     deployProbe: (get('deployProbe', 'deploy_probe') as string | null) ?? null,

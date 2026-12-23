@@ -51,11 +51,12 @@ import { mapRoutes } from '../maps.js';
 
 const MAP_ID = 'mmmm-mmmm-mmmm-mmmm';
 
-async function buildApp(): Promise<FastifyInstance> {
+async function buildApp(auth: { authSource: 'jwt' | 'api-key'; actor?: 'person' | 'agent' } = { authSource: 'jwt', actor: 'person' }): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
   app.addHook('preHandler', async (req) => {
     req.userId = 'uuuu';
-    req.authSource = 'jwt';
+    req.authSource = auth.authSource;
+    req.actor = auth.actor;
   });
   await app.register(mapRoutes);
   return app;
@@ -77,7 +78,7 @@ describe('PUT /api/maps/:id — mergeRisk (#740)', () => {
     const res = await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}`, payload: { mergeRisk: { approvalAt: 'low' } } });
     await app.close();
     expect(res.statusCode).toBe(200);
-    expect(authorizeMock).toHaveBeenCalledWith('uuuu', MAP_ID, expect.objectContaining({ mergeRisk: expect.anything() }));
+    expect(authorizeMock).toHaveBeenCalledWith('uuuu', MAP_ID, expect.objectContaining({ mergeRisk: expect.anything() }), { webSession: true });
     expect(updateMapMock).toHaveBeenCalledWith(MAP_ID, { mergeRisk: { approvalAt: 'low', highPaths: [], safePaths: [] } }, 'uuuu');
   });
 
@@ -89,6 +90,20 @@ describe('PUT /api/maps/:id — mergeRisk (#740)', () => {
     expect(res.statusCode).toBe(403);
     expect(res.json().error.code).toBe('FORBIDDEN');
     expect(updateMapMock).not.toHaveBeenCalled();
+  });
+
+  it('tells the gate whether this is a person in the browser (switching additive DB merges on needs one)', async () => {
+    for (const [auth, webSession] of [
+      [{ authSource: 'jwt', actor: 'person' }, true],
+      [{ authSource: 'api-key' }, false],
+      [{ authSource: 'jwt', actor: 'agent' }, false],
+    ] as const) {
+      authorizeMock.mockClear();
+      const app = await buildApp(auth);
+      await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}`, payload: { mergeRisk: { additiveDbMayMerge: true } } });
+      await app.close();
+      expect(authorizeMock, JSON.stringify(auth)).toHaveBeenCalledWith('uuuu', MAP_ID, expect.anything(), { webSession });
+    }
   });
 
   it('a validation error is a 400', async () => {

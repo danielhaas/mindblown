@@ -173,6 +173,8 @@ export const AUDITED_MAP_FIELDS = [
   'wikiEditsNeedApproval',
   // Whether the AI sorts new wiki pages on its own.
   'aiSortWikiPages',
+  // Whether the pull holds tickets on the same files as work in flight.
+  'holdSameFiles',
   // Archive flips are the loudest setting of all: every automation goes
   // quiet on the map. Journal who did it and when.
   'archivedAt',

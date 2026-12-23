@@ -16,6 +16,7 @@
  * A review belongs to one head: a new push needs a new review.
  */
 import type { PrFileStat } from './prMerge.js';
+import { additiveDbFile } from './additiveDb.js';
 
 export const MERGE_RISK_TIERS = ['safe', 'low', 'high'] as const;
 export type MergeRiskTier = (typeof MERGE_RISK_TIERS)[number];
@@ -38,9 +39,27 @@ export interface MergeRiskPolicy {
   highPaths: string[];
   /** Extra path globs a PR may touch and still be safe, on top of DEFAULT_SAFE_PATHS. High paths win. */
   safePaths: string[];
+  /**
+   * "Additive database changes may merge by themselves" — off by default. On:
+   * a file that is high risk only as a database migration or schema loses
+   * that reason when the server proves from its diff that every change only
+   * adds (core additiveDb.ts). The PR is then at least low: listed in the
+   * daily mail. Every other rule still holds.
+   */
+  additiveDbMayMerge: boolean;
 }
 
-export const DEFAULT_MERGE_RISK_POLICY: MergeRiskPolicy = { approvalAt: 'high', highPaths: [], safePaths: [] };
+export const DEFAULT_MERGE_RISK_POLICY: MergeRiskPolicy = { approvalAt: 'high', highPaths: [], safePaths: [], additiveDbMayMerge: false };
+
+/** The default high-risk reasons `additiveDbMayMerge` may drop, and which check proves the file. */
+const DB_REASONS: Readonly<Record<string, 'migration' | 'schema'>> = { 'database migration': 'migration', 'database schema': 'schema' };
+
+/** The reason a proven additive database change carries (shown to the person and in the daily mail). */
+export const ADDITIVE_DB_REASON = 'additive database change';
+
+/** What the reviewer is told when the switch is on (the merge-review answer). */
+export const ADDITIVE_DB_REVIEWER_NOTE =
+  'This map lets additive database changes merge by themselves: an additive migration alone (new tables, nullable or defaulted columns, non-unique indexes, DROP NOT NULL) is no reason for "high" — the server checks the diff itself. A changed permission check, new automation that is on by default or a data backfill still is.';
 
 /**
  * Paths that make any PR high risk, with the reason shown to the person.
@@ -165,21 +184,46 @@ export function riskFloor(
   if (opts.filesComplete === false) add('file list incomplete');
   // A rename counts with both paths: moving a workflow into docs/ switches it off.
   const pathsOf = (f: PrFileStat) => (f.previousPath ? [f.previousPath, f.path] : [f.path]);
+  const additive: string[] = [];
+  const additiveFiles: string[] = [];
   for (const f of files) {
+    const fileReasons: Array<{ reason: string; text: string }> = [];
     for (const path of pathsOf(f)) {
-      for (const h of DEFAULT_HIGH_RISK_PATHS) if (pathMatches(path, h.glob)) add(`${h.reason}: ${path}`);
-      for (const g of policy.highPaths) if (pathMatches(path, g)) add(`sensitive path (${g}): ${path}`);
+      for (const h of DEFAULT_HIGH_RISK_PATHS) if (pathMatches(path, h.glob)) fileReasons.push({ reason: h.reason, text: `${h.reason}: ${path}` });
+      for (const g of policy.highPaths) if (pathMatches(path, g)) fileReasons.push({ reason: '', text: `sensitive path (${g}): ${path}` });
     }
+    // Off (the default) never reaches the check: the reasons stand as they always did.
+    const kinds = new Set(fileReasons.map((r) => DB_REASONS[r.reason]).filter(Boolean));
+    if (policy.additiveDbMayMerge && kinds.size > 0) {
+      // A file both a migration and a schema (unlikely) must pass both checks.
+      const checks = [...kinds].map((k) => additiveDbFile(f, k));
+      if (checks.every((c) => c.additive)) {
+        for (const c of checks) if (c.additive) additive.push(...c.changes);
+        additiveFiles.push(f.path);
+        for (const r of fileReasons) if (!DB_REASONS[r.reason]) add(r.text);
+        continue;
+      }
+    }
+    for (const r of fileReasons) add(r.text);
   }
   const lines = files.reduce((n, f) => n + f.additions + f.deletions, 0);
   if (lines > HIGH_RISK_LINES) add(`large change: ${lines} lines`);
+  // What changed (tables, columns), or only the files when the schema alone changed.
+  const listed = additive.length > 0 ? additive : additiveFiles;
+  const additiveReason = additiveFiles.length > 0 ? cutReason(`${ADDITIVE_DB_REASON}: ${[...new Set(listed)].join(', ')}`) : null;
   // One reason per file is plenty; cap what goes to a person.
-  if (reasons.length > 0) return { tier: 'high', reasons: capReasons(reasons) };
+  if (reasons.length > 0) return { tier: 'high', reasons: capReasons(additiveReason ? [...reasons, additiveReason] : reasons) };
+  // Never safe: the change is listed in the daily mail for a glance.
+  if (additiveReason) return { tier: 'low', reasons: [additiveReason] };
   const safeGlobs = [...DEFAULT_SAFE_PATHS, ...policy.safePaths];
   if (files.length > 0 && files.every((f) => pathsOf(f).every((p) => safeGlobs.some((g) => pathMatches(p, g))))) {
     return { tier: 'safe', reasons: ['only docs and tests'] };
   }
   return { tier: 'low', reasons: [] };
+}
+
+function cutReason(r: string): string {
+  return r.length <= MERGE_REVIEW_MAX_REASON_LEN ? r : `${r.slice(0, MERGE_REVIEW_MAX_REASON_LEN - 1)}…`;
 }
 
 function capReasons(reasons: string[]): string[] {
@@ -242,7 +286,7 @@ export function checkMergeRiskPolicy(input: unknown): { value: MergeRiskPolicy |
   if (typeof input !== 'object' || Array.isArray(input)) return { error: 'mergeRisk must be an object or null' };
   const o = input as Record<string, unknown>;
   for (const k of Object.keys(o)) {
-    if (!['approvalAt', 'highPaths', 'safePaths'].includes(k)) return { error: `mergeRisk.${k} is not a setting` };
+    if (!['approvalAt', 'highPaths', 'safePaths', 'additiveDbMayMerge'].includes(k)) return { error: `mergeRisk.${k} is not a setting` };
   }
   const approvalAt = o.approvalAt ?? DEFAULT_MERGE_RISK_POLICY.approvalAt;
   if (!isMergeRiskTier(approvalAt)) return { error: 'mergeRisk.approvalAt must be "safe", "low" or "high"' };
@@ -263,7 +307,9 @@ export function checkMergeRiskPolicy(input: unknown): { value: MergeRiskPolicy |
   if (typeof highPaths === 'string') return { error: highPaths };
   const safePaths = paths('safePaths');
   if (typeof safePaths === 'string') return { error: safePaths };
-  return { value: { approvalAt, highPaths, safePaths } };
+  const additiveDbMayMerge = o.additiveDbMayMerge ?? false;
+  if (typeof additiveDbMayMerge !== 'boolean') return { error: 'mergeRisk.additiveDbMayMerge must be true or false' };
+  return { value: { approvalAt, highPaths, safePaths, additiveDbMayMerge } };
 }
 
 /**

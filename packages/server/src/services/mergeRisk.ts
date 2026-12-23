@@ -10,6 +10,10 @@
  *                   since the review is refused (HEAD_MOVED): review again.
  *   getReview     — the newest review of the ticket's PR.
  *
+ * With the map's `additiveDbMayMerge` on, the floor reads each migration's
+ * diff (core additiveDb.ts) and both answers carry `reviewerNote`: an
+ * additive migration alone is no reason for "high".
+ *
  * The map setting and its gate live in mergeRiskPolicy.ts (light imports:
  * the map routes load it).
  *
@@ -17,6 +21,7 @@
  * Slack PR DM), pinned to the head they saw — no separate stamp.
  */
 import {
+  ADDITIVE_DB_REVIEWER_NOTE,
   isMergeRiskTier,
   maxTier,
   mergeDecision,
@@ -26,8 +31,9 @@ import {
   MERGE_REVIEW_MAX_REASON_LEN,
   MERGE_REVIEW_MAX_SUMMARY,
 } from '@mindblown/core';
-import type { MergeReview, MergeReviewInput } from '@mindblown/core';
+import type { MergeReview, MergeReviewInput, MergeRiskPolicy } from '@mindblown/core';
 import * as reviewDb from '../db/mergeReviews.js';
+import * as nodeDb from '../db/nodes.js';
 import { forgeError, locate } from './prMerge.js';
 import { mapMergeRiskPolicy, type MergeRiskError } from './mergeRiskPolicy.js';
 
@@ -64,7 +70,7 @@ export async function recordReview(
   mapId: string,
   nodeId: string,
   input: MergeReviewInput,
-): Promise<MergeReview | MergeRiskError> {
+): Promise<ReviewAnswer | MergeRiskError> {
   const loc = await locate(mapId, nodeId);
   if ('status' in loc) return loc;
   const { node, ctx, repo, number } = loc;
@@ -88,6 +94,13 @@ export async function recordReview(
   if (!detail.headSha.toLowerCase().startsWith(input.headSha)) {
     return fail(409, 'HEAD_MOVED', `PR #${number}'s head is now ${detail.headSha.slice(0, 10)}, not ${input.headSha.slice(0, 10)} — review the new head.`);
   }
+  // The PR's real files go on the mirror: what the same-files hold reads
+  // for work in flight (core inFlightFiles) — on forges whose webhook
+  // brings no file list too. A failed write never fails the review.
+  const paths = files.map((f) => f.path);
+  if (node.linkedPr && node.linkedPr.number === number && node.linkedPr.state === 'open' && paths.join('\n') !== (node.linkedPr.changedFiles ?? []).join('\n')) {
+    await nodeDb.updateNode(node.id, { linkedPr: { ...node.linkedPr, changedFiles: paths } }).catch(() => null);
+  }
   const policy = await mapMergeRiskPolicy(mapId);
   const floor = riskFloor(files, policy, {
     // A forge that doesn't say how many files the PR has can't vouch the list is whole.
@@ -96,7 +109,7 @@ export async function recordReview(
   const tier = maxTier(floor.tier, input.tier);
   const reasons = [...floor.reasons, ...(input.reasons ?? []).map((r) => `review: ${r}`)];
   const ticketMerge = ticketMergeRule(node.approval);
-  return reviewDb.insertReview({
+  const saved = await reviewDb.insertReview({
     mapId,
     nodeId: node.id,
     repo,
@@ -110,12 +123,20 @@ export async function recordReview(
     decision: mergeDecision(tier, policy, ticketMerge),
     reviewedBy: userId,
   });
+  return withReviewerNote(saved, policy);
+}
+
+/** The reviewer's answer tells it what the map lets through by itself (additive database changes). */
+export type ReviewAnswer = MergeReview & { reviewerNote?: string };
+
+function withReviewerNote(review: MergeReview, policy: MergeRiskPolicy): ReviewAnswer {
+  return policy.additiveDbMayMerge ? { ...review, reviewerNote: ADDITIVE_DB_REVIEWER_NOTE } : review;
 }
 
 /** The newest review of the ticket's PR (any head; compare `headSha` with the PR's). */
-export async function getReview(mapId: string, nodeId: string): Promise<MergeReview | MergeRiskError> {
+export async function getReview(mapId: string, nodeId: string): Promise<ReviewAnswer | MergeRiskError> {
   const loc = await locate(mapId, nodeId);
   if ('status' in loc) return loc;
   const review = await reviewDb.latestReview(loc.node.id, { number: loc.number });
-  return review ?? fail(404, 'NOT_REVIEWED', `PR #${loc.number} has no merge-risk review yet.`);
+  return review ? withReviewerNote(review, await mapMergeRiskPolicy(mapId)) : fail(404, 'NOT_REVIEWED', `PR #${loc.number} has no merge-risk review yet.`);
 }

@@ -125,6 +125,10 @@ export interface NodeWithComputed {
   estimateSource?: 'ai' | null;
   /** 'ai' = the description is a brief drafted by AI; null/absent = a person's. */
   descriptionSource?: 'ai' | null;
+  /** What the node will change (repo paths or tags) — the same-files hold reads them. */
+  scopes?: string[];
+  /** 'ai' = the scopes are drafted by AI; null/absent = a person's. */
+  scopesSource?: 'ai' | null;
   /** How what was built differs from the idea, and why (My page 2/7). */
   ideaOutcomeNote?: string | null;
   /** 'ai' = the outcome note is an AI draft; null/absent = a person's. */
@@ -594,6 +598,7 @@ export function updateMap(
     docsFill?: boolean;
     wikiEditsNeedApproval?: boolean;
     aiSortWikiPages?: boolean;
+    holdSameFiles?: boolean;
     lintAutoFix?: Partial<Record<string, boolean>>;
     holidayJurisdiction?: string | null;
     holidayOverrides?: { add: string[]; remove: string[] };
@@ -682,7 +687,7 @@ export async function addProductWikiTopics(productId: string, names: string[]): 
   return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/topics`, { method: 'POST', body: JSON.stringify({ names }) })).topics;
 }
 
-export async function updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]> {
+export async function updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]> {
   return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(input) })).topics;
 }
 
@@ -878,7 +883,7 @@ export async function addWikiTopics(mapId: string, names: string[]): Promise<Wik
   return (await request<{ topics: WikiTopic[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/topics`, { method: 'POST', body: JSON.stringify({ names }) })).topics;
 }
 
-export async function updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]> {
+export async function updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]> {
   return (
     await request<{ topics: WikiTopic[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(input) })
   ).topics;

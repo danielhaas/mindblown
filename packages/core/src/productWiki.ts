@@ -19,7 +19,7 @@ export interface ProductWikiPage {
   /** Repo path in that map's repository. */
   path: string;
   title: string;
-  /** One of the product's topics; null = not sorted, or the product has no list of its own. */
+  /** One of the product's topics; null = not sorted, or the product has no list of its own. Not in `topics`: its name may not go to the AI that asked. */
   topicId: string | null;
 }
 
@@ -37,7 +37,7 @@ export interface ProductWiki {
   product: { id: string; name: string; isOwner: boolean };
   /** The product has one topic list for all its maps. */
   sharedTopics: boolean;
-  /** That list in order. The owner and who can edit one of the maps get all of it, others only topics with a page they may see. */
+  /** That list in order. The owner gets all of it, others the topics with a page they may see; who can edit one of the maps also those marked for the whole product. */
   topics: WikiTopic[];
   /** The maps whose wiki could be read. `canEdit`: this reader may write pages there. */
   maps: Array<{ id: string; name: string; canEdit: boolean }>;

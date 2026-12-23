@@ -234,6 +234,10 @@ export const updateMapTool = defineTool({
       .boolean()
       .optional()
       .describe("Sort new pages with AI (default true). true: soon after a wiki page is on the default branch, and once a day, the map's AI puts a page without a topic into one of the map's existing wiki topics, marked \"sorted by AI\" for editors. A page whose topic was set or taken away with set_page_topic or in the Wiki tab is never changed, and a new topic is only suggested: a person approves it in the Wiki tab. Does nothing on a map without topics or with aiPolicy none (local = the local model only). Only map admins can change it."),
+    holdSameFiles: z
+      .boolean()
+      .optional()
+      .describe("Hold tickets on the same files (default true). true: a ready ticket whose scopes overlap with what a ticket in flight changes (its open PR's changed files, else its scopes) is passed over by get_next_ticket for the next ready ticket without overlap, and ready_nodes, get_next_ticket's skipped[] and the Kanban card say \"waits for <ticket>: same files (<area>)\". Overlap = the same file or a narrow area, never a common file alone (db/schema, db/migrate, src/index.ts, src/types.ts, lock files). A P0 or a ticket tagged start-anyway is never held; the hold ends when the other ticket is done, released, blocked or waits on a person for 2 hours. A ticket with no scopes gets them drafted by the map's AI (scopesSource 'ai', with the brief drafts; never over a person's scopes). false: scopes are not looked at."),
     lintAutoFix: z
       .record(z.enum(LINT_AUTO_RULES as [LintRuleId, ...LintRuleId[]]), z.boolean())
       .optional()
@@ -295,6 +299,7 @@ export const updateMapTool = defineTool({
         approvalAt: z.enum(['safe', 'low', 'high']).optional().describe('From this level on a reviewed fleet PR waits for a person (default "high"; "low" = low and high wait; "safe" = every PR waits).'),
         highPaths: z.array(z.string().min(1).max(200)).max(50).optional().describe("This map's own sensitive path globs (e.g. \"packages/server/src/lib/mapAccess.ts\", \"worker/merge*\"): a PR touching one is high risk. On top of the built-in list (migrations, auth, secrets, CI, agent settings, dependencies, deploy)."),
         safePaths: z.array(z.string().min(1).max(200)).max(50).optional().describe('Path globs a PR may touch and still be safe, on top of docs and tests. A high path still wins.'),
+        additiveDbMayMerge: z.boolean().optional().describe('"Additive database changes may merge by themselves" (default false). On: a migration/schema change the server proves only adds (CREATE TABLE / ADD COLUMN / CREATE INDEX IF NOT EXISTS, nullable or constant-default columns, non-unique indexes, DROP NOT NULL) is no longer high by itself; such a merge is low and listed in the daily mail. Switching it ON is refused over an API key (a person does it in the map settings); keeping it on or switching it off works here.'),
       })
       .strict()
       .nullable()
@@ -316,7 +321,7 @@ export const updateMapTool = defineTool({
       .optional()
       .describe('Who may run the fleet on this map (#491), REPLACE mode — send the whole policy; null goes back to the defaults. A ticket\'s reporter decides its level: trusted (on the lists, or reporter unknown) runs fully automatic and is the only work ever deployed automatically; known and external follow their dispatch ("auto" | "approval") and merge ("auto" | "pr-only") knobs. Safe default for both: approval + pr-only. Needs admin on the map.'),
   },
-  handler: async (backend, { mapId, name, description, wipLimit, projectStartDate, hoursPerDay, workerCount, focusFactor, maxActiveClaims, dispatchGate, dispatchPolicy, profilePolicy, fleetId, fleetShare, fleetCanEditCi, productId, autoImportNewIssues, aiPolicy, aiEstimateDrafts, aiBriefDrafts, docDriftSweep, docsFill, wikiEditsNeedApproval, aiSortWikiPages, lintAutoFix, holidayJurisdiction, holidayOverrides, workers, deployProbe, phases, archived, setupCompleted, trustPolicy, mergeRisk }) => {
+  handler: async (backend, { mapId, name, description, wipLimit, projectStartDate, hoursPerDay, workerCount, focusFactor, maxActiveClaims, dispatchGate, dispatchPolicy, profilePolicy, fleetId, fleetShare, fleetCanEditCi, productId, autoImportNewIssues, aiPolicy, aiEstimateDrafts, aiBriefDrafts, docDriftSweep, docsFill, wikiEditsNeedApproval, aiSortWikiPages, holdSameFiles, lintAutoFix, holidayJurisdiction, holidayOverrides, workers, deployProbe, phases, archived, setupCompleted, trustPolicy, mergeRisk }) => {
     const fields: {
       name?: string;
       description?: string | null;
@@ -341,6 +346,7 @@ export const updateMapTool = defineTool({
       docsFill?: boolean;
       wikiEditsNeedApproval?: boolean;
       aiSortWikiPages?: boolean;
+      holdSameFiles?: boolean;
       lintAutoFix?: Partial<Record<LintRuleId, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };
@@ -375,6 +381,7 @@ export const updateMapTool = defineTool({
     if (docsFill !== undefined) fields.docsFill = docsFill;
     if (wikiEditsNeedApproval !== undefined) fields.wikiEditsNeedApproval = wikiEditsNeedApproval;
     if (aiSortWikiPages !== undefined) fields.aiSortWikiPages = aiSortWikiPages;
+    if (holdSameFiles !== undefined) fields.holdSameFiles = holdSameFiles;
     if (lintAutoFix !== undefined) fields.lintAutoFix = lintAutoFix;
     if (holidayJurisdiction !== undefined) fields.holidayJurisdiction = holidayJurisdiction;
     if (holidayOverrides !== undefined) fields.holidayOverrides = holidayOverrides;

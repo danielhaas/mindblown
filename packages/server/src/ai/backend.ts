@@ -233,6 +233,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
           fleetCanEditCi: data.map.fleetCanEditCi ?? false,
           wikiEditsNeedApproval: data.map.wikiEditsNeedApproval ?? false,
           aiSortWikiPages: data.map.aiSortWikiPages ?? true,
+          holdSameFiles: data.map.holdSameFiles ?? true,
           productId: data.map.productId,
           productName: await productService.productNameOf(data.map.productId),
           // The setup checklist (project_setup_status) reads these, as GET /api/maps/:id derives them.
@@ -273,7 +274,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if (ciDenied) throw new Error(ciDenied.message);
       const wikiDenied = await authorizeWikiSettingsChange(userId, mapId, fields);
       if (wikiDenied) throw new Error(wikiDenied.message);
-      const riskDenied = await authorizeMergeRiskChange(userId, mapId, fields);
+      // The chat is an agent: it can't switch additive database merges on (webSession false).
+      const riskDenied = await authorizeMergeRiskChange(userId, mapId, fields, { webSession: false });
       if (riskDenied) throw new Error(riskDenied.message);
       // Trust policy (#491): admin only, checked before anything is written.
       const trust = fields.trustPolicy !== undefined
@@ -330,8 +332,9 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       return overview;
     },
     // The product wiki: per map what the user may see; the topic list is the owner's (services/wikiTopics).
+    // A shared topic's name also has to be one this chat's AI may get (services/wikiTopicSharing).
     async getProductWiki(productId) {
-      const wiki = await productWiki.getProductWiki(userId, productId);
+      const wiki = await productWiki.getProductWiki(userId, productId, aiConsumer);
       if ('status' in wiki) throw new Error(wiki.message);
       return wiki;
     },
@@ -346,10 +349,10 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     draftWikiOverlap: (productId, groupId, input) => wikiOverlaps.draftWikiOverlap(productId, userId, groupId, input),
     decideWikiOverlap: (productId, groupId, input) => wikiOverlaps.decideWikiOverlap(productId, { userId, webSession: false }, groupId, input),
     removeWikiMainPage: (productId, mapId, path) => wikiOverlaps.removeWikiMainPage(productId, userId, { mapId, path }),
-    setProductSharedTopics: (productId, on) => wikiTopics.setProductSharedTopics(productId, userId, on),
-    addProductWikiTopics: (productId, names) => wikiTopics.addProductWikiTopics(productId, userId, names),
-    updateProductWikiTopic: (productId, topicId, input) => wikiTopics.updateProductWikiTopic(productId, userId, topicId, input),
-    deleteProductWikiTopic: (productId, topicId) => wikiTopics.deleteProductWikiTopic(productId, userId, topicId),
+    setProductSharedTopics: (productId, on) => wikiTopics.setProductSharedTopics(productId, userId, on, aiConsumer),
+    addProductWikiTopics: (productId, names) => wikiTopics.addProductWikiTopics(productId, userId, names, aiConsumer),
+    updateProductWikiTopic: (productId, topicId, input) => wikiTopics.updateProductWikiTopic(productId, userId, topicId, input, aiConsumer),
+    deleteProductWikiTopic: (productId, topicId) => wikiTopics.deleteProductWikiTopic(productId, userId, topicId, aiConsumer),
     async pullFleetTicket(fleetId, sessionId, opts) {
       const scope = await fleetService.fleetPullScope(userId, fleetId);
       if ('status' in scope) throw new Error(scope.message);
@@ -452,11 +455,11 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     removeWikiBookmark: (mapId, bookmarkId) => wikiBookmarks.removeWikiBookmark(mapId, userId, bookmarkId),
     updateWikiBookmark: (mapId, bookmarkId, input) => wikiBookmarks.updateWikiBookmark(mapId, userId, bookmarkId, input),
     // Wiki topics: writes, so the chat guard asks edit; the list itself comes with listRepoDocs.
-    addWikiTopics: (mapId, names) => wikiTopics.addWikiTopics(mapId, userId, names),
-    updateWikiTopic: (mapId, topicId, input) => wikiTopics.updateWikiTopic(mapId, userId, topicId, input),
-    deleteWikiTopic: (mapId, topicId) => wikiTopics.deleteWikiTopic(mapId, userId, topicId),
-    setWikiPageTopic: (mapId, path, topicId) => wikiTopics.setWikiPageTopic(mapId, userId, { path, topicId }),
-    proposeWikiStructure: (mapId) => wikiTopics.suggestWikiStructure(mapId, userId),
+    addWikiTopics: (mapId, names) => wikiTopics.addWikiTopics(mapId, userId, names, aiConsumer),
+    updateWikiTopic: (mapId, topicId, input) => wikiTopics.updateWikiTopic(mapId, userId, topicId, input, aiConsumer),
+    deleteWikiTopic: (mapId, topicId) => wikiTopics.deleteWikiTopic(mapId, userId, topicId, aiConsumer),
+    setWikiPageTopic: (mapId, path, topicId) => wikiTopics.setWikiPageTopic(mapId, userId, { path, topicId }, aiConsumer),
+    proposeWikiStructure: (mapId) => wikiTopics.suggestWikiStructure(mapId, userId, aiConsumer),
     async getWikiSetup(mapId) {
       const status = await wikiSetup.wikiSetupStatus(mapId);
       if (!status) throw new Error(`Map ${mapId} not found`);
@@ -945,7 +948,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
         : { ...res, attachmentId, url: attachment.url };
     },
     // What readers may see (Onboarding 2/6): the chat's user is the viewer — below edit, hidden files do not exist.
-    listRepoDocs: (mapId) => wikiTopics.listDocsWithTopics(mapId, userId),
+    listRepoDocs: (mapId) => wikiTopics.listDocsWithTopics(mapId, userId, aiConsumer),
     readRepoDoc: (mapId, path) => readRepoDoc(mapId, path, userId),
     // Not a read: the chat guard asks edit on the map. The AI wrote it, so it waits for a person.
     proposeRepoDocEdit: (mapId, input) => saveWikiEdit(mapId, input, { userId, webSession: false }),

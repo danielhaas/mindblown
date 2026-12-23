@@ -573,6 +573,42 @@ function PropertyPanelInner({
           )}
         </Field>
 
+        {/* Scopes: what the ticket will change — the fleet holds a ticket on the same files as work in flight. */}
+        {!hasChildren && (
+          <Field label="Scopes">
+            <input
+              key={(node.scopes ?? []).join(',')}
+              data-testid="node-scopes"
+              defaultValue={(node.scopes ?? []).join(', ')}
+              placeholder="Files or areas it will change, comma-separated"
+              title="Repo paths (a file, or a narrow folder like packages/server/src/services/wiki) or tags. The fleet does not start a ticket that changes the same files as work in flight; it takes another one first."
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') e.currentTarget.blur();
+              }}
+              onBlur={(e) => {
+                const next = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+                if (next.join(',') !== (node.scopes ?? []).join(',')) directUpdate(nodeId, { scopes: next });
+              }}
+              style={inputStyle}
+            />
+            {node.scopesSource === 'ai' && (node.scopes ?? []).length > 0 && (
+              <div
+                data-testid="scopes-ai-draft"
+                style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: '#6d28d9' }}
+                title="The ticket had no scopes, so the map's AI drafted them from the repo. Edit them or accept them."
+              >
+                <span style={{ padding: '1px 6px', borderRadius: 999, background: '#ede9fe', fontWeight: 600 }}>
+                  Scopes drafted by AI — edit or accept
+                </span>
+                <button type="button" onClick={() => directUpdate(nodeId, { scopesSource: null })} style={acceptEstimateBtnStyle}>
+                  Accept
+                </button>
+              </div>
+            )}
+          </Field>
+        )}
+
         {/* Status */}
         <Field label="Status">
           <select
