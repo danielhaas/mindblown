@@ -316,6 +316,23 @@ A product has a **Wiki** of its own: open the product (its name in the map heade
 - New pages sort themselves into the shared list too, each map's by its own AI and setting. When a map's new pages need a new topic, only the product's owner is shown that suggestion, under **Edit topics** in that map's Wiki tab.
 - AI agents pass `productId` to `list_wiki_topics` and `edit_wiki_topics`, search with `search_product_wiki`, and switch the shared list with `share_wiki_topics`. Desktop only.
 
+### Pages on the same subject
+
+Each subject should be explained in full on one page. On the product wiki's start page, under **Pages on the same subject**, the product's owner clicks **Check for overlaps**. The AI then looks for pages, in one map or across maps, that explain the same thing. It runs in the background and lists each group with one line on what overlaps. For each group, someone who can edit the maps picks the main page and one of these:
+
+- **Merge into the main page** first brings what only the other pages say into the main page. Then the other pages become a short summary with a link to it.
+- **Only shorten the others** leaves the main page as it is.
+- **Keep both**: not an overlap. The group stays away until one of its pages changes a lot.
+
+You read the new texts and can change them before you click **Save**. Each page is saved in its own map's repository, with that map's approval setting. With a merge, the other pages stay as they are until the main page's change is live. If that change is turned down, they are not touched, and the group comes back with the reason. No page is ever deleted.
+
+From then on the main page comes first in the sidebar and in the search, and the other pages say **Main page: ...** with a link. **Remove link**, under **Pages with a main page**, takes that away again.
+
+- The check follows the strictest AI policy of the maps. Maps that allow no AI are left out and named. If one map allows only the local AI, the local AI does the whole check.
+- You see a group, or a main page, only if you can open every page it names.
+- Text of a page that is hidden from readers is never brought into a page they can see.
+- AI agents use `list_wiki_overlaps`, `draft_wiki_overlap`, `decide_wiki_overlap` and `remove_wiki_main_page`. A person approves each change they save.
+
 ### Sharing files
 
 Any node can carry **attachments** -- files you upload, or links to somewhere else -- from the Attachments section of its property panel. The **Files** view collects all of them across the map, newest first, with the node each one hangs on; click the node to jump to it in the mindmap. Filter by files or links, or search titles, URLs and node names.

@@ -40,7 +40,7 @@ export interface WikiPublishResult {
   publishedAt: string;
 }
 
-const FRONTEND_URL = () => (process.env.PUBLIC_URL || process.env.FRONTEND_URL || 'http://localhost:5180').replace(/\/+$/, '');
+export const FRONTEND_URL = () => (process.env.PUBLIC_URL || process.env.FRONTEND_URL || 'http://localhost:5180').replace(/\/+$/, '');
 
 export function mapUrl(mapId: string): string {
   return `${FRONTEND_URL()}/?map=${mapId}`;

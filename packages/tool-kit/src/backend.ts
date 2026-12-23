@@ -10,7 +10,7 @@
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
 import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion, WikiOverlaps, WikiOverlapDraft, WikiPageRef } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -623,6 +623,16 @@ export interface ToolBackend {
   getProductWiki(productId: string): Promise<ProductWiki>;
   /** Its pages that match, best first — `GET /api/products/:id/wiki/search?q=`. */
   searchProductWiki(productId: string, query: string): Promise<ProductWikiSearch>;
+  /** Pages that cover the same subject: the last check and what waits for a decision — `GET …/wiki/overlaps`. */
+  getWikiOverlaps(productId: string): Promise<WikiOverlaps>;
+  /** Start the check (owner); it runs in the background — `POST …/wiki/overlaps/check`. */
+  checkWikiOverlaps(productId: string): Promise<WikiOverlaps>;
+  /** The texts a decision would save; saves nothing — `POST …/wiki/overlaps/:groupId/draft`. */
+  draftWikiOverlap(productId: string, groupId: string, input: { decision: 'main' | 'merge'; main: WikiPageRef; covered?: WikiPageRef[] }): Promise<WikiOverlapDraft>;
+  /** `POST …/wiki/overlaps/:groupId/decide`. */
+  decideWikiOverlap(productId: string, groupId: string, input: WikiOverlapDecideInput): Promise<WikiOverlaps>;
+  /** The page has no main page any more — `DELETE …/wiki/main-page`. */
+  removeWikiMainPage(productId: string, mapId: string, path: string): Promise<void>;
   /** One topic list for all maps of the product, or each map's own again (owner) — `PUT …/wiki/shared-topics`. Answers the product's list. */
   setProductSharedTopics(productId: string, on: boolean): Promise<WikiTopic[]>;
   /** The product's topic list (owner); like the map ones below — `POST/PATCH/DELETE /api/products/:id/wiki/topics`. */
@@ -1059,6 +1069,13 @@ export interface WebhookPingResult {
   error: string | null;
 }
 
+/** `changes`: one per covered page, and with "merge" one for the main page. Not used by "keep". */
+export interface WikiOverlapDecideInput {
+  decision: 'main' | 'merge' | 'keep';
+  main?: WikiPageRef;
+  changes?: Array<WikiPageRef & { baseSha: string; text: string }>;
+}
+
 // ── Repo docs ──────────────────────────────────────────────────────
 
 export interface RepoDocsList {
@@ -1073,8 +1090,9 @@ export interface RepoDocsList {
    * `title`: a wiki page's first heading, else its file name; absent for
    * other files, and when it could not be read just now.
    * `topicId`: the page's wiki topic, one of `topics`; absent = not sorted.
+   * `mainPage`: the page that explains this one's subject in full; `mapName` when it is on another map. Only when the caller can open it.
    */
-  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string;/** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true }[];
   /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. */
   topics?: WikiTopic[];
   /** Set when `topics` is the list all maps of the product share; `canEdit`: the caller owns the product and may change it. */

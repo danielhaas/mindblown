@@ -9,13 +9,13 @@
  * saved in that tab: with its map's repo, rights and settings. Pages of
  * another map are plain links that open that map.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { productWikiStructure, type ProductWiki, type ProductWikiSearch, type WikiPageLink } from '@mindblown/core';
 import * as api from './api.js';
 import { productPageHref, productWikiHref } from './mapOrder.js';
 import { Marked } from './Marked.js';
 import { NewPageForm } from './WikiNewPage.js';
-import { TitleWithMap, WikiPageGroups } from './WikiPageList.js';
+import { MainPageLink, TitleWithMap, WikiPageGroups } from './WikiPageList.js';
 
 const INK = '#1e293b';
 const MUTED = '#64748b';
@@ -180,6 +180,7 @@ export function ProductWikiRail({
 
   const structure = useMemo(() => (wiki ? productWikiStructure(wiki) : null), [wiki]);
   const byKey = useMemo(() => new Map((wiki?.pages ?? []).map((p) => [`${p.mapId}/${p.path}`, p])), [wiki]);
+  const mainOf = useMemo(() => new Map((wiki?.mainPages ?? []).map((m) => [`${m.mapId}/${m.path}`, m.main])), [wiki]);
   const topicName = useMemo(() => {
     const names = new Map((wiki?.topics ?? []).map((t) => [t.id, t.name]));
     return (mapId: string, path: string) => names.get(byKey.get(`${mapId}/${path}`)?.topicId ?? '') ?? null;
@@ -187,9 +188,10 @@ export function ProductWikiRail({
 
   const entry = (p: { mapId: string; mapName: string; path: string; title: string }, indent: number, extra?: React.ReactNode) => {
     const active = current?.mapId === p.mapId && current.path === p.path;
+    const main = mainOf.get(`${p.mapId}/${p.path}`);
     return (
+      <Fragment key={`${p.mapId}/${p.path}`}>
       <a
-        key={`${p.mapId}/${p.path}`}
         className="mb-docs-item"
         href={productPageHref(productId, p.mapId, p.path)}
         title={`${p.mapName}: ${p.path}`}
@@ -206,6 +208,15 @@ export function ProductWikiRail({
         <TitleWithMap title={p.title} map={p.mapName} />
         {extra}
       </a>
+      {main && (
+        <MainPageLink
+          title={main.title}
+          href={productPageHref(productId, main.mapId, main.path)}
+          indent={indent}
+          onOpen={onOpenHere && current?.mapId === main.mapId ? () => onOpenHere(main.path, null) : undefined}
+        />
+      )}
+      </Fragment>
     );
   };
   const page = (link: WikiPageLink, indent: number) => {

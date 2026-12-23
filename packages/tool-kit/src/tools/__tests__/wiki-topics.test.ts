@@ -90,6 +90,7 @@ describe('wiki topic tools', () => {
         missing,
         pages: [{ mapId: 'm1', path: 'docs/a.md', title: 'A', topicId: 't1' }, { mapId: 'm2', path: 'docs/a.md', title: 'A', topicId: null }],
         startHere: [],
+        mainPages: [{ id: 'g1', mapId: 'm2', path: 'docs/a.md', main: { mapId: 'm1', path: 'docs/a.md', title: 'A' } }],
       }),
       searchProductWiki: async (_p: string, q: string) => ({ hits: q === 'a' ? [{ mapId: 'm2', mapName: 'Beta', path: 'docs/a.md', title: 'A', snippet: 'an a', marks: [], close: false }] : [], more: false, missing }),
       addProductWikiTopics: async (...a: unknown[]) => note('add', ...a),
@@ -99,7 +100,7 @@ describe('wiki topic tools', () => {
     } as unknown as ToolBackend;
     const p = { mapId: 'm1', productId };
     const listed = await listWikiTopicsTool.handler(backend, p);
-    expect(listed).toContain('1. Install [id: t1]\n   - A — docs/a.md · map Alpha (mapId: m1)\nNot sorted yet\n   - A — docs/a.md · map Beta (mapId: m2)');
+    expect(listed).toContain('1. Install [id: t1]\n   - A — docs/a.md · map Alpha (mapId: m1)\nNot sorted yet\n   - A — docs/a.md · map Beta (mapId: m2) · main page: A — docs/a.md (mapId: m1)');
     expect(listed).toContain('map "Gamma" (mapId: m3) are missing here: down');
     expect(await searchProductWikiTool.handler(backend, { productId, query: 'a' })).toContain('- A — docs/a.md · map Beta (mapId: m2)\n    an a\nNOTE:');
     expect(await searchProductWikiTool.handler(backend, { productId, query: 'x' })).toContain('No page matches');

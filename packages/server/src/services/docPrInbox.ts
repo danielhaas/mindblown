@@ -55,7 +55,7 @@ export function forgetPrStates(): void {
 }
 
 /** The PR as the forge has it now. Unknown (no connection, an error) reads as open: the row stays. */
-async function prState(mapId: string, prNumber: number, now: number, ttl = PR_STATE_TTL_MS): Promise<PrState> {
+export async function prState(mapId: string, prNumber: number, now: number, ttl = PR_STATE_TTL_MS): Promise<PrState> {
   const key = `${mapId}#${prNumber}`;
   const hit = stateCache.get(key);
   if (hit && now - hit.at < ttl) return hit.state;

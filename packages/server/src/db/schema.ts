@@ -14,6 +14,7 @@ import {
   index,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+import type { WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
 
 // ── Users ──────────────────────────────────────────────────────────
 
@@ -1526,6 +1527,71 @@ export const wikiProductTopicSuggestions = pgTable('wiki_product_topic_suggestio
   startHere: jsonb('start_here').notNull().default([]),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ── Pages that cover the same subject (services/wikiOverlaps.ts) ──
+// The last overlap check of a product.
+export const wikiOverlapChecks = pgTable('wiki_overlap_checks', {
+  productId: uuid('product_id').primaryKey().references(() => products.id, { onDelete: 'cascade' }),
+  status: text('status').$type<'running' | 'done' | 'failed'>().notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  error: text('error'),
+  // Ids of the maps whose AI policy is 'none'.
+  leftOut: jsonb('left_out').$type<string[]>().notNull().default([]),
+  localOnly: boolean('local_only').notNull().default(false),
+  notAsked: integer('not_asked').notNull().default(0),
+});
+
+// One group of pages. decision null = it waits for a person; 'keep' = no
+// overlap (`sketches` tells later whether a page changed); 'main' / 'merge' =
+// being saved (`settled` false) or done.
+export const wikiOverlapGroups = pgTable(
+  'wiki_overlap_groups',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+    pages: jsonb('pages').$type<WikiPageRef[]>().notNull(),
+    about: text('about').notNull().default(''),
+    // Every page the AI read when it wrote `about`: who can't open one of them does not get that line.
+    aboutFrom: jsonb('about_from').$type<WikiPageRef[]>().notNull().default([]),
+    problem: text('problem'),
+    decision: text('decision').$type<WikiOverlapDecision>(),
+    decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    // The decision came from a person's browser: its saves go live as theirs do.
+    webSession: boolean('web_session').notNull().default(false),
+    main: jsonb('main').$type<WikiPageRef>(),
+    changes: jsonb('changes').$type<StoredOverlapChange[]>().notNull().default([]),
+    sketches: jsonb('sketches').$type<Record<string, number[]>>().notNull().default({}),
+    settled: boolean('settled').notNull().default(false),
+    // One worker at a time saves its pages; a crashed one's claim runs out.
+    busyUntil: timestamp('busy_until', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('wiki_overlap_groups_product_idx').on(t.productId)],
+);
+
+/** A page's new text as the person approved it, and how far it is. */
+export interface StoredOverlapChange extends WikiOverlapChange {
+  baseSha: string;
+  text: string;
+  /** The main page went live, but its approved text was not read back yet. */
+  unconfirmed?: boolean;
+}
+
+// The page that explains a page's subject in full.
+export const wikiMainPages = pgTable(
+  'wiki_main_pages',
+  {
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    docPath: text('doc_path').notNull(),
+    mainMapId: uuid('main_map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    mainPath: text('main_path').notNull(),
+    // The decision, and the id the link in the page's text carries.
+    groupId: uuid('group_id').notNull().references(() => wikiOverlapGroups.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.docPath] })],
+);
 
 // The AI's suggestion that waits for a person — one per map, gone once
 // approved or dropped. topics: string[]; pages: { path, topic }[].

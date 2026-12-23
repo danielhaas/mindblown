@@ -67,6 +67,7 @@ import { readable } from './products.js';
 import { isReader } from './readerVisibility.js';
 import { listRepoDocs, proposeRepoDocEdit, readListedDocTexts, readRepoDoc, RepoDocsError } from './repoDocs.js';
 import { defaultLabel, LABEL_MAX } from './wikiBookmarks.js';
+import { mainPagesFor } from './wikiMainPages.js';
 
 export class WikiTopicError extends Error {
   constructor(
@@ -77,6 +78,7 @@ export class WikiTopicError extends Error {
       | 'NOT_FOUND'
       | 'PRODUCT_NOT_FOUND'
       | 'EXISTS'
+      | 'CONFLICT'
       | 'ARCHIVED'
       | 'NOT_SHARED'
       | 'NOTHING_TO_SORT'
@@ -103,8 +105,10 @@ async function listChanged(list: db.TopicList): Promise<void> {
 export async function listDocsWithTopics(mapId: string, viewer: string | null): Promise<RepoDocsList> {
   const { list: topicList, product } = await db.topicListOf(mapId);
   const [list, topics, byPath] = await Promise.all([listRepoDocs(mapId, viewer, { titles: true }), db.listTopics(topicList), db.pageTopics(topicList, mapId)]);
-  const reader = !viewer || (await isReader(mapId, viewer));
-  const docs = list.docs.map((d): RepoDocsList['docs'][number] => {
+  const [reader, mainPages] = await Promise.all([viewer ? isReader(mapId, viewer) : true, mainPagesFor(mapId, viewer, list.docs)]);
+  const docs = list.docs.map((doc): RepoDocsList['docs'][number] => {
+    const mainPage = mainPages.get(doc.path);
+    const d = mainPage ? { ...doc, mainPage } : doc;
     const row = canHaveWikiTopic(d.path) ? byPath.get(d.path) : undefined;
     if (!row?.topicId) return d;
     return { ...d, topicId: row.topicId, ...(row.setBy === 'ai' && !reader ? { topicByAi: true as const } : {}) };

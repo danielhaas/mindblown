@@ -1010,6 +1010,42 @@ export {
 export type { WikiTopic, WikiTopicSuggestion, WikiStartHereProposal, WikiStructureMissing, WikiSuggestPage } from './wikiTopics.js';
 export { indexWiki, searchWiki } from './wikiSearch.js';
 export type { WikiSearchHit, WikiSearchIndex } from './wikiSearch.js';
+// Pages that cover the same subject: one is the main page (server services/wikiOverlaps.ts)
+export {
+  addToWikiPage,
+  changedMaterially,
+  mainHitsFirst,
+  mainPagesFirst,
+  movedLinks,
+  overlapClusters,
+  parseWikiOverlapAdditions,
+  parseWikiOverlapReply,
+  parseWikiOverlapSummary,
+  relativeDocLink,
+  shortWikiPage,
+  textSketch,
+  wikiOverlapMergeMessage,
+  wikiOverlapMessage,
+  wikiOverlapSummaryMessage,
+  WIKI_OVERLAP_CLUSTERS_MAX,
+  WIKI_OVERLAP_DRAFT_CHARS,
+  WIKI_OVERLAP_MERGE_PROMPT,
+  WIKI_OVERLAP_SUMMARY_PROMPT,
+  WIKI_OVERLAP_SYSTEM_PROMPT,
+} from './wikiOverlaps.js';
+export type {
+  WikiAddition,
+  WikiMainPageLink,
+  WikiOverlapChange,
+  WikiOverlapDecision,
+  WikiOverlapDraft,
+  WikiOverlapDraftChange,
+  WikiOverlapGroup,
+  WikiOverlapInput,
+  WikiOverlapPage,
+  WikiOverlaps,
+  WikiPageRef,
+} from './wikiOverlaps.js';
 // The product wiki: the wikis of all maps of a product as one
 export { productPageKey, parseProductPageKey, productWikiPages, productWikiStructure } from './productWiki.js';
 export type { ProductWiki, ProductWikiPage, ProductWikiStartLink, ProductWikiHit, ProductWikiSearch } from './productWiki.js';

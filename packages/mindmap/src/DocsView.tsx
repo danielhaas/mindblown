@@ -92,6 +92,7 @@ import {
   newDocPathProblem,
   suggestDocPath,
   indexWiki,
+  mainHitsFirst,
   searchWiki,
   wikiFreshness,
   wikiCheckedLine,
@@ -126,7 +127,7 @@ import {
 } from './docs.js';
 import { MARKDOWN_CSS, Markdown, MarkdownPre } from './Markdown.js';
 import { Marked } from './Marked.js';
-import { readPageTexts, searchablePages, topicNames, wikiOf, type PageTexts } from './wikiTexts.js';
+import { mainPageOf, readPageTexts, searchablePages, topicNames, wikiOf, type PageTexts } from './wikiTexts.js';
 import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 import { ShowcaseView } from './ShowcaseView.js';
@@ -150,9 +151,9 @@ import { CanYouHelp } from './CanYouHelp.js';
 import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
 import { PeoplePane } from './WikiPeople.js';
 import { mapTopicStore, TopicSelect, WikiTopicsPane } from './WikiTopics.js';
-import { MapLabel, WikiPageGroups } from './WikiPageList.js';
+import { MainPageLink, MapLabel, WikiPageGroups } from './WikiPageList.js';
 import { ProductWikiRail, takeNewPage, useProductWiki } from './ProductWiki.js';
-import { productWikiHref } from './mapOrder.js';
+import { productPageHref, productWikiHref } from './mapOrder.js';
 import { WikiMore, WIKI_MORE_CSS } from './WikiMore.js';
 import { START_UNSORTED, WikiStart, WIKI_START_CSS } from './WikiStart.js';
 import { landsOnTour } from './InviteWelcome.js';
@@ -802,7 +803,7 @@ export function DocsView() {
       searching && wiki ? indexWiki(searchablePages(wiki, texts)) : null,
     [searching, wiki, texts],
   );
-  const hits = useMemo(() => (searchIndex ? searchWiki(searchIndex, query) : null), [searchIndex, query]);
+  const hits = useMemo(() => (searchIndex && list ? mainHitsFirst(searchWiki(searchIndex, query), mainPageOf(list)) : null), [searchIndex, query, list]);
   const freshness = useMemo(
     () => (list && driftRuns.length > 0 ? wikiFreshness(driftRuns, list.docs, (id) => nodes[id]?.text) : new Map<string, WikiFreshness>()),
     [driftRuns, list, nodes],
@@ -1546,9 +1547,19 @@ export function DocsView() {
   const atStart = insideMore === null && !edit && !selected && !openPending;
   /** The badges inside "More", added up. */
   const waitingInMore = helpCount + openCount + freshDecided.size + (isAdmin && tours.length > 0 ? showcasePending : 0);
-  const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
+  const mainPages = new Map(list.docs.flatMap((d) => (d.mainPage ? [[d.path, d.mainPage] as const] : [])));
+  const mainPageLink = (path: string) => {
+    const main = mainPages.get(path);
+    if (!main || !mapId) return null;
+    const href = mapProductId ? productPageHref(mapProductId, main.mapId, main.path) : `/?${new URLSearchParams({ map: main.mapId, view: 'wiki', page: main.path })}`;
+    return { ...main, href, onOpen: main.mapId === mapId ? () => select(main.path) : undefined };
+  };
+  const mainHere = doc && doc.path === selected ? mainPageLink(doc.path) : null;
+  const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => {
+    const main = mainPageLink(p.path);
+    return (
+    <Fragment key={p.path}>
     <button
-      key={p.path}
       type="button"
       className="mb-docs-item"
       onClick={() => select(p.path)}
@@ -1577,7 +1588,10 @@ export function DocsView() {
       )}
       {extra}
     </button>
-  );
+    {main && <MainPageLink title={main.title} href={main.href} indent={indent} onOpen={main.onOpen} />}
+    </Fragment>
+    );
+  };
   const hitButton = (h: WikiSearchHit) =>
     pageButton(
       h,
@@ -2062,6 +2076,25 @@ export function DocsView() {
                 .map((c) => (
                   <NotLiveBanner key={c.id} reason={c.edit.reason} by={c.edit.by} created={false} url={c.pr.url} onRead={() => showPending(c.id)} />
                 ))}
+              {mainHere && (
+                <div role="note" aria-label="Main page" style={{ ...bannerStyle, background: '#f8fafc', borderColor: HAIRLINE }}>
+                  <span>
+                    <strong>Main page:</strong>{' '}
+                    <a
+                      href={mainHere.href}
+                      onClick={(e) => {
+                        if (!mainHere.onOpen || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                        e.preventDefault();
+                        mainHere.onOpen();
+                      }}
+                      style={{ color: ACCENT }}
+                    >
+                      {mainHere.title}
+                    </a>
+                    {mainHere.mapName && <MapLabel name={mainHere.mapName} />} explains this subject in full.
+                  </span>
+                </div>
+              )}
               {hiddenHere && (
                 <div role="note" aria-label="Readers don't see this" style={{ ...bannerStyle, background: '#f8fafc', borderColor: HAIRLINE }}>
                   <span>

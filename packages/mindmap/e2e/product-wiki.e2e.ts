@@ -25,6 +25,20 @@ const WIKI = {
   missing: [{ id: 'm3', name: 'Fuel dock', noRepo: false, reason: 'timeout' }],
   pages: PAGES,
   startHere: [{ id: 'b1', mapId: 'm2', path: 'docs/crane.md', headingId: null, label: 'Before you use the crane' }],
+  mainPages: [{ id: 'g0', mapId: 'm1', path: 'docs/setup.md', main: { mapId: 'm2', path: 'docs/setup.md', title: 'Install' } }],
+};
+const overlapPage = (p: (typeof PAGES)[number]) => ({ ...p, mapName: MAPS[p.mapId], canEdit: true, readerHidden: null });
+const OVERLAPS = {
+  check: { status: 'done', finishedAt: '2026-12-01T10:00:00Z', error: null, leftOut: [{ id: 'm3', name: 'Fuel dock' }], localOnly: false, notAsked: 0 },
+  canCheck: true,
+  groups: [{ id: 'g1', pages: [overlapPage(PAGES[1]), overlapPage(PAGES[3])], about: 'Both say when the crane may be used at low tide.', problem: null, running: null }],
+};
+const DRAFT = {
+  notes: [],
+  changes: [
+    { ...overlapPage(PAGES[3]), role: 'main', baseSha: 'a', before: '# The crane\n', after: '# The crane\n\nNot at low tide.\n' },
+    { ...overlapPage(PAGES[1]), role: 'covered', baseSha: 'b', before: '# Low tide\n', after: '# Low tide\n\nThe crane rests.\n\n**Main page:** The crane\n' },
+  ],
 };
 const mapOf = (id: string) => ({
   id, workspaceId: 'w1', name: MAPS[id], description: null, rootNodeId: `${id}-root`, createdBy: 'u1', effortUnit: 'days', statusWorkflow: WORKFLOW, customFieldDefs: [], defaultLayout: 'tree',
@@ -40,6 +54,8 @@ async function serve(page: Page) {
     if (url.pathname === '/api/auth/me') return json({ id: 'u1', name: 'Kim', email: 'kim@example.com' });
     if (url.pathname === '/api/maps') return json(Object.keys(MAPS).map((id) => ({ ...mapOf(id), computedProgress: 0, healthSignal: 'on_track', archivedAt: null, updatedAt: '2026-12-01T10:00:00Z' })));
     if (url.pathname === '/api/products/p1/wiki') return json(WIKI);
+    if (url.pathname === '/api/products/p1/wiki/overlaps') return json(OVERLAPS);
+    if (url.pathname === '/api/products/p1/wiki/overlaps/g1/draft') return json(DRAFT);
     if (url.pathname === '/api/products/p1/wiki/search') {
       return json({ hits: [{ mapId: 'm2', mapName: MAPS.m2, path: 'docs/crane.md', title: 'The crane', snippet: 'lifts up to ten tonnes', marks: [], close: false }], more: false, missing: [] });
     }
@@ -79,7 +95,7 @@ test('from the product to a page of each map and out again', async ({ page }) =>
 
   await sidebar.getByRole('link', { name: 'Install Boat yard' }).click();
   await expect(page.getByRole('heading', { name: 'Install of Boat yard' })).toBeVisible();
-  await expect(sidebar.getByRole('link')).toHaveCount(PAGES.length);
+  await expect(sidebar.getByRole('link')).toHaveCount(PAGES.length + WIKI.mainPages.length);
   await shot(page, 'page');
 
   await page.getByRole('searchbox', { name: 'Search the product wiki' }).fill('tonnes');
@@ -102,4 +118,22 @@ test('from the product to a page of each map and out again', async ({ page }) =>
   await page.getByRole('button', { name: 'Maps', exact: true }).click();
   await expect(page).not.toHaveURL(/product=/);
   await expect(page.getByRole('navigation', { name: 'Product wiki pages' })).toHaveCount(0);
+});
+
+test('two pages on one subject: pick the main page and read both texts; a covered page names its main page', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await serve(page);
+  await page.goto('/?product=p1&tab=wiki');
+  const section = page.getByRole('region', { name: 'Pages on the same subject' });
+  await section.scrollIntoViewIfNeeded();
+  await shot(page, 'overlaps');
+  await section.getByRole('radio', { name: 'The crane (Boat yard) is the main page' }).check();
+  await section.getByRole('button', { name: 'Merge into the main page' }).click();
+  await expect(section.getByRole('textbox')).toHaveCount(2);
+  await section.scrollIntoViewIfNeeded();
+  await shot(page, 'overlap-review');
+
+  const sidebar = page.getByRole('navigation', { name: 'Product wiki pages' });
+  await sidebar.getByRole('link', { name: 'Main page: Install' }).click();
+  await expect(page.getByRole('heading', { name: 'Install of Boat yard' })).toBeVisible();
 });

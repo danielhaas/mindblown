@@ -29,7 +29,7 @@ export const listDocsTool = defineTool({
     const res = await backend.listRepoDocs(args.mapId);
     const head = `${res.docs.length} doc${res.docs.length === 1 ? '' : 's'} in ${res.repo.owner}/${res.repo.name} @ ${res.repo.branch}`;
     const topics = new Map((res.topics ?? []).map((t) => [t.id, t.name]));
-    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})${d.title ? ` — "${d.title}"` : ''}${d.topicId && topics.has(d.topicId) ? ` — topic: ${topics.get(d.topicId)}${d.topicByAi ? ' (sorted by AI)' : ''}` : ''}${d.readerHidden ? ` — hidden from readers: ${d.readerHidden}` : ''}`);
+    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})${d.title ? ` — "${d.title}"` : ''}${d.topicId && topics.has(d.topicId) ? ` — topic: ${topics.get(d.topicId)}${d.topicByAi ? ' (sorted by AI)' : ''}` : ''}${d.mainPage ? ` — main page: ${d.mainPage.path} (${d.mainPage.mapName ? `map ${d.mainPage.mapName}, mapId: ${d.mainPage.mapId}` : 'this map'})` : ''}${d.readerHidden ? ` — hidden from readers: ${d.readerHidden}` : ''}`);
     const note = res.truncated ? '\n\nNOTE: the repo tree is too large for one listing — some docs are missing.' : '';
     return `${head}\n\n${lines.join('\n')}${note}`;
   },

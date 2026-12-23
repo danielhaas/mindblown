@@ -33,6 +33,23 @@ export function WikiPageGroups({ wiki, page, except }: { wiki: WikiStructure; pa
   );
 }
 
+/** Under a page another one covers: the page that explains the subject in full. `onOpen` opens it without a page load. */
+export function MainPageLink({ title, href, indent, onOpen }: { title: string; href: string; indent: number; onOpen?: () => void }) {
+  return (
+    <a
+      href={href}
+      onClick={(e) => {
+        if (!onOpen || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        onOpen();
+      }}
+      style={{ display: 'block', boxSizing: 'border-box', padding: `0 14px 4px ${indent}px`, fontSize: 11, color: '#4f46e5', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+    >
+      Main page: {title}
+    </a>
+  );
+}
+
 /** One line: a long title is cut, never the map's name after it. */
 export function TitleWithMap({ title, map }: { title: string; map: string }) {
   return (

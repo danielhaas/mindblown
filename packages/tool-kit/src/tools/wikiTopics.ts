@@ -13,6 +13,7 @@ import {
   isWikiPagePath,
   productWikiStructure,
   parseProductPageKey,
+  productPageKey,
   WIKI_TOPIC_NAME_MAX,
   WIKI_UNSORTED,
   type ProductWiki,
@@ -30,10 +31,14 @@ const needsMap = () => new Error('mapId is required (or productId, for the wiki 
 
 const missingText = (missing: ProductWiki['missing']) => missing.map((m) => `NOTE: the pages of map "${m.name}" (mapId: ${m.id}) are missing here: ${m.reason}`);
 
+const mainPageText = (m: { mapId: string; path: string; title: string }) => ` · main page: ${m.title} — ${m.path} (mapId: ${m.mapId})`;
+
 export function renderProductWiki(w: ProductWiki): string {
+  const mainOf = new Map(w.mainPages.map((m) => [productPageKey(m.mapId, m.path), m.main]));
   const pageLine = (p: WikiPageLink) => {
     const { mapId, path } = parseProductPageKey(p.path)!;
-    return `   - ${p.title} — ${path} · map ${p.label} (mapId: ${mapId})`;
+    const main = mainOf.get(p.path);
+    return `   - ${p.title} — ${path} · map ${p.label} (mapId: ${mapId})${main ? mainPageText(main) : ''}`;
   };
   const s = productWikiStructure(w);
   const section = (head: string, pages: WikiPageLink[]) => `${head}\n${pages.length > 0 ? pages.map(pageLine).join('\n') : '   (no pages)'}`;
@@ -161,7 +166,7 @@ export const searchProductWikiTool = defineTool({
   },
   handler: async (backend, { productId, query }) => {
     const { hits, more, missing } = await backend.searchProductWiki(productId, query);
-    const lines = hits.map((h) => `- ${h.title} — ${h.path} · map ${h.mapName} (mapId: ${h.mapId})${h.close ? ' · close match' : ''}${h.snippet ? `\n    ${h.snippet}` : ''}`);
+    const lines = hits.map((h) => `- ${h.title} — ${h.path} · map ${h.mapName} (mapId: ${h.mapId})${h.close ? ' · close match' : ''}${h.mainPage ? mainPageText(h.mainPage) : ''}${h.snippet ? `\n    ${h.snippet}` : ''}`);
     return [hits.length > 0 ? `${more ? `The best ${hits.length}` : hits.length} page${hits.length === 1 ? '' : 's'}:` : `No page matches "${query}".`, ...lines, ...missingText(missing)].join('\n');
   },
 });

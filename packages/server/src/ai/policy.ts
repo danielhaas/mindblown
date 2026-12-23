@@ -116,6 +116,17 @@ export async function resolveProviderForMap(mapId: string): Promise<ChatProvider
   return resolveProviderForPolicy(await getMapAiPolicy(mapId));
 }
 
+/**
+ * One question over the pages of several maps goes by the strictest of their
+ * policies: a map on `none` is left out (`leftOut`), and one map on `local`
+ * means the local model for all of them. `policy` is null when no map is left.
+ */
+export async function strictestPolicy(mapIds: readonly string[]): Promise<{ policy: 'any' | 'local' | null; leftOut: Set<string> }> {
+  const policies = await Promise.all(mapIds.map(getMapAiPolicy));
+  const leftOut = new Set(mapIds.filter((_, i) => policies[i] === 'none'));
+  return { policy: leftOut.size === mapIds.length ? null : policies.includes('local') ? 'local' : 'any', leftOut };
+}
+
 /** Semantic search / embedding allowed for this map? (`local` and `any` both use the local embedder.) */
 export async function mapAllowsEmbeddings(mapId: string): Promise<boolean> {
   return (await capabilitiesForMap(mapId)).embeddings;
