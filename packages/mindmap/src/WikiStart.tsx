@@ -32,7 +32,6 @@ export function WikiStart({
   name,
   description,
   wiki,
-  ready,
   openTopic,
   onOpenTopic,
   bookmarks,
@@ -45,8 +44,6 @@ export function WikiStart({
   name: string;
   description: string | null | undefined;
   wiki: WikiStructure;
-  /** The page titles are read; before that the pages would show by file name. */
-  ready: boolean;
   /** The topic whose pages are listed in place of the cards. */
   openTopic: string | null;
   onOpenTopic: (id: string | null) => void;
@@ -107,9 +104,7 @@ export function WikiStart({
         </svg>
         Search pages, files and tickets…
       </button>
-      {!ready ? (
-        <p className="mb-start-note">Loading the pages…</p>
-      ) : open ? (
+      {open ? (
         <section aria-label={open.name}>
           <button type="button" className="mb-start-back" onClick={() => onOpenTopic(null)}>
             ← All topics

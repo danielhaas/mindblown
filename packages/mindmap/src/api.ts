@@ -3646,8 +3646,8 @@ export interface RepoDocsList {
   /** `fileWebUrlBase` + an encoded repo path = that file on the branch, on the forge. */
   repo: { owner: string; name: string; branch: string; webUrl: string; fileWebUrlBase: string };
   treeSha: string;
-  /** `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc. */
-  docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string }[];
+  /** `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc. `title`: a wiki page's own title; absent for other files. */
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string }[];
   /** The map's wiki topics, in order; a reader gets only those with a page they may see. */
   topics?: WikiTopic[];
   truncated: boolean;

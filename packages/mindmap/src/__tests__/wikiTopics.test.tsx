@@ -30,6 +30,7 @@ vi.mock('../api.js', async (importOriginal) => ({
   getShowcase: vi.fn(async () => ({ showcase: null, chapters: [] })),
 }));
 
+import { wikiTitle } from '@mindblown/core';
 import { CommandPalette } from '../CommandPalette.js';
 import { DocsView } from '../DocsView.js';
 import { useMindmapStore } from '../store.js';
@@ -76,7 +77,7 @@ beforeEach(() => {
   m.listRepoDocs.mockImplementation(async () => ({
     repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/o/r', fileWebUrlBase: 'https://f/o/r/blob/main/' },
     treeSha: 'same',
-    docs: Object.keys(TEXT).map((path) => ({ path, sha: `sha-${path}`, size: 10, ...(pages[path] ? { topicId: pages[path] } : {}) })),
+    docs: Object.keys(TEXT).map((path) => ({ path, sha: `sha-${path}`, size: 10, title: wikiTitle(path, TEXT[path]), ...(pages[path] ? { topicId: pages[path] } : {}) })),
     topics: [...topics],
     truncated: false,
   }));
@@ -237,7 +238,7 @@ describe('Suggest topics', () => {
     const before = groups();
     fireEvent.click(await p.findByRole('button', { name: 'Suggest topics' }));
     const review = within(await p.findByRole('region', { name: 'Suggested topics' }));
-    expect(valueOf(review.getByLabelText('Topic of Overview'))).toBe('Basics');
+    expect(valueOf(review.getByLabelText('Topic of Navy'))).toBe('Basics');
     expect(valueOf(review.getByLabelText('Topic of Loose'))).toBe('Extra');
     expect(groups()).toEqual(before);
 

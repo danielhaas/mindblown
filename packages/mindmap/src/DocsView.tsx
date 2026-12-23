@@ -10,9 +10,10 @@
  * or on a map without topics the reference pages in the docs fill's order,
  * then the other `docs/` pages by subfolder (core wiki.ts holds those
  * rules); and one collapsed "More" (WikiMore.tsx) for all the
- * rest, the markdown outside `docs/` and the admins' tools included. Search
- * runs over the titles and text of the pages, read once per blob sha
- * (core wikiSearch.ts).
+ * rest, the markdown outside `docs/` and the admins' tools included. The
+ * page list carries the titles, so all of that is drawn from the list
+ * alone. Search runs over the titles and text of the pages; the texts are
+ * read after it, once per blob sha (core wikiSearch.ts).
  * Links between docs stay inside the view, images come through the server
  * (an <img src> carries no token). The open page is `?page=` in the URL;
  * without it the start page shows.
@@ -167,6 +168,7 @@ const DANGER = '#b91c1c';
 const WARN = '#b45309';
 
 const POLL_MS = 60_000;
+const TEXTS_AFTER_MS = 300;
 const NO_TOPICS: WikiTopic[] = [];
 /** The wiki's Ask panel names no showcase chapters (an open tour's does). */
 const NO_CHAPTERS: [] = [];
@@ -222,8 +224,8 @@ function writeDraft(mapId: string, edit: EditState | null) {
   }
 }
 
-/** The topics of a list and which page has which — they change without a commit. */
-const topicsKey = (list: api.RepoDocsList) => JSON.stringify([list.topics ?? [], list.docs.map((d) => d.topicId ?? null)]);
+/** What changes in a list without a commit: the topics, which page has which, and a title the server could not read before. */
+const topicsKey = (list: api.RepoDocsList) => JSON.stringify([list.topics ?? [], list.docs.map((d) => [d.topicId ?? null, d.title ?? null])]);
 
 const MARKDOWN_PLUGINS = [remarkGfm, remarkHeadingIds];
 
@@ -344,9 +346,9 @@ export function DocsView() {
   const nodes = useMindmapStore((s) => s.nodes);
   const selectNode = useMindmapStore((s) => s.selectNode);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
-  /** Texts of the wiki pages (titles, search), by blob sha. */
+  /** Texts of the wiki pages (search), by blob sha. */
   const [texts, setTexts] = useState<PageTexts>(new Map());
-  /** The first full read of the texts is in — the titles are known. */
+  /** The first full read of the texts is in. */
   const [textsLoaded, setTextsLoaded] = useState(false);
   const textsRef = useRef(texts);
   textsRef.current = texts;
@@ -356,7 +358,7 @@ export function DocsView() {
   /** The open tour (`?tour=`); null = a page shows. */
   const tour = useMindmapStore((s) => s.wikiTour);
   const setWikiTour = useMindmapStore((s) => s.setWikiTour);
-  const mapName = useMindmapStore((s) => s.currentMap?.name ?? '');
+  const mapName = useMindmapStore((s) => s.currentMap?.name ?? s.maps.find((m) => m.id === s.currentMapId)?.name ?? '');
   const mapDescription = useMindmapStore((s) => s.currentMap?.description);
   const setMapSearchOpen = useMindmapStore((s) => s.setMapSearchOpen);
   const showcasePending = useMindmapStore((s) => s.showcasePending);
@@ -753,17 +755,21 @@ export function DocsView() {
     };
   }, [loadList]);
 
-  // Read the texts of the wiki pages — again only for a blob whose sha moved.
+  // Read the texts of the wiki pages, for the search — again only for a blob whose sha moved,
+  // and a moment after the list, so that what is on screen loads first.
   useEffect(() => {
     if (!mapId || !list) return;
     let cancelled = false;
-    void readPageTexts(mapId, list.docs, textsRef.current, () => cancelled || mapRef.current !== mapId).then((next) => {
-      if (!next) return;
-      setTexts(next);
-      setTextsLoaded(true);
-    });
+    const start = setTimeout(() => {
+      void readPageTexts(mapId, list.docs, textsRef.current, () => cancelled || mapRef.current !== mapId).then((next) => {
+        if (!next) return;
+        setTexts(next);
+        setTextsLoaded(true);
+      });
+    }, TEXTS_AFTER_MS);
     return () => {
       cancelled = true;
+      clearTimeout(start);
     };
   }, [mapId, list]);
 
@@ -798,9 +804,9 @@ export function DocsView() {
   }, [list, selected, edit]);
 
   useEffect(() => {
-    if (!overviewSection || (!selected && !textsLoaded)) return;
+    if (!overviewSection || !wiki || (!selected && !wiki.overview && !textsLoaded)) return;
     setOverviewSection(null);
-    if (selected || !wiki?.overview) return;
+    if (selected || !wiki.overview) return;
     pendingHash.current = overviewSection;
     wrotePage.current = wiki.overview;
     setWikiPage(wiki.overview);
@@ -811,13 +817,14 @@ export function DocsView() {
 
   // The open page goes to the URL (`?page=`); the start page is the bare `?view=wiki`.
   useEffect(() => {
-    if (!list || (selected && !list.docs.some((d) => d.path === selected))) return;
+    // A section link without a page: the effect above is about to open the overview.
+    if (!list || overviewSection || (selected && !list.docs.some((d) => d.path === selected))) return;
     const live = useMindmapStore.getState().wikiPage;
     // Back or a link came in since the last render: don't write over it, the effect below follows it.
     if (live !== wrotePage.current) return;
     wrotePage.current = selected;
     if (live !== selected) setWikiPage(selected);
-  }, [selected, list, setWikiPage]);
+  }, [selected, list, overviewSection, setWikiPage]);
 
   // …and back: Back / Forward, or a link, changed the page.
   useEffect(() => {
@@ -1754,7 +1761,7 @@ export function DocsView() {
                     {newPending.map(pendingButton)}
                   </div>
                 )}
-                {overview && pageButton(overview, 14)}
+                {overview && pageButton({ ...overview, title: 'Overview' }, 14)}
                 {structure.topics
                   .map(({ topic, pages }) => ({ topic, pages: pages.filter((p) => p !== overview) }))
                   .filter(({ pages }) => pages.length > 0)
@@ -2076,7 +2083,6 @@ export function DocsView() {
                 name={mapName}
                 description={mapDescription}
                 wiki={structure}
-                ready={textsLoaded}
                 openTopic={startTopic}
                 onOpenTopic={setStartTopic}
                 bookmarks={bookmarks.bookmarks}

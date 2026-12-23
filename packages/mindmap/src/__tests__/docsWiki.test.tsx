@@ -23,6 +23,7 @@ vi.mock('../api.js', async (importOriginal) => ({
 }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
+import { wikiTitle } from '@mindblown/core';
 import { DocsView } from '../DocsView.js';
 import { ApiError } from '../api.js';
 import { useMindmapStore } from '../store.js';
@@ -42,7 +43,7 @@ function setRepo(paths: string[]) {
   listRepoDocs.mockResolvedValue({
     repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/o/r', fileWebUrlBase: 'https://f/o/r/blob/main/' },
     treeSha: 't',
-    docs: [...paths].sort().map((path) => ({ path, sha: `sha-${path}`, size: 10 })),
+    docs: [...paths].sort().map((path) => ({ path, sha: `sha-${path}`, size: 10, title: wikiTitle(path, TEXT[path] ?? null) })),
     truncated: false,
   });
 }
@@ -125,8 +126,8 @@ describe('Wiki tab', () => {
     render(<DocsView />);
     await screen.findByRole('heading', { name: 'Navy' });
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search the wiki' }), { target: { value: 'ingest' } });
+    await waitFor(() => expect(within(nav()).getAllByRole('button')).toHaveLength(1));
     const hits = within(nav()).getAllByRole('button');
-    expect(hits).toHaveLength(1);
     expect(hits[0].textContent).toContain('API');
     expect(hits[0].textContent).toContain('ingest endpoint');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search the wiki' }), { target: { value: 'zzz' } });
@@ -138,6 +139,8 @@ describe('Wiki tab', () => {
     await screen.findByRole('heading', { name: 'Navy' });
     const box = screen.getByRole('searchbox', { name: 'Search the wiki' });
     fireEvent.change(box, { target: { value: 'architecture ingest' } });
+    // The texts come in after the list.
+    await waitFor(() => expect(within(nav()).getAllByRole('button')[0].textContent).toContain('API'));
     const close = within(nav()).getByRole('group', { name: 'Close matches' });
     const [first, ...rest] = within(nav()).getAllByRole('button');
     expect(first.textContent).toContain('API');

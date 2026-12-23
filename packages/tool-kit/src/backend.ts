@@ -1053,9 +1053,11 @@ export interface RepoDocsList {
    * Sorted by path. `sha` is the blob's — it changes exactly when the file does.
    * `readerHidden`: why users below edit do not see it (only edit and admin
    * users get such a doc at all — for readers it is left out).
+   * `title`: a wiki page's first heading, else its file name; absent for
+   * other files, and when it could not be read just now.
    * `topicId`: the page's wiki topic, one of `topics`; absent = not sorted.
    */
-  docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string }[];
   /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. */
   topics?: WikiTopic[];
   /** The forge cut a very large tree short; `docs` is incomplete. */

@@ -234,7 +234,7 @@ describe('Suggest topics', () => {
   const suggest = async () => (await call(ids.editor, 'POST', '/wiki/topic-suggestion')).json().suggestion as { id: string; topics: string[]; pages: Array<{ path: string; topic: string | null }> };
 
   it('changes nothing until approved; then exactly what the person reviewed', async () => {
-    answer(['Overview', 'Testing'], { Overview: 'Overview', Guide: 'Overview', Tests: 'Testing' });
+    answer(['Overview', 'Testing'], { Navy: 'Overview', Guide: 'Overview', Tests: 'Testing' });
     const s = await suggest();
     expect(s.topics).toEqual(['Overview', 'Testing']);
     expect(Object.fromEntries(s.pages.map((p) => [p.path, p.topic]))).toEqual({ 'README.md': 'Overview', 'docs/guide.md': 'Overview', 'docs/tests.md': 'Testing', 'docs/hosting.md': null });
