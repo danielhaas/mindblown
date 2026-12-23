@@ -74,6 +74,7 @@ export const httpBackend: ToolBackend = {
   sendWikiQuestions: (mapId) => api.sendWikiQuestions(mapId),
   setWikiQuestionPerson: (mapId, questionId, input) => api.setWikiQuestionPerson(mapId, questionId, input),
   answerWikiQuestion: (mapId, questionId, input) => api.answerWikiQuestion(mapId, questionId, input),
+  decideWikiAnswer: (mapId, questionId, input) => api.decideWikiAnswer(mapId, questionId, input),
   removeWikiBookmark: (mapId, bookmarkId) => api.removeWikiBookmark(mapId, bookmarkId),
   updateWikiBookmark: (mapId, bookmarkId, input) => api.updateWikiBookmark(mapId, bookmarkId, input),
   addWikiTopics: (mapId, names) => api.addWikiTopics(mapId, names),

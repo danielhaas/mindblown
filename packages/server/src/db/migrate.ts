@@ -2567,6 +2567,11 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
   `);
+  // An answer written into its page (services/wikiAnswers.ts). Answers from before kept no wording: they count for the one there is.
+  await db.execute(sql`ALTER TABLE wiki_questions ADD COLUMN IF NOT EXISTS answered_question TEXT`);
+  await db.execute(sql`ALTER TABLE wiki_questions ADD COLUMN IF NOT EXISTS answer_change JSONB`);
+  await db.execute(sql`ALTER TABLE wiki_questions ADD COLUMN IF NOT EXISTS earlier_answers JSONB NOT NULL DEFAULT '[]'::jsonb`);
+  await db.execute(sql`UPDATE wiki_questions SET answered_question = question WHERE answered_at IS NOT NULL AND answered_question IS NULL`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_questions_map_idx ON wiki_questions (map_id)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_questions_user_idx ON wiki_questions (user_id)`);
 

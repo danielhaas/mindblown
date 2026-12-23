@@ -27,7 +27,7 @@
  * have not heard about — once; the ask is not listed again after that.
  * The same for a question on a wiki page asked of them
  * (services/wikiQuestions.ts), and one line per map to its editors when
- * somebody asked could not answer.
+ * somebody asked could not answer, or an answer waits to go into its page.
  * Nothing open and no hygiene line, no mail.
  * Fleet service users get none; a person can switch it off
  * (routes/digestMail.ts).
@@ -64,7 +64,7 @@ import { listPendingApprovals } from './approvals.js';
 import { listOpenProposals } from './proposals.js';
 import { fleetInbox } from './asksInbox.js';
 import { markRoutedNotified, pendingRoutedAsks, wikiUrl } from './askRouting.js';
-import { markWikiQuestionNotified, wikiQuestionsForDigest, wikiQuestionsReturned } from './wikiQuestions.js';
+import { markWikiQuestionNotified, wikiAnswersToSettle, wikiQuestionsForDigest, wikiQuestionsReturned } from './wikiQuestions.js';
 import { listFleetsForUser } from './fleets.js';
 import { latestProbeResult, overThreshold } from './deployProbe.js';
 import type { DeployDrift } from './deployDrift.js';
@@ -167,6 +167,20 @@ export function wikiQuestionItems(list: Awaited<ReturnType<typeof wikiQuestionsF
       since: q.since,
       url: `${wikiUrl(q.mapId)}&page=${encodeURIComponent(q.docPath)}`,
       wikiQuestionId: q.id,
+    }));
+}
+
+/** One line per map to its editors: answers whose change to the page they approve, or make themselves. */
+export function answersToSettleItems(list: Array<{ mapId: string; count: number }>, maps: Map<string, string>): DigestItem[] {
+  return list
+    .filter((r) => maps.has(r.mapId))
+    .map((r) => ({
+      groupId: r.mapId,
+      groupName: maps.get(r.mapId)!,
+      question: `${r.count === 1 ? 'A question on a wiki page was answered' : `${r.count} questions on wiki pages were answered`}. Look at what changes on the page.`,
+      title: null,
+      since: null,
+      url: wikiUrl(r.mapId),
     }));
 }
 
@@ -647,6 +661,7 @@ export async function openItemsForUser(
   items.push(...wikiQuestionItems(await wikiQuestionsForDigest(userId).catch(() => []), live));
   // An hour more than a day: the ticks drift, and twice is better than never.
   items.push(...returnedQuestionItems(await wikiQuestionsReturned(userId, [...live.keys()], new Date(now.getTime() - 25 * 3_600_000)).catch(() => []), live));
+  items.push(...answersToSettleItems(await wikiAnswersToSettle(userId, [...live.keys()], new Date(now.getTime() - 25 * 3_600_000)).catch(() => []), live));
   const approvals = await listPendingApprovals(userId, {});
   if (!('status' in approvals)) items.push(...approvalItems(approvals.items, live));
   // Best effort like the suggestions: a failed read leaves the proposals out, not the mail.

@@ -129,6 +129,7 @@ const wiki = vi.hoisted(() => ({
 vi.mock('../wikiQuestions.js', () => ({
   wikiQuestionsForDigest: async (u: string) => wiki.pending[u] ?? [],
   wikiQuestionsReturned: async (u: string) => wiki.returned[u] ?? [],
+  wikiAnswersToSettle: async () => [],
   markWikiQuestionNotified: async (id: string) => void wiki.told.push(id),
 }));
 vi.mock('../asksInbox.js', () => ({

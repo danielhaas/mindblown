@@ -429,6 +429,9 @@ export function editBranchName(path: string, now: Date, suffix: string): string 
   return `mindblown/docs-${slug}-${stamp}-${suffix}`;
 }
 
+/** `note`: more about an edit for its pull request, set by the server only. */
+export type WikiEditInput = ProposeDocEditInput & { note?: string };
+
 /**
  * Propose an edit to one doc (#552): a fresh branch off the default
  * branch, one commit with the new text, a pull request back. The default
@@ -440,7 +443,7 @@ export function editBranchName(path: string, now: Date, suffix: string): string 
  */
 export async function proposeRepoDocEdit(
   mapId: string,
-  input: ProposeDocEditInput,
+  input: WikiEditInput,
   proposedBy: string,
 ): Promise<ProposeDocEditResult> {
   const { path, text, baseSha } = input;
@@ -485,7 +488,7 @@ export async function proposeRepoDocEdit(
       title,
       head: branch,
       base: snap.branch,
-      body: `Edited in the MindBlown Wiki tab by ${proposedBy}.\n\nOne file: \`${path}\`.`,
+      body: `Edited in the MindBlown Wiki tab by ${proposedBy}.\n\nOne file: \`${path}\`.${input.note ? `\n\n${input.note}` : ''}`,
     });
     return { path, branch, commitSha: commit.commitSha, pullRequest: pr };
   } catch (err) {

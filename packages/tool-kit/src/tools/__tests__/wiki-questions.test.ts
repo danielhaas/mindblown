@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WikiQuestion } from '@mindblown/core';
 import type { ToolBackend } from '../../backend.js';
-import { answerWikiQuestionTool, listWikiQuestionsTool, sendWikiQuestionsTool, setWikiQuestionPersonTool } from '../wikiQuestions.js';
+import { answerWikiQuestionTool, decideWikiAnswerTool, listWikiQuestionsTool, sendWikiQuestionsTool, setWikiQuestionPersonTool } from '../wikiQuestions.js';
 
 const q = (over: Partial<WikiQuestion> = {}): WikiQuestion => ({
   id: 'q1', mapId: 'm1', docPath: 'docs/office.md', section: 'To confirm', question: 'Who has the key?', state: 'asked',
@@ -24,6 +24,23 @@ describe('wiki question tools', () => {
     expect(out).toContain('Answer (Rita): The desk');
     expect(out).toContain('needs somebody who knows');
     expect(out).toContain('Rita says to ask somebody else: Ask Tom');
+  });
+
+  it('shows what an answer changes on the page, and takes the decision', async () => {
+    const change = { id: 'c1', state: 'ready', lines: [{ before: '| Key | ? |', after: '| Key | The desk |' }, { before: '- Who has the key?', after: null }], reason: null, elsewhere: ['docs/b.md'] };
+    const items = [
+      q({ state: 'answered', answeredAt: '2026-12-21T08:00:00Z', answer: { text: 'The desk', by: 'Rita' }, change: change as never, earlier: [{ question: 'Who had the key?', text: 'Tom', by: 'Ann', at: '' }] }),
+      q({ id: 'q2', state: 'answered', answeredAt: '2026-12-21T08:00:00Z', answer: { text: 'Perhaps', by: 'Rita' }, change: { ...change, lines: [], state: 'by_hand', reason: 'Not clear.', unclear: true } as never }),
+    ];
+    const out = await run(listWikiQuestionsTool, { listWikiQuestions: async () => ({ on: true, sentAt: 'x', people: [], items }) }, { mapId: 'm1' });
+    expect(out).toContain('[changeId: c1]\n    - | Key | ? |\n    + | Key | The desk |\n    - - Who has the key?\n    The old value still stands in: docs/b.md');
+    expect(out).toContain('Earlier answer (Ann), given to "Who had the key?": Tom');
+    expect(out).toContain('no draft. Not clear.');
+
+    const decideWikiAnswer = vi.fn().mockResolvedValue({ state: 'waiting', reason: 'a person has to merge it', pr: { number: 7, url: 'https://f/7' } });
+    expect(await run(decideWikiAnswerTool, { decideWikiAnswer }, { mapId: 'm1', questionId: 'q1', action: 'approve', changeId: 'c1' })).toBe('Saved, not live yet: a person has to merge it. PR #7: https://f/7');
+    expect(decideWikiAnswer).toHaveBeenCalledWith('m1', 'q1', { action: 'approve', changeId: 'c1' });
+    await expect(run(decideWikiAnswerTool, { decideWikiAnswer }, { mapId: 'm1', questionId: 'q1', action: 'drop' })).rejects.toThrow('changeId');
   });
 
   it('says when it is off, or nothing was sent yet', async () => {

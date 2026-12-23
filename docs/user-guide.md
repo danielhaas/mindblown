@@ -319,10 +319,20 @@ Write what is not settled as a list under a heading **To confirm**, **Open quest
 - **Who is asked.** MindBlown suggests the person whose **knows about** entry on the People page fits, or who proposed or commented on that page. When it is not clear, the question is open to anyone who can edit the map. Editors change the person under **Questions on pages**. Somebody who can't open the page is never asked.
 - **Where they see it.** Under **Can you help?** in the wiki, with the page and the section, and once in their daily digest (mail or Slack, as they set it). A question open to anyone is not in the digest. One person gets at most 3 at a time; the rest wait until one is answered.
 - **Answering.** Type the answer, or click **I don't know** or **Ask somebody else**. Then the editors are told in their digest, and the same person is not asked that question again.
-- **On the page.** A small note at the question says who was asked and since when. Editors also see the answer there. The text of the page is not changed.
+- **On the page.** A small note at the question says who was asked and since when. Editors also see the answer there.
 - A question that moves on its page or is slightly reworded stays the same question. Remove it from the page or tick it off, and it is closed.
+- **An answer belongs to the question as it was asked.** When the wording changes after the answer (more than upper and lower case, punctuation or spacing), the question is asked again. Editors see the earlier answer with the wording it was given to.
 
-These are questions for people: they never block a ticket and never go to the fleet. AI agents use `list_wiki_questions`, `answer_wiki_question`, `set_wiki_question_person` and `send_wiki_questions`.
+**The answer goes into the page.** After an answer, the map's AI drafts the change: the fact goes where it belongs, for example into the one table cell, and the question goes off the list, with its heading when nothing is left under it. Nothing is written before an editor approves it.
+
+- An editor sees a short before and after at the question on its page, and under **Questions on pages**. **Approve** saves it like any edit of the page, so **Wiki edits need approval first** holds here too. **Edit** opens the new text first. **Drop** keeps the answer and leaves the page as it is.
+- Somebody who can only view the map sees what their answer changes. An editor approves it, and is told in the digest.
+- The description of the change names who answered and when, and quotes the answer.
+- When the page changed since the draft, nothing is overwritten: the change is drafted again from the new text.
+- When another page still states the old value, the draft names that page. It is not changed.
+- There is no draft when the answer is unclear, when the AI wanted to change something the answer is not about, or when the map uses no AI. Then the editor sees question and answer side by side, with **Edit page**. After an unclear answer the editor can also ask again.
+
+These are questions for people: they never block a ticket and never go to the fleet. AI agents use `list_wiki_questions`, `answer_wiki_question`, `decide_wiki_answer`, `set_wiki_question_person` and `send_wiki_questions`. A change an agent approves waits until a person merges it.
 
 ### One wiki for all maps of a product
 

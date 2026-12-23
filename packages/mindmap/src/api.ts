@@ -1,4 +1,4 @@
-import type { WikiQuestion, WikiQuestionAnswerInput, WikiQuestionForMe, WikiQuestionList } from '@mindblown/core';
+import type { WikiAnswerDecision, WikiAnswerDecisionInput, WikiQuestion, WikiQuestionAnswerInput, WikiQuestionForMe, WikiQuestionList } from '@mindblown/core';
 import type {
   DecideProposalsInput,
   DecideProposalsResult,
@@ -3789,6 +3789,10 @@ export function setWikiQuestionPerson(mapId: string, questionId: string, input: 
 
 export function answerWikiQuestion(mapId: string, questionId: string, input: WikiQuestionAnswerInput): Promise<{ state: 'answered' | 'returned' }> {
   return request<{ state: 'answered' | 'returned' }>(`${wikiQuestionsUrl(mapId)}/${encodeURIComponent(questionId)}/answer`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function decideWikiAnswer(mapId: string, questionId: string, input: WikiAnswerDecisionInput): Promise<WikiAnswerDecision> {
+  return request<WikiAnswerDecision>(`${wikiQuestionsUrl(mapId)}/${encodeURIComponent(questionId)}/change`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 /** The team's bookmarks, then your own (`scope` on each), each by position. */

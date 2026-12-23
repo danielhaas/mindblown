@@ -5,10 +5,10 @@
  * who is asked runs under one lock, so nobody ends up with more than
  * WIKI_QUESTIONS_PER_PERSON at a time, and a question is answered once.
  */
-import { and, asc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm';
-import { WIKI_QUESTIONS_PER_PERSON, type WikiQuestionDecline } from '@mindblown/core';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { WIKI_QUESTIONS_PER_PERSON, type WikiAnswerChangeState, type WikiQuestionDecline } from '@mindblown/core';
 import { db } from './connection.js';
-import { maps, users, wikiQuestions } from './schema.js';
+import { maps, users, wikiQuestions, type StoredAnswerChange } from './schema.js';
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type WikiQuestionRow = typeof wikiQuestions.$inferSelect;
@@ -136,13 +136,69 @@ export async function updateQuestion(tx: Tx, id: string, set: Partial<typeof wik
 }
 
 /** The first answer counts: false when there is one already, or the question is gone. */
-export async function saveAnswer(tx: Tx, id: string, by: { userId: string; name: string }, answer: string): Promise<boolean> {
+export async function saveAnswer(tx: Tx, id: string, by: { userId: string; name: string }, answer: string, change: StoredAnswerChange): Promise<boolean> {
   const rows = await tx
     .update(wikiQuestions)
-    .set({ answer, answeredBy: by.userId, answeredByName: by.name, answeredAt: new Date(), returnedAt: null })
+    .set({ answer, answeredBy: by.userId, answeredByName: by.name, answeredAt: new Date(), answeredQuestion: wikiQuestions.question, answerChange: change, returnedAt: null })
     .where(and(eq(wikiQuestions.id, id), open))
     .returning({ id: wikiQuestions.id });
   return rows.length > 0;
+}
+
+/**
+ * The next state of the change `changeId`, when it is still the question's
+ * change and in one of the states `from`. False: somebody was faster, or the
+ * question is open again or gone.
+ */
+export async function moveChange(id: string, changeId: string, from: WikiAnswerChangeState[], next: StoredAnswerChange, set: { closedAt?: Date } = {}): Promise<boolean> {
+  const rows = await db
+    .update(wikiQuestions)
+    .set({ answerChange: next, ...set })
+    .where(
+      and(
+        eq(wikiQuestions.id, id),
+        isNotNull(wikiQuestions.answeredAt),
+        sql`${wikiQuestions.answerChange}->>'id' = ${changeId}`,
+        inArray(sql`${wikiQuestions.answerChange}->>'state'`, from),
+      ),
+    )
+    .returning({ id: wikiQuestions.id });
+  return rows.length > 0;
+}
+
+/** The change of an answer that has none yet. */
+export async function firstChange(id: string, next: StoredAnswerChange): Promise<boolean> {
+  const rows = await db
+    .update(wikiQuestions)
+    .set({ answerChange: next })
+    .where(and(eq(wikiQuestions.id, id), isNotNull(wikiQuestions.answeredAt), isNull(wikiQuestions.answerChange)))
+    .returning({ id: wikiQuestions.id });
+  return rows.length > 0;
+}
+
+/** What makes an answered question an open one again. The answer is kept beside it, with the wording it was given to. */
+export function askAgain(row: WikiQuestionRow): Partial<typeof wikiQuestions.$inferInsert> {
+  return {
+    earlierAnswers: [...row.earlierAnswers, { question: row.answeredQuestion ?? row.question, text: row.answer ?? '', by: row.answeredByName, at: row.answeredAt!.toISOString() }],
+    answer: null,
+    answeredBy: null,
+    answeredByName: null,
+    answeredAt: null,
+    answeredQuestion: null,
+    answerChange: null,
+    askedAt: null,
+    notifiedAt: null,
+  };
+}
+
+/** Answers since `since` whose change to the page waits for an editor. */
+export async function answersToSettle(mapId: string, since: Date): Promise<WikiQuestionRow[]> {
+  const rows = await db
+    .select({ q: wikiQuestions })
+    .from(wikiQuestions)
+    .innerJoin(maps, eq(maps.id, wikiQuestions.mapId))
+    .where(and(eq(wikiQuestions.mapId, mapId), gt(wikiQuestions.answeredAt, since), isNull(wikiQuestions.closedAt), inArray(sql`${wikiQuestions.answerChange}->>'state'`, ['ready', 'by_hand']), mapAsks));
+  return rows.map((r) => r.q);
 }
 
 /** Open to anyone who can edit from now on, but not to who just said they can't answer. */

@@ -2,7 +2,8 @@
  * Open questions on wiki pages, from the push to the answer: the real
  * webhook, map and question routes behind the real auth middleware, and the
  * real digest, over PGlite and an in-memory forge. The wait before a run is
- * skipped (`runWaiting`), and mail is caught.
+ * skipped (`runWaiting`), and mail is caught. What an answer does to its page
+ * is wiki-answers-routes.pglite.test.ts; here the map uses no AI.
  */
 import { createHmac } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -104,7 +105,7 @@ beforeEach(async () => {
   const mk = async (name: string, kind = 'person') => (await db.insert(users).values({ email: `${name}@test.invalid`, name, kind }).returning())[0].id;
   Object.assign(ids, { owner: await mk('owner'), editor: await mk('editor'), viewer: await mk('viewer'), stranger: await mk('stranger'), fleet: await mk('fleet', 'fleet') });
   workspaceId = (await db.insert(workspaces).values({ name: 'W', slug: 'w', ownerId: ids.owner }).returning())[0].id;
-  mapId = (await db.insert(maps).values({ name: 'Navy', createdBy: ids.owner, workspaceId, githubRepoOwner: 'o', githubRepoName: 'navy' }).returning())[0].id;
+  mapId = (await db.insert(maps).values({ name: 'Navy', createdBy: ids.owner, workspaceId, githubRepoOwner: 'o', githubRepoName: 'navy', aiPolicy: 'none' }).returning())[0].id;
   await db.insert(mapPermissions).values([
     { mapId, userId: ids.editor, permission: 'edit' },
     { mapId, userId: ids.viewer, permission: 'view' },
@@ -284,8 +285,8 @@ describe('the page changes', () => {
 
   it('moved and slightly reworded: the same question, not asked or told twice', async () => {
     const before = await idOf('Which address is right?');
-    await push({ 'docs/office.md': '# Page\n\nIntro.\n\n## Open questions\n\n1. When does the lease end?\n2. Who has the keys?\n3. Which address is right now?\n' });
-    expect(await stateOf()).toEqual({ 'When does the lease end?': 'asked', 'Who has the keys?': 'answered', 'Which address is right now?': 'asked' });
+    await push({ 'docs/office.md': '# Page\n\nIntro.\n\n## Open questions\n\n1. When does the lease end?\n2. Who has the **Key**\n3. Which address is right now?\n' });
+    expect(await stateOf()).toEqual({ 'When does the lease end?': 'asked', 'Who has the Key': 'answered', 'Which address is right now?': 'asked' });
     expect(await idOf('Which address is right now?')).toBe(before);
     expect(await digest('viewer')).toEqual([]);
   });
