@@ -355,6 +355,27 @@ export async function listRepoDocs(mapId: string, viewer?: string | null, opts: 
 }
 
 /**
+ * The texts of `docs`, which `listRepoDocs` just answered for a viewer: that
+ * list is the gate, so none is asked again here. null = too large; a doc
+ * that could not be read, or moved on meanwhile, is left out.
+ */
+export async function readListedDocTexts(mapId: string, docs: RepoDocsList['docs']): Promise<Map<string, string | null>> {
+  const snap = await snapshot(mapId);
+  const out = new Map<string, string | null>();
+  for (let i = 0; i < docs.length; i += 8) {
+    await Promise.all(
+      docs.slice(i, i + 8).map(async (d) => {
+        const file = snap.files.get(d.path);
+        if (!file || file.sha !== d.sha) return;
+        if (file.size > DOC_MAX_BYTES) out.set(d.path, null);
+        else await blob(snap, file).then((bytes) => out.set(d.path, new TextDecoder().decode(bytes)), () => {});
+      }),
+    );
+  }
+  return out;
+}
+
+/**
  * Only a path the current tree lists as a doc is read — never an arbitrary
  * blob of the repo. A doc hidden from readers is "no such document" for a
  * `viewer` below edit, the same answer as a path that does not exist.

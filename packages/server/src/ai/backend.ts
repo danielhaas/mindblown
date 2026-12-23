@@ -16,6 +16,7 @@ import * as docsFill from '../services/docsFill.js';
 import * as wikiSetup from '../services/wikiSetup.js';
 import * as wikiBookmarks from '../services/wikiBookmarks.js';
 import * as wikiTopics from '../services/wikiTopics.js';
+import * as productWiki from '../services/productWiki.js';
 import { normalizeHolidaySettings, normalizeWorkers } from '../lib/holidays.js';
 import type { ToolBackend, MapDetail, MapSummary, NodeWithComputed } from '@mindblown/tool-kit';
 import { computeTree, pageDecisions, parseTickWindow, searchDecisions, validateLeaveInput, validateAnswererName } from '@mindblown/core';
@@ -327,6 +328,21 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if ('status' in overview) throw new Error(overview.message);
       return overview;
     },
+    // The product wiki: per map what the user may see; the topic list is the owner's (services/wikiTopics).
+    async getProductWiki(productId) {
+      const wiki = await productWiki.getProductWiki(userId, productId);
+      if ('status' in wiki) throw new Error(wiki.message);
+      return wiki;
+    },
+    async searchProductWiki(productId, query) {
+      const found = await productWiki.searchProductWiki(userId, productId, query);
+      if ('status' in found) throw new Error(found.message);
+      return found;
+    },
+    setProductSharedTopics: (productId, on) => wikiTopics.setProductSharedTopics(productId, userId, on),
+    addProductWikiTopics: (productId, names) => wikiTopics.addProductWikiTopics(productId, userId, names),
+    updateProductWikiTopic: (productId, topicId, input) => wikiTopics.updateProductWikiTopic(productId, userId, topicId, input),
+    deleteProductWikiTopic: (productId, topicId) => wikiTopics.deleteProductWikiTopic(productId, userId, topicId),
     async pullFleetTicket(fleetId, sessionId, opts) {
       const scope = await fleetService.fleetPullScope(userId, fleetId);
       if ('status' in scope) throw new Error(scope.message);
@@ -429,9 +445,9 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     removeWikiBookmark: (mapId, bookmarkId) => wikiBookmarks.removeWikiBookmark(mapId, userId, bookmarkId),
     updateWikiBookmark: (mapId, bookmarkId, input) => wikiBookmarks.updateWikiBookmark(mapId, userId, bookmarkId, input),
     // Wiki topics: writes, so the chat guard asks edit; the list itself comes with listRepoDocs.
-    addWikiTopics: (mapId, names) => wikiTopics.addWikiTopics(mapId, names),
-    updateWikiTopic: (mapId, topicId, input) => wikiTopics.updateWikiTopic(mapId, topicId, input),
-    deleteWikiTopic: (mapId, topicId) => wikiTopics.deleteWikiTopic(mapId, topicId),
+    addWikiTopics: (mapId, names) => wikiTopics.addWikiTopics(mapId, userId, names),
+    updateWikiTopic: (mapId, topicId, input) => wikiTopics.updateWikiTopic(mapId, userId, topicId, input),
+    deleteWikiTopic: (mapId, topicId) => wikiTopics.deleteWikiTopic(mapId, userId, topicId),
     setWikiPageTopic: (mapId, path, topicId) => wikiTopics.setWikiPageTopic(mapId, userId, { path, topicId }),
     proposeWikiStructure: (mapId) => wikiTopics.suggestWikiStructure(mapId, userId),
     async getWikiSetup(mapId) {
@@ -1093,6 +1109,13 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   'listProducts',
   'createProduct',
   'getProductOverview',
+  // The product wiki: per map what the user may see (services/productWiki); its topic list asks for the owner (services/wikiTopics).
+  'getProductWiki',
+  'searchProductWiki',
+  'setProductSharedTopics',
+  'addProductWikiTopics',
+  'updateProductWikiTopic',
+  'deleteProductWikiTopic',
   // Fleet pull (#478): takes only from maps the user may edit (fleetPullScope).
   'pullFleetTicket',
   // Fleet telemetry reads (#479): the fleet read rule, claims redacted.
