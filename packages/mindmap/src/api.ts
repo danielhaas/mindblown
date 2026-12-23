@@ -3648,9 +3648,10 @@ export interface RepoDocsList {
   treeSha: string;
   /**
    * `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc.
+   * `title`: a wiki page's own title; absent for other files.
    * `topicByAi` (editors only): the map's AI chose the topic and no person has confirmed it.
    */
-  docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string; topicByAi?: true }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string; topicByAi?: true }[];
   /** The map's wiki topics, in order; a reader gets only those with a page they may see. */
   topics?: WikiTopic[];
   /** Editors only: suggested topics wait for a review in "Edit topics". */

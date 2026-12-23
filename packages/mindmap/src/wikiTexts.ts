@@ -1,13 +1,13 @@
 /**
- * The texts of a map's wiki pages, for the Wiki tab (titles, home, search)
- * and the map-wide search: read one by one over the API, again only for a
+ * The texts of a map's wiki pages, for the Wiki tab's search
+ * and the map-wide search (the titles come with the page list): read one by one over the API, again only for a
  * blob whose sha moved. Only pages in `docs` — the server's list for this
  * person — are read or handed on, so a page hidden from readers never shows.
  */
 import { buildWiki, wikiReadsText, wikiSidebarPages, type WikiPageLink, type WikiStructure } from '@mindblown/core';
 import * as api from './api.js';
 
-/** Pages read for titles and search: larger ones are listed by file name and found by path only. */
+/** Pages read for the search: larger ones are found by title and path only. */
 const TEXT_MAX_BYTES = 512 * 1024;
 const TEXT_MAX_FILES = 300;
 const TEXT_READS_AT_ONCE = 6;
@@ -37,7 +37,7 @@ export async function readPageTexts(mapId: string, docs: api.RepoDocsList['docs'
 }
 
 export function wikiOf(list: Pick<api.RepoDocsList, 'docs' | 'topics'>, texts: PageTexts): WikiStructure {
-  return buildWiki(list.docs.map((d) => ({ path: d.path, text: texts.get(d.path)?.text ?? null, topicId: d.topicId })), list.topics);
+  return buildWiki(list.docs.map((d) => ({ path: d.path, title: d.title, text: texts.get(d.path)?.text ?? null, topicId: d.topicId })), list.topics);
 }
 
 /** Path → name of its topic, for the pages that have one. */

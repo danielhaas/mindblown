@@ -32,6 +32,7 @@ import {
   wikiSidebarPages,
   wikiStructureMessage,
   wikiStructurePrompt,
+  wikiTitle,
   wikiTopicKey,
   wikiTopicNameProblem,
   wikiTopicsMaxTokens,
@@ -73,9 +74,9 @@ const noTopic = (id: unknown) => new WikiTopicError(404, 'NOT_FOUND', `This map 
 /** Open wikis re-list. Says only that something changed: readers of the map hear it too. */
 const changed = (mapId: string) => broadcast(mapId, { type: 'docs:updated' });
 
-/** `listRepoDocs` for a person (null = not signed in), with the topics they may see. */
+/** `listRepoDocs` for a person (null = not signed in), with the pages' titles and the topics they may see. */
 export async function listDocsWithTopics(mapId: string, viewer: string | null): Promise<RepoDocsList> {
-  const [list, topics, byPath] = await Promise.all([listRepoDocs(mapId, viewer), db.listTopics(mapId), db.pageTopics(mapId)]);
+  const [list, topics, byPath] = await Promise.all([listRepoDocs(mapId, viewer, { titles: true }), db.listTopics(mapId), db.pageTopics(mapId)]);
   const reader = !viewer || (await isReader(mapId, viewer));
   const docs = list.docs.map((d): RepoDocsList['docs'][number] => {
     const row = canHaveWikiTopic(d.path) ? byPath.get(d.path) : undefined;
@@ -266,7 +267,7 @@ async function providerOf(mapId: string): Promise<ChatProvider> {
   }
 }
 
-/** The pages of the sidebar in its order, with the same titles, except those in `skip`. */
+/** The pages of the sidebar in its order, by their own titles, except those in `skip`. */
 async function pagesToAsk(mapId: string, userId: string, docs: RepoDocsList['docs'], skip: ReadonlySet<string>): Promise<WikiSuggestPage[]> {
   const readable = docs.filter((d) => canHaveWikiTopic(d.path));
   const texts = new Map<string, string | null>();
@@ -280,7 +281,7 @@ async function pagesToAsk(mapId: string, userId: string, docs: RepoDocsList['doc
   return wikiSidebarPages(buildWiki(readable.map((d) => ({ path: d.path, text: texts.get(d.path) ?? null }))))
     .filter((p) => !skip.has(p.path))
     .slice(0, WIKI_SUGGEST_PAGES_MAX)
-    .map((p) => ({ ...p, text: texts.get(p.path) ?? null }));
+    .map(({ path }) => ({ path, title: wikiTitle(path, texts.get(path) ?? null), text: texts.get(path) ?? null }));
 }
 
 const noAnswer = (mapId: string, err: unknown) => {

@@ -6,7 +6,7 @@ import { useMindmapStore, type SearchRequest } from '../store.js';
  * The Wiki tab, full screen on the phone, for what the map-wide search leads
  * to: a page, a new page, the Ask box. The phone's own views keep the map
  * outside the shared store; the wiki reads it from there, so it is loaded
- * for as long as this is open.
+ * for as long as this is open. The wiki shows before the map is in.
  */
 export function MobileWiki({ mapId, request, onClose, onOpenNode }: { mapId: string; request: SearchRequest; onClose: () => void; onOpenNode: (nodeId: string) => void }) {
   const ready = useMindmapStore((s) => s.currentMapId === mapId);
@@ -18,7 +18,9 @@ export function MobileWiki({ mapId, request, onClose, onOpenNode }: { mapId: str
     let live = true;
     mounted.current = true;
     const store = useMindmapStore.getState();
-    void store.loadMap(mapId).then(() => {
+    const loading = store.loadMap(mapId);
+    if (store.openWikiAhead(mapId)) setLoaded(true);
+    void loading.then(() => {
       // Closed while it loaded: don't leave the map (and its socket) open behind.
       if (!mounted.current) return store.closeMap();
       if (live && useMindmapStore.getState().currentMapId === mapId) setLoaded(true);

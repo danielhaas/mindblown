@@ -8,11 +8,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
-const m = vi.hoisted(() => ({ listRepoDocs: vi.fn(), listWikiBookmarks: vi.fn(), aiConfig: vi.fn(), getWikiSetup: vi.fn() }));
+const m = vi.hoisted(() => ({ listRepoDocs: vi.fn(), readRepoDoc: vi.fn(), listWikiBookmarks: vi.fn(), aiConfig: vi.fn(), getWikiSetup: vi.fn() }));
 vi.mock('../api.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api.js')>()),
   ...m,
-  readRepoDoc: vi.fn(async (_m: string, path: string) => ({ path, sha: `sha-${path}`, size: 10, text: TEXT[path], utf8: true, webUrl: `https://f/${path}` })),
   getShowcase: vi.fn(async () => ({ showcase: null, chapters: [] })),
   listDocDriftRuns: vi.fn(async () => ({ runs: [], running: false })),
   listDecisions: vi.fn(async () => ({ items: [] })),
@@ -22,6 +21,7 @@ vi.mock('../api.js', async (importOriginal) => ({
   listWaitingDocChanges: vi.fn(async () => []),
 }));
 
+import { wikiTitle } from '@mindblown/core';
 import { DocsView } from '../DocsView.js';
 import { firstSentence } from '../WikiStart.js';
 import { useMindmapStore } from '../store.js';
@@ -49,7 +49,7 @@ function setRepo(paths: string[], topics: Array<{ id: string; name: string }> = 
     topics,
     docs: paths
       .filter((path) => !reader || path !== HIDDEN)
-      .map((path) => ({ path, sha: `sha-${path}`, size: 10, ...(topics.length ? { topicId: TOPIC_OF[path] } : {}), ...(path === HIDDEN ? { readerHidden: 'by path' } : {}) })),
+      .map((path) => ({ path, sha: `sha-${path}`, size: 10, title: wikiTitle(path, TEXT[path] ?? null), ...(topics.length ? { topicId: TOPIC_OF[path] } : {}), ...(path === HIDDEN ? { readerHidden: 'by path' } : {}) })),
     truncated: false,
   });
 }
@@ -81,6 +81,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   setRepo(Object.keys(TEXT));
+  m.readRepoDoc.mockReset().mockImplementation(async (_m: string, path: string) => ({ path, sha: `sha-${path}`, size: 10, text: TEXT[path], utf8: true, webUrl: `https://f/${path}` }));
   m.listWikiBookmarks.mockReset().mockResolvedValue([]);
   m.aiConfig.mockReset().mockResolvedValue({ capabilities: { chat: false } });
   m.getWikiSetup.mockReset().mockRejectedValue(new Error('not in this test'));
@@ -131,7 +132,7 @@ describe('Wiki start page', () => {
     render(<DocsView />);
     expect(await cards()).toEqual([
       ['Operations', '4 pages', 'Backups', 'Deploys', 'Incidents'],
-      ['How it works', '1 page', 'Overview'],
+      ['How it works', '1 page', 'Readme'],
       ['Not sorted yet', '1 page', 'Guests'],
     ]);
     fireEvent.click(start().getByRole('button', { name: /^Operations/ }));
@@ -142,6 +143,41 @@ describe('Wiki start page', () => {
     fireEvent.click(home());
     expect(await cards()).toHaveLength(3);
     expect(store().wikiPage).toBeNull();
+  });
+
+  it('45 pages: cards and sidebar show the titles from the list, before any page text is asked for; the search finds text once it is in', async () => {
+    const many = Array.from({ length: 45 }, (_, i) => `docs/p${i}.md`);
+    const list = {
+      repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/r', fileWebUrlBase: 'https://f/r/' },
+      treeSha: 't45',
+      topics: [OPS],
+      docs: many.map((path, i) => ({ path, sha: `s${i}`, size: 10, title: `Title ${i}`, topicId: 't-ops' })),
+      truncated: false,
+    };
+    m.listRepoDocs.mockResolvedValue(list);
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    m.readRepoDoc.mockImplementation(async (_m: string, path: string) => {
+      await gate;
+      return { path, sha: '', size: 10, text: path === 'docs/p7.md' ? '# Title 7\n\nAbout bollards.' : '# T', utf8: true, webUrl: '' };
+    });
+    // Every text the page ever shows: no file name may flash first.
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(document.body.textContent ?? ''));
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    render(<DocsView />);
+    expect(await cards()).toEqual([['Operations', '45 pages', 'Title 0', 'Title 1', 'Title 10']]);
+    expect(pages().getAllByRole('button')).toHaveLength(45);
+    expect(m.readRepoDoc).not.toHaveBeenCalled();
+    watch.disconnect();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.filter((t) => /p\d+/.test(t))).toEqual([]);
+
+    fireEvent.change(screen.getByPlaceholderText('Search the wiki…'), { target: { value: 'bollards' } });
+    await waitFor(() => expect(m.readRepoDoc).toHaveBeenCalled());
+    expect(pages().queryByRole('button', { name: /Title 7/ })).toBeNull();
+    release();
+    await waitFor(() => expect(pages().getByRole('button', { name: /Title 7/ }).textContent).toContain('bollards'));
   });
 
   it('a page hidden from readers is in no card, count or list of theirs', async () => {
