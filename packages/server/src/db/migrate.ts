@@ -2438,5 +2438,12 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── Same files (23.12.2026) ─────────────────────────────────────
+  // maps.hold_same_files: the pull holds a ticket whose scopes overlap with
+  // work in flight (default on); nodes.scopes_source: 'ai' marks scopes the
+  // brief-draft job wrote.
+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS hold_same_files BOOLEAN NOT NULL DEFAULT TRUE`);
+  await db.execute(sql`ALTER TABLE nodes ADD COLUMN IF NOT EXISTS scopes_source TEXT`);
+
   console.log('[db] Migrations complete.');
 }

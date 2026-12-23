@@ -92,6 +92,11 @@ export const createNodeTool = defineTool({
       .describe(
         "Free-form scope tags declaring what work this node touches (see update_node.scopes). Examples: 'apps/workflows', 'model:Mandate'.",
       ),
+    scopesSource: z
+      .enum(['ai'])
+      .nullable()
+      .optional()
+      .describe("'ai' marks the scopes as an AI draft (the brief-draft job writes them for ready tickets that had none, so the same-files hold can see what the ticket will touch); null accepts them as a person's. Writing scopes without this field makes them a person's — the AI never overwrites a person's scopes."),
     assigneeIds: z
       .array(z.string())
       .optional()
@@ -355,8 +360,13 @@ export const updateNodeTool = defineTool({
       .array(z.string())
       .optional()
       .describe(
-        "Free-form scope tags declaring what work this node touches. Used by conflict_scan to surface in-flight nodes that might conflict with this node when it's dispatched. Examples: 'apps/workflows', 'model:Mandate', 'migration:workflows', 'frontend:contacts'. Empty array clears all scopes.",
+        "What this node will change: repo paths (a file 'packages/server/src/services/wiki.ts', a narrow area 'packages/mindmap/src/wiki' or a glob 'packages/mindmap/src/Wiki*.tsx') or free tags ('model:Mandate'). The pull holds a ready ticket whose scopes overlap with work in flight (its open PR's changed files, else its scopes) — same file or narrow area, never a common file like db/schema.ts alone — and get_next_ticket hands out the next one instead (map setting holdSameFiles). conflict_scan reports overlaps too. Empty array clears all scopes.",
       ),
+    scopesSource: z
+      .enum(['ai'])
+      .nullable()
+      .optional()
+      .describe("'ai' marks the scopes as an AI draft (the brief-draft job writes them for ready tickets that had none, so the same-files hold can see what the ticket will touch); null accepts them as a person's. Writing scopes without this field makes them a person's — the AI never overwrites a person's scopes."),
   },
   handler: async (backend, { mapId, nodeId, clearLinkedPr, etaMinutes, ...fields }) => {
     if (etaMinutes !== undefined && fields.expectedDoneAt !== undefined) {

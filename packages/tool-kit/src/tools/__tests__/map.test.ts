@@ -338,7 +338,7 @@ describe('update_map tool — lintAutoFix', () => {
   });
 });
 
-describe.each(['wikiEditsNeedApproval', 'aiSortWikiPages'])('update_map tool — %s', (field) => {
+describe.each(['wikiEditsNeedApproval', 'aiSortWikiPages', 'holdSameFiles'])('update_map tool — %s', (field) => {
   it('forwards the switch, off included', async () => {
     const recorder = makeRecordingBackend();
     for (const on of [true, false]) {

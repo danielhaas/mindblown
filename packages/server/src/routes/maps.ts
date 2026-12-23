@@ -495,6 +495,9 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
     if (body.fleetId !== undefined && body.fleetId !== null && typeof body.fleetId !== 'string') {
       return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'fleetId must be a fleet id or null' } });
     }
+    if (body.holdSameFiles !== undefined && typeof body.holdSameFiles !== 'boolean') {
+      return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'holdSameFiles must be true or false' } });
+    }
     if (body.fleetShare !== undefined && (typeof body.fleetShare !== 'number' || !Number.isFinite(body.fleetShare))) {
       return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: 'fleetShare must be a number' } });
     }

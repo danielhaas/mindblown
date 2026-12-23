@@ -264,6 +264,13 @@ export interface ReadyNodesResult {
    * Map-wide, not in `total`.
    */
   justFiled?: Array<{ id: string; text: string; pullableInSeconds: number }>;
+  /**
+   * Ready leaves that wait for a ticket in flight on the same files (core
+   * `sameFilesHolds`: their scopes overlap with its open PR's files or its
+   * scopes) — get_next_ticket passes them over. `reason` reads
+   * `waits for "<ticket>": same files (<areas>)`. Map-wide, not in `total`.
+   */
+  sameFiles?: Array<{ id: string; text: string; reason: string; waitsFor: { id: string; text: string }; areas: string[] }>;
 }
 
 export interface ClaimNodeResult {
@@ -393,11 +400,18 @@ export interface SkippedTicket {
    * needs-brief: no description and no linked issue; human-only: tagged for
    * a person (#266) or flagged with a blocker; awaiting-approval: not
    * approved yet (#492), on the ticket or an open ancestor; milestone: the
-   * gate `milestone:current` holds it until `waitingFor` is done (#675).
+   * gate `milestone:current` holds it until `waitingFor` is done (#675);
+   * same-files: a ticket in flight (`waitsFor`) changes the same files
+   * (`areas`) — it waits until that one is done, released, blocked or waits
+   * on a person for 2 hours (core sameFilesHolds).
    */
-  reason: 'needs-brief' | 'human-only' | 'awaiting-approval' | 'milestone';
-  /** The milestone a `milestone` ticket waits for. */
+  reason: 'needs-brief' | 'human-only' | 'awaiting-approval' | 'milestone' | 'same-files';
+  /** The milestone a `milestone` ticket waits for; the ticket's title a `same-files` one waits for. */
   waitingFor?: string;
+  /** same-files: the ticket in flight it waits for. */
+  waitsFor?: { id: string; text: string };
+  /** same-files: the files or narrow areas both touch. */
+  areas?: string[];
   /** The skip tag, for human-only. */
   tag?: string;
   /** The manual blocker text, for human-only. */
@@ -595,6 +609,8 @@ export interface ToolBackend {
       wikiEditsNeedApproval?: boolean;
       /** Admin only: the AI sorts new wiki pages into the map's topics. */
       aiSortWikiPages?: boolean;
+      /** The pull holds tickets on the same files as work in flight (core sameFilesHolds). */
+      holdSameFiles?: boolean;
       lintAutoFix?: Partial<Record<string, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };

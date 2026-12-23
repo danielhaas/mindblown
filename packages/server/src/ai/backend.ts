@@ -231,6 +231,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
           fleetCanEditCi: data.map.fleetCanEditCi ?? false,
           wikiEditsNeedApproval: data.map.wikiEditsNeedApproval ?? false,
           aiSortWikiPages: data.map.aiSortWikiPages ?? true,
+          holdSameFiles: data.map.holdSameFiles ?? true,
           productId: data.map.productId,
           productName: await productService.productNameOf(data.map.productId),
           // The setup checklist (project_setup_status) reads these, as GET /api/maps/:id derives them.

@@ -54,6 +54,8 @@ import {
   defaultDispatchPolicy,
   milestoneOrder,
   milestoneFence,
+  sameFilesHolds,
+  sameFilesText,
   MIX_BUGS_REGEX,
   NEEDS_BRIEF_TAG,
   FLEET_CHECK_TAG,
@@ -62,7 +64,7 @@ import {
   advanceFleetPull,
 } from '@mindblown/core';
 import { isForgeLink, withApproverRole } from '@mindblown/core';
-import type { Node as CoreNode, ForeignDone, StatusDef, NodeMap, ProfilePolicy, EffortUnit, DispatchHold, FleetPullDeficits, GatedOutReady, MilestoneRef, PhaseDef } from '@mindblown/core';
+import type { Node as CoreNode, ForeignDone, StatusDef, NodeMap, ProfilePolicy, EffortUnit, DispatchHold, SameFilesHold, FleetPullDeficits, GatedOutReady, MilestoneRef, PhaseDef } from '@mindblown/core';
 import type {
   ReadyNodesResult,
   ClaimNodeResult,
@@ -216,7 +218,16 @@ export async function readyNodes(
     const reason = `gate wants the current milestone "${fence.current!.name}" — this leaf is in "${milestoneOf(n.id)!.name}"`;
     outsideGate.push({ id: n.id, text: n.text, reason, missedGate: [GATE_MILESTONE_CURRENT] });
   }
-  const ready = inGate.filter((n) => hasBrief(n) && !fence.waits(n.id));
+  const unfenced = inGate.filter((n) => hasBrief(n) && !fence.waits(n.id));
+  // Same files (23.12.2026): the pull's own hold (core sameFilesHolds) — a
+  // leaf on the files of a ticket in flight waits for it, listed apart.
+  const filesHold = sameFilesHolds(allNodes, { workflow, enabled: mapRow.holdSameFiles !== false, now });
+  const sameFiles = devQueueOrder(unfenced).flatMap((n) => {
+    const hold = filesHold(n);
+    return hold ? [{ id: n.id, text: n.text, reason: sameFilesText(hold), waitsFor: hold.waitsFor, areas: hold.areas }] : [];
+  });
+  const filesHeld = new Set(sameFiles.map((s) => s.id));
+  const ready = unfenced.filter((n) => !filesHeld.has(n.id));
 
   const filtered = scopeFilter
     ? ready.filter((n) => scopeOverlap(n.scopes, scopeFilter).length > 0)
@@ -297,6 +308,7 @@ export async function readyNodes(
     needsBrief,
     outsideGate,
     justFiled,
+    sameFiles,
   };
 }
 
@@ -686,6 +698,8 @@ interface PullDecision {
   humanOnly: Array<{ node: CoreNode } & DispatchHold>;
   /** `milestone:current` (#675): grantable tickets in a later milestone, waiting for `current`. */
   milestoneWait?: { current: MilestoneRef; nodes: CoreNode[] };
+  /** Briefed tickets that wait for a ticket in flight on the same files (core sameFilesHolds). */
+  sameFiles?: Array<{ node: CoreNode } & SameFilesHold>;
 }
 
 /**
@@ -718,6 +732,8 @@ export function selectPullCandidates(
     now?: Date;
     /** Predecessors in another map of the product: true = done or gone (core isReady). */
     foreignDone?: ForeignDone;
+    /** The map's `holdSameFiles` (core sameFilesHolds). Default off here; the map's own default is on. */
+    holdSameFiles?: boolean;
   },
 ): PullDecision {
   const active = allNodes.filter(holdsCapSlot).length;
@@ -744,7 +760,16 @@ export function selectPullCandidates(
   const milestoneOf = milestoneOrder(allNodes, opts.phases);
   const fence = milestoneFence(allNodes, opts, milestoneOf);
   const waiting = gatedAll.filter((n) => !held.has(n.id) && hasBrief(n) && fence.waits(n.id));
-  const gated = gatedAll.filter((n) => !held.has(n.id) && !fence.waits(n.id));
+  const unfenced = gatedAll.filter((n) => !held.has(n.id) && !fence.waits(n.id));
+  // Same files (23.12.2026): a ticket whose scopes overlap with work in
+  // flight waits for it — passed over for the next one without overlap.
+  const filesHold = sameFilesHolds(allNodes, { workflow: opts.workflow, enabled: opts.holdSameFiles ?? false, now: opts.now });
+  const sameFiles = unfenced.flatMap((n) => {
+    const hold = hasBrief(n) ? filesHold(n) : null;
+    return hold ? [{ node: n, ...hold }] : [];
+  });
+  const filesHeld = new Set(sameFiles.map((s) => s.node.id));
+  const gated = unfenced.filter((n) => !filesHeld.has(n.id));
   // Profile routing (#262): a configured policy FILTERS eligibility here;
   // ranking below is untouched. No policy = no filter = pre-#262 behavior.
   const profilePolicy = opts.profilePolicy ?? null;
@@ -790,6 +815,7 @@ export function selectPullCandidates(
     skipped: rankedAll.filter((n) => !hasBrief(n)),
     humanOnly,
     ...(fence.current !== null && waiting.length > 0 ? { milestoneWait: { current: fence.current, nodes: waiting } } : {}),
+    ...(sameFiles.length > 0 ? { sameFiles } : {}),
   };
 }
 
@@ -1095,6 +1121,8 @@ async function evaluateMapPull(
     fleetFull,
     phases: (mapRow.phases as PhaseDef[] | null) ?? [],
     foreignDone,
+    holdSameFiles: mapRow.holdSameFiles !== false,
+    now,
   });
 
   const tagged: CoreNode[] = [];
@@ -1124,6 +1152,14 @@ async function evaluateMapPull(
       text: n.text,
       reason: 'milestone' as const,
       waitingFor: decision.milestoneWait!.current.name,
+    })),
+    ...(decision.sameFiles ?? []).map(({ node: n, waitsFor, areas }) => ({
+      id: n.id,
+      text: n.text,
+      reason: 'same-files' as const,
+      waitingFor: waitsFor.text,
+      waitsFor,
+      areas,
     })),
   ];
 
