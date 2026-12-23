@@ -12,6 +12,7 @@ import * as api from './api.js';
 import { docsCss } from './DocsView.js';
 import { productPageHref } from './mapOrder.js';
 import { go, MissingMaps, ProductWikiRail, useProductWiki } from './ProductWiki.js';
+import { ProductAskPanel } from './ProductAskPanel.js';
 import { WikiOverlapsSection } from './WikiOverlaps.js';
 import { WikiStart } from './WikiStart.js';
 import { productTopicStore, WikiTopicsPane } from './WikiTopics.js';
@@ -73,6 +74,7 @@ export function ProductWikiPage({ productId }: { productId: string }) {
                   The main page you followed a link to can't be opened: you may not have access to its map, or the link is out of date.
                 </p>
               )}
+              <ProductAskPanel key={productId} productId={productId} onDocsChanged={() => void state.reload()} />
               <WikiStart
                 name={wiki.product.name}
                 description={null}

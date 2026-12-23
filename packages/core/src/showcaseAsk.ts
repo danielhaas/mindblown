@@ -16,6 +16,8 @@
  * the owner, and the answer is written on that ticket, which is then done.
  */
 
+import type { ProductAskSource } from './productAsk.js';
+
 /** The marker line of an answer the sources do not give. */
 export const SHOWCASE_UNANSWERED_MARKER = 'UNANSWERED:';
 
@@ -200,6 +202,8 @@ export function showcaseToolLabel(name: string, args: Record<string, unknown> = 
       return s('path') ? `Reading ${s('path')}…` : 'Reading a file…';
     case 'search_repo':
       return s('query') ? `Searching the code for "${s('query')}"…` : 'Searching the code…';
+    case 'search_wiki':
+      return s('query') ? `Searching the wiki for "${s('query')}"…` : 'Searching the wiki…';
     case 'list_docs':
       return 'Looking through the docs…';
     case 'get_showcase':
@@ -284,7 +288,18 @@ export type ReaderAskDocs = 'adding' | 'added' | 'skipped' | 'failed';
 
 export interface ReaderAsk {
   id: string;
-  mapId: string;
+  /** Null: asked in the wiki of a product (`product`). */
+  mapId: string | null;
+  /** Only on an Ask in a product's wiki. */
+  product?: {
+    id: string;
+    /** Every map the answer used: whoever is not the asker needs all of them. A deleted map stays in. */
+    mapIds: string[];
+    /** Where the answer came from. */
+    sources: ProductAskSource[];
+    /** The map its answer was added to. */
+    docsMapId: string | null;
+  };
   userId: string | null;
   userName: string | null;
   question: string;

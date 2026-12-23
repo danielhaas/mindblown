@@ -35,7 +35,8 @@ import { getMapForgeKind } from '../lib/githubContext.js';
 import { guardMapIdInPayload } from '../lib/mapAccess.js';
 import * as versionDb from '../db/versions.js';
 import { resolveProvider, providerStatus } from '../ai/providers/index.js';
-import { withProviderFallback, providerAfterFailure, bothFailedError, claudeOutage } from '../ai/providers/fallback.js';
+import { withProviderFallback } from '../ai/providers/fallback.js';
+import { MAX_STEPS, newChatRun, openChatStream, runChatSteps } from '../ai/chatRun.js';
 import {
   MAX_PLAN_QUESTIONS,
   PLAN_QUESTIONS_SYSTEM_PROMPT,
@@ -67,7 +68,6 @@ import {
   shouldAddAnswerToDocs,
   showcaseReadPaths,
   SHOWCASE_LAST_STEP_RULE,
-  isToolCallText,
   isStatusQuestion,
   isWhereQuestion,
   matchStatusNodes,
@@ -502,18 +502,9 @@ Node to break down: "${targetNode.text}"`;
   // Response: SSE stream of { type: 'delta'|'tool_call'|'tool_result'|'done'|'error', ... }
   //
   // Provider-agnostic: a ChatProvider (Ollama or Anthropic) handles the
-  // model-specific bits and emits normalized events; this loop translates
-  // them into SSE, executes tool calls, and feeds results back as the
-  // next-turn input. MAX_STEPS bounds runaway loops.
-
-  const MAX_STEPS = 12;
-  // No provider event for this long → assume upstream is wedged, abort.
-  // Generous because qwen2.5:14b on Ollama can take ~90s for tool-heavy turns.
-  const TURN_WATCHDOG_MS = 120_000;
-  // Idle SSE comment cadence — keeps reverse-proxy connections alive while
-  // we wait on a non-streaming upstream (e.g. Ollama returning a whole
-  // completion in one shot). Comments are ignored by EventSource.
-  const HEARTBEAT_MS = 10_000;
+  // model-specific bits and emits normalized events; the loop in
+  // ai/chatRun.ts translates them into SSE, executes tool calls, and feeds
+  // results back as the next-turn input. MAX_STEPS bounds runaway loops.
 
   app.post('/api/ai/chat', async (req, reply) => {
     const body = req.body as {
@@ -570,59 +561,15 @@ Node to break down: "${targetNode.text}"`;
 
     const userId = (req as any).userId ?? 'system';
 
-    // Set up SSE
-    reply.raw.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-    });
-
-    // Connection state. Once the client disconnects (or we wrote `done`/`error`
-    // and ended the response) further writes would EPIPE; guard the helper.
-    let clientGone = false;
-    const send = (event: string, data: unknown) => {
-      if (clientGone || reply.raw.destroyed) return;
-      try {
-        reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      } catch {
-        clientGone = true;
-      }
-    };
-    const heartbeat = setInterval(() => {
-      if (clientGone || reply.raw.destroyed) return;
-      try {
-        reply.raw.write(`: hb\n\n`);
-      } catch {
-        clientGone = true;
-      }
-    }, HEARTBEAT_MS);
-
-    // Per-request abort: fires on client disconnect OR watchdog timeout. We
-    // record the *reason* in a closure variable so the catch block below can
-    // distinguish "user closed the panel" from "upstream wedged" and either
-    // exit silently or surface AI_TIMEOUT to the (still-watching) user.
-    type AbortReason = 'client_disconnect' | 'timeout' | null;
-    let abortReason: AbortReason = null;
-    const controller = new AbortController();
-    const onClientClose = () => {
-      clientGone = true;
-      if (!controller.signal.aborted) {
-        abortReason = 'client_disconnect';
-        controller.abort();
-      }
-    };
-    reply.raw.on('close', onClientClose);
+    const stream = openChatStream(reply);
+    const { send } = stream;
+    const run = newChatRun();
 
     // The reader's Ask, kept (#811): what it called, its final text, how it
     // ended; an answer the docs do not cover goes into the wiki (#814).
     const isDive = typeof body.dive === 'string' && body.dive.trim() !== '';
     const recordAsk = body.surface === 'showcase' && !isDive && userId !== 'system';
     const askStarted = Date.now();
-    const askCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
-    let askAnswer = '';
-    let askSteps = 0;
-    let askProvider: Pick<ChatProvider, 'name' | 'model'> | null = null;
     const askedTurns = body.messages.filter((m) => m.role === 'user');
     const askQuestion = (askedTurns[askedTurns.length - 1]?.content ?? '').trim().slice(0, 4000);
     const askFollowUp = askedTurns.length > 1;
@@ -635,12 +582,12 @@ Node to break down: "${targetNode.text}"`;
       try {
         const question = askQuestion;
         if (!question) return null;
-        const outcome = readerAskOutcome(askAnswer, end);
+        const outcome = readerAskOutcome(run.answer, end);
         // A follow-up ("explain more") is written on the answer's own restated topic (#817).
-        const topic = parseShowcaseAnswer(askAnswer, []).topic;
+        const topic = parseShowcaseAnswer(run.answer, []).topic;
         let docs: ReaderAskDocs | null = null;
         let docsNote: string | null = null;
-        if (!fromMyPage && shouldAddAnswerToDocs(askAnswer, outcome, showcaseReadPaths(askCalls), { statusQuestion: askStatus })) {
+        if (!fromMyPage && shouldAddAnswerToDocs(run.answer, outcome, showcaseReadPaths(run.calls), { statusQuestion: askStatus })) {
           docsNote = await autoDocsSkipReason(body.mapId, userId, topic ?? question, { followUp: askFollowUp && !topic });
           docs = docsNote ? 'skipped' : 'adding';
         }
@@ -648,13 +595,13 @@ Node to break down: "${targetNode.text}"`;
           mapId: body.mapId,
           userId,
           question,
-          answer: askAnswer,
+          answer: run.answer,
           outcome,
-          toolCalls: askCalls,
-          steps: askSteps,
+          toolCalls: run.calls,
+          steps: run.steps,
           error: end.error ?? null,
-          provider: askProvider?.name ?? null,
-          model: askProvider?.model ?? null,
+          provider: run.provider?.name ?? null,
+          model: run.provider?.model ?? null,
           page: wikiPageContext(body.page),
           chapterId: typeof body.chapterId === 'string' && /^[0-9a-f-]{36}$/i.test(body.chapterId) ? body.chapterId : null,
           durationMs: Date.now() - askStarted,
@@ -672,13 +619,11 @@ Node to break down: "${targetNode.text}"`;
 
     try {
       const resolveChat = () => resolveProviderForMap(body.mapId);
-      let provider = await resolveChat();
 
       // Pre-load the map tree so the model already has all node IDs
       const mapDetail = await mapDb.getMap(body.mapId);
       if (!mapDetail) {
         send('error', { message: 'Map not found' });
-        reply.raw.end();
         return;
       }
 
@@ -832,7 +777,6 @@ Rules:
 4. ${typoRecoveryHint}${miRule}${setupRule}${linkRule}`;
       return systemPrompt;
       };
-      let systemPrompt = promptFor(provider);
 
       // Round-trip prior turns' tool calls + results so the model can see
       // what it actually did — without these blocks it second-guesses its
@@ -863,184 +807,60 @@ Rules:
         }
       }
 
-      let hitStepLimit = false;
       // A draft is shown to the person before it is written (#709): an accept in
       // the same request as the intake call that drafted it is refused here,
       // whatever the pacing rules or the tool output nudge the model to do.
       let draftedThisRequest = false;
-      let fellBack = false;
-      for (let step = 0; step < MAX_STEPS; step++) {
-        let assistantText = '';
-        let firstToolCall: NormalizedToolCall | null = null;
-        // Claude went out since this request resolved it (an earlier turn,
-        // or another request): go straight to the local model.
-        if (provider.name === 'anthropic' && claudeOutage()) {
-          provider = await resolveChat();
-          systemPrompt = promptFor(provider);
-        }
-
-        // Watchdog: trip if the provider goes silent for too long. Reset on
-        // every event we receive. With Ollama's non-streaming runTurn the
-        // *only* event arrival is the end of the upstream completion, so the
-        // watchdog effectively caps total turn time; with Anthropic streaming
-        // the deltas arrive in milliseconds and the watchdog never trips.
-        let watchdog: NodeJS.Timeout | null = null;
-        const armWatchdog = () => {
-          if (watchdog) clearTimeout(watchdog);
-          watchdog = setTimeout(() => {
-            if (!controller.signal.aborted) {
-              abortReason = 'timeout';
-              controller.abort();
+      await runChatSteps(run, {
+        stream,
+        resolve: resolveChat,
+        prompt: promptFor,
+        tools: toolsFor,
+        messages,
+        // The reader's chat ends in an answer (#810).
+        ...(showcaseChat ? { lastStepRule: SHOWCASE_LAST_STEP_RULE } : {}),
+        execute: async (call, provider) => {
+          send('tool_call', { id: call.id, name: call.name, args: call.args });
+          let result: string;
+          try {
+            if (call.name === 'ticket_intake_accept' && draftedThisRequest) {
+              result =
+                'Refused: the user has not seen this draft yet. Stop here: show them the draft (title, where it goes, estimate, any existing ticket) and ask whether to create it. Accept only on their next message, after they say yes.';
+            } else {
+              if (call.name === 'ticket_intake') draftedThisRequest = true;
+              result = await executeTool(call.name, call.args, {
+                userId,
+                mapId: body.mapId,
+                injector: buildMcpInjector(app),
+                provider,
+                ...(showcaseChat ? { surface: 'showcase' as const } : {}),
+              });
             }
-          }, TURN_WATCHDOG_MS);
-        };
-        armWatchdog();
-
-        // The reader's chat ends in an answer (#810): its last step runs with
-        // tools off and is told to answer from what it read.
-        const lastShowcaseStep = showcaseChat && step === MAX_STEPS - 1;
-        askSteps++;
-        askProvider = provider;
-        try {
-          for await (const ev of provider.runTurn({
-            systemPrompt: lastShowcaseStep ? `${systemPrompt}\n\n${SHOWCASE_LAST_STEP_RULE}` : systemPrompt,
-            messages,
-            tools: toolsFor(provider),
-            ...(lastShowcaseStep ? { toolChoice: 'none' as const } : {}),
-            signal: controller.signal,
-            interactive: true,
-          })) {
-            armWatchdog();
-            if (ev.type === 'text_delta') {
-              assistantText += ev.text;
-              send('delta', { content: ev.text });
-            } else if (ev.type === 'tool_call') {
-              // Only the first tool call per turn \u2014 keeps both providers
-              // consistent and matches the legacy 14B-stable behavior.
-              if (!firstToolCall) firstToolCall = ev.toolCall;
-            }
+          } catch (err: any) {
+            result = `Error: ${err.message}`;
           }
-        } catch (err) {
-          // Claude refused before saying anything this turn: redo the turn on
-          // the local model. Once text has streamed, switching would garble it.
-          const next = assistantText || firstToolCall ? null : await providerAfterFailure(err, provider, resolveChat);
-          if (next) {
-            provider = next;
-            systemPrompt = promptFor(provider);
-            fellBack = true;
-            step--;
-            askSteps--;
-            continue;
-          }
-          if (fellBack && err instanceof Error && err.constructor === Error) throw bothFailedError(err);
-          throw err;
-        } finally {
-          if (watchdog) clearTimeout(watchdog);
-        }
+          send('tool_result', { id: call.id, name: call.name, result });
+          return result;
+        },
+      });
 
-        // Append the assistant turn so the next provider call sees the history.
-        // Skip turns with neither text nor a tool call — Anthropic rejects empty
-        // text blocks, and replaying a no-op turn next request would 400.
-        if (assistantText || firstToolCall) {
-          messages.push({
-            role: 'assistant',
-            content: assistantText,
-            toolCalls: firstToolCall ? [firstToolCall] : [],
-          });
-        }
-
-        if (!firstToolCall) {
-          // With tools off, a local model may still write its call as text
-          // (vLLM does not parse calls under tool_choice none): not an answer.
-          if (lastShowcaseStep && isToolCallText(assistantText)) {
-            hitStepLimit = true;
-            break;
-          }
-          askAnswer = assistantText;
-          break;
-        }
-        // Tools were off: a call now is not run — the reader gets "couldn't finish".
-        if (lastShowcaseStep) {
-          hitStepLimit = true;
-          break;
-        }
-        askCalls.push({ name: firstToolCall.name, args: firstToolCall.args ?? {} });
-
-        // If this was the final allowed iteration and the model still wants
-        // to call tools, we'll execute this one but mark that we ran out of
-        // room to let it summarise \u2014 surface that to the UI as step_limit.
-        if (step === MAX_STEPS - 1) hitStepLimit = true;
-
-        send('tool_call', {
-          id: firstToolCall.id,
-          name: firstToolCall.name,
-          args: firstToolCall.args,
-        });
-
-        let result: string;
-        try {
-          if (firstToolCall.name === 'ticket_intake_accept' && draftedThisRequest) {
-            result =
-              'Refused: the user has not seen this draft yet. Stop here: show them the draft (title, where it goes, estimate, any existing ticket) and ask whether to create it. Accept only on their next message, after they say yes.';
-          } else {
-            if (firstToolCall.name === 'ticket_intake') draftedThisRequest = true;
-            result = await executeTool(firstToolCall.name, firstToolCall.args, {
-              userId,
-              mapId: body.mapId,
-              injector: buildMcpInjector(app),
-              provider,
-              ...(showcaseChat ? { surface: 'showcase' as const } : {}),
-            });
-          }
-        } catch (err: any) {
-      if (policyDenied(reply, err)) return;
-          result = `Error: ${err.message}`;
-        }
-
-        send('tool_result', {
-          id: firstToolCall.id,
-          name: firstToolCall.name,
-          result,
-        });
-
-        messages.push({
-          role: 'tool',
-          toolCallId: firstToolCall.id,
-          toolName: firstToolCall.name,
-          content: result,
-        });
-
-        if (clientGone) break;
-      }
-
-      if (hitStepLimit) send('step_limit', { maxSteps: MAX_STEPS });
+      if (run.stepLimit) send('step_limit', { maxSteps: MAX_STEPS });
       if (recordAsk) {
-        const saved = await saveAsk({ stepLimit: hitStepLimit, stopped: clientGone });
+        const saved = await saveAsk({ stepLimit: run.stepLimit, stopped: stream.gone() });
         if (saved) send('ask_saved', saved);
       }
       send('done', {});
     } catch (err: any) {
       if (recordAsk) {
+        const reason = stream.abortReason();
         await saveAsk({
-          stopped: abortReason === 'client_disconnect',
-          error: abortReason === 'client_disconnect' ? null : abortReason === 'timeout' ? 'AI_TIMEOUT' : String(err?.message ?? err).slice(0, 500),
+          stopped: reason === 'client_disconnect',
+          error: reason === 'client_disconnect' ? null : reason === 'timeout' ? 'AI_TIMEOUT' : String(err?.message ?? err).slice(0, 500),
         });
       }
-      if (policyDenied(reply, err)) return;
-      if (abortReason === 'client_disconnect') {
-        // Client is gone, no one's listening \u2014 just unwind silently.
-      } else if (abortReason === 'timeout') {
-        send('error', {
-          code: 'AI_TIMEOUT',
-          message: `The AI took too long to respond (waited ${TURN_WATCHDOG_MS / 1000}s). Try again or simplify the request.`,
-        });
-      } else {
-        send('error', { message: err.message });
-      }
+      stream.fail(err);
     } finally {
-      clearInterval(heartbeat);
-      reply.raw.off('close', onClientClose);
-      if (!reply.raw.destroyed) reply.raw.end();
+      stream.close();
     }
   });
 

@@ -276,13 +276,15 @@ function readerAskLine(a: ReaderAsk): string {
 export const listReaderAsksTool = defineTool({
   name: 'list_reader_asks',
   description:
-    "Readers' questions on a map's wiki (\"Ask about this project\"), newest first: the question, how it ended (answered, covered by the docs, unanswered, step_limit = ran out of lookups, error, stopped), the tools it called, steps, duration, model, whether its answer was added to the wiki on its own (docs: adding / added / skipped with why / failed), and the asker's rating (thumbs up / down, with what was wrong). Private: a map admin sees everyone's, anyone else only their own. Use it to check a reader's complaint about an answer.",
+    "Readers' questions on a map's wiki (\"Ask about this project\"), newest first: the question, how it ended (answered, covered by the docs, unanswered, step_limit = ran out of lookups, error, stopped), the tools it called, steps, duration, model, whether its answer was added to the wiki on its own (docs: adding / added / skipped with why / failed), and the asker's rating (thumbs up / down, with what was wrong). Private: a map admin sees everyone's, anyone else only their own. Use it to check a reader's complaint about an answer. With productId (instead of mapId): the questions asked in the wiki of the whole product, answered from several maps. There you see your own, and those of others only when you are an admin of a map the answer used and can open every map it used. A map's list does not hold them.",
   schema: {
-    mapId: z.string().describe('The map ID'),
+    mapId: z.string().optional().describe('The map ID'),
+    productId: z.string().uuid().optional().describe('A product ID (list_products): the questions asked in its wiki; mapId is then not used'),
   },
-  handler: async (backend, { mapId }) => {
-    const list = await backend.listReaderAsks(mapId);
-    if (list.length === 0) return 'No reader questions you may see on this map.';
+  handler: async (backend, { mapId, productId }) => {
+    if (!productId && !mapId) throw new Error('mapId is required (or productId, for the wiki of a whole product)');
+    const list = productId ? await backend.listProductReaderAsks(productId) : await backend.listReaderAsks(mapId!);
+    if (list.length === 0) return `No reader questions you may see on this ${productId ? 'product' : 'map'}.`;
     return `${list.length} reader question(s):\n${list.map(readerAskLine).join('\n')}`;
   },
 });

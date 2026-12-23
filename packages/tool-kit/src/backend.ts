@@ -731,6 +731,8 @@ export interface ToolBackend {
    * everyone's, anyone else only their own (REST GET /api/maps/:id/reader-asks).
    */
   listReaderAsks(mapId: string): Promise<ReaderAsk[]>;
+  /** The same for the wiki of a product: one's own, and those whose maps one can all open and administers one of (REST GET /api/products/:id/wiki/asks). */
+  listProductReaderAsks(productId: string): Promise<ReaderAsk[]>;
   /** Fill the docs (Showcase 16) — map admins (REST GET /api/maps/:id/showcase/docs-fill): can it fill, under way, offered. */
   getDocsFill(mapId: string): Promise<DocsFillReadiness>;
   /**

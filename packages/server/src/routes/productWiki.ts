@@ -6,6 +6,15 @@
  *   GET    /api/products/:id/wiki                  → core ProductWiki: pages, topics, "Start here", the maps that can't be read
  *   GET    /api/products/:id/wiki/search?q=        → core ProductWikiSearch, best match first
  *
+ * Ask (services/productAsk.ts): one answer from all the maps the reader can open.
+ *   GET    /api/products/:id/wiki/ask              → core ProductAskInfo: is there an AI, which maps are left out
+ *   POST   /api/products/:id/wiki/ask              { question, after?: askIds } → SSE: maps { maps }, delta { content }, tool_call { id, label },
+ *                                                    tool_result { id }, answer (core ProductAskAnswer), done | error { message }
+ *   GET    /api/products/:id/wiki/asks             → { asks }: one's own, and those whose maps one can all open and administers one of
+ *   GET    /api/products/:id/wiki/asks/:askId      → ReaderAsk + its docChange, else 404
+ *   POST   /api/products/:id/wiki/asks/:askId/docs { mapId? } → 201 DocChange; the asker's
+ *   POST   /api/products/:id/wiki/asks/:askId/rating { rating, note? } → ReaderAsk; the asker's
+ *
  * Pages that cover the same subject (services/wikiOverlaps.ts); saving asks for edit on each map that is changed:
  *   GET    /api/products/:id/wiki/overlaps         → core WikiOverlaps: the last check, the groups whose pages the reader can all open
  *   POST   /api/products/:id/wiki/overlaps/check   → 202, the same, running (owner); 409 while one runs
@@ -30,7 +39,11 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { AiPolicyError } from '../ai/policy.js';
+import { openChatStream } from '../ai/chatRun.js';
+import { AskDocsError } from '../services/askDocs.js';
+import { addProductAskToDocs, getProductAsk, getProductAskInfo, listProductAsks, prepareProductAsk, runProductAsk } from '../services/productAsk.js';
 import { getProductWiki, searchProductWiki } from '../services/productWiki.js';
+import { AskRatingError, rateReaderAsk } from '../services/readerAsks.js';
 import { RepoDocsError } from '../services/repoDocs.js';
 import { decideWikiOverlap, draftWikiOverlap, getWikiOverlaps, removeWikiMainPage, startWikiOverlapCheck } from '../services/wikiOverlaps.js';
 import {
@@ -50,18 +63,20 @@ type Req = FastifyRequest<{ Params: Record<string, string>; Querystring: { q?: s
 
 export async function productWikiRoutes(app: FastifyInstance): Promise<void> {
   /** Signed in, then the handler's answer; the services' refusals as they are. */
-  const handle = (run: (req: Req, userId: string) => Promise<unknown>, status = 200) => async (request: FastifyRequest, reply: FastifyReply) => {
+  const handle = (run: (req: Req, userId: string, reply: FastifyReply) => Promise<unknown>, status = 200) => async (request: FastifyRequest, reply: FastifyReply) => {
     const req = request as Req;
     if (!req.userId) return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
     try {
-      const res = await run(req, req.userId);
+      const res = await run(req, req.userId, reply);
+      // It streamed its answer.
+      if (reply.raw.headersSent) return;
       if (res && typeof res === 'object' && 'status' in res && 'code' in res) {
         const denied = res as { status: number; code: string; message: string };
         return reply.status(denied.status).send({ error: { code: denied.code, message: denied.message } });
       }
       return reply.status(status).send(res);
     } catch (err) {
-      if (err instanceof WikiTopicError || err instanceof RepoDocsError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
+      if (err instanceof WikiTopicError || err instanceof RepoDocsError || err instanceof AskDocsError || err instanceof AskRatingError) return reply.status(err.status).send({ error: { code: err.code, message: err.message } });
       if (err instanceof AiPolicyError) return reply.status(503).send({ error: { code: 'AI_POLICY', policy: err.policy, message: err.message } });
       throw err;
     }
@@ -71,6 +86,26 @@ export async function productWikiRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/products/:id/wiki/search', handle(async (req, userId) => {
     if (typeof req.query.q !== 'string' || !req.query.q.trim()) throw new WikiTopicError(400, 'VALIDATION_ERROR', 'q is required');
     return searchProductWiki(userId, req.params.id, req.query.q);
+  }));
+
+  app.get('/api/products/:id/wiki/ask', handle((req, userId) => getProductAskInfo(userId, req.params.id)));
+  app.post('/api/products/:id/wiki/ask', handle(async (req, userId, reply) => {
+    // Refusals are a plain status; from then on the answer streams.
+    const ask = await prepareProductAsk(userId, req.params.id, req.body ?? {});
+    const stream = openChatStream(reply);
+    try {
+      await runProductAsk(ask, stream);
+    } finally {
+      stream.close();
+    }
+  }));
+  app.get('/api/products/:id/wiki/asks', handle(async (req, userId) => ({ asks: await listProductAsks(userId, req.params.id) })));
+  app.get('/api/products/:id/wiki/asks/:askId', handle((req, userId) => getProductAsk(userId, req.params.id, req.params.askId)));
+  app.post('/api/products/:id/wiki/asks/:askId/docs', handle((req, userId) => addProductAskToDocs(userId, req.params.id, req.params.askId, req.body?.mapId), 201));
+  app.post('/api/products/:id/wiki/asks/:askId/rating', handle((req, userId) => {
+    const { rating, note } = req.body ?? {};
+    if (rating !== 'up' && rating !== 'down' && rating !== null) throw new WikiTopicError(400, 'VALIDATION_ERROR', 'rating must be "up", "down" or null');
+    return rateReaderAsk({ productId: req.params.id }, req.params.askId, userId, { rating, note: typeof note === 'string' ? note : null });
   }));
 
   app.get('/api/products/:id/wiki/overlaps', handle((req, userId) => getWikiOverlaps(req.params.id, userId)));

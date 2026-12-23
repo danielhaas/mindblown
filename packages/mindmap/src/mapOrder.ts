@@ -61,10 +61,4 @@ export function productWikiHref(productId: string): string {
   return `${productHref(productId)}&tab=wiki`;
 }
 
-/** A page of the product wiki: in its own map's Wiki tab, with the product's sidebar. Without a path, that map's Wiki tab. */
-export function productPageHref(productId: string, mapId: string, path: string | null, headingId: string | null = null): string {
-  const p = new URLSearchParams({ product: productId, map: mapId, view: 'wiki' });
-  if (path) p.set('page', path);
-  if (path && headingId) p.set('at', headingId);
-  return `/?${p}`;
-}
+export { productPageHref } from '@mindblown/core';

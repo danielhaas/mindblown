@@ -77,7 +77,7 @@ interface ToolCall {
   result?: unknown;
 }
 
-type Pending<T> = { state: 'sending' } | { state: 'done'; value: T } | { state: 'error'; message: string };
+export type Pending<T> ={ state: 'sending' } | { state: 'done'; value: T } | { state: 'error'; message: string };
 
 interface Turn {
   question: string;
@@ -97,12 +97,19 @@ interface Turn {
   /** When it was sent (ms): the seconds so far, shown with `runningNote`. */
   startedAt?: number;
   /** The reader's thumbs (#819): 'down-open' = the "what was wrong?" box is open. */
-  rating?: { value: 'up' | 'down' | 'down-open'; sending?: boolean; sent?: boolean; error?: string | null };
+  rating?: AskRating;
+}
+
+export interface AskRating {
+  value: 'up' | 'down' | 'down-open';
+  sending?: boolean;
+  sent?: boolean;
+  error?: string | null;
 }
 
 /** How often, and how long, the panel follows a doc change the server started (#814). */
-const DOCS_POLL_MS = 5_000;
-const DOCS_POLL_MAX_MS = 15 * 60_000;
+export const DOCS_POLL_MS = 5_000;
+export const DOCS_POLL_MAX_MS = 15 * 60_000;
 
 export interface ShowcaseAskPanelProps {
   mapId: string;
@@ -606,7 +613,7 @@ function Elapsed({ since }: { since: number }) {
 }
 
 /** Thumbs on an answer (#819): a thumbs down asks what was wrong (optional) and files a ticket to look into it. */
-function Rating({ state, onRate }: { state: Turn['rating']; onRate: (value: 'up' | 'down' | 'down-open' | 'cancel', note?: string) => void }) {
+export function Rating({ state, onRate }: { state: AskRating | undefined; onRate: (value: 'up' | 'down' | 'down-open' | 'cancel', note?: string) => void }) {
   const [note, setNote] = useState('');
   if (state?.sent) {
     return (
@@ -661,7 +668,7 @@ function Rating({ state, onRate }: { state: Turn['rating']; onRate: (value: 'up'
 }
 
 /** "Add this to the docs" and what came of it: merged (a link to the section), merging, waiting with the reasons, refused. */
-function AddToDocs({
+export function AddToDocs({
   state,
   auto,
   mapId,
@@ -806,7 +813,7 @@ function SourceLink({
 
 // ── Styles ───────────────────────────────────────────────────────
 
-const questionStyle: React.CSSProperties = {
+export const questionStyle:React.CSSProperties = {
   marginLeft: 'auto',
   width: 'fit-content',
   maxWidth: '90%',
@@ -819,7 +826,7 @@ const questionStyle: React.CSSProperties = {
   whiteSpace: 'pre-wrap',
 };
 
-const unknownStyle: React.CSSProperties = {
+export const unknownStyle:React.CSSProperties = {
   fontSize: 12.5,
   color: MUTED,
   lineHeight: 1.5,
@@ -829,7 +836,7 @@ const unknownStyle: React.CSSProperties = {
   borderRadius: 8,
 };
 
-const inputStyle: React.CSSProperties = {
+export const inputStyle:React.CSSProperties = {
   flex: 1,
   minWidth: 0,
   padding: '6px 8px',
@@ -840,7 +847,7 @@ const inputStyle: React.CSSProperties = {
   color: INK,
 };
 
-const buttonStyle: React.CSSProperties = {
+export const buttonStyle:React.CSSProperties = {
   padding: '6px 12px',
   fontSize: 12,
   fontWeight: 600,
@@ -852,7 +859,7 @@ const buttonStyle: React.CSSProperties = {
   fontFamily: 'inherit',
 };
 
-const linkButtonStyle: React.CSSProperties = {
+export const linkButtonStyle:React.CSSProperties = {
   padding: 0,
   border: 'none',
   background: 'none',
@@ -862,7 +869,7 @@ const linkButtonStyle: React.CSSProperties = {
   fontFamily: 'inherit',
 };
 
-const linkStyle: React.CSSProperties = { color: ACCENT, textDecoration: 'none' };
+export const linkStyle:React.CSSProperties = { color: ACCENT, textDecoration: 'none' };
 
 export const SHOWCASE_ASK_CSS = `
   .mb-showcase-ask { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid ${HAIRLINE}; background: #fff; }

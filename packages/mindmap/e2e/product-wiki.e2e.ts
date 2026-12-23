@@ -40,6 +40,20 @@ const DRAFT = {
     { ...overlapPage(PAGES[1]), role: 'covered', baseSha: 'b', before: '# Low tide\n', after: '# Low tide\n\nThe crane rests.\n\n**Main page:** The crane\n' },
   ],
 };
+const pageUrl = (map: string, path: string) => `/?${new URLSearchParams({ product: 'p1', map, view: 'wiki', page: path })}`;
+const ANSWER = {
+  askId: 'a1',
+  body: `The crane lifts up to ten tonnes ([docs/crane.md (Boat yard)](${pageUrl('m2', 'docs/crane.md')})). At low tide it rests.`,
+  unanswered: null,
+  sources: [
+    { kind: 'page', mapId: 'm2', mapName: 'Boat yard', path: 'docs/crane.md', section: null, url: pageUrl('m2', 'docs/crane.md') },
+    { kind: 'page', mapId: 'm1', mapName: 'Harbour office', path: 'docs/long.md', section: null, url: pageUrl('m1', 'docs/long.md') },
+  ],
+  coveredBy: null,
+  stepLimit: false,
+  notCovered: [{ id: 'm3', name: 'Fuel dock', reason: 'no-ai' }],
+  docs: { state: 'skipped', note: 'x', mapId: null, options: [{ id: 'm1', name: 'Harbour office' }, { id: 'm2', name: 'Boat yard' }] },
+};
 const mapOf = (id: string) => ({
   id, workspaceId: 'w1', name: MAPS[id], description: null, rootNodeId: `${id}-root`, createdBy: 'u1', effortUnit: 'days', statusWorkflow: WORKFLOW, customFieldDefs: [], defaultLayout: 'tree',
   healthThreshold: 0.2, phases: [], baselines: [], wipLimit: null, fleetId: null, dispatchGate: [], aiPolicy: 'any', productId: 'p1', productName: 'Marina', setupCompletedAt: '2026-01-01T00:00:00Z',
@@ -54,6 +68,10 @@ async function serve(page: Page) {
     if (url.pathname === '/api/auth/me') return json({ id: 'u1', name: 'Kim', email: 'kim@example.com' });
     if (url.pathname === '/api/maps') return json(Object.keys(MAPS).map((id) => ({ ...mapOf(id), computedProgress: 0, healthSignal: 'on_track', archivedAt: null, updatedAt: '2026-12-01T10:00:00Z' })));
     if (url.pathname === '/api/products/p1/wiki') return json(WIKI);
+    if (url.pathname === '/api/products/p1/wiki/ask') {
+      if (route.request().method() === 'GET') return json({ available: true, localOnly: false, notCovered: ANSWER.notCovered });
+      return route.fulfill({ contentType: 'text/event-stream', body: `event: answer\ndata: ${JSON.stringify(ANSWER)}\n\nevent: done\ndata: {}\n\n` });
+    }
     if (url.pathname === '/api/products/p1/wiki/overlaps') return json(OVERLAPS);
     if (url.pathname === '/api/products/p1/wiki/overlaps/g1/draft') return json(DRAFT);
     if (url.pathname === '/api/products/p1/wiki/search') {
@@ -118,6 +136,21 @@ test('from the product to a page of each map and out again', async ({ page }) =>
   await page.getByRole('button', { name: 'Maps', exact: true }).click();
   await expect(page).not.toHaveURL(/product=/);
   await expect(page.getByRole('navigation', { name: 'Product wiki pages' })).toHaveCount(0);
+});
+
+test('one question over all maps: the answer links a page on each of them', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await serve(page);
+  await page.goto('/?product=p1&tab=wiki');
+  const box = page.getByRole('region', { name: 'Ask about this product' });
+  await box.getByRole('textbox', { name: 'Your question' }).fill('How much does the crane lift?');
+  await page.keyboard.press('Enter');
+  await expect(box.getByRole('link', { name: 'docs/crane.md (Boat yard)' })).toHaveCount(2);
+  await expect(box.getByRole('note').first()).toContainText('Some of the product is not covered. No AI may read: Fuel dock.');
+  await shot(page, 'ask');
+  await box.getByRole('link', { name: 'docs/long.md (Harbour office)' }).click();
+  await expect(page.getByRole('heading', { name: /of Harbour office/ })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Product wiki pages' })).toBeVisible();
 });
 
 test('two pages on one subject: pick the main page and read both texts; a covered page names its main page', async ({ page }) => {

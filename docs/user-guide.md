@@ -319,6 +319,16 @@ A product has a **Wiki** of its own: open the product (its name in the map heade
 - New pages sort themselves into the shared list too, each map's by its own AI and setting. When a map's new pages need a new topic, only the product's owner is shown that suggestion, under **Edit topics** in that map's Wiki tab.
 - AI agents pass `productId` to `list_wiki_topics` and `edit_wiki_topics`, search with `search_product_wiki`, and switch the shared list with `share_wiki_topics`. Desktop only.
 
+### Ask about the whole product
+
+**Ask about this product**, on the product wiki's start page, answers one question from the wikis, code and tickets of all the product's maps you can view. You don't need to know which map holds the answer. Every source names its map and opens the page there. "Is X done?" looks at the tickets of all those maps.
+
+- **Which AI answers.** The strictest AI policy of the maps decides for the whole question: if one map allows only the local AI, the local AI answers. Maps that allow no AI are left out, and the answer says that some of the product is not covered. Only maps you can open are named.
+- **What it never uses.** Maps you can't open, and files hidden from readers. That holds even if you can edit the map, because others may read the answer later.
+- **Add this to the docs** writes to one map: the one with the main page on the subject, or else the one most sources came from. If that is not clear, you choose. That map's own rules and limits apply. Nothing is added when someone who can read that map can't open every map the answer used.
+- **Who sees the question.** You do. A map admin sees it only if they can open every map the answer used. Each question is kept once.
+- AI agents pass `productId` to `list_reader_asks`, with the same rule. Desktop only.
+
 ### Pages on the same subject
 
 Each subject should be explained in full on one page. On the product wiki's start page, under **Pages on the same subject**, the product's owner clicks **Check for overlaps**. The AI then looks for pages, in one map or across maps, that explain the same thing. It runs in the background and lists each group with one line on what overlaps. For each group, someone who can edit the maps picks the main page and one of these:

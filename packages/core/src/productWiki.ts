@@ -73,6 +73,14 @@ export function parseProductPageKey(key: string): { mapId: string; path: string 
   return at > 0 && at < key.length - 1 ? { mapId: key.slice(0, at), path: key.slice(at + 1) } : null;
 }
 
+/** A page of the product wiki: in its own map's Wiki tab, with the product's sidebar. Without a path, that map's Wiki tab. */
+export function productPageHref(productId: string, mapId: string, path: string | null, headingId: string | null = null): string {
+  const p = new URLSearchParams({ product: productId, map: mapId, view: 'wiki' });
+  if (path) p.set('page', path);
+  if (path && headingId) p.set('at', headingId);
+  return `/?${p}`;
+}
+
 /** The pages one map brings, in its own sidebar's order. `topics` are the ones its `topicId`s name. */
 export function productWikiPages(mapId: string, docs: readonly WikiDocInput[], topics: readonly WikiTopic[]): ProductWikiPage[] {
   const known = new Set(topics.map((t) => t.id));

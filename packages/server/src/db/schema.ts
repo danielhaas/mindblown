@@ -14,7 +14,7 @@ import {
   index,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import type { WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
+import type { ProductAskSource, WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
 
 // ── Users ──────────────────────────────────────────────────────────
 
@@ -1417,11 +1417,18 @@ export const docChanges = pgTable(
 // A reader's Ask on the wiki / showcase (#811): the question, the final
 // answer and the tools it called, kept so the map's admins can see what
 // readers asked and how it went. Private: the asker and the map's admins.
+// Exactly one of map_id and product_id is set. Asked in a product's wiki:
+// used_map_ids are the maps the answer used, which its access hangs on
+// (services/productAsk), docs_map_id the one its answer is added to.
 export const readerAsks = pgTable(
   'reader_asks',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    mapId: uuid('map_id').references(() => maps.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id').references(() => products.id, { onDelete: 'cascade' }),
+    usedMapIds: jsonb('used_map_ids').$type<string[]>(),
+    sources: jsonb('sources').$type<ProductAskSource[]>(),
+    docsMapId: uuid('docs_map_id').references(() => maps.id, { onDelete: 'set null' }),
     userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
     question: text('question').notNull(),
     answer: text('answer').notNull().default(''),
@@ -1445,7 +1452,7 @@ export const readerAsks = pgTable(
     ratingNodeId: uuid('rating_node_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('reader_asks_map_idx').on(t.mapId, t.createdAt)],
+  (t) => [index('reader_asks_map_idx').on(t.mapId, t.createdAt), index('reader_asks_product_idx').on(t.productId, t.createdAt)],
 );
 
 

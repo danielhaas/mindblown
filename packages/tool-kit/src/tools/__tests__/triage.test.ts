@@ -226,6 +226,7 @@ function makeRecorder(): Recorder {
     addAnswerToDocs: async () => { throw new Error('not used'); },
     listDocChanges: async () => { throw new Error('not used'); },
     listReaderAsks: async () => { throw new Error('not used'); },
+    listProductReaderAsks: async () => { throw new Error('not used'); },
     getDocsFill: async () => { throw new Error('not used'); },
     startDocsFill: async () => { throw new Error('not used'); },
     listWikiBookmarks: async () => { throw new Error('not used'); },

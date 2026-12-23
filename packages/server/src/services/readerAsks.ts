@@ -25,6 +25,7 @@ import {
   ASK_RATING_TAG,
   SESSION_HOLD_TAG,
   parseShowcaseAnswer,
+  type DocChange,
   type ReaderAsk,
   type ReaderAskRating,
 } from '@mindblown/core';
@@ -83,17 +84,18 @@ export async function autoDocsSkipReason(mapId: string, userId: string | null, q
 
 /**
  * Add the answer's topic to the docs, as the asker (#814). Never throws:
- * the outcome lands on the Ask row.
+ * the outcome lands on the Ask row. An Ask in a product's wiki goes to its
+ * `docsMapId`.
  */
-export async function addAskToDocs(ask: ReaderAsk, deps: { add?: typeof addAnswerToDocs; topic?: string } = {}): Promise<void> {
+export async function addAskToDocs(ask: ReaderAsk, deps: { add?: (mapId: string, userId: string, input: { question: string }) => Promise<DocChange>; topic?: string } = {}): Promise<void> {
   const add = deps.add ?? addAnswerToDocs;
   try {
     // A follow-up's restated topic (#817), else the reader's question.
-    const change = await add(ask.mapId, ask.userId!, { question: deps.topic?.trim() || ask.question });
+    const change = await add((ask.mapId ?? ask.product?.docsMapId)!, ask.userId!, { question: deps.topic?.trim() || ask.question });
     await readerAsksDb.updateReaderAskDocs(ask.id, { docs: 'added', docChangeId: change.id, docsNote: null });
   } catch (err) {
     const note = err instanceof AskDocsError || err instanceof Error ? err.message : String(err);
-    console.warn(`[reader-asks] adding ask ${ask.id} on map ${ask.mapId} to the docs failed:`, note);
+    console.warn(`[reader-asks] adding ask ${ask.id} on ${ask.mapId ? `map ${ask.mapId}` : `product ${ask.product?.id}`} to the docs failed:`, note);
     await readerAsksDb.updateReaderAskDocs(ask.id, { docs: 'failed', docsNote: note.slice(0, 500) }).catch(() => {});
   }
 }
@@ -119,25 +121,25 @@ export class AskRatingError extends Error {
 }
 
 export async function rateReaderAsk(
-  mapId: string,
+  askedIn: readerAsksDb.AskedIn,
   askId: string,
   viewer: string | null,
   input: { rating: ReaderAskRating | null; note?: string | null },
   deps: { feedbackMapId?: string | null } = {},
 ): Promise<ReaderAsk> {
   if (!viewer) throw new AskRatingError(401, 'UNAUTHORIZED', 'Not authenticated');
-  const ask = await readerAsksDb.getReaderAsk(mapId, askId).catch(() => null);
+  const ask = await readerAsksDb.getReaderAsk(askedIn, askId).catch(() => null);
   if (!ask || ask.userId !== viewer) throw new AskRatingError(404, 'NOT_FOUND', 'No such question');
   const note = input.rating === 'down' ? input.note?.trim().slice(0, ASK_RATING_NOTE_MAX) || null : null;
   const feedbackMapId = deps.feedbackMapId !== undefined ? deps.feedbackMapId : process.env.ASK_FEEDBACK_MAP_ID?.trim() || null;
   if (input.rating !== 'down' || !feedbackMapId) {
     await readerAsksDb.setReaderAskRating(ask.id, { rating: input.rating, note });
-    return (await readerAsksDb.getReaderAsk(mapId, ask.id))!;
+    return (await readerAsksDb.getReaderAsk(askedIn, ask.id))!;
   }
   // One filing at a time (one API process): a double click or two tabs never file two
   // tickets, and two first thumbs down never make two parents. Re-read inside the turn.
   return serialized(async () => {
-    const fresh = (await readerAsksDb.getReaderAsk(mapId, ask.id))!;
+    const fresh = (await readerAsksDb.getReaderAsk(askedIn, ask.id))!;
     let nodeId: string | undefined;
     if (!fresh.ratingNodeId) {
       nodeId = await fileRatingTicket(feedbackMapId, { ...fresh, ratingNote: note }).catch((err) => {
@@ -146,7 +148,7 @@ export async function rateReaderAsk(
       });
     }
     await readerAsksDb.setReaderAskRating(ask.id, { rating: 'down', note, ...(nodeId !== undefined ? { nodeId } : {}) });
-    return (await readerAsksDb.getReaderAsk(mapId, ask.id))!;
+    return (await readerAsksDb.getReaderAsk(askedIn, ask.id))!;
   });
 }
 
@@ -168,8 +170,15 @@ export function ratingTicketBody(ask: ReaderAsk): string {
   return [
     'A reader rated a wiki answer down. The question, the answer and the reader\'s note stay on the Ask, private to the asked map\'s admins: read them there, never copy them here.',
     '',
-    `- Asked map: ${FRONTEND_URL}/?map=${ask.mapId}&view=wiki`,
-    `- Ask: ${ask.id} — list_reader_asks on map ${ask.mapId}, or GET /api/maps/${ask.mapId}/reader-asks/${ask.id}`,
+    ...(ask.product
+      ? [
+          `- Asked in the wiki of a product: ${FRONTEND_URL}/?product=${ask.product.id}&tab=wiki`,
+          `- Ask: ${ask.id} — list_reader_asks with productId ${ask.product.id}, or GET /api/products/${ask.product.id}/wiki/asks/${ask.id}`,
+        ]
+      : [
+          `- Asked map: ${FRONTEND_URL}/?map=${ask.mapId}&view=wiki`,
+          `- Ask: ${ask.id} — list_reader_asks on map ${ask.mapId}, or GET /api/maps/${ask.mapId}/reader-asks/${ask.id}`,
+        ]),
     `- Outcome: ${ask.outcome}, ${ask.steps} step${ask.steps === 1 ? '' : 's'}, ${Math.round(ask.durationMs / 1000)} s${ask.provider ? `, ${ask.provider}${ask.model ? ` ${ask.model}` : ''}` : ''}`,
     `- Tools called: ${tools.length ? tools.join(', ') : 'none'}`,
     `- Docs: ${ask.docs ?? 'not added'}`,

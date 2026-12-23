@@ -149,6 +149,29 @@ export async function getPermission(mapId: string, userId: string): Promise<Perm
   return (row.permission as PermissionLevel | null) ?? null;
 }
 
+/**
+ * Those of `otherIds` that somebody who can read `mapId` can't read: what
+ * they hold must not be written there. Readers are people, not service
+ * users, and with a public link anybody. A map that is gone is read by nobody.
+ */
+export async function notReadByAllOf(mapId: string, otherIds: readonly string[]): Promise<string[]> {
+  const ids = [...new Set([mapId, ...otherIds])];
+  const [found, members] = await Promise.all([
+    db.select({ id: maps.id, createdBy: maps.createdBy, publicToken: maps.publicToken }).from(maps).where(inArray(maps.id, ids)),
+    db
+      .select({ mapId: mapPermissions.mapId, userId: mapPermissions.userId })
+      .from(mapPermissions)
+      .innerJoin(users, eq(users.id, mapPermissions.userId))
+      .where(and(inArray(mapPermissions.mapId, ids), eq(users.kind, 'person'))),
+  ]);
+  const readers = new Map(found.map((m) => [m.id, { isPublic: !!m.publicToken, people: new Set([m.createdBy, ...members.filter((x) => x.mapId === m.id).map((x) => x.userId)]) }]));
+  const here = readers.get(mapId);
+  return ids.slice(1).filter((id) => {
+    const there = readers.get(id);
+    return !here || !there || (here.isPublic && !there.isPublic) || [...here.people].some((p) => !there.people.has(p));
+  });
+}
+
 export interface ShareSuggestion {
   userId: string;
   name: string;

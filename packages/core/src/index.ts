@@ -1059,7 +1059,10 @@ export type {
   WikiPageRef,
 } from './wikiOverlaps.js';
 // The product wiki: the wikis of all maps of a product as one
-export { productPageKey, parseProductPageKey, productWikiPages, productWikiStructure } from './productWiki.js';
+export { productPageHref, productPageKey, parseProductPageKey, productWikiPages, productWikiStructure } from './productWiki.js';
+// Ask in the product wiki: one answer from the pages of all the product's maps
+export { namedProductRefs, parseProductRef, productAnswer, productAnswerText, productDocsTargets, productRefsForModel, productSourceLabel } from './productAsk.js';
+export type { ParsedProductAnswer, ProductAskAnswer, ProductAskInfo, ProductAskMap, ProductAskSource } from './productAsk.js';
 export type { ProductWiki, ProductWikiPage, ProductWikiStartLink, ProductWikiHit, ProductWikiSearch } from './productWiki.js';
 export { wikiFreshness, wikiDriftReason, wikiCheckedLine } from './wikiFreshness.js';
 export type { WikiFreshness } from './wikiFreshness.js';

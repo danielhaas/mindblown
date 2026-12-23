@@ -89,7 +89,7 @@ import type {
   DocChange,
 } from '@mindblown/core';
 import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindblown/core';
-import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
+import type { ProductAskAnswer, ProductAskInfo, ProductAskMap, ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
 import type { ProductWiki, ProductWikiSearch, WikiBookmark, WikiOverlapDecision, WikiOverlapDraft, WikiOverlaps, WikiPageRef, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList, WaitingDocText } from '@mindblown/core';
@@ -3007,14 +3007,9 @@ export async function* aiChat(
     origin?: 'my-page' | null;
   },
 ): AsyncGenerator<ChatSSEEvent> {
-  const token = getToken();
-  const res = await fetch(`${BASE_URL}/api/ai/chat`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({
+  yield* streamAnswer<ChatSSEEvent>(
+    '/api/ai/chat',
+    {
       mapId,
       messages,
       selectedNodeId: options?.selectedNodeId ?? null,
@@ -3022,8 +3017,37 @@ export async function* aiChat(
       ...(options?.surface && options.page ? { page: options.page } : {}),
       ...(options?.surface && options.dive ? { dive: options.dive } : {}),
       ...(options?.surface && options.origin ? { origin: options.origin } : {}),
-    }),
-    signal: options?.signal,
+    },
+    options?.signal,
+  );
+}
+
+/** What an Ask in the product wiki sends while it runs; `answer` has the whole result. */
+export type ProductAskEvent =
+  | { type: 'maps'; maps: ProductAskMap[] }
+  | { type: 'delta'; content: string }
+  | { type: 'tool_call'; id: string; label: string }
+  | { type: 'tool_result'; id: string }
+  | ({ type: 'answer' } & ProductAskAnswer)
+  | { type: 'done' }
+  | { type: 'error'; message: string };
+
+/** One question to the wiki of a product. `after`: the asks before it in this conversation. */
+export function askProductWiki(productId: string, question: string, after: string[], signal?: AbortSignal): AsyncGenerator<ProductAskEvent> {
+  return streamAnswer<ProductAskEvent>(`${productWikiUrl(productId)}/ask`, { question, after }, signal);
+}
+
+/** POST, and the server-sent events of the response one by one. */
+async function* streamAnswer<E extends { type: string }>(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<E> {
+  const token = getToken();
+  const res = await fetch(`${BASE_URL}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+    signal,
   });
 
   if (!res.ok) {
@@ -3037,6 +3061,8 @@ export async function* aiChat(
   const decoder = new TextDecoder();
   let buffer = '';
   let sawTerminal = false;
+  // Kept across reads: a long event arrives in several.
+  let currentEvent = '';
 
   while (true) {
     const { done, value } = await reader.read();
@@ -3046,7 +3072,6 @@ export async function* aiChat(
     const lines = buffer.split('\n');
     buffer = lines.pop() ?? '';
 
-    let currentEvent = '';
     for (const line of lines) {
       if (line.startsWith('event: ')) {
         currentEvent = line.slice(7).trim();
@@ -3054,14 +3079,14 @@ export async function* aiChat(
         try {
           const data = JSON.parse(line.slice(6));
           if (currentEvent === 'done' || currentEvent === 'error') sawTerminal = true;
-          yield { type: currentEvent as ChatSSEEvent['type'], ...data };
+          yield { type: currentEvent, ...data } as E;
         } catch { /* skip malformed */ }
         currentEvent = '';
       }
     }
   }
 
-  if (!sawTerminal && !options?.signal?.aborted) {
+  if (!sawTerminal && !signal?.aborted) {
     const err = new Error('Connection to the AI was lost mid-response.');
     (err as Error & { code?: string }).code = 'AI_DISCONNECTED';
     throw err;
@@ -3784,6 +3809,25 @@ const productWikiUrl = (productId: string) => `/api/products/${encodeURIComponen
 
 export function getProductWiki(productId: string): Promise<ProductWiki> {
   return request<ProductWiki>(productWikiUrl(productId));
+}
+
+/** Whether a question can be asked there now, and which maps an answer leaves out. */
+export function getProductAskInfo(productId: string): Promise<ProductAskInfo> {
+  return request<ProductAskInfo>(`${productWikiUrl(productId)}/ask`);
+}
+
+/** One of the questions asked there, with the doc change its answer started. */
+export function getProductAsk(productId: string, askId: string): Promise<ReaderAsk & { docChange: DocChange | null }> {
+  return request(`${productWikiUrl(productId)}/asks/${askId}`);
+}
+
+/** "Add this to the docs"; `mapId` when the reader had to choose the map. */
+export function addProductAskToDocs(productId: string, askId: string, mapId?: string): Promise<DocChange> {
+  return request(`${productWikiUrl(productId)}/asks/${askId}/docs`, { method: 'POST', body: JSON.stringify(mapId ? { mapId } : {}) });
+}
+
+export function rateProductAsk(productId: string, askId: string, rating: 'up' | 'down', note?: string): Promise<ReaderAsk> {
+  return request(`${productWikiUrl(productId)}/asks/${askId}/rating`, { method: 'POST', body: JSON.stringify({ rating, note: note ?? null }) });
 }
 
 export function searchProductWiki(productId: string, query: string): Promise<ProductWikiSearch> {
