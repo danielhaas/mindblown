@@ -6,7 +6,7 @@
  * neither search offers to create it again; the map's approval switch.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup,fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 const m = vi.hoisted(() => ({ listRepoDocs: vi.fn(), readRepoDoc: vi.fn(), proposeRepoDocEdit: vi.fn(), listWaitingDocChanges: vi.fn(), readWaitingDocText: vi.fn() }));
 vi.mock('../api.js', async (importOriginal) => ({
@@ -191,4 +191,20 @@ it('"Wiki edits need approval first": map admins switch it, editors do not see i
   expect((box() as HTMLInputElement).checked).toBe(false);
   fireEvent.click(box()!);
   expect(updateMapSettings).toHaveBeenCalledWith({ wikiEditsNeedApproval: true });
+});
+
+it('"Sort new pages with AI": on by default, map admins switch it, off and locked on a map without AI', async () => {
+  const box = () => screen.queryByRole('checkbox', { name: /Sort new pages with AI/, hidden: true }) as HTMLInputElement | null;
+  const first = render(<DocsView />);
+  await screen.findByText('Old text.');
+  expect(box()).toBeNull();
+  first.unmount();
+  useMindmapStore.setState({ members: [{ userId: 'u1', name: 'Ann', email: 'a@x', permission: 'admin' }] });
+  render(<DocsView />);
+  await screen.findByText('Old text.');
+  expect([box()!.checked, box()!.disabled]).toEqual([true, false]);
+  fireEvent.click(box()!);
+  expect(updateMapSettings).toHaveBeenCalledWith({ aiSortWikiPages: false });
+  act(() => useMindmapStore.setState((s) => ({ currentMap: { ...s.currentMap!, aiPolicy: 'none' } })));
+  expect([box()!.checked, box()!.disabled]).toEqual([false, true]);
 });

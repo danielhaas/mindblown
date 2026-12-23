@@ -13,6 +13,9 @@
  *     start of every page without a topic. The answer is only stored. It
  *     changes the wiki when a person approves it, as they reviewed it.
  *
+ * New pages are sorted into the topics there are without a click:
+ * services/wikiTopicSort.
+ *
  * All but the list need edit on the map: the route / chat guard checks it.
  * An editor sees every page, so a suggestion shows them nothing new.
  */
@@ -29,6 +32,7 @@ import {
   WIKI_SUGGEST_PAGES_MAX,
   WIKI_TOPICS_MAX,
   WIKI_TOPICS_SYSTEM_PROMPT,
+  type WikiSuggestPage,
   type WikiTopic,
   type WikiTopicSuggestion,
 } from '@mindblown/core';
@@ -60,13 +64,26 @@ const changed = (mapId: string) => broadcast(mapId, { type: 'docs:updated' });
 /** `listRepoDocs` for a person (null = not signed in), with the topics they may see. */
 export async function listDocsWithTopics(mapId: string, viewer: string | null): Promise<RepoDocsList> {
   const [list, topics, byPath] = await Promise.all([listRepoDocs(mapId, viewer), db.listTopics(mapId), db.pageTopics(mapId)]);
-  const docs = list.docs.map((d) => {
-    const topicId = canHaveWikiTopic(d.path) ? byPath.get(d.path) : undefined;
-    return topicId ? { ...d, topicId } : d;
-  });
   const reader = !viewer || (await isReader(mapId, viewer));
-  const seen = new Set(docs.map((d) => d.topicId));
-  return { ...list, docs, topics: reader ? topics.filter((t) => seen.has(t.id)) : topics };
+  const docs = list.docs.map((d): RepoDocsList['docs'][number] => {
+    const row = canHaveWikiTopic(d.path) ? byPath.get(d.path) : undefined;
+    if (!row?.topicId) return d;
+    return { ...d, topicId: row.topicId, ...(row.setBy === 'ai' && !reader ? { topicByAi: true as const } : {}) };
+  });
+  if (reader) {
+    const seen = new Set(docs.map((d) => d.topicId));
+    return { ...list, docs, topics: topics.filter((t) => seen.has(t.id)) };
+  }
+  return { ...list, docs, topics, ...((await openSuggestion(mapId, docs)) ? { topicSuggestionWaits: true as const } : {}) };
+}
+
+/** The suggestion that waits, without the pages that are gone or have a topic by now; null when nothing is left to decide. */
+export async function openSuggestion(mapId: string, docs: RepoDocsList['docs']): Promise<WikiTopicSuggestion | null> {
+  const s = await db.getSuggestion(mapId);
+  if (!s) return null;
+  const open = new Set(docs.filter((d) => !d.topicId).map((d) => d.path));
+  const pages = s.pages.filter((p) => open.has(p.path));
+  return pages.length > 0 ? { ...s, pages } : null;
 }
 
 // ── The topic list ────────────────────────────────────────────────
@@ -158,8 +175,9 @@ export async function proposeDocWithTopic(mapId: string, input: ProposeDocEditIn
   }
   const res = await proposeRepoDocEdit(mapId, edit, proposedBy);
   try {
-    // Without a topic too: a page deleted at this path earlier may have left one.
-    await db.setPageTopic(mapId, res.path, topicId ?? null);
+    if (topicId) await db.setPageTopic(mapId, res.path, topicId);
+    // A page deleted at this path earlier may have left something. Without a topic the page is the AI's to sort.
+    else await db.forgetPageTopic(mapId, res.path);
   } catch (err) {
     // The pull request is open: that is the answer. The page comes in unsorted.
     console.warn(`[wiki] topic of the new page ${res.path} on map ${mapId} was not stored:`, err instanceof Error ? err.message : err);
@@ -172,11 +190,20 @@ export async function proposeDocWithTopic(mapId: string, input: ProposeDocEditIn
 const AI_TIMEOUT_MS = 120_000;
 const READS_AT_ONCE = 6;
 
-async function askModel(provider: ChatProvider, message: string, maxTokens: number): Promise<string> {
+/** `interactive`: a person waits for the answer. */
+export async function askForTopics(provider: ChatProvider, topics: readonly string[], pages: readonly WikiSuggestPage[], interactive: boolean): Promise<string> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), AI_TIMEOUT_MS);
   try {
-    return await provider.complete({ systemPrompt: WIKI_TOPICS_SYSTEM_PROMPT, parts: [{ text: message }], format: 'json', temperature: 0, maxTokens, signal: abort.signal, interactive: true });
+    return await provider.complete({
+      systemPrompt: WIKI_TOPICS_SYSTEM_PROMPT,
+      parts: [{ text: wikiTopicsMessage(topics, pages) }],
+      format: 'json',
+      temperature: 0,
+      maxTokens: wikiTopicsMaxTokens(pages.length),
+      signal: abort.signal,
+      ...(interactive ? { interactive } : {}),
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -213,7 +240,7 @@ export async function suggestWikiTopics(mapId: string, userId: string):Promise<W
   const topics = (list.topics ?? []).map((t) => t.name);
   let raw: string;
   try {
-    raw = await askModel(provider, wikiTopicsMessage(topics, pages), wikiTopicsMaxTokens(pages.length));
+    raw = await askForTopics(provider, topics, pages, true);
   } catch (err) {
     console.warn(`[wiki] topic suggestion for map ${mapId} failed:`, err instanceof Error ? err.message : err);
     throw new WikiTopicError(502, 'AI_FAILED', 'The AI did not answer. Try again later, or sort the pages by hand.');
@@ -225,13 +252,8 @@ export async function suggestWikiTopics(mapId: string, userId: string):Promise<W
   return getWikiTopicSuggestion(mapId, userId);
 }
 
-/** The one that waits, without the pages that are gone or have a topic by now; null when nothing is left to decide. */
 export async function getWikiTopicSuggestion(mapId: string, userId: string): Promise<WikiTopicSuggestion | null> {
-  const s = await db.getSuggestion(mapId);
-  if (!s) return null;
-  const open = new Set((await listDocsWithTopics(mapId, userId)).docs.filter((d) => !d.topicId).map((d) => d.path));
-  const pages = s.pages.filter((p) => open.has(p.path));
-  return pages.length > 0 ? { ...s, pages } : null;
+  return openSuggestion(mapId, (await listDocsWithTopics(mapId, userId)).docs);
 }
 
 const decided = () => new WikiTopicError(404, 'NOT_FOUND', 'This suggestion no longer waits: someone approved or dropped it, or asked for a new one.');
@@ -241,12 +263,11 @@ export async function approveWikiTopicSuggestion(mapId: string, userId: string, 
   if (!Array.isArray(input.topics) || !Array.isArray(input.pages)) throw invalid('topics (names) and pages ({ path, topic }) are required lists');
   const topics = input.topics.map(topicName);
   const names = new Set(topics.map(wikiTopicKey));
-  const pages: Array<{ path: string; topic: string }> = [];
+  const pages: WikiTopicSuggestion['pages'] = [];
   for (const p of input.pages as Array<{ path?: unknown; topic?: unknown } | null>) {
     if (typeof p?.path !== 'string') throw invalid('Each page needs a path');
-    if (p.topic === null) continue;
-    const topic = topicName(p.topic);
-    if (!names.has(wikiTopicKey(topic))) throw invalid(`"${topic}" is not one of the topics sent along`);
+    const topic = p.topic === null ? null : topicName(p.topic);
+    if (topic !== null && !names.has(wikiTopicKey(topic))) throw invalid(`"${topic}" is not one of the topics sent along`);
     pages.push({ path: p.path, topic });
   }
   if (!UUID.test(id)) throw decided();

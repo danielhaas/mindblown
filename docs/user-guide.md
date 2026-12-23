@@ -292,7 +292,12 @@ The Wiki sidebar can group its pages by topic instead of by folder. Each map has
 
 - A page has one topic or none. Change it at the top of the page itself. **New page** asks for it too; it applies once the page is live.
 - **Suggest topics** lets the map's AI read the title and start of every page without a topic and propose one. You see all of it at once, change what you like, then approve or drop it. Nothing changes before you approve. With AI off, everything else works by hand.
-- A renamed file counts as a new page: it shows under **Not sorted yet**.
+- **New pages sort themselves.** On a map that has topics, the map's AI puts a page without a topic into the topic that fits. This happens soon after the page is on the default branch, and once a day for repositories that send no webhook. Editors see a small **sorted by AI** on the page and **AI** beside it in the sidebar. **Confirm** the topic or choose another one, and the mark goes away.
+  - The AI never changes a page whose topic a person chose, or one a person set back to **Not sorted yet**. When you delete a topic, its pages count as new again.
+  - A page that fits no topic stays under **Not sorted yet**. The AI looks at it again when its text or the topic list changes.
+  - When several of the pages it looks at would need the same new topic, the AI suggests that topic, unless a suggestion already waits. **Edit topics** then says **suggestion to review**. No topic is added before you approve.
+  - A map admin switches this off with **More > Sort new pages with AI**, or sets `aiSortWikiPages` with the `update_map` MCP tool. A map without topics, an archived map and a map with the AI policy **No AI** are never sorted; with **Local model only**, only the local model reads the pages.
+- A renamed file counts as a new page.
 - AI agents use the `list_wiki_topics`, `set_page_topic` and `edit_wiki_topics` MCP tools. Suggesting and approving stay in the app.
 
 ### Sharing files

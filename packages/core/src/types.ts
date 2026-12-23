@@ -1148,6 +1148,13 @@ export interface MindMap {
    */
   wikiEditsNeedApproval?: boolean;
   /**
+   * "Sort new pages with AI" (default true): the map's AI puts a wiki page
+   * without a topic into one of the map's topics (server
+   * services/wikiTopicSort.ts). Off when `aiPolicy` is none. Changed by map
+   * admins only. Server source: `maps.ai_sort_wiki_pages`.
+   */
+  aiSortWikiPages?: boolean;
+  /**
    * The daily self-check's auto-fixes (server lint/daily.ts), opt-in: rule
    * id → true switches that rule's safe fix on; missing or false = off, its
    * findings become asks. No rule on = the map is not in the daily run. Only rules whose handling is `auto`

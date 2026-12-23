@@ -205,6 +205,7 @@ export function formatMapTree(data: MapDetail): string {
   }
   if (data.map.fleetCanEditCi) lines.push('Fleet may change CI workflows (fleetCanEditCi)');
   if (data.map.wikiEditsNeedApproval) lines.push('Wiki edits need approval first (wikiEditsNeedApproval)');
+  if (data.map.aiSortWikiPages === false) lines.push('New wiki pages are not sorted by AI (aiSortWikiPages: false)');
   // Product (Products epic) — only when the map is in one.
   if (data.map.productId) lines.push(`Product: ${data.map.productName ?? 'unnamed'} (productId: ${data.map.productId})`);
   if (data.map.mergeRisk) lines.push(formatMergeRisk(data.map.mergeRisk));

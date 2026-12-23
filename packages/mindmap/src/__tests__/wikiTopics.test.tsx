@@ -155,6 +155,37 @@ describe('a page’s topic', () => {
     await waitFor(() => expect(m.setWikiPageTopic).toHaveBeenLastCalledWith('m1', 'docs/servers.md', null));
   });
 
+  it('says "sorted by AI" until the topic is confirmed or changed', async () => {
+    const stored = m.listRepoDocs.getMockImplementation()!;
+    const byAi = new Set(['docs/servers.md', 'docs/checks.md']);
+    m.listRepoDocs.mockImplementation(async () => {
+      const list = await stored();
+      return { ...list, topicSuggestionWaits: true, docs: list.docs.map((d: { path: string }) => (byAi.has(d.path) ? { ...d, topicByAi: true } : d)) };
+    });
+    m.setWikiPageTopic.mockImplementation(async (_m: string, path: string, id: string) => {
+      byAi.delete(path);
+      pages[path] = id;
+    });
+    await open();
+    expect(within(sidebar()).getAllByRole('img', { name: 'sorted by AI' })).toHaveLength(2);
+    expect(screen.getByRole('button', { name: /Edit topics.*suggestion to review/, hidden: true })).toBeTruthy();
+    expect(screen.queryByText(/^sorted by AI/)).toBeNull();
+
+    fireEvent.click(within(sidebar()).getByRole('button', { name: /^Servers/ }));
+    await screen.findByRole('heading', { name: /Servers/ });
+    expect(screen.getByText(/^sorted by AI/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm the topic' }));
+    await waitFor(() => expect(screen.queryByText(/^sorted by AI/)).toBeNull());
+    expect(m.setWikiPageTopic).toHaveBeenLastCalledWith('m1', 'docs/servers.md', 't-ops');
+
+    fireEvent.click(within(sidebar()).getByRole('button', { name: /^Checks/ }));
+    await screen.findByRole('heading', { name: /Checks/ });
+    expect(screen.getByText(/^sorted by AI/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 't-ops' } });
+    await waitFor(() => expect(screen.queryByText(/^sorted by AI/)).toBeNull());
+    expect(within(sidebar()).queryByRole('img', { name: 'sorted by AI' })).toBeNull();
+  });
+
   it('goes back when the server refuses', async () => {
     await open();
     m.setWikiPageTopic.mockRejectedValue(new Error('This map has no topic'));
