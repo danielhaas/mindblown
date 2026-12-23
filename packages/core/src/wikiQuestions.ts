@@ -7,6 +7,7 @@
  * they never block a ticket or count as one.
  */
 import { markdownToPlain } from './markdownText.js';
+import type { WikiAnswerChange } from './wikiAnswers.js';
 
 /** At most this many wiki questions wait for one person at a time. */
 export const WIKI_QUESTIONS_PER_PERSON = 3;
@@ -61,6 +62,22 @@ export interface WikiQuestion {
   /** View-only people can't be asked: they don't see the page. */
   hiddenFromReaders?: boolean;
   answer?: { text: string; by: string | null } | null;
+  /** Answers given while the question read differently: they do not answer it as it reads now. */
+  earlier?: EarlierWikiAnswer[];
+  /**
+   * What the answer does to the page (wikiAnswers.ts); null = nothing was
+   * drafted. Also for the person who answered: the lines, without what only
+   * an editor needs to decide.
+   */
+  change?: WikiAnswerChange | null;
+}
+
+export interface EarlierWikiAnswer {
+  /** The wording it was given to. */
+  question: string;
+  text: string;
+  by: string | null;
+  at: string;
 }
 
 /** GET /api/maps/:id/wiki/questions */
@@ -90,6 +107,8 @@ export interface WikiQuestionAnswerInput {
   action: 'answered' | WikiQuestionDeclineKind;
   /** The answer (required for `answered`), or whom to ask instead. */
   text?: string;
+  /** The wording the person read. Refused when the question reads differently by now. */
+  question?: string;
 }
 
 const SECTION = /^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:to confirm|open questions|offene fragen)\s*:?$/i;
@@ -97,6 +116,9 @@ const SECTION = /^(?:\d+(?:\.\d+)*[.)]?\s+)?(?:to confirm|open questions|offene 
 const NOTHING = /^(?:none|nothing|no open questions|keine|nichts|n\/a|tbd|[-–—])[.!]?$/i;
 
 interface Item {
+  from: number;
+  /** The last line that belongs to it so far. */
+  to: number;
   /** Where its text starts; a line at least that far in belongs to it. */
   content: number;
   /** The same for the last point under it: four further in is a code block. */
@@ -107,13 +129,27 @@ interface Item {
 
 const plain = (s: string) => markdownToPlain(s).replace(/\s+/g, ' ').trim();
 
+/** Where things stand on a page. Lines count from 0, `to` is the last line. */
+export interface WikiQuestionLayout {
+  questions: Array<FoundWikiQuestion & { from: number; to: number }>;
+  /** `asks`: a "To confirm" heading. */
+  headings: Array<{ from: number; to: number; level: number; asks: boolean }>;
+  /** Lines of fenced code. */
+  code: Set<number>;
+}
+
 /** The questions of a page, in order. Done items (`- [x]`), code blocks and comments are left out. */
 export function parseWikiQuestions(text: string): FoundWikiQuestion[] {
+  return locateWikiQuestions(text).questions.map(({ section, question }) => ({ section, question }));
+}
+
+/** The same, with the lines they are on. */
+export function locateWikiQuestions(text: string): WikiQuestionLayout {
   const lines = text
     .replace(/\r\n?/g, '\n')
     .replace(/<!--[\s\S]*?-->/g, (c) => c.replace(/[^\n]/g, ''))
     .split('\n');
-  const out: FoundWikiQuestion[] = [];
+  const layout: WikiQuestionLayout = { questions: [], headings: [], code: new Set() };
   let section: { name: string; level: number } | null = null;
   let item: Item | null = null;
   /** Inside a done point under an item: its indent. */
@@ -128,30 +164,32 @@ export function parseWikiQuestions(text: string): FoundWikiQuestion[] {
       const [own, ...points] = item.parts.map((p) => ({ ...p, text: plain(p.text) }));
       if (own && own.text && !NOTHING.test(own.text)) {
         const question = [own.text, ...points.filter((p) => p.text).map((p) => `- ${p.text}`)].join('\n').slice(0, WIKI_QUESTION_MAX);
-        out.push({ section: section.name, question });
+        layout.questions.push({ section: section.name, question, from: item.from, to: item.to });
       }
     }
     item = null;
     skipNested = null;
   };
-  const heading = (level: number, raw: string) => {
+  const heading = (level: number, raw: string, from: number, to: number) => {
     flush();
     const name = plain(raw);
+    layout.headings.push({ from, to, level, asks: SECTION.test(name) });
     if (SECTION.test(name)) section = { name: name.replace(/\s*:$/, ''), level };
     else if (section && level <= section.level) section = null;
   };
 
-  for (const raw of lines) {
+  const read = (raw: string, at: number): void => {
     const line = raw.replace(/\t/g, '    ');
     if (fence) {
+      layout.code.add(at);
       const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line);
       if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
-      continue;
+      return;
     }
     if (!line.trim()) {
       blank = true;
       above = null;
-      continue;
+      return;
     }
     const wasBlank = blank;
     const aboveLine: string | null = above;
@@ -164,21 +202,22 @@ export function parseWikiQuestions(text: string): FoundWikiQuestion[] {
     if (opens) {
       if (open && indent < open.content) flush();
       fence = opens[1];
-      continue;
+      layout.code.add(at);
+      return;
     }
     const atx = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/.exec(line);
     if (atx) {
-      heading(atx[1].length, atx[2] ?? '');
-      continue;
+      heading(atx[1].length, atx[2] ?? '', at, at);
+      return;
     }
     const underline = /^ {0,3}(=+|-+)\s*$/.exec(line);
     if (underline && aboveLine !== null) {
-      heading(underline[1][0] === '=' ? 1 : 2, aboveLine);
-      continue;
+      heading(underline[1][0] === '=' ? 1 : 2, aboveLine, at - 1, at);
+      return;
     }
     if (/^ {0,3}([-*_])(?: *\1){2,} *$/.test(line)) {
       flush();
-      continue;
+      return;
     }
 
     const marker = /^( *)([-*+]|\d{1,9}[.)])(?: +(.*))?$/.exec(line);
@@ -188,34 +227,55 @@ export function parseWikiQuestions(text: string): FoundWikiQuestion[] {
       const done = !!box && box[1] !== ' ';
       const content = indent + marker[2].length + 1;
       if (open && indent >= open.content) {
-        if (wasBlank && indent >= open.last + 4) continue;
-        if (skipNested !== null && indent > skipNested) continue;
+        if (wasBlank && indent >= open.last + 4) return;
+        if (skipNested !== null && indent > skipNested) return;
         skipNested = done ? indent : null;
         open.last = content;
         if (!done) open.parts.push({ nested: true, text: body });
-        continue;
+        return;
       }
       // Four spaces in and no list above: a code block.
-      if (!open && indent >= 4) continue;
+      if (!open && indent >= 4) return;
       flush();
-      if (section) item = { content, last: content, done, parts: [{ nested: false, text: body }] };
-      continue;
+      if (section) item = { from: at, to: at, content, last: content, done, parts: [{ nested: false, text: body }] };
+      return;
     }
 
     if (!open) {
       if (indent < 4) above = line.trim();
-      continue;
+      return;
     }
     if (wasBlank && indent < open.content) {
       flush();
       above = line.trim();
-      continue;
+      return;
     }
-    if ((wasBlank && indent >= open.last + 4) || (skipNested !== null && indent > skipNested)) continue;
+    if ((wasBlank && indent >= open.last + 4) || (skipNested !== null && indent > skipNested)) return;
     open.parts[open.parts.length - 1].text += ` ${line.trim()}`;
-  }
+  };
+  lines.forEach((raw, at) => {
+    read(raw, at);
+    const open = item as Item | null;
+    if (open && raw.trim()) open.to = at;
+  });
   flush();
-  return out;
+  return layout;
+}
+
+/**
+ * The question still reads as it did when it was answered: nothing but case,
+ * punctuation and spacing differs. What stands between two digits, and a
+ * minus before one, is part of the number ("1.5", "-5").
+ */
+export function sameWikiQuestion(a: string, b: string): boolean {
+  const words = (s: string) =>
+    s
+      .normalize('NFKC')
+      .toLowerCase()
+      .replace(/(?<=\p{N})[\p{P}\s]+(?=\p{N})/gu, '\u0001')
+      .replace(/(?<=^|\s)[-−](?=\p{N})/gu, '\u0002')
+      .replace(/[\p{P}\s]+/gu, '');
+  return words(a) === words(b);
 }
 
 /** What makes two texts the same question: their letters and digits. */

@@ -151,6 +151,7 @@ function makeRecordingBackend(): {
     sendWikiQuestions: async () => { throw new Error('not implemented'); },
     setWikiQuestionPerson: async () => { throw new Error('not implemented'); },
     answerWikiQuestion: async () => { throw new Error('not implemented'); },
+    decideWikiAnswer: async () => { throw new Error('not implemented'); },
     listPendingApprovals: async () => { throw new Error('not implemented'); },
     listReporterChecks: async () => { throw new Error('not used'); },
     waitingOnHumans: async () => { throw new Error('not used'); },

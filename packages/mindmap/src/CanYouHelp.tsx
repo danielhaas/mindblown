@@ -9,7 +9,7 @@
  * those have a route of their own, and "I don't know" is an answer too.
  * Renders nothing when there is nothing to help with.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { AskHelpItem, WikiQuestionForMe } from '@mindblown/core';
 import * as api from './api.js';
 import { useMindmapStore } from './store.js';
@@ -34,7 +34,7 @@ export function CanYouHelp({
   const [items, setItems] = useState<AskHelpItem[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   /** What an answer did, per ask id — the item leaves the list on the next read. */
-  const [done, setDone] = useState<Record<string, string>>({});
+  const [done, setDone] = useState<Record<string, ReactNode>>({});
   useEffect(() => {
     let live = true;
     api
@@ -238,7 +238,7 @@ function QuestionEntry({
   open: boolean;
   onToggle: () => void;
   onOpenDoc: (path: string) => void;
-  onDone: (msg: string) => void;
+  onDone: (msg: ReactNode) => void;
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -249,8 +249,19 @@ function QuestionEntry({
     setBusy(true);
     setError(null);
     try {
-      await api.answerWikiQuestion(q.mapId, q.id, { action, text: text.trim() || undefined });
-      onDone(action === 'answered' ? `Thanks, answered: “${label.slice(0, 50)}”` : 'Thanks. The editors of this map will ask somebody else.');
+      await api.answerWikiQuestion(q.mapId, q.id, { action, text: text.trim() || undefined, question: q.question });
+      onDone(
+        action === 'answered' ? (
+          <>
+            Thanks, answered: “{label.slice(0, 50)}”. The page changes once an editor approves it.{' '}
+            <button type="button" onClick={() => onOpenDoc(q.docPath)} style={linkStyle}>
+              See the change on the page
+            </button>
+          </>
+        ) : (
+          'Thanks. The editors of this map will ask somebody else.'
+        ),
+      );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not send the answer');
       setBusy(false);

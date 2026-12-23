@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchWikiQuestions, parseWikiQuestions } from '../wikiQuestions.js';
+import { matchWikiQuestions, parseWikiQuestions, sameWikiQuestion } from '../wikiQuestions.js';
 
 const questions = (text: string) => parseWikiQuestions(text).map((q) => q.question);
 
@@ -66,4 +66,16 @@ describe('matchWikiQuestions', () => {
     expect(ids([k('1', 'Who has the key?', { closed: true })], [at('Who has the key?', 'docs/b.md')])).toEqual([null]);
     expect(ids([k('1', 'Who has the key?', { closed: true })], [at('Who has the key?')])).toEqual(['1']);
   });
+});
+
+describe('sameWikiQuestion', () => {
+  it.each([
+    ['Is the address of the north office right?', 'is the address of the  North Office right', true],
+    ['Send an e-mail?\n- to Rita', 'Send an email? To Rita', true],
+    ['Is the address of the north office right?', 'Is the address of the south office right?', false],
+    ['Who has the key?', 'Who has the keys?', false],
+    ['Is it 1.5 m?', 'Is it 15 m?', false],
+    ['Is it -5 degrees?', 'Is it 5 degrees?', false],
+    ['Is it €5?', 'Is it $5?', false],
+  ])('%j and %j: %s', (a, b, same) => expect(sameWikiQuestion(a, b)).toBe(same));
 });

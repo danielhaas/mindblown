@@ -13,9 +13,13 @@
  *             after that new questions go out by themselves.
  *   ask     — "Can you help?" in the wiki and the person's digest
  *             (services/digestMail), WIKI_QUESTIONS_PER_PERSON at a time.
- *   answer  — kept with name and time. "I don't know" and "ask somebody
- *             else" hand the question back to the editors; that person is
- *             not asked again.
+ *   answer  — kept with name, time and the wording it was given to. When
+ *             the question reads differently later, it is asked again. "I don't
+ *             know" and "ask somebody else" hand the question back to the
+ *             editors; that person is not asked again.
+ *   change  — the AI drafts what the answer changes on the page
+ *             (services/wikiAnswers); an editor approves, edits or drops
+ *             it. Approving saves the page as its own save does.
  *
  * Questions for people: they live apart from the asks inbox, so they block
  * no ticket and the fleet neither sees nor answers them.
@@ -23,20 +27,23 @@
  * Who can't open a page never gets its questions. That is asked again on
  * every read, not only when the person is chosen.
  */
+import { randomUUID } from 'node:crypto';
 import {
-  buildWiki,
-  isWikiPagePath,
   knowsAboutSignals,
   matchMember,
   matchWikiQuestions,
   parseWikiQuestions,
+  sameWikiQuestion,
   suggestAnswerers,
+  wikiAnswerDescription,
   wikiTitle,
   WIKI_ANSWER_MAX,
   WIKI_QUESTIONS_PER_PERSON,
   type AttributionSignal,
   type PersonProfile,
   type RoutingMember,
+  type WikiAnswerDecision,
+  type WikiAnswerDecisionInput,
   type WikiQuestion,
   type WikiQuestionAnswerInput,
   type WikiQuestionForMe,
@@ -47,11 +54,14 @@ import { isFleetUser } from '../db/fleets.js';
 import * as peopleDb from '../db/people.js';
 import * as permDb from '../db/permissions.js';
 import * as questionsDb from '../db/wikiQuestions.js';
+import type { StoredAnswerChange } from '../db/schema.js';
 import { broadcast } from '../ws.js';
-import { forgetRepoTree, gateFor, hiddenReasons, listRepoDocs, readListedDocTexts, snapshot } from './repoDocs.js';
+import { forgetRepoTree, gateFor, hiddenReasons, readRepoDoc, RepoDocsError, snapshot } from './repoDocs.js';
+import { changeView, currentChange, draftWikiAnswer, newAnswerChange, readWikiPages, wasCutOff } from './wikiAnswers.js';
+import { saveWikiEdit } from './wikiEdits.js';
 
 export class WikiQuestionError extends Error {
-  constructor(readonly status: 400 | 403 | 404 | 409, readonly code: 'VALIDATION_ERROR' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT', message: string) {
+  constructor(readonly status: 400 | 403 | 404 | 409 | RepoDocsError['status'], readonly code: 'VALIDATION_ERROR' | 'FORBIDDEN' | 'NOT_FOUND' | 'CONFLICT' | RepoDocsError['code'], message: string) {
     super(message);
   }
 }
@@ -97,17 +107,17 @@ async function suggester(mapId: string, paths: Iterable<string>) {
 async function collectNow(mapId: string): Promise<number | null> {
   if (!(await questionsDb.questionMap(mapId))?.on) return null;
   forgetRepoTree(mapId);
-  const { docs, truncated } = await listRepoDocs(mapId);
-  const { overview } = buildWiki(docs.map((d) => ({ path: d.path, text: null })));
-  const pages = docs.filter((d) => isWikiPagePath(d.path) || d.path === overview);
-  const texts = await readListedDocTexts(mapId, pages);
+  const { pages, texts, truncated } = await readWikiPages(mapId);
   const found = pages.flatMap((d) => parseWikiQuestions(texts.get(d.path) ?? '').map((q, position) => ({ ...q, docPath: d.path, position })));
   const listed = new Set(pages.map((d) => d.path));
+  const shas = new Map(pages.map((d) => [d.path, d.sha]));
   /** Its page was read, or is gone: a question not found there is gone too. */
   const settled = (path: string) => (listed.has(path) ? typeof texts.get(path) === 'string' : !truncated);
   const asking = found.map((q) => q.docPath);
   const [{ members, suggest }, hidden] = await Promise.all([suggester(mapId, asking), hiddenFromReaders(mapId, asking)]);
   const permission = new Map(members.map((m) => [m.userId, m.permission]));
+  const redraft = await newAnswerChange(mapId);
+  const toDraft: Array<{ id: string; changeId: string }> = [];
 
   const maps = await questionsDb.locked(async (tx) => {
     // Switched off while the pages were read: nothing is kept.
@@ -130,9 +140,23 @@ async function collectNow(mapId: string): Promise<number | null> {
       if (row.question !== q.question) set.question = q.question;
       if (row.position !== q.position) set.position = q.position;
       if (row.closed) Object.assign(set, { closedAt: null, ...(row.answeredAt ? {} : { askedAt: null }) });
+      // It reads differently now: the answer was given to another question.
+      const again = row.answeredAt !== null && !sameWikiQuestion(row.answeredQuestion ?? row.question, q.question);
+      if (again) Object.assign(set, questionsDb.askAgain(row));
+      else if (row.answeredAt && row.answerChange) {
+        const c = row.answerChange;
+        // Its answer was written into the page once; put back, an editor looks.
+        if (row.closed && c.state === 'saved') set.answerChange = null;
+        // The page is another one than the draft was made from.
+        else if (wasCutOff(c) ? c.state === 'drafting' : c.state === 'ready' && (c.base?.path !== q.docPath || c.base.sha !== shas.get(q.docPath))) {
+          const next = { ...redraft, id: randomUUID() };
+          set.answerChange = next;
+          if (next.state === 'drafting') toDraft.push({ id: row.id, changeId: next.id });
+        }
+      }
       // Left the map, or can't open the page any more: somebody else is asked.
       const may = row.userId ? permission.get(row.userId) : undefined;
-      if (row.userId && !row.answeredAt && !(may && canOpen(may, noReaders))) {
+      if (row.userId && (!row.answeredAt || again) && !(may && canOpen(may, noReaders))) {
         const person = suggest(q, noReaders, row.declines.map((d) => d.userId));
         Object.assign(set, { userId: person?.userId ?? null, why: person?.why ?? null, askedAt: null, notifiedAt: null });
       }
@@ -152,6 +176,7 @@ async function collectNow(mapId: string): Promise<number | null> {
   });
   if (maps === null) return null;
   changed(maps);
+  for (const d of toDraft) draftWikiAnswer(mapId, d.id, d.changeId);
   return found.length;
 }
 
@@ -185,7 +210,7 @@ export async function runWikiQuestions(): Promise<{ maps: number; errors: string
 
 // ── Read ─────────────────────────────────────────────────────────
 
-function toView(r: questionsDb.NamedRow, sent: boolean, editor: boolean, hidden: boolean): WikiQuestion {
+function toView(r: questionsDb.NamedRow, sent: boolean, editor: boolean, hidden: boolean, change: StoredAnswerChange | null = null, mine = false): WikiQuestion {
   const state = r.answeredAt ? 'answered' : !sent ? 'held' : r.askedAt ? 'asked' : 'waiting';
   return {
     id: r.id,
@@ -204,15 +229,17 @@ function toView(r: questionsDb.NamedRow, sent: boolean, editor: boolean, hidden:
           needsPerson: !r.answeredAt && !r.userId && r.returnedAt !== null,
           hiddenFromReaders: hidden,
           answer: r.answeredAt ? { text: r.answer ?? '', by: r.answeredByName } : null,
+          earlier: r.earlierAnswers,
         }
       : {}),
+    ...(r.answeredAt && (editor || (mine && change)) ? { change: change && changeView(change, editor) } : {}),
   };
 }
 
 /**
  * The map's questions for this person (the caller checked view): an editor
  * gets all with their answers; others the asked ones on pages they can open,
- * without the answers. Not sent off yet: map admins only.
+ * without the answers (of their own, what it changes on the page). Not sent off yet: map admins only.
  */
 export async function listWikiQuestions(mapId: string, userId: string): Promise<WikiQuestionList> {
   const map = await questionsDb.questionMap(mapId);
@@ -223,7 +250,7 @@ export async function listWikiQuestions(mapId: string, userId: string): Promise<
   if (!map.sentAt && !permDb.hasPermission(perm, 'admin')) return { on: true, sentAt, items: [], people: [] };
   const rows = await questionsDb.currentQuestions(mapId);
   const hidden = await hiddenFromReaders(mapId, rows.map((r) => r.docPath));
-  const items = rows.map((r) => toView(r, map.sentAt !== null, editor, hidden.has(r.docPath)));
+  const items = await Promise.all(rows.map(async (r) => toView(r, map.sentAt !== null, editor, hidden.has(r.docPath), await currentChange(mapId, r.answerChange), r.answeredBy === userId)));
   return {
     on: true,
     sentAt,
@@ -285,6 +312,16 @@ export async function wikiQuestionsReturned(userId: string, mapIds: string[], si
   return out;
 }
 
+/** For an editor's digest: answers of others since `since` whose change to the page waits for an editor, by map. */
+export async function wikiAnswersToSettle(userId: string, mapIds: string[], since: Date): Promise<Array<{ mapId: string; count: number }>> {
+  const out: Array<{ mapId: string; count: number }> = [];
+  for (const mapId of mapIds) {
+    const count = (await questionsDb.answersToSettle(mapId, since)).filter((q) => q.answeredBy !== userId).length;
+    if (count > 0 && permDb.hasPermission(await permDb.getPermission(mapId, userId), 'edit')) out.push({ mapId, count });
+  }
+  return out;
+}
+
 // ── Act ──────────────────────────────────────────────────────────
 
 async function requirePerson(userId: string): Promise<void> {
@@ -337,13 +374,15 @@ export async function setWikiQuestionPerson(mapId: string, id: string, userId: s
     const { row, sent } = await questionOf(mapId, id, tx);
     // On another page since: what readers may see there was not asked.
     if ((!sent && !admin) || row.docPath !== docPath) throw notFound();
-    if (row.answeredAt) throw new WikiQuestionError(409, 'CONFLICT', 'This question is answered already');
+    if (row.answeredAt && !row.answerChange?.unclear) throw new WikiQuestionError(409, 'CONFLICT', 'This question is answered already');
     if (member) {
       if (!canOpen(member.permission, hidden)) throw new WikiQuestionError(400, 'VALIDATION_ERROR', `${member.name} can't open this page: it is hidden from people who can only view the map`);
       if (row.declines.some((d) => d.userId === member.userId)) throw new WikiQuestionError(400, 'VALIDATION_ERROR', `${member.name} was asked already and could not answer`);
     }
     const next = member?.userId ?? null;
-    await questionsDb.updateQuestion(tx, id, next === row.userId ? { why: null, returnedAt: null } : { userId: next, why: null, returnedAt: null, askedAt: null, notifiedAt: null });
+    // The answer did not settle it: it stays beside the question, which is asked again.
+    if (row.answeredAt) await questionsDb.updateQuestion(tx, id, { ...questionsDb.askAgain(row), userId: next, why: null, returnedAt: null });
+    else await questionsDb.updateQuestion(tx, id, next === row.userId ? { why: null, returnedAt: null } : { userId: next, why: null, returnedAt: null, askedAt: null, notifiedAt: null });
     const maps = await questionsDb.fillPlaces(tx);
     return { maps, view: toView((await questionsDb.getQuestion(mapId, id, tx))!, sent, true, hidden) };
   });
@@ -360,6 +399,7 @@ export async function answerWikiQuestion(mapId: string, id: string, userId: stri
   if (action !== 'answered' && action !== 'dont_know' && action !== 'ask_else') throw new WikiQuestionError(400, 'VALIDATION_ERROR', 'action must be answered, dont_know or ask_else');
   if (input.text !== undefined && typeof input.text !== 'string') throw new WikiQuestionError(400, 'VALIDATION_ERROR', 'text must be a string');
   const text = input.text?.trim() ?? '';
+  if (input.question !== undefined && typeof input.question !== 'string') throw new WikiQuestionError(400, 'VALIDATION_ERROR', 'question must be a string');
   if (action === 'answered' && !text) throw new WikiQuestionError(400, 'VALIDATION_ERROR', 'The answer has no text');
   if (text.length > WIKI_ANSWER_MAX) throw new WikiQuestionError(400, 'VALIDATION_ERROR', `At most ${WIKI_ANSWER_MAX} characters`);
   await requirePerson(userId);
@@ -367,13 +407,15 @@ export async function answerWikiQuestion(mapId: string, id: string, userId: stri
   const before = (await questionOf(mapId, id)).row;
   const opens = (await openable(userId, [before])).length > 0;
   const me = { userId, name: (await routesDb.getUserBrief(userId))?.name.trim() ?? '' };
+  const change = await newAnswerChange(mapId);
 
   const maps = await questionsDb.locked(async (tx) => {
     const { row, sent } = await questionOf(mapId, id, tx);
     const mine = row.userId === userId && row.askedAt !== null;
     if (!sent || (!editor && !(mine && opens && row.docPath === before.docPath))) throw notFound();
     if (row.answeredAt) throw new WikiQuestionError(409, 'CONFLICT', `${row.answeredByName ?? 'Somebody'} answered this question already`);
-    if (action === 'answered') await questionsDb.saveAnswer(tx, id, me, text);
+    if (input.question !== undefined && !sameWikiQuestion(input.question, row.question)) throw new WikiQuestionError(409, 'CONFLICT', `The question changed. It reads now: ${row.question}`);
+    if (action === 'answered') await questionsDb.saveAnswer(tx, id, me, text, change);
     else {
       if (!mine && row.userId !== null) throw new WikiQuestionError(400, 'VALIDATION_ERROR', `This question is asked of ${row.userName}, not of you`);
       await questionsDb.saveDecline(tx, row, { ...me, kind: action, note: text || null, at: new Date().toISOString() });
@@ -381,5 +423,77 @@ export async function answerWikiQuestion(mapId: string, id: string, userId: stri
     return questionsDb.fillPlaces(tx);
   });
   changed([mapId, ...maps]);
+  if (action === 'answered' && change.state === 'drafting') draftWikiAnswer(mapId, id, change.id);
   return { state: action === 'answered' ? 'answered' : 'returned' };
+}
+
+/**
+ * An editor decides what an answer changes on its page (the caller checked
+ * edit). `webSession` as for saveWikiEdit: without one, an approved change
+ * waits for a person like every edit of an agent.
+ */
+export async function decideWikiAnswer(mapId: string, id: string, by: { userId: string; webSession: boolean }, input: Partial<WikiAnswerDecisionInput>): Promise<WikiAnswerDecision> {
+  const { action, changeId, text } = input;
+  if (action !== 'approve' && action !== 'drop' && action !== 'redraft') throw new WikiQuestionError(400, 'VALIDATION_ERROR', 'action must be approve, drop or redraft');
+  if (action !== 'redraft' && (typeof changeId !== 'string' || !changeId)) throw new WikiQuestionError(400, 'VALIDATION_ERROR', 'changeId is required: the draft you read');
+  if (text !== undefined && (action !== 'approve' || typeof text !== 'string' || !text.trim())) throw new WikiQuestionError(400, 'VALIDATION_ERROR', 'text is the whole new page, for approve only');
+  await requirePerson(by.userId);
+  const { row } = await questionOf(mapId, id);
+  const stored = row.answerChange;
+  if (!row.answeredAt) throw new WikiQuestionError(409, 'CONFLICT', 'This question is not answered');
+  const now = await currentChange(mapId, stored);
+
+  /** Makes the draft from the page as it is now. */
+  const draftAgain = async (): Promise<StoredAnswerChange> => {
+    const next = await newAnswerChange(mapId);
+    const taken = stored ? await questionsDb.moveChange(id, stored.id, [stored.state], next) : await questionsDb.firstChange(id, next);
+    if (!taken) throw new WikiQuestionError(409, 'CONFLICT', 'Somebody else was faster. Look at the question again.');
+    changed([mapId]);
+    if (next.state === 'drafting') draftWikiAnswer(mapId, id, next.id);
+    return next;
+  };
+  if (action === 'redraft') {
+    if (now && (now.state === 'drafting' || now.state === 'saving' || now.state === 'saved')) throw new WikiQuestionError(409, 'CONFLICT', now.state === 'drafting' ? 'The draft is being made' : 'This change was approved already');
+    const next = await draftAgain();
+    if (next.state !== 'drafting') throw new WikiQuestionError(409, 'CONFLICT', next.reason ?? 'There is no draft');
+    return { state: 'drafting', reason: null, pr: null };
+  }
+
+  const stale = () => new WikiQuestionError(409, 'CONFLICT', 'This draft is not the current one any more. Read the change again.');
+  if (!stored || !now || now.id !== changeId || (now.state !== 'ready' && !(action === 'drop' && now.state === 'by_hand'))) throw stale();
+  const at = new Date().toISOString();
+  if (action === 'drop') {
+    if (!(await questionsDb.moveChange(id, stored.id, [stored.state], { ...now, state: 'dropped', reason: null, at, text: null }))) throw stale();
+    changed([mapId]);
+    return { state: 'dropped', reason: null, pr: null };
+  }
+
+  const pageChanged = async (): Promise<never> => {
+    await draftAgain();
+    throw new WikiQuestionError(409, 'CONFLICT', 'The page changed in the meantime. Nothing was saved, and the change is drafted again from the new text.');
+  };
+  const refused = (err: unknown) => (err instanceof RepoDocsError ? new WikiQuestionError(err.status, err.code, err.message) : err);
+  forgetRepoTree(mapId);
+  const page = await readRepoDoc(mapId, row.docPath).catch((err) => {
+    throw refused(err);
+  });
+  if (row.docPath !== now.base!.path || page.sha !== now.base!.sha) return pageChanged();
+  if (!(await questionsDb.moveChange(id, stored.id, ['ready'], { ...stored, state: 'saving', at }))) throw stale();
+  const after = text ?? now.text!;
+  const { title, body } = wikiAnswerDescription({ path: page.path, question: row.answeredQuestion ?? row.question, answer: row.answer ?? '', by: row.answeredByName, at: row.answeredAt.toISOString() });
+  let saved: Awaited<ReturnType<typeof saveWikiEdit>>;
+  try {
+    saved = await saveWikiEdit(mapId, { path: page.path, text: after, baseSha: page.sha, message: `${title}\n\n${body}`, note: body }, by);
+  } catch (err) {
+    await questionsDb.moveChange(id, stored.id, ['saving'], stored);
+    if (err instanceof RepoDocsError && err.code === 'CONFLICT') return pageChanged();
+    changed([mapId]);
+    throw refused(err);
+  }
+  const reason = saved.live ? null : saved.reason ?? 'it waits for a person';
+  // Live, and off the page: the question is closed. The next reading of the pages would find the same.
+  const settled = saved.live && !parseWikiQuestions(after).some((q) => sameWikiQuestion(q.question, row.question));
+  await questionsDb.moveChange(id, stored.id, ['saving'], { ...stored, state: 'saved', at: new Date().toISOString(), reason, text: null, pr: saved.pullRequest }, settled ? { closedAt: new Date() } : {});
+  changed([mapId]);
+  return { state: saved.live ? 'live' : 'waiting', reason, pr: saved.pullRequest };
 }

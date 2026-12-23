@@ -78,7 +78,9 @@
  * about this page" at the foot of a page (WikiDecisions.tsx).
  *
  * A question under "To confirm" says who was asked and since when; editors
- * get the answers and "Questions on pages" under More (WikiQuestions.tsx).
+ * get the answers, approve what each changes on its page
+ * (WikiAnswerChange.tsx), and have "Questions on pages" under More
+ * (WikiQuestions.tsx).
  *
  * Freshness (Wiki 5/5): the doc-drift sweep's stored runs say which pages
  * contradict the code (core wikiFreshness.ts) — a flagged page shows "May
@@ -157,7 +159,7 @@ import { useIsMapAdmin } from './SetupView.js';
 import { ReaderVisibilityPanel } from './ReaderVisibilityPanel.js';
 import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, useDecidedSinceLastVisit, type ProposalsPaneState } from './WikiProposals.js';
 import { CanYouHelp } from './CanYouHelp.js';
-import { QuestionNote, questionOfItem, useWikiQuestions, WikiQuestionsPane } from './WikiQuestions.js';
+import { needsEditor, QuestionNote, questionOfItem, useWikiQuestions, WikiQuestionsPane } from './WikiQuestions.js';
 import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
 import { PeoplePane } from './WikiPeople.js';
 import { mapTopicStore, TopicSelect, WikiTopicsPane } from './WikiTopics.js';
@@ -514,6 +516,27 @@ export function DocsView() {
     setProposed(null);
     setRestored(false);
   };
+
+  /** "Edit page" from somewhere else: the editor opens once the page is read. */
+  const editWanted = useRef<string | null>(null);
+  const editPage = (path: string) => {
+    if (edit && !leaveEdit()) return;
+    if (doc?.path === path) {
+      // Read already: only what covers it closes.
+      void openFromAsk(path, null);
+      startEdit();
+      return;
+    }
+    editWanted.current = path;
+    select(path);
+  };
+  useEffect(() => {
+    if (!doc || editWanted.current === null) return;
+    const wanted = editWanted.current === doc.path;
+    editWanted.current = null;
+    if (wanted && canEdit && doc.utf8 !== false) startEdit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc]);
 
   /** The editor on a page that isn't there yet. The page read before stays selected: Cancel goes back to it. */
   const startNewPage = (title: string, path: string, topicId: string | null) => {
@@ -1139,6 +1162,9 @@ export function DocsView() {
     openProposals: openParagraphProposals,
     questions: questionList?.items ?? [],
     openQuestions: canEdit ? () => openQuestions() : undefined,
+    answerActions: mapId
+      ? { mapId, noAi, pageTitle: (path: string) => titles.get(path) ?? path, onOpenDoc: (path: string) => void openFromAsk(path, null), onEditPage: editPage, onChanged: reloadQuestions }
+      : undefined,
   };
   const live = useRef(liveNow);
   live.current = liveNow;
@@ -1341,8 +1367,8 @@ export function DocsView() {
     setSidePane('questions');
     bodyRef.current?.scrollTo({ top: 0 });
   };
-  /** What an editor has to do there: send the first ones off, or name somebody who knows. */
-  const questionsToSettle = (questionList?.items ?? []).filter((q) => q.state === 'held' || q.needsPerson).length;
+  /** What an editor has to do there: send the first ones off, name somebody who knows, or bring an answer into its page. */
+  const questionsToSettle = (questionList?.items ?? []).filter((q) => q.state === 'held' || q.needsPerson || needsEditor(q)).length;
   const questionsSection = canEdit && asksQuestions && (
     <nav aria-label="Questions on pages" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
       <button
@@ -1484,12 +1510,12 @@ export function DocsView() {
       ),
       // A question under "To confirm": who was asked, since when.
       li: ({ node, children, ...props }) => {
-        const { doc, questions, openQuestions } = live.current;
+        const { doc, questions, openQuestions, answerActions } = live.current;
         const question = doc ? questionOfItem(questions, doc.path, node) : null;
         return (
           <li {...props}>
             {children}
-            {question && <QuestionNote question={question} onManage={openQuestions} />}
+            {question && <QuestionNote question={question} onManage={openQuestions} actions={answerActions} />}
           </li>
         );
       },
@@ -2092,6 +2118,8 @@ export function DocsView() {
               isAdmin={isAdmin}
               pageTitle={(path) => titles.get(path) ?? path}
               onOpenDoc={(path) => void openFromAsk(path, null)}
+              onEditPage={editPage}
+              noAi={noAi}
               onChanged={reloadQuestions}
               onBack={() => setSidePane(null)}
             />

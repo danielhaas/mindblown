@@ -64,7 +64,7 @@ import {
   type WikiTopic,
   type WikiTopicSuggestion,
 } from '@mindblown/core';
-import type { ProposeDocEditInput, ProposeDocEditResult, RepoDocsList } from '@mindblown/tool-kit';
+import type { ProposeDocEditResult, RepoDocsList } from '@mindblown/tool-kit';
 import { db as pg } from '../db/connection.js';
 import { maps } from '../db/schema.js';
 import * as db from '../db/wikiTopics.js';
@@ -74,7 +74,7 @@ import type { ChatProvider } from '../ai/providers/types.js';
 import { broadcast } from '../ws.js';
 import { readable } from './products.js';
 import { isReader } from './readerVisibility.js';
-import { listRepoDocs, proposeRepoDocEdit, readListedDocTexts, readRepoDoc, RepoDocsError } from './repoDocs.js';
+import { listRepoDocs, proposeRepoDocEdit, readListedDocTexts, readRepoDoc, RepoDocsError, type WikiEditInput } from './repoDocs.js';
 import { defaultLabel, LABEL_MAX } from './wikiBookmarks.js';
 import { mainPagesFor } from './wikiMainPages.js';
 import { sharedTopicsForOwner, sharedTopicsOnMap, topicsForAi } from './wikiTopicSharing.js';
@@ -379,7 +379,7 @@ export async function setWikiPageTopic(mapId: string, userId: string, input: { p
 }
 
 /** `proposeRepoDocEdit`; a new page's topic is checked before, as `userId` gets it, and stored after its pull request is open. */
-export async function proposeDocWithTopic(mapId: string, input: ProposeDocEditInput, userId: string, proposedBy: string): Promise<ProposeDocEditResult> {
+export async function proposeDocWithTopic(mapId: string, input: WikiEditInput, userId: string, proposedBy: string): Promise<ProposeDocEditResult> {
   const { topicId, ...edit } = input;
   if (edit.baseSha !== null) {
     if (topicId) throw invalid('topicId is for a new page (baseSha: null); an existing page has its topic changed directly');

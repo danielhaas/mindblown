@@ -12,14 +12,14 @@
  */
 import { eq } from 'drizzle-orm';
 import { wikiEditHold, wikiTitle, type DocChangeStatus } from '@mindblown/core';
-import type { ProposeDocEditInput, ProposeDocEditResult } from '@mindblown/tool-kit';
+import type { ProposeDocEditResult } from '@mindblown/tool-kit';
 import * as docChangesDb from '../db/docChanges.js';
 import { db } from '../db/connection.js';
 import { isFleetUser } from '../db/fleets.js';
 import { maps } from '../db/schema.js';
 import { broadcast } from '../ws.js';
 import { tryMerge, type MergeTry } from './askDocs.js';
-import { proposerName } from './repoDocs.js';
+import { proposerName, type WikiEditInput } from './repoDocs.js';
 import { proposeDocWithTopic } from './wikiTopics.js';
 
 /** Waits between the tries when the forge says "try again": a new PR is not mergeable in its first moment. */
@@ -39,7 +39,7 @@ async function mergeNow(mapId: string, prNumber: number, headSha: string): Promi
  * Save a page for `userId`. `webSession`: the request came from a person's
  * browser session, as the server authenticated it; a fleet user's never counts.
  */
-export async function saveWikiEdit(mapId: string, input: ProposeDocEditInput, by: { userId: string; webSession: boolean }): Promise<ProposeDocEditResult> {
+export async function saveWikiEdit(mapId: string, input: WikiEditInput, by: { userId: string; webSession: boolean }): Promise<ProposeDocEditResult> {
   const byPerson = by.webSession && !(await isFleetUser(by.userId));
   const res = await proposeDocWithTopic(mapId, input, by.userId, await proposerName(by.userId));
   const [map] = await db.select({ needsApproval: maps.wikiEditsNeedApproval }).from(maps).where(eq(maps.id, mapId));

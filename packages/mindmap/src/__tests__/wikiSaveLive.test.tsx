@@ -231,3 +231,24 @@ it('"Ask people the open questions on pages": off by default; on, the page shows
   expect(await screen.findByRole('heading', { name: 'Questions on pages' })).toBeTruthy();
   expect(screen.getByTestId('wiki-question-row').textContent).toContain('Who pays?');
 });
+
+it('an answer without a draft: "Edit page" opens the editor, from the question and from the list', async () => {
+  const change = { id: 'c1', state: 'by_hand', lines: [], reason: 'This map uses no AI, so an editor puts the answer in.', unclear: false };
+  const item = { id: 'q1', mapId: 'm1', docPath: 'docs/servers.md', section: 'To confirm', question: 'Who pays?', state: 'answered', person: null, askedAt: null, answeredAt: '2026-12-21T08:00:00Z', declines: [], earlier: [], answer: { text: 'Rita', by: 'Rita' }, change };
+  m.listWikiQuestions.mockReset().mockResolvedValue({ on: true, sentAt: '2026-12-20T08:00:00Z', items: [item], people: [] });
+  files['docs/servers.md'] = '# Servers\n\nOld text.\n\n## To confirm\n\n- Who pays?';
+  files['docs/other.md'] = '# Other\n\nHello.';
+  useMindmapStore.setState((s) => ({ currentMap: { ...s.currentMap!, askWikiQuestions: true } }));
+  render(<DocsView />);
+  const note = await screen.findByTestId('wiki-question-note');
+  fireEvent.click(within(note).getByRole('button', { name: 'Edit page' }));
+  const value = () => (screen.getAllByRole('textbox').find((b) => b.tagName === 'TEXTAREA') as HTMLTextAreaElement | undefined)?.value;
+  await waitFor(() => expect(value()).toContain('- Who pays?'));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Other' }));
+  await screen.findByText('Hello.');
+  fireEvent.click(await screen.findByRole('button', { name: /Questions on pages/, hidden: true }));
+  fireEvent.click(within(await screen.findByTestId('wiki-question-row')).getByRole('button', { name: 'Edit page' }));
+  await waitFor(() => expect(value()).toContain('- Who pays?'));
+});

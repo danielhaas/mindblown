@@ -15,7 +15,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { getTableColumns } from 'drizzle-orm';
-import type { WikiQuestionDecline, ProductAskSource, WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
+import type { EarlierWikiAnswer, WikiAnswerChange, WikiQuestionDecline, ProductAskSource, WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
 
 // ── Users ──────────────────────────────────────────────────────────
 
@@ -1836,6 +1836,19 @@ export const proposalSupporters = pgTable(
   (t) => [primaryKey({ columns: [t.nodeId, t.userId] })],
 );
 
+/** What an answer does to its page (services/wikiAnswers.ts). `reason` null while `saved` = live. */
+export interface StoredAnswerChange extends Pick<WikiAnswerChange, 'id' | 'state' | 'lines' | 'reason'> {
+  /** In this state since: a draft or a save a restart cut off shows by it. */
+  at: string;
+  unclear: boolean;
+  /** The page it was drafted from; null without a draft. */
+  base: { path: string; sha: string } | null;
+  text: string | null;
+  already: string | null;
+  elsewhere: string[];
+  pr: { number: number; url: string } | null;
+}
+
 // Open questions on wiki pages (services/wikiQuestions.ts): one row per list
 // item under "To confirm". For people only — apart from `asks`, so they never
 // block a ticket or reach the fleet. A row whose question left its page is
@@ -1859,6 +1872,9 @@ export const wikiQuestions = pgTable(
     answeredBy: uuid('answered_by').references(() => users.id, { onDelete: 'set null' }),
     answeredByName: text('answered_by_name'),
     answeredAt: timestamp('answered_at', { withTimezone: true }),
+    answeredQuestion: text('answered_question'), // the wording the answer was given to
+    answerChange: jsonb('answer_change').$type<StoredAnswerChange>(),
+    earlierAnswers: jsonb('earlier_answers').$type<EarlierWikiAnswer[]>().notNull().default([]), // given to another wording, or unclear and asked again
     closedAt: timestamp('closed_at', { withTimezone: true }), // gone from the page
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

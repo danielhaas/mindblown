@@ -461,6 +461,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     sendWikiQuestions: (mapId) => wikiQuestions.sendWikiQuestions(mapId, userId),
     setWikiQuestionPerson: async (mapId, questionId, input) => ({ question: await wikiQuestions.setWikiQuestionPerson(mapId, questionId, userId, input) }),
     answerWikiQuestion: (mapId, questionId, input) => wikiQuestions.answerWikiQuestion(mapId, questionId, userId, input),
+    // Not a read: the chat guard asks edit on the map. Approved by an agent, it waits for a person.
+    decideWikiAnswer: (mapId, questionId, input) => wikiQuestions.decideWikiAnswer(mapId, questionId, { userId, webSession: false }, input),
     listWikiBookmarks: (mapId) => wikiBookmarks.listWikiBookmarks(mapId, userId),
     bookmarkWikiPage: (mapId, input) => wikiBookmarks.addWikiBookmark(mapId, userId, input),
     removeWikiBookmark: (mapId, bookmarkId) => wikiBookmarks.removeWikiBookmark(mapId, userId, bookmarkId),

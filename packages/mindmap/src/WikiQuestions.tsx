@@ -3,7 +3,8 @@
  * services/wikiQuestions.ts):
  *
  *   The note  — at the question on its page: who was asked and since when;
- *               for editors also the answer, and who could not answer.
+ *               for editors also the answer, what it changes on the page
+ *               (WikiAnswerChange.tsx), and who could not answer.
  *   The pane  — "Questions on pages" under More, for editors: every question
  *               with the person asked, who can be changed there. A map admin
  *               sends the first collection off from here.
@@ -13,6 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { wikiQuestionKey, type WikiQuestion, type WikiQuestionList } from '@mindblown/core';
 import * as api from './api.js';
+import { AnswerChange, type AnswerChangeActions } from './WikiAnswerChange.js';
 
 const INK = '#1e293b';
 const MUTED = '#64748b';
@@ -90,6 +92,11 @@ function QuestionStatus({ q }: { q: WikiQuestion }) {
     <>
       <span style={{ color: MUTED }}>{statusLine(q)}</span>
       {q.answer && <span style={{ whiteSpace: 'pre-wrap', color: INK }}> {q.answer.text}</span>}
+      {q.earlier?.map((e) => (
+        <span key={e.at} style={{ display: 'block', color: MUTED, whiteSpace: 'pre-wrap' }}>
+          Earlier answer{e.by ? ` by ${e.by}` : ''}, {formatDay(e.at)}, to “{e.question}”: {e.text}
+        </span>
+      ))}
       {q.state !== 'answered' &&
         q.declines?.map((d) => (
           <span key={d.userId} style={{ display: 'block', color: q.needsPerson ? WARN : MUTED }}>
@@ -101,16 +108,20 @@ function QuestionStatus({ q }: { q: WikiQuestion }) {
   );
 }
 
+/** An answer whose change to the page an editor approves, or makes by hand. */
+export const needsEditor = (q: WikiQuestion): boolean => q.state === 'answered' && !!q.answer && (q.change?.state === 'ready' || q.change?.state === 'by_hand');
+
 /** Under the question on its page. */
-export function QuestionNote({ question: q, onManage }: { question: WikiQuestion; onManage?: () => void }) {
+export function QuestionNote({ question: q, onManage, actions }: { question: WikiQuestion; onManage?: () => void; actions?: AnswerChangeActions }) {
   return (
-    <div role="note" aria-label="Question status" data-testid="wiki-question-note" style={{ fontSize: 12, lineHeight: 1.5, margin: '2px 0 6px', paddingLeft: 8, borderLeft: `2px solid ${q.needsPerson ? WARN : HAIRLINE}` }}>
+    <div role="note" aria-label="Question status" data-testid="wiki-question-note" style={{ fontSize: 12, lineHeight: 1.5, margin: '2px 0 6px', paddingLeft: 8, borderLeft: `2px solid ${q.needsPerson || needsEditor(q) ? WARN : HAIRLINE}` }}>
       <QuestionStatus q={q} />
-      {onManage && q.state !== 'answered' && (
+      {onManage && (q.state !== 'answered' || q.change?.unclear) && (
         <button type="button" onClick={onManage} style={{ ...linkStyle, marginLeft: 6 }}>
-          {q.state === 'held' ? 'Review' : 'Change person'}
+          {q.state === 'held' ? 'Review' : q.state === 'answered' ? 'Ask again' : 'Change person'}
         </button>
       )}
+      {actions && <AnswerChange question={q} {...actions} />}
     </div>
   );
 }
@@ -122,6 +133,8 @@ export function WikiQuestionsPane({
   isAdmin,
   pageTitle,
   onOpenDoc,
+  onEditPage,
+  noAi = false,
   onChanged,
   onBack,
 }: {
@@ -130,6 +143,8 @@ export function WikiQuestionsPane({
   isAdmin: boolean;
   pageTitle: (path: string) => string;
   onOpenDoc: (path: string) => void;
+  onEditPage: (path: string) => void;
+  noAi?: boolean;
   onChanged: () => Promise<void>;
   onBack: () => void;
 }) {
@@ -156,7 +171,7 @@ export function WikiQuestionsPane({
       </button>
       <h1 style={{ fontSize: 22, margin: '0 0 8px' }}>Questions on pages</h1>
       <p style={{ color: MUTED, margin: '0 0 14px' }}>
-        The list items under “To confirm”, “Open questions” or “Offene Fragen”. One person gets at most 3 at a time, in “Can you help?” and in their daily digest. The rest wait.
+        The list items under “To confirm”, “Open questions” or “Offene Fragen”. One person gets at most 3 at a time, in “Can you help?” and in their daily digest. The rest wait. An answer goes into its page once an editor approves the change.
       </p>
       {list && !list.sentAt && isAdmin && (
         <div role="status" style={{ padding: '10px 12px', marginBottom: 14, border: '1px solid #fde68a', borderRadius: 8, background: '#fffbeb' }}>
@@ -200,16 +215,22 @@ export function WikiQuestionsPane({
                       </span>
                     )}
                   </div>
-                  {q.state !== 'answered' && (
+                  <AnswerChange question={q} mapId={mapId} pageTitle={pageTitle} onOpenDoc={onOpenDoc} onEditPage={onEditPage} noAi={noAi} onChanged={onChanged} />
+                  {(q.state !== 'answered' || q.change?.unclear) && (
                     <label style={{ fontSize: 12, color: MUTED }}>
-                      Ask{' '}
+                      {q.state === 'answered' ? 'Ask again:' : 'Ask'}{' '}
                       <select
                         aria-label={`Who is asked: ${q.question.slice(0, 60)}`}
                         disabled={busy}
-                        value={q.person?.userId ?? ''}
+                        value={q.state === 'answered' ? 'choose' : (q.person?.userId ?? '')}
                         onChange={(e) => void run(() => api.setWikiQuestionPerson(mapId, q.id, e.target.value ? { to: e.target.value } : { anyone: true }))}
                         style={{ fontSize: 12, padding: '2px 4px', maxWidth: 260 }}
                       >
+                        {q.state === 'answered' && (
+                          <option value="choose" disabled>
+                            Choose who
+                          </option>
+                        )}
                         <option value="">Anyone who can edit this map</option>
                         {list!.people
                           .filter((p) => p.userId === q.person?.userId || (!(q.hiddenFromReaders && p.permission === 'view') && !q.declines?.some((d) => d.userId === p.userId)))
