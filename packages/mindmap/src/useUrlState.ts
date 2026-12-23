@@ -118,10 +118,7 @@ function applyPlace(state: UrlState): void {
 }
 
 /** Load the sprint/version lists a filter id has to be validated against. */
-async function loadScopeLists(): Promise<void> {
-  const s = useMindmapStore.getState();
-  await Promise.all([s.loadCycles(), s.loadVersions()]);
-}
+const loadScopeLists = (): Promise<void> => useMindmapStore.getState().loadScopeLists();
 
 export function useUrlState(): boolean {
   const user = useMindmapStore((s) => s.user);

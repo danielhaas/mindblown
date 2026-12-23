@@ -88,7 +88,10 @@ import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, us
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
+import { useAiCapabilities } from './aiCapabilities.js';
 import * as api from './api.js';
+import { forgetShowcase, readShowcase } from './openingShowcase.js';
+import { wikiShown } from './wikiStart.js';
 import {
   findDocPath,
   newDocPathProblem,
@@ -286,10 +289,8 @@ export function DocsView() {
   // The server decides in the end (the propose route needs edit).
   const canEdit = useCanEditMap();
   const isAdmin = useIsMapAdmin();
-  // "Ask about this project": only where the map's AI policy lets the chat run.
-  const [askOn, setAskOn] = useState(false);
-  /** The same for "Suggest topics". */
-  const [canSuggestTopics, setCanSuggestTopics] = useState(false);
+  // "Ask about this project" and "Suggest topics": only where the map's AI policy lets them run.
+  const { chat: askOn, structured: canSuggestTopics } = useAiCapabilities(mapId);
   /** The main pane shows "Docs written from questions" instead of the page (admins). */
   const [showChanges, setShowChanges] = useState(false);
   /** The main pane shows "What readers may see" (admins, Team onboarding 2/6). */
@@ -714,14 +715,13 @@ export function DocsView() {
     };
   }, [mapId]);
 
-  // The Tours list: the server holds a draft back from all but the admins —
-  // read again once the admin status settles. The open tour reports its own
+  // The Tours list: the server holds a draft back from all but the admins. The open tour reports its own
   // reloads (publish, quick build) through onLoaded.
   useEffect(() => {
     setShowcase(null);
     if (!mapId) return;
     let cancelled = false;
-    api.getShowcase(mapId).then(
+    readShowcase(mapId).then(
       (r) => {
         if (!cancelled) setShowcase(r);
       },
@@ -729,8 +729,9 @@ export function DocsView() {
     );
     return () => {
       cancelled = true;
+      forgetShowcase();
     };
-  }, [mapId, isAdmin]);
+  }, [mapId]);
 
   // First visit of an invited person (their welcome still up) to a map with
   // a published tour: the tour, not the README (pnpm, Keycloak, SQL).
@@ -746,21 +747,10 @@ export function DocsView() {
   }, [proposed, mapId]);
 
   useEffect(() => {
-    setAskOn(false);
-    setCanSuggestTopics(false);
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
     setShowPeople(false);
-    if (!mapId) return;
-    api.aiConfig(mapId).then(
-      (cfg) => {
-        if (mapRef.current !== mapId) return;
-        setAskOn(cfg.capabilities.chat);
-        setCanSuggestTopics(cfg.capabilities.structured);
-      },
-      () => {},
-    );
   }, [mapId]);
 
   useEffect(() => {
@@ -899,6 +889,12 @@ export function DocsView() {
     // `doc` is read only to skip a redundant fetch; it must not retrigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapId, selected, selectedSha, retry]);
+
+  // What the reader came for is on screen, or can't be: now the calls that waited for it (wikiStart.ts).
+  const pageShows = listError !== null || (list !== null && (!selectedSha || doc?.path === selected || docError !== null));
+  useEffect(() => {
+    if (pageShows) wikiShown();
+  }, [pageShows]);
 
   // A link to `other.md#section` lands on the section once the doc is in.
   useEffect(() => {

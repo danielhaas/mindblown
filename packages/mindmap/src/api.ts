@@ -96,6 +96,7 @@ import type { DocPrDecision, WaitingDocChange, WaitingDocPrList, WaitingDocText 
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
 import { exitViewAs, getViewAs, type ViewAsSession } from './viewAs.js';
+import { wikiOpening } from './wikiStart.js';
 
 // Empty = same origin. In dev, Vite proxies `/api` and `/ws` to the server
 // (see vite.config.ts); in production UI and API sit behind the same host
@@ -368,7 +369,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const viewAs = getViewAs() !== null;
   let res: Response;
   try {
-    res = await fetch(url, { ...init, headers });
+    // A write may have changed what a running read returns: the next read asks again.
+    res = await (isGet ? fetch(url, { ...init, headers }) : fetch(url, { ...init, headers }).finally(dropSharedReads));
   } catch (err) {
     // No response at all: serve the last copy of a read, read-only (#572).
     if (err instanceof TypeError) {
@@ -395,6 +397,34 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const data = await res.json();
   if (isGet && !viewAs) void saveResponse(url, data);
   return data;
+}
+
+/** Reads on their way, by path: who asks for the same thing meanwhile gets the same answer. */
+const running = new Map<string, Promise<unknown>>();
+
+/**
+ * From here on a read asks the server again instead of joining one already
+ * on its way. After every write, and when the server says something changed.
+ */
+export function dropSharedReads(): void {
+  running.clear();
+}
+
+/** A GET that several places ask for at the same time: sent once. Nothing is kept once it is answered or failed. */
+function sharedGet<T>(path: string, send: () => Promise<T> = () => request<T>(path)): Promise<T> {
+  const known = running.get(path);
+  if (known) return known as Promise<T>;
+  const read = send().finally(() => {
+    if (running.get(path) === read) running.delete(path);
+  });
+  running.set(path, read);
+  return read;
+}
+
+/** A GET the wiki's first page does not need: while the wiki opens, it is sent once the page shows (wikiStart.ts). */
+function laterGet<T>(path: string): Promise<T> {
+  const shown = wikiOpening();
+  return sharedGet<T>(path, shown ? () => shown.then(() => request<T>(path)) : undefined);
 }
 
 export class ApiError extends Error {
@@ -621,7 +651,7 @@ export interface MapMember {
  * candidate list without exposing the sharing surface.
  */
 export function fetchMapMembers(mapId: string): Promise<{ members: MapMember[] }> {
-  return request<{ members: MapMember[] }>(`/api/maps/${mapId}/members`);
+  return sharedGet<{ members: MapMember[] }>(`/api/maps/${mapId}/members`);
 }
 
 /** Onboarding 1/6: the role named to the invitee (display only) and a personal line for the mail. */
@@ -662,7 +692,7 @@ export interface MyMapAccess {
 }
 
 export function fetchMyMapAccess(mapId: string): Promise<MyMapAccess> {
-  return request<MyMapAccess>(`/api/maps/${mapId}/access`);
+  return sharedGet<MyMapAccess>(`/api/maps/${mapId}/access`);
 }
 
 export function markWelcomeSeen(mapId: string): Promise<void> {
@@ -1060,7 +1090,7 @@ export function ingestNewIssues(
 // ── Maps ─────────────────────────────────────────────────────────
 
 export function fetchMaps(): Promise<MapSummary[]> {
-  return request<MapSummary[]>('/api/maps');
+  return laterGet<MapSummary[]>('/api/maps');
 }
 
 export function fetchMap(
@@ -1076,12 +1106,12 @@ export function fetchMap(
   },
 ): Promise<MapDetail> {
   const q = opts?.omit?.length ? `?omit=${opts.omit.join(',')}` : '';
-  return request<MapDetail>(`/api/maps/${id}${q}`);
+  return laterGet<MapDetail>(`/api/maps/${id}${q}`);
 }
 
 /** In-progress leaves nobody is working on (core findStalled). */
 export function fetchStalled(mapId: string): Promise<{ stalled: StalledLeaf[] }> {
-  return request<{ stalled: StalledLeaf[] }>(`/api/maps/${mapId}/stalled`);
+  return laterGet<{ stalled: StalledLeaf[] }>(`/api/maps/${mapId}/stalled`);
 }
 
 export function fetchNode(mapId: string, nodeId: string): Promise<Node> {
@@ -1156,7 +1186,7 @@ export function startDocsFill(mapId: string): Promise<DocsFillStart> {
 
 /** The Wiki setup card (admin): every step before the map's wiki is ready for readers. */
 export function getWikiSetup(mapId: string): Promise<WikiSetupStatus> {
-  return request<WikiSetupStatus>(`/api/maps/${mapId}/wiki-setup`);
+  return laterGet<WikiSetupStatus>(`/api/maps/${mapId}/wiki-setup`);
 }
 
 /** The steps the owner does not want on this map. */
@@ -1801,7 +1831,7 @@ export function suggestAskAnswerers(mapId: string, askId: string): Promise<AskSu
 
 /** "Can you help?" in the wiki: the map's open asks routed to me or open to anyone. */
 export function fetchAsksForMe(mapId: string): Promise<{ items: AskHelpItem[] }> {
-  return request<{ items: AskHelpItem[] }>(`/api/maps/${mapId}/asks/for-me`);
+  return laterGet<{ items: AskHelpItem[] }>(`/api/maps/${mapId}/asks/for-me`);
 }
 
 /** Answer through the fleet (#480) — `askMapId` picks the row ('' = fleet-level). */
@@ -1838,7 +1868,7 @@ export function fetchApprovals(target: FleetTarget): Promise<PendingApprovalList
 
 /** Every ticket waiting for approval on a map the reader can view — the Approvals page. */
 export function fetchAllApprovals(productId?: string | null): Promise<PendingApprovalList> {
-  return request<PendingApprovalList>(`/api/approvals${productId ? `?productId=${encodeURIComponent(productId)}` : ''}`);
+  return laterGet<PendingApprovalList>(`/api/approvals${productId ? `?productId=${encodeURIComponent(productId)}` : ''}`);
 }
 
 export function approveTicket(mapId: string, nodeId: string, input: ApproveInput): Promise<ApprovalResponse> {
@@ -1853,7 +1883,7 @@ export function rejectTicket(mapId: string, nodeId: string, input: RejectInput):
 
 /** Proposals waiting for a decision on every map the reader can view, each with canDecide. */
 export function fetchOpenProposals(): Promise<OpenProposalList> {
-  return request<OpenProposalList>('/api/proposals');
+  return laterGet<OpenProposalList>('/api/proposals');
 }
 
 /** "Merge into…": the map's open tickets and other waiting proposals (edit). */
@@ -1870,7 +1900,7 @@ export function decideProposal(mapId: string, nodeId: string, input: DecidePropo
 
 /** Docs PRs waiting for a person on every map the reader can view, each with canDecide. */
 export function fetchWaitingDocPrs(): Promise<WaitingDocPrList> {
-  return request<WaitingDocPrList>('/api/doc-prs');
+  return laterGet<WaitingDocPrList>('/api/doc-prs');
 }
 
 /** Merge (as the map's automation) or close a waiting docs PR (edit; merging needs a web session). */
@@ -1880,7 +1910,7 @@ export function decideDocPr(mapId: string, prNumber: number, decision: 'merge' |
 
 /** One map's doc changes whose PR waits — the wiki's "a fix is waiting" marker (view). */
 export async function listWaitingDocChanges(mapId: string): Promise<WaitingDocChange[]> {
-  return (await request<{ items: WaitingDocChange[] }>(`/api/maps/${mapId}/docs/waiting-changes`)).items;
+  return (await laterGet<{ items: WaitingDocChange[] }>(`/api/maps/${mapId}/docs/waiting-changes`)).items;
 }
 
 /** The page's text in a wiki edit that is not live yet (edit). */
@@ -1898,7 +1928,7 @@ export function decideProposals(mapId: string, input: DecideProposalsInput): Pro
 /** Every proposal on the map, open or closed (view). */
 /** The wiki's Decisions page (Onboarding 4/6): what was decided, newest first — what this viewer may see (view). */
 export function listDecisions(mapId: string): Promise<DecisionList> {
-  return request<DecisionList>(`/api/maps/${mapId}/decisions`);
+  return laterGet<DecisionList>(`/api/maps/${mapId}/decisions`);
 }
 
 /** The wiki's People page (Onboarding 6/6): people with role, knows about, contributions; the fleet apart (view). */
@@ -1912,7 +1942,7 @@ export function setMyPeopleEntry(mapId: string, input: PersonProfileInput): Prom
 }
 
 export function listMapProposals(mapId: string): Promise<{ items: Proposal[] }> {
-  return request<{ items: Proposal[] }>(`/api/maps/${mapId}/proposals`);
+  return laterGet<{ items: Proposal[] }>(`/api/maps/${mapId}/proposals`);
 }
 
 /** One proposal with its comments (view). */
@@ -2226,7 +2256,7 @@ export function fetchSchedule(mapId: string): Promise<ScheduleResponse> {
 // ── Cycles / Sprints ────────────────────────────────────────────
 
 export function fetchCycles(mapId: string): Promise<Cycle[]> {
-  return request<Cycle[]>(`/api/cycles?mapId=${encodeURIComponent(mapId)}`);
+  return laterGet<Cycle[]>(`/api/cycles?mapId=${encodeURIComponent(mapId)}`);
 }
 
 export function createCycle(
@@ -2279,7 +2309,7 @@ export function rolloverCycle(fromId: string, toId: string): Promise<void> {
 // ── Versions ────────────────────────────────────────────────────
 
 export function fetchVersions(mapId: string): Promise<Version[]> {
-  return request<Version[]>(`/api/versions?mapId=${encodeURIComponent(mapId)}`);
+  return laterGet<Version[]>(`/api/versions?mapId=${encodeURIComponent(mapId)}`);
 }
 
 export interface CreateVersionFields {
@@ -2946,7 +2976,7 @@ export interface AiBackendHealth {
 }
 
 export function aiConfig(mapId?: string): Promise<AiConfigResponse> {
-  return request(mapId ? `/api/ai/config?mapId=${encodeURIComponent(mapId)}` : '/api/ai/config');
+  return sharedGet(mapId ? `/api/ai/config?mapId=${encodeURIComponent(mapId)}` : '/api/ai/config');
 }
 
 export function getAiProvider(): Promise<AiProviderSettings> {
@@ -3079,6 +3109,8 @@ async function* streamAnswer<E extends { type: string }>(path: string, body: unk
         try {
           const data = JSON.parse(line.slice(6));
           if (currentEvent === 'done' || currentEvent === 'error') sawTerminal = true;
+          // The AI may just have written something.
+          dropSharedReads();
           yield { type: currentEvent, ...data } as E;
         } catch { /* skip malformed */ }
         currentEvent = '';
@@ -3179,7 +3211,7 @@ export function listTriageDecisions(
   if (filters.issueState) qs.set('issueState', filters.issueState);
   if (filters.since) qs.set('since', filters.since);
   const q = qs.toString();
-  return request<ListTriageDecisionsResponse>(
+  return laterGet<ListTriageDecisionsResponse>(
     `/api/maps/${mapId}/triage-decisions${q ? `?${q}` : ''}`,
   );
 }
@@ -3698,7 +3730,7 @@ export interface RepoDocText {
 }
 
 export function listRepoDocs(mapId: string): Promise<RepoDocsList> {
-  return request<RepoDocsList>(`/api/maps/${mapId}/docs`);
+  return sharedGet<RepoDocsList>(`/api/maps/${mapId}/docs`);
 }
 
 /** What readers may see (Team onboarding 2/6) — mirrors core ReaderVisibility / tool-kit ReaderVisibilityView. */
@@ -3729,7 +3761,7 @@ export function setReaderVisibility(mapId: string, setting: ReaderVisibility | n
 
 /** The doc-drift sweep's runs, newest first (Wiki 5/5 reads them for the pages' freshness). */
 export function listDocDriftRuns(mapId: string, limit = 50): Promise<{ runs: DocDriftRun[]; running: boolean }> {
-  return request(`/api/maps/${mapId}/doc-drift/runs?limit=${limit}`);
+  return laterGet(`/api/maps/${mapId}/doc-drift/runs?limit=${limit}`);
 }
 
 // ── Wiki bookmarks — your own (2/3, view is enough) and the team's "Start here" (3/3, edit to change) ──
@@ -3933,7 +3965,7 @@ export function getMySetup(): Promise<PersonSetupView> {
 
 /** The map's showcase as this reader sees it; `showcase` null = none yet (or a draft, for a non-admin). */
 export function getShowcase(mapId: string): Promise<ShowcaseView> {
-  return request(`/api/maps/${mapId}/showcase`);
+  return sharedGet(`/api/maps/${mapId}/showcase`);
 }
 
 /** Publish or take back to draft (map admins). */
@@ -4010,7 +4042,7 @@ export function reportShowcaseWrong(mapId: string, input: ShowcaseWrongInput): P
 
 /** The open "This is wrong" tickets on wiki paragraphs (Wiki 4/5), for the badges (view is enough). */
 export async function listWikiChangeRequests(mapId: string): Promise<ShowcaseChangeRequest[]> {
-  return (await request<{ changeRequests: ShowcaseChangeRequest[] }>(`/api/maps/${mapId}/docs/change-requests`)).changeRequests;
+  return (await laterGet<{ changeRequests: ShowcaseChangeRequest[] }>(`/api/maps/${mapId}/docs/change-requests`)).changeRequests;
 }
 
 /** A private dive on a chapter (edit on the map): only its creator sees it until the owner keeps it. */

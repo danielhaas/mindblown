@@ -1,4 +1,4 @@
-import { getToken } from './api.js';
+import { dropSharedReads, getToken } from './api.js';
 
 type MessageHandler = (data: unknown) => void;
 
@@ -63,6 +63,8 @@ export function connectWs(mapId: string, onMessage: MessageHandler, onStatusChan
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
+        // Something changed on the server: a read already on its way may miss it.
+        if (data.type !== 'cursor' && data.type !== 'presence:viewport') dropSharedReads();
         onMessage(data);
       } catch {
         // ignore malformed messages

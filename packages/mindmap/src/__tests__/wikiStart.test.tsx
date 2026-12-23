@@ -22,6 +22,7 @@ vi.mock('../api.js', async (importOriginal) => ({
 }));
 
 import { wikiTitle } from '@mindblown/core';
+import { resetAiCapabilities } from '../aiCapabilities.js';
 import { DocsView } from '../DocsView.js';
 import { firstSentence } from '../WikiStart.js';
 import { useMindmapStore } from '../store.js';
@@ -87,7 +88,10 @@ beforeEach(() => {
   m.getWikiSetup.mockReset().mockRejectedValue(new Error('not in this test'));
   signInAs('view');
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  resetAiCapabilities();
+});
 
 const store = () => useMindmapStore.getState();
 const start = () => within(screen.getByTestId('wiki-start'));
@@ -273,7 +277,7 @@ describe('links', () => {
     signInAs('view', { wikiPage: 'docs/gone.md' });
     render(<DocsView />);
     await screen.findByTestId('wiki-start');
-    expect(store().wikiPage).toBeNull();
+    await waitFor(() => expect(store().wikiPage).toBeNull());
   });
 });
 

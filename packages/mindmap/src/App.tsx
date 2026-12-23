@@ -12,6 +12,7 @@ import { SprintPanel } from './SprintPanel.js';
 import { BlockedPanel, useBlockedLeaves } from './BlockedPanel.js';
 import { TriagePanel } from './TriagePanel.js';
 import { PlanHealthPanel } from './PlanHealthPanel.js';
+import { wikiOpensFromUrl } from './wikiStart.js';
 import { listProducts, listShowcaseSuggestions, listTriageDecisions } from './api.js';
 import { CommandPalette } from './CommandPalette.js';
 import { QuickAdd } from './QuickAdd.js';
@@ -1576,11 +1577,10 @@ export function App() {
   const cycles = useMindmapStore((s) => s.cycles);
   const activeCycleFilter = useMindmapStore((s) => s.activeCycleFilter);
   const setActiveCycleFilter = useMindmapStore((s) => s.setActiveCycleFilter);
-  const loadCycles = useMindmapStore((s) => s.loadCycles);
+  const loadScopeLists = useMindmapStore((s) => s.loadScopeLists);
   const versions = useMindmapStore((s) => s.versions);
   const activeVersionFilter = useMindmapStore((s) => s.activeVersionFilter);
   const setActiveVersionFilter = useMindmapStore((s) => s.setActiveVersionFilter);
-  const loadVersions = useMindmapStore((s) => s.loadVersions);
   const activePhaseFilter = useMindmapStore((s) => s.activePhaseFilter);
   const setActivePhaseFilter = useMindmapStore((s) => s.setActivePhaseFilter);
   // PhaseDefs live on the map itself (statusWorkflow idiom) — sorted by
@@ -1784,7 +1784,10 @@ export function App() {
 
   // Load maps when authenticated
   useEffect(() => {
-    if (user) loadMaps();
+    if (!user) return;
+    // Before the first call: a link to a map's wiki loads its page first.
+    if (useMindmapStore.getState().currentMapId === null) wikiOpensFromUrl();
+    loadMaps();
   }, [user, loadMaps]);
 
   // Back on the map list after a map was open: fetch it again, so a map's
@@ -1800,11 +1803,8 @@ export function App() {
 
   // Load cycles and versions when map is opened
   useEffect(() => {
-    if (currentMapId) {
-      loadCycles();
-      loadVersions();
-    }
-  }, [currentMapId, loadCycles, loadVersions]);
+    if (currentMapId) void loadScopeLists();
+  }, [currentMapId, loadScopeLists]);
 
   // URL ⇄ view state: which map, view, drill-down focus, selection, depth
   // and scope filters — so a copied link or a reload lands where you were.
