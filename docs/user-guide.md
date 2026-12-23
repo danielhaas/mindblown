@@ -295,6 +295,16 @@ The Wiki sidebar can group its pages by topic instead of by folder. Each map has
 - A renamed file counts as a new page: it shows under **Not sorted yet**.
 - AI agents use the `list_wiki_topics`, `set_page_topic` and `edit_wiki_topics` MCP tools. Suggesting and approving stay in the app.
 
+### One wiki for all maps of a product
+
+A product has a **Wiki** of its own: open the product (its name in the map header, or in the map list) and click **Wiki**, or follow **Wiki of ...** in the sidebar of one of its maps. It shows the pages of every map of the product you can view, in one sidebar, with one search and one start page. A small label on each page names its map. If a map's repository cannot be read, the wiki says which one is missing and shows the rest.
+
+- A page opens in its own map, with the product's sidebar still beside it. Reading, editing and saving follow that map: its repository, its edit rights and its approval setting. **New page** asks which map the page goes to.
+- **One topic list for all maps.** At first the pages are listed by map. The product's owner can click **Use one topic list for all maps** on the start page. The list starts with the topics the maps have, topics with the same name become one, and every page keeps its topic. From then on the maps' own Wiki tabs use this list too. Only the owner changes the list; whoever can edit a map sorts that map's pages into it. A map that joins the product later brings its topics along.
+- **Give each map its own topics again** brings back every map's own list as it was before, and deletes the product's list with everything sorted into it since. A map that leaves the product also gets its own list back.
+- **Suggest topics** works for the whole product as well. Each map's pages are read by that map's own AI, as far as its AI policy allows.
+- AI agents pass `productId` to `list_wiki_topics` and `edit_wiki_topics`, search with `search_product_wiki`, and switch the shared list with `share_wiki_topics`. Desktop only.
+
 ### Sharing files
 
 Any node can carry **attachments** -- files you upload, or links to somewhere else -- from the Attachments section of its property panel. The **Files** view collects all of them across the map, newest first, with the node each one hangs on; click the node to jump to it in the mindmap. Filter by files or links, or search titles, URLs and node names.

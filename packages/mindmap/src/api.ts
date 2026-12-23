@@ -91,7 +91,7 @@ import type {
 import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
-import type { WikiBookmark, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
+import type { ProductWiki, ProductWikiSearch, WikiBookmark, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList, WaitingDocText } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
@@ -3650,6 +3650,8 @@ export interface RepoDocsList {
   docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string }[];
   /** The map's wiki topics, in order; a reader gets only those with a page they may see. */
   topics?: WikiTopic[];
+  /** The topics are the product's, one list for all its maps. `canEdit`: this person may change that list. */
+  sharedTopics?: { productId: string; productName: string; canEdit: boolean };
   truncated: boolean;
 }
 
@@ -3755,6 +3757,52 @@ export function approveWikiTopicSuggestion(mapId: string, id: string, reviewed: 
 
 export async function dropWikiTopicSuggestion(mapId: string, id: string): Promise<void> {
   await request<void>(`/api/maps/${mapId}/wiki/topic-suggestion/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+// ── The product wiki: the wikis of all maps of a product the reader can view ──
+
+const productWikiUrl = (productId: string) => `/api/products/${encodeURIComponent(productId)}/wiki`;
+
+export function getProductWiki(productId: string): Promise<ProductWiki> {
+  return request<ProductWiki>(productWikiUrl(productId));
+}
+
+export function searchProductWiki(productId: string, query: string): Promise<ProductWikiSearch> {
+  return request<ProductWikiSearch>(`${productWikiUrl(productId)}/search?q=${encodeURIComponent(query)}`);
+}
+
+/** Owner only, like every change to the product's list. On: seeded from the maps' lists. Off: the product's list is deleted, each map has its own again. */
+export function setProductSharedTopics(productId: string, on: boolean): Promise<unknown> {
+  return request(`${productWikiUrl(productId)}/shared-topics`, { method: 'PUT', body: JSON.stringify({ on }) });
+}
+
+export function addProductWikiTopics(productId: string, names: string[]): Promise<unknown> {
+  return request(`${productWikiUrl(productId)}/topics`, { method: 'POST', body: JSON.stringify({ names }) });
+}
+
+export function updateProductWikiTopic(productId: string, topicId: string, patch: { name?: string; position?: number }): Promise<unknown> {
+  return request(`${productWikiUrl(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+}
+
+export function deleteProductWikiTopic(productId: string, topicId: string): Promise<unknown> {
+  return request(`${productWikiUrl(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'DELETE' });
+}
+
+/** In a product's suggestion a page's `path` is its key (core productPageKey). */
+export async function suggestProductWikiTopics(productId: string): Promise<WikiTopicSuggestion | null> {
+  return (await request<{ suggestion: WikiTopicSuggestion | null }>(`${productWikiUrl(productId)}/topic-suggestion`, { method: 'POST', body: '{}' })).suggestion;
+}
+
+export async function getProductWikiTopicSuggestion(productId: string): Promise<WikiTopicSuggestion | null> {
+  return (await request<{ suggestion: WikiTopicSuggestion | null }>(`${productWikiUrl(productId)}/topic-suggestion`)).suggestion;
+}
+
+export function approveProductWikiTopicSuggestion(productId: string, id: string, reviewed: Pick<WikiTopicSuggestion, 'topics' | 'pages'>): Promise<unknown> {
+  return request(`${productWikiUrl(productId)}/topic-suggestion/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(reviewed) });
+}
+
+export async function dropProductWikiTopicSuggestion(productId: string, id: string): Promise<void> {
+  await request<void>(`${productWikiUrl(productId)}/topic-suggestion/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export function readRepoDoc(mapId: string, path: string): Promise<RepoDocText> {

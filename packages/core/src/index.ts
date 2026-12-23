@@ -1005,6 +1005,9 @@ export {
 export type { WikiTopic, WikiTopicSuggestion, WikiSuggestPage } from './wikiTopics.js';
 export { indexWiki, searchWiki } from './wikiSearch.js';
 export type { WikiSearchHit, WikiSearchIndex } from './wikiSearch.js';
+// The product wiki: the wikis of all maps of a product as one
+export { productPageKey, parseProductPageKey, productWikiPages, productWikiStructure } from './productWiki.js';
+export type { ProductWiki, ProductWikiPage, ProductWikiStartLink, ProductWikiHit, ProductWikiSearch } from './productWiki.js';
 export { wikiFreshness, wikiDriftReason, wikiCheckedLine } from './wikiFreshness.js';
 export type { WikiFreshness } from './wikiFreshness.js';
 export type { DocsPageKind, DocsGapStatus, DocsPageSpec, DocsGapEntry, DocsGap, RepoDocInput, DocsFillPrFile, DocsFillReadiness, DocsFillStart } from './docsFill.js';

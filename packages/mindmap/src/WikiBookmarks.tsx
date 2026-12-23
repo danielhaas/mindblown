@@ -17,6 +17,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { WikiBookmark } from '@mindblown/core';
 import * as api from './api.js';
 import { showToast } from './toast.js';
+import { MapLabel } from './WikiPageList.js';
 
 const ACCENT = '#2563eb';
 const INK = '#0f172a';
@@ -349,7 +350,18 @@ export function StartHere({
 }
 
 /** The team's "Start here" links on the Wiki's start page (WikiStart.tsx); nothing when there are none. */
-export function StartHereLinks({ bookmarks, docExists, onOpen }: { bookmarks: WikiBookmark[] | null; docExists: (path: string) => boolean; onOpen: (b: WikiBookmark) => void }) {
+export function StartHereLinks({
+  bookmarks,
+  docExists,
+  onOpen,
+  mapOf,
+}: {
+  bookmarks: WikiBookmark[] | null;
+  docExists: (path: string) => boolean;
+  onOpen: (b: WikiBookmark) => void;
+  /** The product wiki names each link's map. */
+  mapOf?: (b: WikiBookmark) => string;
+}) {
   const team = (bookmarks ?? []).filter((b) => b.scope === 'team' && docExists(b.docPath)).sort(byPosition);
   if (team.length === 0) return null;
   return (
@@ -361,6 +373,7 @@ export function StartHereLinks({ bookmarks, docExists, onOpen }: { bookmarks: Wi
             <button type="button" onClick={() => onOpen(b)} style={{ padding: 0, border: 'none', background: 'none', color: ACCENT, cursor: 'pointer', font: 'inherit', fontSize: 14, textAlign: 'left' }}>
               {b.label}
             </button>
+            {mapOf && <MapLabel name={mapOf(b)} />}
           </li>
         ))}
       </ol>

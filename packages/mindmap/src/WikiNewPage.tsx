@@ -5,7 +5,7 @@
  * saved follows from the title (core suggestDocPath) and hides under
  * "Advanced". The editor and the pull request are DocsView's own.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { canHaveWikiTopic, docPathForTitle, findDocPath, newDocPathProblem, suggestDocPath, type WikiTopic } from '@mindblown/core';
 import { TopicSelect } from './WikiTopics.js';
 
@@ -53,7 +53,10 @@ export function NewPageForm({
   onCreate,
   onOpen,
   onCancel,
+  children,
 }: {
+  /** What is asked first: in the product wiki, which map. */
+  children?: ReactNode;
   docPaths: ReadonlySet<string>;
   /** Typed already, in the map-wide search. */
   initialTitle?: string;
@@ -87,6 +90,7 @@ export function NewPageForm({
       }}
       style={{ marginTop: 8, padding: 10, border: `1px solid ${HAIRLINE}`, borderRadius: 8 }}
     >
+      {children}
       <label style={{ display: 'block', fontSize: 12, fontWeight: 600, color: INK }}>
         Title of the new page
         <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Our servers" autoFocus style={inputStyle} />

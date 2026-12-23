@@ -1861,9 +1861,11 @@ export function App() {
   // ── Product page (Products 2/7) ──────────────────────────────
   // ?product=<id> without a map: when is the whole product done, per map
   // and combined. Reached from the map header's product name and the map list.
-  const productPageId = !currentMapId ? new URLSearchParams(window.location.search).get('product') : null;
+  // Beside `?map=` it is the product wiki around that map (ProductWiki.tsx): leaving the map leads to the map list.
+  const productParams = new URLSearchParams(window.location.search);
+  const productPageId = !currentMapId && !productParams.has('map') ? productParams.get('product') : null;
   if (productPageId) {
-    return <ProductPage productId={productPageId} />;
+    return <ProductPage productId={productPageId} tab={productParams.get('tab') === 'wiki' ? 'wiki' : 'overview'} />;
   }
   // ?approvals without a map: every proposed ticket waiting for a yes, across projects.
   if (!currentMapId && isApprovalsPage(window.location.search)) {

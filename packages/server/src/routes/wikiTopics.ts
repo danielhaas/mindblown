@@ -1,7 +1,9 @@
 /**
  * Wiki topics (services/wikiTopics.ts). Reading them is GET /api/maps/:id/docs:
  * `topics` in order and `topicId` on each page, for anyone who may see the page.
- * Everything here needs edit on the map.
+ * Everything here needs edit on the map. When the map's product has one topic
+ * list for all its maps (routes/productWiki.ts), these work on that list, and
+ * changing the list itself (not a page's topic) is its owner's: 403 otherwise.
  *
  *   POST   /api/maps/:id/wiki/topics            { names: string[] } → 201 { topics } — added at the end, in this order; 409 EXISTS
  *   PATCH  /api/maps/:id/wiki/topics/:topicId   { name?, position? } → { topics } — position 1 = first
@@ -44,7 +46,7 @@ export async function wikiTopicRoutes(app: FastifyInstance): Promise<void> {
 
   app.post<{ Params: MapParams; Body: { names?: unknown } | null }>('/api/maps/:id/wiki/topics', async (req, reply) => {
     try {
-      return reply.status(201).send({ topics: await addWikiTopics(req.params.id, req.body?.names) });
+      return reply.status(201).send({ topics: await addWikiTopics(req.params.id, req.userId!, req.body?.names) });
     } catch (err) {
       return sendError(reply, err);
     }
@@ -52,7 +54,7 @@ export async function wikiTopicRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch<{ Params: MapParams & { topicId: string }; Body: { name?: unknown; position?: unknown } | null }>('/api/maps/:id/wiki/topics/:topicId', async (req, reply) => {
     try {
-      return reply.send({ topics: await updateWikiTopic(req.params.id, req.params.topicId, req.body ?? {}) });
+      return reply.send({ topics: await updateWikiTopic(req.params.id, req.userId!, req.params.topicId, req.body ?? {}) });
     } catch (err) {
       return sendError(reply, err);
     }
@@ -60,7 +62,7 @@ export async function wikiTopicRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete<{ Params: MapParams & { topicId: string } }>('/api/maps/:id/wiki/topics/:topicId', async (req, reply) => {
     try {
-      return reply.send({ topics: await deleteWikiTopic(req.params.id, req.params.topicId) });
+      return reply.send({ topics: await deleteWikiTopic(req.params.id, req.userId!, req.params.topicId) });
     } catch (err) {
       return sendError(reply, err);
     }

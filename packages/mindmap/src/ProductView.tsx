@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react';
 import type { HealthSignal, ProductOverview } from '@mindblown/core';
 import * as api from './api.js';
 import { Card, Shell, Muted } from './DigestView.js';
+import { productHref, productWikiHref } from './mapOrder.js';
+import { ProductWikiPage } from './ProductWikiPage.js';
 
 const HEALTH: Record<HealthSignal, { text: string; bg: string; fg: string }> = {
   on_track: { text: 'On Track', bg: '#dcfce7', fg: '#166534' },
@@ -130,7 +132,37 @@ export function ProductOverviewBody({ overview: o }: { overview: ProductOverview
   );
 }
 
-export function ProductPage({ productId }: { productId: string }) {
+/** Back to all maps, and the product's two pages: its overview and its Wiki. */
+function ProductNav({ productId, tab }: { productId: string; tab: 'overview' | 'wiki' }) {
+  const link = (to: 'overview' | 'wiki', label: string, href: string) => (
+    <a href={href} aria-current={tab === to ? 'page' : undefined} style={{ color: tab === to ? '#1e293b' : '#4f46e5', fontWeight: tab === to ? 600 : 400 }}>
+      {label}
+    </a>
+  );
+  return (
+    <nav aria-label="Product" style={{ display: 'flex', gap: 16, fontSize: 12 }}>
+      <a href="/" style={{ color: '#4f46e5' }}>← All maps</a>
+      {link('overview', 'Overview', productHref(productId))}
+      {link('wiki', 'Wiki', productWikiHref(productId))}
+    </nav>
+  );
+}
+
+export function ProductPage({ productId, tab }: { productId: string; tab: 'overview' | 'wiki' }) {
+  if (tab === 'overview') return <ProductOverviewPage productId={productId} />;
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: '#f8fafc' }}>
+      <div style={{ padding: '10px 14px', borderBottom: '1px solid #e2e8f0', background: '#fff' }}>
+        <ProductNav productId={productId} tab="wiki" />
+      </div>
+      <div style={{ flex: 1, minHeight: 0 }}>
+        <ProductWikiPage productId={productId} />
+      </div>
+    </div>
+  );
+}
+
+function ProductOverviewPage({ productId }: { productId: string }) {
   const [overview, setOverview] = useState<ProductOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -149,8 +181,8 @@ export function ProductPage({ productId }: { productId: string }) {
   }, [productId]);
   return (
     <Shell>
-      <div style={{ marginBottom: 12, fontSize: 12 }}>
-        <a href="/" style={{ color: '#4f46e5' }}>← All maps</a>
+      <div style={{ marginBottom: 12 }}>
+        <ProductNav productId={productId} tab="overview" />
       </div>
       {error && <Muted>Product unavailable: {error}</Muted>}
       {!overview && !error && <Muted>Loading…</Muted>}

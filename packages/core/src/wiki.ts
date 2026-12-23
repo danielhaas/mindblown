@@ -28,6 +28,8 @@ export interface WikiDocInput {
 export interface WikiPageLink {
   path: string;
   title: string;
+  /** Shown beside the title: the page's map, in a product's wiki. */
+  label?: string;
 }
 
 export interface WikiReferencePage extends WikiPageLink {
@@ -137,7 +139,8 @@ export function wikiTitle(path: string, text: string | null): string {
 
 const dirOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const depth = (path: string) => path.split('/').length;
-const byTitle = (a: WikiPageLink, b: WikiPageLink) =>
+/** The order of the pages in one group: README and index first, then by title. */
+export const byTitle = (a: WikiPageLink, b: WikiPageLink) =>
   Number(README.test(b.path)) - Number(README.test(a.path)) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.path.localeCompare(b.path);
 
 /** Every page the sidebar lists above "Other files", in its order. */

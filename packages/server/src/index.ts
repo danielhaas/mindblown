@@ -64,6 +64,7 @@ import { fleetRoutes, fleetTelemetryRoutes } from './routes/fleet.js';
 import { fleetWorkerReleaseRoutes } from './routes/fleetWorkerRelease.js';
 import { fleetEntityRoutes } from './routes/fleets.js';
 import { productRoutes } from './routes/products.js';
+import { productWikiRoutes } from './routes/productWiki.js';
 import { fleetPairingRoutes } from './routes/fleetPairings.js';
 import { asksRoutes } from './routes/asks.js';
 import { approvalsRoutes } from './routes/approvals.js';
@@ -239,6 +240,7 @@ async function main(): Promise<void> {
   await app.register(wikiRoutes);
   await app.register(wikiBookmarkRoutes);
   await app.register(wikiTopicRoutes);
+  await app.register(productWikiRoutes);
   await app.register(showcaseRoutes);
   await app.register(askDocsRoutes);
   await app.register(myPageRoutes);

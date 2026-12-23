@@ -113,7 +113,6 @@ import {
   canHaveWikiTopic,
   wikiSidebarPages,
   wikiEditHold,
-  WIKI_UNSORTED,
 } from '@mindblown/core';
 import {
   clearQueuedDoc,
@@ -148,7 +147,10 @@ import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, useDecide
 import { CanYouHelp } from './CanYouHelp.js';
 import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
 import { PeoplePane } from './WikiPeople.js';
-import { TopicSelect, WikiTopicsPane } from './WikiTopics.js';
+import { mapTopicStore, TopicSelect, WikiTopicsPane } from './WikiTopics.js';
+import { MapLabel, WikiPageGroups } from './WikiPageList.js';
+import { ProductWikiRail, takeNewPage, useProductWiki } from './ProductWiki.js';
+import { productWikiHref } from './mapOrder.js';
 import { WikiMore, WIKI_MORE_CSS } from './WikiMore.js';
 import { START_UNSORTED, WikiStart, WIKI_START_CSS } from './WikiStart.js';
 import { landsOnTour } from './InviteWelcome.js';
@@ -223,7 +225,7 @@ function writeDraft(mapId: string, edit: EditState | null) {
 }
 
 /** The topics of a list and which page has which — they change without a commit. */
-const topicsKey = (list: api.RepoDocsList) => JSON.stringify([list.topics ?? [], list.docs.map((d) => d.topicId ?? null)]);
+const topicsKey = (list: api.RepoDocsList) => JSON.stringify([list.topics ?? [], list.sharedTopics ?? null,list.docs.map((d) => d.topicId ?? null)]);
 
 const MARKDOWN_PLUGINS = [remarkGfm, remarkHeadingIds];
 
@@ -358,6 +360,11 @@ export function DocsView() {
   const setWikiTour = useMindmapStore((s) => s.setWikiTour);
   const mapName = useMindmapStore((s) => s.currentMap?.name ?? '');
   const mapDescription = useMindmapStore((s) => s.currentMap?.description);
+  const mapProductId = useMindmapStore((s) => s.currentMap?.productId ?? null);
+  const mapProductName = useMindmapStore((s) => s.currentMap?.productName ?? 'Product');
+  /** Opened from the product wiki (`?product=`): its sidebar has the place of the map's page list. */
+  const inProduct = mapProductId !== null && new URLSearchParams(window.location.search).get('product') === mapProductId ? mapProductId : null;
+  const productWiki = useProductWiki(inProduct);
   const setMapSearchOpen = useMindmapStore((s) => s.setMapSearchOpen);
   const showcasePending = useMindmapStore((s) => s.showcasePending);
   const access = useMindmapStore((s) => s.mapAccess);
@@ -772,6 +779,7 @@ export function DocsView() {
     [list, texts],
   );
   const topics = list?.topics ?? NO_TOPICS;
+  const topicStore = useMemo(() => mapTopicStore(mapId ?? ''), [mapId]);
   const topicOf = useMemo(() => (wiki ? topicNames(wiki) : new Map<string, string>()), [wiki]);
   /** The topic a new page starts with: the one of the page on screen, or the one open on the start page. */
   const viewedTopic = selected ? list?.docs.find((d) => d.path === selected)?.topicId ?? null : startTopic === START_UNSORTED ? null : startTopic;
@@ -915,6 +923,14 @@ export function DocsView() {
     pendingHash.current = hash;
     setSelected(path);
   };
+
+  // "New page" in the product wiki, for this map.
+  useEffect(() => {
+    if (!list || !mapId) return;
+    const page = takeNewPage(mapId);
+    if (page) startNewPage(page.title, page.path, page.topicId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, mapId]);
 
   // The map-wide search (MapSearch.tsx) sent the reader here.
   useEffect(() => {
@@ -1485,6 +1501,12 @@ export function DocsView() {
       <span style={{ marginLeft: 6, color: WARN, fontSize: 11, fontWeight: 400 }}>not live yet</span>
     </button>
   );
+  const notLiveGroup = newPending.length > 0 && (
+    <div role="group" aria-label="Not live yet" style={{ paddingBottom: 6 }}>
+      <div style={dirStyle}>Not live yet</div>
+      {newPending.map(pendingButton)}
+    </div>
+  );
   /** Why this save will not go live at once; the server decides again. */
   const holds = edit ? wikiEditHold({ path: edit.path, byPerson: true, needsApproval: approvalFirst }) : null;
   /** The page on screen — none while a new one is written, or a waiting text is read. */
@@ -1650,6 +1672,26 @@ export function DocsView() {
       <style>{docsCss}</style>
       <div ref={gridRef} className={atStart ? 'mb-docs-grid mb-docs-at-start' : 'mb-docs-grid'}>
         <aside className="mb-docs-rail">
+          {inProduct && mapId ? (
+            <ProductWikiRail
+              productId={inProduct}
+              state={productWiki}
+              current={{ mapId, path: current }}
+              query={filter}
+              onQuery={setFilter}
+              asking={askTitle}
+              onAsking={(on) => {
+                setAskTitle(on);
+                setNewTitle('');
+              }}
+              newTitle={newTitle}
+              onOpenHere={openTaken}
+              onCreateHere={startNewPage}
+            >
+              {notLiveGroup}
+            </ProductWikiRail>
+          ) : (
+          <>
           <button
             type="button"
             className="mb-docs-item"
@@ -1700,6 +1742,11 @@ export function DocsView() {
               </a>
               <span style={{ fontSize: 11, color: FAINT }}> @ {list.repo.branch}</span>
             </div>
+            {mapProductId && (
+              <a href={productWikiHref(mapProductId)} style={{ display: 'block', marginTop: 6, fontSize: 12, color: ACCENT, textDecoration: 'none' }}>
+                Wiki of {mapProductName} ›
+              </a>
+            )}
           </div>
           <div className="mb-docs-rail-pages">
           <StartHere
@@ -1748,29 +1795,9 @@ export function DocsView() {
               </>
             ) : (
               <>
-                {newPending.length > 0 && (
-                  <div role="group" aria-label="Not live yet" style={{ paddingBottom: 6 }}>
-                    <div style={dirStyle}>Not live yet</div>
-                    {newPending.map(pendingButton)}
-                  </div>
-                )}
+                {notLiveGroup}
                 {overview && pageButton(overview, 14)}
-                {structure.topics
-                  .map(({ topic, pages }) => ({ topic, pages: pages.filter((p) => p !== overview) }))
-                  .filter(({ pages }) => pages.length > 0)
-                  .map(({ topic, pages }) => (
-                    <div key={topic?.id ?? 'unsorted'} role="group" aria-label={topic?.name ?? WIKI_UNSORTED}>
-                      <div style={dirStyle}>{topic?.name ?? WIKI_UNSORTED}</div>
-                      {pages.map((p) => pageButton(p, 24))}
-                    </div>
-                  ))}
-                {structure.reference.map((p) => pageButton(p, 14))}
-                {structure.groups.map((g) => (
-                  <div key={g.dir} role="group" aria-label={g.dir || 'docs'}>
-                    {g.dir ? <div style={dirStyle}>{g.dir}</div> : structure.reference.length > 0 && <div style={{ ...dirStyle, paddingTop: 10 }}>More pages</div>}
-                    {g.pages.map((p) => pageButton(p, g.dir ? 24 : 14))}
-                  </div>
-                ))}
+                <WikiPageGroups wiki={structure} page={pageButton} except={overview} />
                 {/* Nothing under docs/: say where the files are rather than show an empty list. */}
                 {wikiSidebarPages(structure).length === 0 && structure.other.length > 0 && (
                   <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No pages in docs/ yet. The repo's other files are under More.</div>
@@ -1784,6 +1811,8 @@ export function DocsView() {
             )}
           </nav>
           </div>
+          </>
+          )}
           <WikiMore userId={userId} inside={insideMore} waiting={waitingInMore}>
             {toursSection}
             {helpSection}
@@ -1906,7 +1935,8 @@ export function DocsView() {
               </button>
               <WikiTopicsPane
                 key={mapId}
-                mapId={mapId}
+                store={topicStore}
+                shared={list.sharedTopics}
                 topics={topics}
                 pageCount={(id) => list.docs.filter((d) => d.topicId === id).length}
                 pageTitle={(path) => titles.get(path) ?? path}
@@ -1967,6 +1997,7 @@ export function DocsView() {
             <>
               <div style={{ ...docHeaderStyle, display: 'block' }}>
                 <strong style={{ fontSize: 14, color: INK }}>New page</strong>
+                {inProduct && <MapLabel name={mapName} />}
                 {topics.length > 0 && canHaveWikiTopic(edit.path) && (
                   <div style={{ marginTop: 6 }}>
                     <TopicSelect topics={topics} value={edit.topicId ?? null} disabled={saving} onChange={(topicId) => setEdit({ ...edit, topicId })} />
@@ -2032,6 +2063,7 @@ export function DocsView() {
               <div style={docHeaderStyle}>
                 <BookmarkStar docPath={doc.path} headingId={null} label={pageLabel} />
                 <PinButton docPath={doc.path} headingId={null} label={pageLabel} />
+                {inProduct && <MapLabel name={mapName} />}
                 <span style={{ fontFamily: 'Menlo, Monaco, monospace', fontSize: 12, color: MUTED }}>{doc.path}</span>
                 <span style={{ fontSize: 11, color: FAINT }}>{formatSize(doc.size)}</span>
                 {canEdit && topics.length > 0 && canHaveWikiTopic(doc.path) && <TopicSelect topics={topics} value={viewedTopic} onChange={(topicId) => changeTopic(doc.path, topicId)} />}
@@ -2342,7 +2374,7 @@ const docHeaderStyle: React.CSSProperties = {
   borderBottom: `1px solid ${HAIRLINE}`,
 };
 
-const docsCss = `
+export const docsCss = `
   .mb-docs-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); height: 100%; }
   .mb-docs-rail { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid ${HAIRLINE}; background: ${RAISED}; }
   .mb-docs-rail-pages { flex: 1 1 0; min-height: 0; overflow: auto; }

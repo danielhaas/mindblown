@@ -7,6 +7,7 @@ import { dbMapToCore, dbNodeToCore } from './helpers.js';
 import { notDeleted } from './nodes.js';
 import { recordMapFieldChanges } from './events.js';
 import { FLEET_RETIRED, FleetUserForbiddenError, isFleetUser } from './fleets.js';
+import { moveMapTopics } from './wikiTopics.js';
 import type { MindMap, Node as CoreNode, StatusDef, PhaseDef, CustomFieldDef, LayoutMode, EffortUnit, Baseline, ProfilePolicy, AiPolicy, TrustPolicy, LintAutoFix, MergeRiskPolicy } from '@mindblown/core';
 import { capOnFleetConnect, clampFleetShare, clampFocusFactor, isAiPolicy, sanitizeLintAutoFix } from '@mindblown/core';
 import { withForeignSchedule } from '../lib/foreignSchedule.js';
@@ -376,6 +377,8 @@ export async function updateMap(
   // The fleet's service user (#481) has edit on exactly the maps its fleet
   // is connected to: connecting is the one step that gives a fleet access.
   if (updated.fleetId !== before.fleetId) await syncFleetGrant(mapId);
+  // One topic list for a product's wiki: a map that joins brings its topics, one that leaves goes back to its own.
+  if (updated.productId !== before.productId) await moveMapTopics(mapId, updated.productId ?? null);
   await recordMapFieldChanges(
     mapId,
     userId,
