@@ -8,7 +8,7 @@ import type { WikiTopic } from '@mindblown/core';
 import type { ToolBackend } from '../../backend.js';
 import { allTools } from '../../index.js';
 import { listDocsTool, proposeDocEditTool } from '../docs.js';
-import { editWikiTopicsTool, listWikiTopicsTool, proposeWikiStructureTool, searchProductWikiTool, setPageTopicTool, shareWikiTopicsTool } from '../wikiTopics.js';
+import { editWikiTopicsTool, getWikiTopicSuggestionTool, listWikiTopicsTool, proposeWikiStructureTool, searchProductWikiTool, setPageTopicTool, shareWikiTopicsTool } from '../wikiTopics.js';
 
 function memoryBackend() {
   let topics: WikiTopic[] = [];
@@ -50,7 +50,7 @@ function memoryBackend() {
 
 describe('wiki topic tools', () => {
   it('are registered', () => {
-    expect(allTools.map((t) => t.name)).toEqual(expect.arrayContaining(['list_wiki_topics', 'set_page_topic', 'edit_wiki_topics', 'propose_wiki_structure']));
+    expect(allTools.map((t) => t.name)).toEqual(expect.arrayContaining(['list_wiki_topics', 'set_page_topic', 'edit_wiki_topics', 'propose_wiki_structure', 'get_wiki_topic_suggestion']));
   });
 
   it('round trip: add, sort a page, see it in both lists, rename, move, delete', async () => {
@@ -141,6 +141,36 @@ describe('wiki topic tools', () => {
     expect(out).toContain('1. For guests\n   - docs/a.md\nNot sorted yet\n   - docs/b.md');
     expect(out).toContain("1. docs/a.md — What it costs. (view-only readers don't see this page: it names a server)");
     expect(await proposeWikiStructureTool.handler({ proposeWikiStructure: async () => null } as unknown as ToolBackend, { mapId: 'm1' })).toContain('Nothing is left to propose');
+  });
+
+  it('list_wiki_topics marks a page that only half fits and says that a suggestion waits', async () => {
+    const { backend } = memoryBackend();
+    const list = await backend.listRepoDocs('m1');
+    const marked = { listRepoDocs: async () => ({ ...list, topics: [{ id: 't1', name: 'Testing' }], docs: [{ path: 'docs/a.md', sha: 'a', size: 1, topicId: 't1', topicByAi: true, topicWeakFit: true }], topicSuggestionWaits: true }) } as unknown as ToolBackend;
+    const out = await listWikiTopicsTool.handler(marked, { mapId: 'm1' });
+    expect(out).toContain('   - docs/a.md (sorted by AI, only half fits)');
+    expect(out).toContain('get_wiki_topic_suggestion');
+  });
+
+  it('get_wiki_topic_suggestion prints why, and each page before and after', async () => {
+    const waiting = {
+      id: 's1',
+      topics: ['How it works', 'For developers'],
+      pages: [
+        { path: 'docs/a.md', topic: 'For developers', from: { topicId: 't1', name: 'How it works', byPerson: true } },
+        { path: 'docs/b.md', topic: 'For developers', from: { topicId: 't2' } },
+        { path: 'docs/c.md', topic: 'For developers' },
+      ],
+      reason: 'Readers are mixed.',
+      startHere: [],
+      createdAt: '2026-12-01T10:00:00Z',
+    };
+    const read = (s: unknown) => getWikiTopicSuggestionTool.handler({ getWikiTopicSuggestion: async () => s } as unknown as ToolBackend, { mapId: 'm1' });
+    const out = await read(waiting);
+    expect(out).toMatch(/^Nothing is changed yet\. A person approves/);
+    expect(out).toContain('Why: Readers are mixed.\nTo "For developers":\n   - docs/a.md (now in "How it works", put there by a person)\n   - docs/b.md (now in a topic whose name');
+    expect(out).toContain('   - docs/c.md (has no topic now)');
+    expect(await read(null)).toBe('No suggestion waits for this wiki.');
   });
 
   it('says what an action is missing', async () => {

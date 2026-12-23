@@ -2570,5 +2570,22 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_questions_map_idx ON wiki_questions (map_id)`);
   await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_questions_user_idx ON wiki_questions (user_id)`);
 
+  // ── Wiki structure stays healthy ────────────────────────────────
+  // Pages the AI sorted that only half fit, the reason of a suggestion, and
+  // per map and topic list what was asked last and what a person dropped.
+  await db.execute(sql`ALTER TABLE wiki_page_topics ADD COLUMN IF NOT EXISTS weak_fit BOOLEAN NOT NULL DEFAULT FALSE`);
+  await db.execute(sql`ALTER TABLE wiki_product_page_topics ADD COLUMN IF NOT EXISTS weak_fit BOOLEAN NOT NULL DEFAULT FALSE`);
+  await db.execute(sql`ALTER TABLE wiki_topic_suggestions ADD COLUMN IF NOT EXISTS reason TEXT`);
+  await db.execute(sql`ALTER TABLE wiki_product_topic_suggestions ADD COLUMN IF NOT EXISTS reason TEXT`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_structure_checks (
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      list_id UUID NOT NULL,
+      asked_for TEXT,
+      dropped JSONB NOT NULL DEFAULT '[]'::jsonb,
+      PRIMARY KEY (map_id, list_id)
+    )
+  `);
+
   console.log('[db] Migrations complete.');
 }

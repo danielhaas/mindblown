@@ -471,6 +471,8 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     deleteWikiTopic: (mapId, topicId) => wikiTopics.deleteWikiTopic(mapId, userId, topicId, aiConsumer),
     setWikiPageTopic: (mapId, path, topicId) => wikiTopics.setWikiPageTopic(mapId, userId, { path, topicId }, aiConsumer),
     proposeWikiStructure: (mapId) => wikiTopics.suggestWikiStructure(mapId, userId, aiConsumer),
+    // A read, but it names pages readers may not see: edit, as in REST.
+    getWikiTopicSuggestion: (mapId) => wikiTopics.getWikiTopicSuggestion(mapId, userId, aiConsumer),
     async getWikiSetup(mapId) {
       const status = await wikiSetup.wikiSetupStatus(mapId);
       if (!status) throw new Error(`Map ${mapId} not found`);

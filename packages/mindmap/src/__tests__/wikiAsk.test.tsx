@@ -25,6 +25,7 @@ const m = vi.hoisted(() => ({
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...m }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
+import { resetAiCapabilities } from '../aiCapabilities.js';
 import { DocsView } from '../DocsView.js';
 import { useMindmapStore } from '../store.js';
 
@@ -108,7 +109,10 @@ beforeEach(() => {
   m.listDocDriftRuns.mockResolvedValue({ runs: [], running: false });
   setMember('view');
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  resetAiCapabilities();
+});
 
 const nav = () => screen.getByRole('navigation', { name: 'Wiki pages' });
 

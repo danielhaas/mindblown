@@ -91,7 +91,10 @@ import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, us
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
+import { useAiCapabilities } from './aiCapabilities.js';
 import * as api from './api.js';
+import { forgetShowcase, readShowcase } from './openingShowcase.js';
+import { wikiShown } from './wikiStart.js';
 import {
   findDocPath,
   newDocPathProblem,
@@ -239,7 +242,7 @@ function writeDraft(mapId: string, edit: EditState | null) {
 
 /** What changes in a list without a commit: the topics and whose list they are, which page has which and who chose it, and a title the server could not read before. */
 const topicsKey = (list: api.RepoDocsList) =>
-  JSON.stringify([list.topics ?? [], list.sharedTopics ?? null, list.docs.map((d) => [d.topicId ?? null, d.topicByAi ?? null, d.title ?? null]), list.topicSuggestionWaits ?? null]);
+  JSON.stringify([list.topics ?? [], list.sharedTopics ?? null, list.docs.map((d) => [d.topicId ?? null, d.topicByAi ?? null, d.topicWeakFit ?? null, d.title ?? null]), list.topicSuggestionWaits ?? null]);
 
 /** The text a save writes (LF endings), and the preview shows: the lines the person typed stay lines. */
 const savedText = (edit: EditState) => withLineBreaks(edit.marked ?? edit.original, edit.draft);
@@ -290,10 +293,8 @@ export function DocsView() {
   // The server decides in the end (the propose route needs edit).
   const canEdit = useCanEditMap();
   const isAdmin = useIsMapAdmin();
-  // "Ask about this project": only where the map's AI policy lets the chat run.
-  const [askOn, setAskOn] = useState(false);
-  /** The same for "Suggest topics". */
-  const [canSuggestTopics, setCanSuggestTopics] = useState(false);
+  // "Ask about this project" and "Suggest topics": only where the map's AI policy lets them run.
+  const { chat: askOn, structured: canSuggestTopics } = useAiCapabilities(mapId);
   /** The main pane shows "Docs written from questions" instead of the page (admins). */
   const [showChanges, setShowChanges] = useState(false);
   /** The main pane shows "What readers may see" (admins, Team onboarding 2/6). */
@@ -719,14 +720,13 @@ export function DocsView() {
     };
   }, [mapId]);
 
-  // The Tours list: the server holds a draft back from all but the admins —
-  // read again once the admin status settles. The open tour reports its own
+  // The Tours list: the server holds a draft back from all but the admins. The open tour reports its own
   // reloads (publish, quick build) through onLoaded.
   useEffect(() => {
     setShowcase(null);
     if (!mapId) return;
     let cancelled = false;
-    api.getShowcase(mapId).then(
+    readShowcase(mapId).then(
       (r) => {
         if (!cancelled) setShowcase(r);
       },
@@ -734,8 +734,9 @@ export function DocsView() {
     );
     return () => {
       cancelled = true;
+      forgetShowcase();
     };
-  }, [mapId, isAdmin]);
+  }, [mapId]);
 
   // First visit of an invited person (their welcome still up) to a map with
   // a published tour: the tour, not the README (pnpm, Keycloak, SQL).
@@ -751,21 +752,10 @@ export function DocsView() {
   }, [proposed, mapId]);
 
   useEffect(() => {
-    setAskOn(false);
-    setCanSuggestTopics(false);
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
     setShowPeople(false);
-    if (!mapId) return;
-    api.aiConfig(mapId).then(
-      (cfg) => {
-        if (mapRef.current !== mapId) return;
-        setAskOn(cfg.capabilities.chat);
-        setCanSuggestTopics(cfg.capabilities.structured);
-      },
-      () => {},
-    );
   }, [mapId]);
 
   useEffect(() => {
@@ -807,6 +797,8 @@ export function DocsView() {
   const topicOf = useMemo(() => (wiki ? topicNames(wiki) : new Map<string, string>()), [wiki]);
   /** Pages whose topic the AI chose and nobody confirmed; the server tells editors only. */
   const sortedByAi = useMemo(() => new Set(list?.docs.filter((d) => d.topicByAi).map((d) => d.path)), [list]);
+  /** Of those, the ones it found no good topic for. */
+  const weakFit = useMemo(() => new Set(list?.docs.filter((d) => d.topicWeakFit).map((d) => d.path)), [list]);
   /** The topic a new page starts with:the one of the page on screen, or the one open on the start page. */
   const viewedTopic = selected ? list?.docs.find((d) => d.path === selected)?.topicId ?? null : startTopic === START_UNSORTED ? null : startTopic;
   // Deferred: the letter shows in the box before the list is worked out.
@@ -904,6 +896,12 @@ export function DocsView() {
     // `doc` is read only to skip a redundant fetch; it must not retrigger.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapId, selected, selectedSha, retry]);
+
+  // What the reader came for is on screen, or can't be: now the calls that waited for it (wikiStart.ts).
+  const pageShows = listError !== null || (list !== null && (!selectedSha || doc?.path === selected || docError !== null));
+  useEffect(() => {
+    if (pageShows) wikiShown();
+  }, [pageShows]);
 
   // A link to `other.md#section` lands on the section once the doc is in.
   useEffect(() => {
@@ -1381,7 +1379,7 @@ export function DocsView() {
   const changeTopic = (path: string, topicId: string | null) => {
     if (!mapId) return;
     // Shown at once; the list read after it is the truth, also after a refusal.
-    setList((prev) => prev && { ...prev, docs: prev.docs.map((d) => (d.path === path ? { ...d, topicId: topicId ?? undefined, topicByAi: undefined } : d)) });
+    setList((prev) => prev && { ...prev, docs: prev.docs.map((d) => (d.path === path ? { ...d, topicId: topicId ?? undefined, topicByAi: undefined, topicWeakFit: undefined } : d)) });
     api
       .setWikiPageTopic(mapId, path, topicId)
       .catch((err) => showToast(err instanceof Error ? err.message : String(err), undefined, { warn: true }))
@@ -1647,8 +1645,13 @@ export function DocsView() {
         </span>
       )}
       {sortedByAi.has(p.path) && (
-        <span role="img" aria-label="sorted by AI" title="Sorted by AI: open the page to confirm or change its topic" style={{ marginLeft: 6, color: FAINT, fontSize: 11 }}>
-          AI
+        <span
+          role="img"
+          aria-label={weakFit.has(p.path) ? 'sorted by AI, only half fits' : 'sorted by AI'}
+          title={weakFit.has(p.path) ? 'Sorted by AI, but it only half fits this topic: open the page to confirm or change it' : 'Sorted by AI: open the page to confirm or change its topic'}
+          style={{ marginLeft: 6, color: weakFit.has(p.path) ? WARN : FAINT, fontSize: 11 }}
+        >
+          {weakFit.has(p.path) ? 'AI?' : 'AI'}
         </span>
       )}
       {extra}
@@ -1915,6 +1918,12 @@ export function DocsView() {
           </nav>
           </div>
           </>
+          )}
+          {/* Outside "More", which is folded for most people. */}
+          {canEdit && list.topicSuggestionWaits && !showTopics && (
+            <button type="button" className="mb-docs-item" onClick={openTopics} style={{ flexShrink: 0, padding: '8px 14px', borderTop: `1px solid ${HAIRLINE}`, color: WARN, fontWeight: 600, fontSize: 12 }}>
+              Topic suggestion waits: review it
+            </button>
           )}
           <WikiMore userId={userId} inside={insideMore} waiting={waitingInMore}>
             {toursSection}
@@ -2230,7 +2239,7 @@ export function DocsView() {
                 {canEdit && topics.length > 0 && canHaveWikiTopic(doc.path) && <TopicSelect topics={topics} value={viewedTopic} onChange={(topicId) => changeTopic(doc.path, topicId)} />}
                 {canEdit && viewedTopic && sortedByAi.has(doc.path) && (
                   <span style={{ fontSize: 11, color: MUTED, whiteSpace: 'nowrap' }} title="The map's AI chose this topic. Confirm it, or choose another one; after that the AI leaves the page alone.">
-                    sorted by AI{' '}
+                    sorted by AI{weakFit.has(doc.path) && <span style={{ color: WARN }}>, only half fits</span>}{' '}
                     <button type="button" aria-label="Confirm the topic" onClick={() => changeTopic(doc.path, viewedTopic)} style={{ ...linkButtonStyle, fontSize: 11 }}>
                       Confirm
                     </button>

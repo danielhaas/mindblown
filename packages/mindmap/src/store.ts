@@ -11,6 +11,7 @@ import { collectScopeMatches, hasActiveScopeFilter } from './scopeFilter.js';
 import { readStoredRole, writeStoredRole, reconcileView, defaultViewForRole } from './roles.js';
 import type { ViewRole } from './roles.js';
 import { landingView } from './urlState.js';
+import { wikiOpeningMap, wikiOpens, wikiShown } from './wikiStart.js';
 
 // ── Helpers ────────────────────────────────────────────────────
 
@@ -299,7 +300,8 @@ export interface MindmapState {
   setViewRole: (role: ViewRole) => void;
 
   // Actions — cycle / sprint
-  loadCycles: () => Promise<void>;
+  /** Resolves to false when the list could not be read. */
+  loadCycles: () => Promise<boolean>;
   createCycle: (name: string, startDate: string, endDate: string) => Promise<void>;
   updateCycle: (id: string, fields: Partial<Cycle>) => Promise<void>;
   deleteCycle: (id: string) => Promise<void>;
@@ -308,7 +310,9 @@ export interface MindmapState {
   setActiveCycleFilter: (cycleId: string | null) => void;
 
   // Actions — version
-  loadVersions: () => Promise<void>;
+  loadVersions: () => Promise<boolean>;
+  /** The open map's sprints and versions, read once per opened map; a failed read is tried again on the next call. */
+  loadScopeLists: () => Promise<void>;
   createVersion: (fields: api.CreateVersionFields) => Promise<Version | null>;
   updateVersion: (id: string, fields: Partial<api.CreateVersionFields>) => Promise<void>;
   deleteVersion: (id: string) => Promise<void>;
@@ -404,6 +408,8 @@ let wsClient: WsClient | null = null;
 let closedMaps = 0;
 /** The map asked for last: an older load that comes in after it must not replace it. */
 let lastLoad: string | null = null;
+/** The sprint and version lists asked for last (`loadScopeLists`). */
+let scopeLists: { mapId: string; loaded: Promise<void> } | null = null;
 /** Counts the views a person picked; see `viewPickCount`. */
 let viewPicks = 0;
 /** Goes up on every pick of a view, also of the one on screen: `useUrlState` lets a pick win over the landing view. */
@@ -578,12 +584,14 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
       wikiDive: null,
       ...at,
     });
+    wikiOpens(id, get().wikiTour);
     return true;
   },
 
   loadMap: async (id: string) => {
     const closed = closedMaps;
     lastLoad = id;
+    if (wikiOpeningMap() !== id) wikiShown();
     set({ loading: true, error: null });
 
     // Disconnect previous WebSocket
@@ -765,13 +773,15 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
     const mapId = state.currentMapId;
     if (!mapId) {
       set({ cycles: [] });
-      return;
+      return true;
     }
     try {
       const cycles = await api.fetchCycles(mapId);
       if (get().currentMapId === mapId) set({ cycles });
+      return true;
     } catch (e: any) {
       set({ error: e.message ?? 'Failed to load cycles' });
+      return false;
     }
   },
 
@@ -876,14 +886,30 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
     const mapId = state.currentMapId;
     if (!mapId) {
       set({ versions: [] });
-      return;
+      return true;
     }
     try {
       const versions = await api.fetchVersions(mapId);
       if (get().currentMapId === mapId) set({ versions });
+      return true;
     } catch (e: any) {
       set({ error: e.message ?? 'Failed to load versions' });
+      return false;
     }
+  },
+
+  loadScopeLists: () => {
+    const mapId = get().currentMapId;
+    if (!mapId) return Promise.resolve();
+    if (scopeLists?.mapId === mapId) return scopeLists.loaded;
+    const mine: { mapId: string; loaded: Promise<void> } = {
+      mapId,
+      loaded: Promise.all([get().loadCycles(), get().loadVersions()]).then((ok) => {
+        if (ok.includes(false) && scopeLists === mine) scopeLists = null;
+      }),
+    };
+    scopeLists = mine;
+    return mine.loaded;
   },
 
   /**
@@ -1793,6 +1819,14 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
     set({ computed: recomputeValues(state.nodes) });
   },
 }));
+
+useMindmapStore.subscribe((s, before) => {
+  if (s.currentMapId === null) scopeLists = null;
+  // The reader left the wiki that is opening (another tab, a tour, the map list): nothing waits for its page.
+  const opening = wikiOpeningMap();
+  const there = (x: MindmapState) => x.currentMapId === opening && x.activeView === 'wiki' && x.wikiTour === null;
+  if (opening !== null && there(before) && !there(s)) wikiShown();
+});
 
 // ── WebSocket message handler ──────────────────────────────────
 

@@ -33,6 +33,7 @@ const m = vi.hoisted(() => ({
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), ...m }));
 vi.mock('../mermaid.js', () => ({ renderMermaid: vi.fn(async () => '<svg data-testid="diagram"></svg>') }));
 
+import { resetAiCapabilities } from '../aiCapabilities.js';
 import { ShowcaseView } from '../ShowcaseView.js';
 import { useMindmapStore } from '../store.js';
 import { clearQueuedDoc, queuedDoc } from '../docs.js';
@@ -135,7 +136,10 @@ beforeEach(() => {
   m.listShowcaseSuggestions.mockResolvedValue({ suggestions: [] });
   setMap('view');
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  resetAiCapabilities();
+});
 
 describe('Ask about this project', () => {
   it('shows what it reads while it runs, then the answer with clickable sources', async () => {

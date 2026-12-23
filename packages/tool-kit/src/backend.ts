@@ -777,6 +777,8 @@ export interface ToolBackend {
    * (topics, "Start here" pages). Only stored; a person approves it in the Wiki tab. One that waits comes back as it is.
    */
   proposeWikiStructure(mapId: string): Promise<WikiTopicSuggestion | null>;
+  /** The suggestion for the map's topics that waits for a person, null = none — `GET …/wiki/topic-suggestion`. Edit on the map. */
+  getWikiTopicSuggestion(mapId: string): Promise<WikiTopicSuggestion | null>;
   /** The Wiki setup card — map admins (REST GET /api/maps/:id/wiki-setup): every step before the wiki is ready for readers. */
   getWikiSetup(mapId: string): Promise<WikiSetupStatus>;
   /**
@@ -1125,7 +1127,7 @@ export interface RepoDocsList {
    * Not in `topics`: its name may not go to the AI that asked.
    * `mainPage`: the page that explains this one's subject in full; `mapName` when it is on another map. Only when the caller can open it.
    */
-  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true; /** With topicByAi: the page only half fits the topic. */ topicWeakFit?: true }[];
   /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. Of a list a product's maps share, only the owner gets all. */
   topics?: WikiTopic[];
   /** Set when `topics` is the list all maps of the product share; `canEdit`: the caller owns the product and may change it. */

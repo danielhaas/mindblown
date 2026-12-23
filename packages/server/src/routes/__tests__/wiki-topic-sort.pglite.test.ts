@@ -31,7 +31,7 @@ vi.mock('../../ai/providers/index.js', async (importOriginal) => ({
 
 import { eq } from 'drizzle-orm';
 import { ForgeApiError } from '@mindblown/integrations';
-import type { WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
+import { WIKI_SPLIT_SYSTEM_PROMPT, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { signToken } from '../../auth.js';
 import { runDdl } from '../../db/migrate.js';
@@ -81,7 +81,7 @@ let topics: WikiTopic[];
 const ids = { owner: '', editor: '', viewer: '', fleet: '' };
 type User = keyof typeof ids;
 
-const call = (user: User, method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, payload?: object) =>
+const call = (user: User, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, payload?: object) =>
   app.inject({ method, url: `/api/maps/${mapId}${path}`, headers: { authorization: `Bearer ${signToken({ userId: ids[user], email: `${user}@test.invalid` })}` }, ...(payload ? { payload } : {}) });
 
 /** Page → its topic's name, with a `*` when the page is marked "sorted by AI". */
@@ -300,6 +300,187 @@ describe('a page that fits no topic', () => {
     await call('editor', 'DELETE', `/wiki/topic-suggestion/${first.id}`);
     await runWikiTopicSort();
     expect(await suggestion()).toBeNull();
+  });
+});
+
+describe('the structure stays healthy', () => {
+  /** The stand-in for both questions: sorting (weak as listed) and the structure check, by page title. */
+  const model = (sort: { topic?: string; weak?: string[] }, split: { topics: string[]; pages: Record<string, string>; reason?: string }) =>
+    state.any.mockImplementation(async (opts: { systemPrompt: string; parts: Array<{ text: string }> }) => {
+      const refs = [...opts.parts[0].text.matchAll(/^(P\d+) \| [^|]+ \| ([^|\n]+?)(?: \|.*)?$/gm)].map(([, ref, title]) => [ref, title]);
+      if (opts.systemPrompt !== WIKI_SPLIT_SYSTEM_PROMPT) {
+        return JSON.stringify({ topics: [], pages: Object.fromEntries(refs.map(([ref]) => [ref, sort.topic])), weak: refs.filter(([, t]) => sort.weak?.includes(t)).map(([ref]) => ref) });
+      }
+      return JSON.stringify({ reason: 'Easier to find.', ...split, pages: Object.fromEntries(refs.filter(([, t]) => split.pages[t]).map(([ref, t]) => [ref, split.pages[t]])) });
+    });
+  /** What the structure check asked, question by question. */
+  const checks = () => state.any.mock.calls.filter(([o]) => o.systemPrompt === WIKI_SPLIT_SYSTEM_PROMPT).map(([o]) => o.parts[0].text as string);
+  const weakPages = async (user: User = 'editor') => ((await call(user, 'GET', '/docs')).json().docs as Array<{ path: string; topicWeakFit?: true }>).filter((d) => d.topicWeakFit).map((d) => d.path);
+  const drop = async (id: string) => expect((await call('editor', 'DELETE', `/wiki/topic-suggestion/${id}`)).statusCode).toBe(204);
+  const approve = (s: WikiTopicSuggestion, pages: Array<{ path: string; topic: string | null }> = s.pages) => call('editor', 'POST', `/wiki/topic-suggestion/${s.id}/approve`, { topics: s.topics, pages });
+  const word = (n: number) => 'lorem ipsum '.repeat(n);
+
+  const NO_SPLIT = { topics: [], pages: {} };
+  const RULES = { topics: ['Compliance'], pages: { Privacy: 'Compliance', Audit: 'Compliance' }, reason: 'Two pages are about rules.' };
+
+  /** "How it works" with 15 pages, `docs/guide.md` and seven of them for developers, one put there by a person. */
+  async function mixedTopic() {
+    const pages: Record<string, string> = {};
+    for (let i = 1; i <= 7; i++) pages[`docs/dev${i}.md`] = `# Dev ${i}\n\n${word(20)}`;
+    for (let i = 1; i <= 7; i++) pages[`docs/intro${i}.md`] = `# Intro ${i}\n\n${word(20)}`;
+    files = { ...files, ...pages };
+    _resetRepoDocsCacheForTests();
+    await setTopic('docs/dev1.md', topics[0].id);
+    await push();
+    await runWaiting();
+  }
+  const DEV = { topics: ['For developers'], pages: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((i) => [`Dev ${i}`, 'For developers'])), reason: 'Introductions and developer docs are mixed.' };
+
+  it('one page that only half fits is sorted and marked, for editors only; nothing is asked', async () => {
+    model({ topic: 'Operations', weak: ['Privacy'] }, RULES);
+    await push({ 'docs/privacy.md': '# Privacy', 'docs/servers.md': '# Servers' });
+    await runWaiting();
+    expect(await sidebar()).toMatchObject({ 'docs/privacy.md': 'Operations*', 'docs/servers.md': 'Operations*' });
+    expect(await weakPages()).toEqual(['docs/privacy.md']);
+    expect((await call('viewer', 'GET', '/docs')).body).not.toContain('topicWeakFit');
+    expect(checks()).toEqual([]);
+    expect(await suggestion()).toBeNull();
+    // A person's yes takes the mark away.
+    await setTopic('docs/privacy.md', topics[1].id);
+    expect(await weakPages()).toEqual([]);
+  });
+
+  it('two of them, also sorted at different times: a new topic is suggested, with why and where they are now; approving moves exactly these', async () => {
+    model({ topic: 'Operations', weak: ['Privacy', 'Audit'] }, RULES);
+    await push({ 'docs/privacy.md': '# Privacy', 'docs/servers.md': '# Servers' });
+    await runWaiting();
+    await push({ 'docs/audit.md': '# Audit' });
+    await runWaiting();
+    expect(checks()).toHaveLength(1);
+    expect(checks()[0]).toContain('P1 | docs/audit.md | Audit | in "Operations", half fits');
+    expect(checks()[0]).not.toContain('docs/servers.md');
+    expect((await call('editor', 'GET', '/docs')).json().topicSuggestionWaits).toBe(true);
+    const before = await sidebar();
+    expect(before).toMatchObject({ 'docs/privacy.md': 'Operations*', 'docs/audit.md': 'Operations*' });
+    const s = (await suggestion())!;
+    const from = { topicId: topics[1].id, name: 'Operations' };
+    expect(s).toMatchObject({
+      topics: ['How it works', 'Operations', 'Compliance'],
+      pages: [{ path: 'docs/audit.md', topic: 'Compliance', from }, { path: 'docs/privacy.md', topic: 'Compliance', from }],
+      reason: 'Two pages are about rules.',
+    });
+    expect((await call('viewer', 'GET', '/wiki/topic-suggestion')).statusCode).toBe(403);
+    expect((await call('viewer', 'POST', `/wiki/topic-suggestion/${s.id}/approve`, s)).statusCode).toBe(403);
+    expect((await approve(s)).statusCode).toBe(200);
+    expect(await sidebar()).toEqual({ ...before, 'docs/privacy.md': 'Compliance', 'docs/audit.md': 'Compliance' });
+    expect(await weakPages()).toEqual([]);
+    expect(await suggestion()).toBeNull();
+  });
+
+  it('a mixed topic with 15 pages: a split is suggested, a page a person sorted marked; it moves nothing by itself', async () => {
+    model({ topic: 'How it works' }, DEV);
+    await mixedTopic();
+    expect(checks()[0]).toContain('- "How it works": 15 pages (large)');
+    expect(new Set(Object.values(await sidebar()))).toEqual(new Set(['How it works', 'How it works*']));
+    const s = (await suggestion())!;
+    expect(s.pages.map((p) => p.path)).toEqual([1, 2, 3, 4, 5, 6, 7].map((i) => `docs/dev${i}.md`));
+    expect(s.pages.filter((p) => p.from!.byPerson).map((p) => p.path)).toEqual(['docs/dev1.md']);
+    expect(s.reason).toBe('Introductions and developer docs are mixed.');
+    // The daily run neither asks again nor stores a second one.
+    await runWikiTopicSort();
+    expect(checks()).toHaveLength(1);
+    expect((await suggestion())!.id).toBe(s.id);
+
+    // One page is left where it is, one was moved by someone else in the meantime.
+    await setTopic('docs/dev2.md', topics[1].id);
+    expect((await suggestion())!.pages.map((p) => p.path)).not.toContain('docs/dev2.md');
+    expect((await approve(s, s.pages.map((p) => (p.path === 'docs/dev3.md' ? { ...p, topic: null } : p)))).statusCode).toBe(200);
+    const after = await sidebar();
+    expect(Object.keys(after).filter((p) => after[p] === 'For developers')).toEqual([1, 4, 5, 6, 7].map((i) => `docs/dev${i}.md`));
+    expect(after).toMatchObject({ 'docs/dev2.md': 'Operations', 'docs/dev3.md': 'How it works*', 'docs/guide.md': 'How it works', 'docs/intro1.md': 'How it works*' });
+  });
+
+  it('a large topic that belongs together: no suggestion, and the same question is asked once', async () => {
+    model({ topic: 'How it works' }, NO_SPLIT);
+    await mixedTopic();
+    expect(await suggestion()).toBeNull();
+    await runWikiTopicSort();
+    await call('editor', 'PATCH', `/wiki/topics/${topics[1].id}`, { position: 1 });
+    await runWikiTopicSort();
+    expect(checks()).toHaveLength(1);
+  });
+
+  it('dropped: nothing moved, and it stays away after small changes, also split the other way round; it is back once much is new', async () => {
+    model({ topic: 'How it works' }, DEV);
+    await mixedTopic();
+    const before = await sidebar();
+    await drop((await suggestion())!.id);
+    expect(await sidebar()).toEqual(before);
+    await runWikiTopicSort();
+    expect(checks()).toHaveLength(1);
+
+    // A typo and one page more are a new question, not a new suggestion.
+    await push({ 'docs/dev2.md': `# Dev 2\n\nA ${word(20)}`, 'docs/dev8.md': '# Dev 8' });
+    await runWaiting();
+    expect(checks()).toHaveLength(2);
+    expect(await suggestion()).toBeNull();
+    model({ topic: 'How it works' }, { topics: ['Introductions'], pages: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((i) => [`Intro ${i}`, 'Introductions'])) });
+    await push({ 'docs/dev2.md': `# Dev 2\n\nAn ${word(20)}` });
+    await runWaiting();
+    expect(checks()).toHaveLength(3);
+    expect(await suggestion()).toBeNull();
+
+    model({ topic: 'How it works' }, DEV);
+    await push(Object.fromEntries([1, 2, 3, 4].map((i) => [`docs/dev${i}.md`, `# Dev ${i}\n\n${word(60)}`])));
+    await runWaiting();
+    expect((await suggestion())!.topics).toContain('For developers');
+  });
+
+  it('dropped new topic of unsorted pages: an edited typo does not bring it back', async () => {
+    answers({ Prices: 'Sales', Offers: 'Sales' });
+    await push({ 'docs/prices.md': `# Prices\n\n${word(20)}`, 'docs/offers.md': `# Offers\n\n${word(20)}` });
+    await runWaiting();
+    await drop((await suggestion())!.id);
+    await push({ 'docs/prices.md': `# Prices\n\nA ${word(20)}`, 'docs/offers.md': `# Offers\n\nA ${word(20)}` });
+    await runWaiting();
+    expect(await suggestion()).toBeNull();
+  });
+
+  it('waits behind a suggestion that is there, and comes back when a person’s own "Suggest topics" took its place', async () => {
+    model({ topic: 'Operations', weak: ['Privacy', 'Audit'] }, RULES);
+    await push({ 'docs/privacy.md': '# Privacy', 'docs/audit.md': '# Audit' });
+    await runWaiting();
+    const split = (await suggestion())!;
+    files['docs/new.md'] = '# New';
+    _resetRepoDocsCacheForTests();
+    expect((await call('editor', 'POST', '/wiki/topic-suggestion')).statusCode).toBe(201);
+    const own = (await suggestion())!;
+    expect(own.id).not.toBe(split.id);
+    expect(own.pages.map((p) => p.path)).toEqual(['docs/new.md']);
+    await runWikiTopicSort();
+    // The new page was sorted by the run, so nothing of the person's suggestion was left to decide.
+    expect((await suggestion())!.pages.map((p) => p.topic)).toEqual(['Compliance', 'Compliance']);
+  });
+
+  it('an unusable answer stores nothing and is asked again; the pages are sorted all the same', async () => {
+    model({ topic: 'Operations', weak: ['Privacy', 'Audit'] }, RULES);
+    const good = state.any.getMockImplementation()!;
+    state.any.mockImplementation(async (o) => (o.systemPrompt === WIKI_SPLIT_SYSTEM_PROMPT ? 'I would rather not.' : good(o)));
+    await push({ 'docs/privacy.md': '# Privacy', 'docs/audit.md': '# Audit' });
+    await runWaiting();
+    expect(await sidebar()).toMatchObject({ 'docs/privacy.md': 'Operations*' });
+    expect(await suggestion()).toBeNull();
+    state.any.mockImplementation(good);
+    await runWikiTopicSort();
+    expect(await suggestion()).not.toBeNull();
+  });
+
+  it('a list with no room for another topic is not asked about', async () => {
+    model({ topic: 'Operations', weak: ['Privacy', 'Audit'] }, RULES);
+    await call('editor', 'POST', '/wiki/topics', { names: Array.from({ length: 28 }, (_, i) => `T${i}`) });
+    await push({ 'docs/privacy.md': '# Privacy', 'docs/audit.md': '# Audit' });
+    await runWaiting();
+    expect(checks()).toEqual([]);
   });
 });
 

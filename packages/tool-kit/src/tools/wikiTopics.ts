@@ -2,7 +2,8 @@
  * Wiki topics: the map's own ordered topic list, and the topic of each wiki
  * page. View on the map reads them, edit changes them. An agent can have
  * the map's AI propose the structure of a wiki that has none
- * (propose_wiki_structure); the approval is a person's, in the Wiki tab.
+ * (propose_wiki_structure) and read the suggestion that waits
+ * (get_wiki_topic_suggestion); the approval is a person's, in the Wiki tab.
  *
  * With `productId` the same tools work on a product's wiki: the pages of all
  * its maps the caller can view, and the topic list those maps share.
@@ -20,6 +21,7 @@ import {
   type ProductWiki,
   type WikiPageLink,
   type WikiTopic,
+  type WikiTopicSuggestion,
 } from '@mindblown/core';
 import type { ToolBackend } from '../backend.js';
 import { defineTool } from '../spec.js';
@@ -70,7 +72,7 @@ export function renderProductWiki(w: ProductWiki): string {
 
 export const listWikiTopicsTool = defineTool({
   name: 'list_wiki_topics',
-  description: `The map's wiki topics in their order, with id and pages, as the Wiki sidebar groups them; pages without a topic come last under "${WIKI_UNSORTED}". "(sorted by AI)", shown to callers with edit: the map's AI chose the topic and nobody has confirmed it. Change a page's topic with set_page_topic, the list with edit_wiki_topics. With productId (instead of mapId): the wiki of the whole product, i.e. the pages of all its maps you can view, each with its map, by the product's topics, without the AI mark. Of a list the maps of a product share you get the topics with a page you may see and, with edit on a map, those marked "for the whole product"; the product's owner gets all, each with who gets its name. A name from a map whose AI policy forbids your model is left out until the owner marks the topic.`,
+  description: `The map's wiki topics in their order, with id and pages, as the Wiki sidebar groups them; pages without a topic come last under "${WIKI_UNSORTED}". "(sorted by AI)", shown to callers with edit: the map's AI chose the topic and nobody has confirmed it; "only half fits": it found no better one. A last line says when a suggestion waits (get_wiki_topic_suggestion). Change a page's topic with set_page_topic, the list with edit_wiki_topics. With productId (instead of mapId): the wiki of the whole product, i.e. the pages of all its maps you can view, each with its map, by the product's topics, without the AI mark. Of a list the maps of a product share you get the topics with a page you may see and, with edit on a map, those marked "for the whole product"; the product's owner gets all, each with who gets its name. A name from a map whose AI policy forbids your model is left out until the owner marks the topic.`,
   schema: {
     mapId: z.string().optional().describe('The map ID'),
     productId: PRODUCT_ID.describe('A product ID (list_products): the wiki of all its maps; mapId is then not used'),
@@ -78,12 +80,12 @@ export const listWikiTopicsTool = defineTool({
   handler: async (backend, { mapId, productId }) => {
     if (productId) return renderProductWiki(await backend.getProductWiki(productId));
     if (!mapId) throw needsMap();
-    const { docs, topics = [], sharedTopics } = await backend.listRepoDocs(mapId);
+    const { docs, topics = [], sharedTopics, topicSuggestionWaits } = await backend.listRepoDocs(mapId);
     const sortable = docs.filter((d) => canHaveWikiTopic(d.path));
     const has = new Set(topics.map((t) => t.id));
     const unnamed = sortable.filter((d) => d.topicId && !has.has(d.topicId));
     if (topics.length === 0 && unnamed.length === 0) return 'This map has no wiki topics: its pages are grouped by folder. Add topics with edit_wiki_topics.';
-    const pages = (list: typeof docs) => (list.length > 0 ? list.map((d) => `   - ${d.path}${d.topicByAi ? ' (sorted by AI)' : ''}`).join('\n') : '   (no pages)');
+    const pages = (list: typeof docs) => (list.length > 0 ? list.map((d) => `   - ${d.path}${d.topicByAi ? ` (sorted by AI${d.topicWeakFit ? ', only half fits' : ''})` : ''}`).join('\n') : '   (no pages)');
     // Root-level Markdown without a topic is not a page of the wiki, except the README.
     const unsorted = sortable.filter((d) => !d.topicId && (isWikiPagePath(d.path) || /^readme\./i.test(d.path)));
     return [
@@ -91,6 +93,7 @@ export const listWikiTopicsTool = defineTool({
       ...topics.map((t, i) => `${topicLine(t, i)}\n${pages(sortable.filter((d) => d.topicId === t.id))}`),
       ...(unnamed.length > 0 ? [`${UNNAMED}\n${pages(unnamed)}`] : []),
       ...(unsorted.length > 0 ? [`${WIKI_UNSORTED}\n${pages(unsorted)}`] : []),
+      ...(topicSuggestionWaits ? ['A suggestion for these topics waits for a person: read it with get_wiki_topic_suggestion.'] : []),
     ].join('\n');
   },
 });
@@ -215,4 +218,31 @@ export const proposeWikiStructureTool = defineTool({
   },
 });
 
-export const wikiTopicTools = [listWikiTopicsTool, setPageTopicTool, editWikiTopicsTool, proposeWikiStructureTool, shareWikiTopicsTool, searchProductWikiTool];
+const APPROVAL = 'Nothing is changed yet. A person approves, changes or drops it in the Wiki tab: More > Edit topics.';
+
+export function renderTopicSuggestion(s: WikiTopicSuggestion): string {
+  const moves = s.pages.filter((p) => p.topic !== null);
+  const now = ({ from }: WikiTopicSuggestion['pages'][number]) =>
+    from ? `now in ${from.name === undefined ? 'a topic whose name a map\'s AI policy keeps from you' : `"${from.name}"`}${from.byPerson ? ', put there by a person' : ''}` : 'has no topic now';
+  return [
+    APPROVAL,
+    ...(s.reason ? [`Why: ${s.reason}`] : []),
+    ...[...new Set(moves.map((p) => p.topic))].map((topic) => `To "${topic}":\n${moves.filter((p) => p.topic === topic).map((p) => `   - ${p.path} (${now(p)})`).join('\n')}`),
+    ...(s.startHere.length > 0 ? [`To pin under "Start here":\n${s.startHere.map((p) => `   - ${p.path}${p.reason ? ` — ${p.reason}` : ''}`).join('\n')}`] : []),
+  ].join('\n');
+}
+
+export const getWikiTopicSuggestionTool = defineTool({
+  name: 'get_wiki_topic_suggestion',
+  description:
+    'The suggestion for the map\'s wiki topics that waits for a person, if there is one: why, and each page with the topic it is in now and the one it would get. The map\'s AI makes one on its own when several pages only half fit their topic, or when a large topic (more than 12 pages) mixes subjects; a dropped one stays away until the pages or topics concerned change clearly. Changes nothing, and the approval is a person\'s, in the Wiki tab. Do not carry it out yourself with edit_wiki_topics and set_page_topic unless the person asks you to. Needs edit permission on the map.',
+  schema: {
+    mapId: z.string().describe('The map ID'),
+  },
+  handler: async (backend, { mapId }) => {
+    const s = await backend.getWikiTopicSuggestion(mapId);
+    return s ? renderTopicSuggestion(s) : 'No suggestion waits for this wiki.';
+  },
+});
+
+export const wikiTopicTools = [listWikiTopicsTool, setPageTopicTool, editWikiTopicsTool, proposeWikiStructureTool, getWikiTopicSuggestionTool, shareWikiTopicsTool, searchProductWikiTool];

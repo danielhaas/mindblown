@@ -14,9 +14,9 @@
  *
  *   POST   /api/maps/:id/wiki/topic-suggestion                         → 201 { suggestion } — the map's AI proposes; nothing changes yet (503 AI_POLICY, 502 AI_FAILED)
  *          { structure: true }: what the map has none of, topics and/or "Start here" pages; one that waits comes back as it is (409 when nothing is missing)
- *   GET    /api/maps/:id/wiki/topic-suggestion                         → { suggestion | null } — the one that waits
- *   POST   /api/maps/:id/wiki/topic-suggestion/:suggestionId/approve   { topics: string[], pages: { path, topic | null }[], startHere?: path[] } → { topics } — applies exactly this
- *   DELETE /api/maps/:id/wiki/topic-suggestion/:suggestionId           → 204
+ *   GET    /api/maps/:id/wiki/topic-suggestion                         → { suggestion | null } — the one that waits; `pages[].from` = the topic a page would leave, `reason` = why
+ *   POST   /api/maps/:id/wiki/topic-suggestion/:suggestionId/approve   { topics: string[], pages: { path, topic | null }[], startHere?: path[] } → { topics } — applies exactly this; null leaves a page as it is, also in the topic it has
+ *   DELETE /api/maps/:id/wiki/topic-suggestion/:suggestionId           → 204 — changes no page, and it stays away until its pages or topics change clearly
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { guardMapRoutes } from '../lib/mapAccess.js';

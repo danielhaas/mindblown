@@ -70,7 +70,7 @@ import { broadcast } from '../ws.js';
 import { CHECK_TOKEN_BUDGET, checkMessage, DOC_CHECK_SYSTEM_PROMPT, tryMerge } from './askDocs.js';
 import { readerRepoToolIo, runRepoToolTurns, type DocCheckIo } from './docDrift.js';
 import { mapMergeRiskPolicy } from './mergeRiskPolicy.js';
-import { forgetRepoTree, hiddenPathsCited, listRepoDocs, readerOnlyBriefRule, readRepoDoc, snapshot } from './repoDocs.js';
+import { forgetRepoTree, hiddenPathsCited, listRepoDocs, readerOnlyBriefRule, readListedDocTexts, readRepoDoc, snapshot } from './repoDocs.js';
 
 export class DocsFillError extends Error {
   constructor(
@@ -137,9 +137,11 @@ export function docsFillBrief(ctx: { mapName: string; gap: DocsGap; readerOnly?:
 export async function computeDocsGap(mapId: string): Promise<DocsGap> {
   const [list, every] = await Promise.all([listRepoDocs(mapId, null), listRepoDocs(mapId)]);
   const docs: Array<{ path: string; text: string }> = [];
-  for (const d of list.docs.filter((x) => isReferenceDocCandidate(x.path) && x.size <= GAP_MAX_BYTES).slice(0, GAP_MAX_DOCS)) {
-    const doc = await readRepoDoc(mapId, d.path, null).catch(() => null);
-    if (doc) docs.push({ path: d.path, text: doc.text });
+  const toRead = list.docs.filter((x) => isReferenceDocCandidate(x.path) && x.size <= GAP_MAX_BYTES).slice(0, GAP_MAX_DOCS);
+  const texts = await readListedDocTexts(mapId, toRead);
+  for (const d of toRead) {
+    const text = texts.get(d.path);
+    if (typeof text === 'string') docs.push({ path: d.path, text });
   }
   // Paths the gap check skipped still count for new names (never overwrite a file); hidden ones cover nothing.
   const shown = new Set(list.docs.map((d) => d.path));
@@ -148,17 +150,12 @@ export async function computeDocsGap(mapId: string): Promise<DocsGap> {
   return docsGapCheck([...docs, ...names.filter((n) => !isReferenceDocCandidate(n.path))], hidden);
 }
 
-function fillTickets(nodes: CoreNode[]): CoreNode[] {
-  return nodes.filter((n) => !n.deletedAt && n.tags.includes(DOCS_FILL_TAG)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
 /** Can this map fill its docs, is a fill under way, is "Fill the docs" offered. Null = no such map. */
 export async function docsFillReadiness(mapId: string): Promise<DocsFillReadiness | null> {
-  const data = await mapDb.getMap(mapId);
-  if (!data) return null;
-  const { map, nodes } = data;
+  const map = await mapDb.getMapSettings(mapId);
+  if (!map) return null;
   const isDone = buildIsDonePredicate(map.statusWorkflow ?? []);
-  const tickets = fillTickets(nodes);
+  const tickets = await nodeDb.listTicketsByTag(mapId, DOCS_FILL_TAG);
   const open = tickets.find((n) => !isDone(n.status) && n.status !== 'cancelled') ?? null;
   const base = {
     enabled: map.docsFill === true,

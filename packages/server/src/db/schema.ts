@@ -1515,6 +1515,8 @@ export const wikiPageTopics = pgTable(
     topicId: uuid('topic_id').references(() => wikiTopics.id, { onDelete: 'cascade' }),
     setBy: text('set_by').$type<'person' | 'ai'>().notNull().default('person'),
     askedFor: text('asked_for'),
+    // The AI chose the topic, and it only half fits.
+    weakFit: boolean('weak_fit').notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.mapId, t.docPath] })],
 );
@@ -1529,6 +1531,8 @@ export const wikiProductPageTopics = pgTable(
     topicId: uuid('topic_id').references(() => wikiTopics.id, { onDelete: 'cascade' }),
     setBy: text('set_by').$type<'person' | 'ai'>().notNull().default('person'),
     askedFor: text('asked_for'),
+    // The AI chose the topic, and it only half fits.
+    weakFit: boolean('weak_fit').notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.mapId, t.docPath] })],
 );
@@ -1543,6 +1547,8 @@ export const wikiProductTopicSuggestions = pgTable('wiki_product_topic_suggestio
   pages: jsonb('pages').notNull(),
   // One map's "Start here" proposal (scope_id = the map), as on wikiTopicSuggestions.
   startHere: jsonb('start_here').notNull().default([]),
+  // Why, in one line; null when a person asked for it.
+  reason: text('reason'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -1620,8 +1626,25 @@ export const wikiTopicSuggestions = pgTable('wiki_topic_suggestions', {
   pages: jsonb('pages').notNull(),
   // The proposed "Start here" pages: [{ path, reason }].
   startHere: jsonb('start_here').notNull().default([]),
+  // Why, in one line; null when a person asked for it.
+  reason: text('reason'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// The structure check of a map's pages (services/wikiTopicSort.ts), per topic
+// list it used (list_id = the map's own or its product's): the last question
+// the AI answered, and the pages of suggestions a person dropped, as they
+// were then (core WikiDroppedPage[]).
+export const wikiStructureChecks = pgTable(
+  'wiki_structure_checks',
+  {
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    listId: uuid('list_id').notNull(),
+    askedFor: text('asked_for'),
+    dropped: jsonb('dropped').notNull().default([]),
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.listId] })],
+);
 
 // ── Setup suggestions (#723) ──────────────────────────────────────
 // One row per (person, map, suggestion key): what the last sweep found
