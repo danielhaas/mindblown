@@ -271,7 +271,7 @@ When the map belongs to a product, the Kanban toolbar has a **This map / Whole p
 
 The **Wiki** view opens on a start page: the map's name and the first sentence of its description, a large search box (the same search as in the header), the topics as cards, the team's **Start here** pages, and **New page** if you can edit. Click a card to list the pages of that topic. A map without topics shows its pages by folder instead.
 
-The page is generated, so there is nothing to maintain. **Home** at the top of the sidebar leads back to it. A link to a page or a section still opens that page directly. The overview document is a normal page, first in the sidebar.
+The page is generated, so there is nothing to maintain. **Home** at the top of the sidebar leads back to it. A link to a page or a section still opens that page directly. The overview is a normal page, first in the sidebar: `docs/overview.md`, else the README or index in `docs/`, else the README of the repository.
 
 ### Editing wiki pages
 
@@ -304,6 +304,17 @@ The Wiki sidebar can group its pages by topic instead of by folder. Each map has
   - A map admin switches this off with **More > Sort new pages with AI**, or sets `aiSortWikiPages` with the `update_map` MCP tool. A map without topics, an archived map and a map with the AI policy **No AI** are never sorted; with **Local model only**, only the local model reads the pages.
 - A renamed file counts as a new page.
 - AI agents use the `list_wiki_topics`, `set_page_topic` and `edit_wiki_topics` MCP tools. `propose_wiki_structure` asks for a proposed structure; approving it stays in the app.
+
+### One wiki for all maps of a product
+
+A product has a **Wiki** of its own: open the product (its name in the map header, or in the map list) and click **Wiki**, or follow **Wiki of ...** in the sidebar of one of its maps. It shows the pages of every map of the product you can view, in one sidebar, with one search and one start page. A small label on each page names its map. If a map's repository cannot be read, the wiki says which one is missing and shows the rest.
+
+- A page opens in its own map, with the product's sidebar still beside it. Reading, editing and saving follow that map: its repository, its edit rights and its approval setting. **New page** asks which map the page goes to.
+- **One topic list for all maps.** At first the pages are listed by map. The product's owner can click **Use one topic list for all maps** on the start page. The list starts with the topics the maps have, topics with the same name become one, and every page keeps its topic. From then on the maps' own Wiki tabs use this list too. Only the owner changes the list; whoever can edit a map sorts that map's pages into it. A map that joins the product later brings its topics along.
+- **Give each map its own topics again** brings back every map's own list as it was before, and deletes the product's list with everything sorted into it since. A map that leaves the product also gets its own list back.
+- **Suggest topics** works for the whole product as well. Each map's pages are read by that map's own AI, as far as its AI policy allows.
+- New pages sort themselves into the shared list too, each map's by its own AI and setting. When a map's new pages need a new topic, only the product's owner is shown that suggestion, under **Edit topics** in that map's Wiki tab.
+- AI agents pass `productId` to `list_wiki_topics` and `edit_wiki_topics`, search with `search_product_wiki`, and switch the shared list with `share_wiki_topics`. Desktop only.
 
 ### Sharing files
 
@@ -381,6 +392,8 @@ A **fleet** is a group of worker hosts (AI coding agents) that pulls ready ticke
 - **Who may do what** -- connecting and disconnecting needs admin on the map, and connecting needs ownership of the fleet. Only the fleet's owner sets the share; that works with edit access to the map, too. Everyone else, and the Developer and Stakeholder lenses, see which fleet a map is on but get no controls.
 
 The map's own pull-queue knobs on the Fleet tab -- its cap, gate and policy -- still decide which tickets are handed out and how many at once. A cap of 0 holds the map even when it is connected.
+
+- **Same files** -- the fleet does not start a ticket that changes the same files as work in flight: it takes the next ready ticket first, and the held one's Kanban card says **Same files** with "Waits for *ticket*: same files (*area*)". What a ticket in flight changes is its open PR's files, or, while it is built, its **Scopes** (in the ticket's panel: files or narrow folders, comma-separated). A ticket without scopes gets them drafted by the map's AI, marked "Scopes drafted by AI" until you edit or accept them; your own scopes are never changed. Files nearly every ticket touches (database schema and migrations, index files, lock files) do not count on their own. A P0 is never held, nor a ticket tagged `start-anyway`; you can also start a held ticket by hand. The hold ends when the other ticket is done, released, blocked, or has waited on a person for 2 hours. Switch it off with **Hold tickets on the same files as work in flight** on the Dispatch card.
 
 - **One fleet, many projects** -- on a connected map the Fleet tab shows the fleet: its cap against the claims held across all its maps, and each map's share. The workers, the Questions and the journal show **this project** by default; switch to **All projects** to see the whole fleet, each entry labelled with its project. A worker busy on a project you can't view shows as such, without its ticket. **Fleet page →** opens the same view without a map (`?fleet=<id>`).
 - **Fleet keys** -- a fleet's workers sign in with a key of the fleet itself (map Settings → Fleet → Fleet keys, fleet owner only). It reaches exactly the maps connected to the fleet, with edit, and loses a map the moment it is disconnected. A key is shown once; to rotate, issue a new one, switch the workers, revoke the old one.

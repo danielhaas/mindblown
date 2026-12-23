@@ -487,6 +487,15 @@ export interface Node {
   scopes: string[];
 
   /**
+   * Who wrote the scopes, same idiom as `descriptionSource`: 'ai' = drafted
+   * by the map's AI (the brief-draft job) for a ticket that had none, so the
+   * same-files hold can see what it will touch. null / absent = a person's
+   * or an agent's — never overwritten by the AI. Any write of scopes
+   * without this field clears it.
+   */
+  scopesSource?: 'ai' | null;
+
+  /**
    * GH PR state mirrored onto this node, populated by the
    * `pull_request.*` / `pull_request_review.*` / `check_suite.completed`
    * webhook handlers in the MindBlown server. Lets Kira / other
@@ -1154,6 +1163,14 @@ export interface MindMap {
    * admins only. Server source: `maps.ai_sort_wiki_pages`.
    */
   aiSortWikiPages?: boolean;
+  /**
+   * "Hold tickets on the same files" (default true, 23.12.2026): a ready
+   * ticket whose scopes overlap with what a ticket in flight changes waits
+   * for it — the pull hands out the next ready ticket without overlap
+   * (core dispatch `sameFilesHolds`). Off = the scopes are not looked at.
+   * Server source: `maps.hold_same_files`.
+   */
+  holdSameFiles?: boolean;
   /**
    * The daily self-check's auto-fixes (server lint/daily.ts), opt-in: rule
    * id → true switches that rule's safe fix on; missing or false = off, its

@@ -45,6 +45,8 @@ const BROADCAST_MAP_SETTINGS = [
   'wikiEditsNeedApproval',
   // "Sort new pages with AI" — beside it.
   'aiSortWikiPages',
+  // "Hold tickets on the same files" — the Dispatch card's switch.
+  'holdSameFiles',
   // Archive flips in another tab must land here: the banner and the
   // agent-refusal state follow the server, never an optimistic edit.
   'archivedAt',
@@ -227,6 +229,12 @@ export interface MindmapState {
   // Actions — map level
   loadMaps: () => Promise<void>;
   loadMap: (id: string) => Promise<void>;
+  /**
+   * Show the Wiki of a map whose `loadMap` is still running: the wiki needs
+   * the map id only, and a big plan takes seconds. `currentMap` stays null
+   * until the map is in. False when a map is open already.
+   */
+  openWikiAhead: (id: string, at?: Partial<Pick<MindmapState, 'wikiPage' | 'wikiAt' | 'wikiTour' | 'wikiProposal' | 'wikiChapter' | 'wikiDive'>>) => boolean;
   createMap: (name: string, aiPolicy?: 'any' | 'local' | 'none') => Promise<void>;
   closeMap: () => void;
   updateMapName: (name: string) => void;
@@ -236,7 +244,7 @@ export interface MindmapState {
    * write moves the fleet within ~2 min, so callers apply explicitly, never
    * on-change.
    */
-  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'wikiEditsNeedApproval' | 'aiSortWikiPages' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'mergeRisk' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
+  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'wikiEditsNeedApproval' | 'aiSortWikiPages' | 'holdSameFiles' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'mergeRisk' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
   /**
    * Append a new phase (PhaseDef) to the current map's phases list and
    * persist via PUT /api/maps/:id. Returns the new phase's id (so callers
@@ -390,6 +398,10 @@ export interface MindmapState {
 // ── WebSocket connection ───────────────────────────────────────
 
 let wsClient: WsClient | null = null;
+/** Counts `closeMap` calls: a load that began before one must not reopen its map. */
+let closedMaps = 0;
+/** The Wiki of map `id` is open, the map itself still loading (`openWikiAhead`). */
+const isWikiAhead = (s: Pick<MindmapState, 'currentMapId' | 'currentMap'>, id: string) => s.currentMapId === id && s.currentMap === null;
 
 export function getWsClient(): WsClient | null {
   return wsClient;
@@ -543,7 +555,26 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
     }
   },
 
+  openWikiAhead: (id, at = {}) => {
+    if (get().currentMapId !== null) return false;
+    set({
+      currentMapId: id,
+      currentMap: null,
+      activeView: 'wiki',
+      searchRequest: null,
+      wikiPage: null,
+      wikiAt: null,
+      wikiTour: null,
+      wikiProposal: null,
+      wikiChapter: null,
+      wikiDive: null,
+      ...at,
+    });
+    return true;
+  },
+
   loadMap: async (id: string) => {
+    const closed = closedMaps;
     set({ loading: true, error: null });
 
     // Disconnect previous WebSocket
@@ -554,10 +585,13 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
 
     try {
       const data = await api.fetchMap(id);
+      // Closed while it loaded (the wiki shows before the map is in): stay closed.
+      if (closed !== closedMaps) return;
       const nodesMap: Record<string, Node> = {};
       for (const n of data.nodes) {
         nodesMap[n.id] = n;
       }
+      const ahead = isWikiAhead(get(), id);
 
       set({
         currentMapId: id,
@@ -567,14 +601,10 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
         selectedNodeIds: [],
         selectedNodeId: null,
         editingNodeId: null,
-        searchRequest: null,
-        // Another map, another repo: its wiki opens on its own home page.
-        wikiPage: null,
-        wikiAt: null,
-        wikiTour: null,
-        wikiProposal: null,
-        wikiChapter: null,
-        wikiDive: null,
+        // Another map, another repo: its wiki opens on its own home page. One that is open already stays where the reader is.
+        ...(ahead
+          ? {}
+          : { searchRequest: null, wikiPage: null, wikiAt: null, wikiTour: null, wikiProposal: null, wikiChapter: null, wikiDive: null }),
         computed: recomputeValues(nodesMap),
         foreignPredecessors: data.foreignPredecessors ?? [],
         focusNodeId: null,
@@ -592,6 +622,8 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
         (connected) => set({ wsConnected: connected }),
       );
     } catch (e: any) {
+      if (closed !== closedMaps) return;
+      if (isWikiAhead(get(), id)) get().closeMap();
       set({ loading: false, error: e.message ?? 'Failed to load map' });
     }
   },
@@ -611,6 +643,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   },
 
   closeMap: () => {
+    closedMaps++;
     if (wsClient) {
       wsClient.close();
       wsClient = null;
@@ -635,6 +668,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
       wsConnected: false,
       presence: {},
       followingUserId: null,
+      loading: false,
     });
   },
 
@@ -966,18 +1000,25 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   loadMapAccess: async (mapId) => {
     try {
       const access = await api.fetchMyMapAccess(mapId);
-      if (get().currentMapId === mapId) set({ mapAccess: { ...access, mapId } });
+      // Null: asked for together with the map, and in before it.
+      if ((get().currentMapId ?? mapId) === mapId) set({ mapAccess: { ...access, mapId } });
       return access;
     } catch {
       return null;
     }
   },
   openMap: async (mapId) => {
-    await get().loadMap(mapId);
-    if (get().currentMapId !== mapId) return;
+    const closed = closedMaps;
+    let loading = true;
+    const loaded = get().loadMap(mapId).finally(() => {
+      loading = false;
+    });
     const access = await get().loadMapAccess(mapId);
-    if (get().currentMapId !== mapId) return;
+    if (closed !== closedMaps) return;
     const view = landingView(null, access?.permission ?? null, get().viewRole, access?.ideaGiver === true);
+    if (view === 'wiki' && loading && get().openWikiAhead(mapId)) return loaded;
+    await loaded;
+    if (get().currentMapId !== mapId) return;
     if (view === 'wiki' || view === 'me') set({ activeView: view });
   },
   wikiTour: null,
@@ -1289,6 +1330,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
       claimedBySession: null,
       claimedAt: null,
       scopes: [],
+      scopesSource: null,
       createdAt: now,
       updatedAt: now,
       createdBy: state.user?.id ?? 'user-001',

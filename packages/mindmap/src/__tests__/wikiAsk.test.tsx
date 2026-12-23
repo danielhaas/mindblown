@@ -88,9 +88,17 @@ const merged = {
   mergedAt: '2026-12-02T10:01:00Z',
 };
 
+/** Ids of the sections the page scrolled to. */
+const scrolled: string[] = [];
+
 beforeEach(() => {
   Element.prototype.scrollTo ??= () => {};
-  Element.prototype.scrollIntoView ??= () => {};
+  scrolled.length = 0;
+  // jsdom has no CSS.escape; the ids here need none.
+  globalThis.CSS ??= { escape: (s: string) => s } as never;
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this.id);
+  };
   for (const fn of Object.values(m)) fn.mockReset();
   setRepo(['README.md', 'docs/architecture.md', 'docs/api.md']);
   m.readRepoDoc.mockImplementation(async (_m: string, path: string) => ({ path, sha: `sha-${path}`, size: 10, text: TEXT[path], utf8: true, webUrl: `https://f/o/r/blob/main/${path}` }));
@@ -132,6 +140,7 @@ describe('Ask in the wiki', () => {
     fireEvent.click(page);
     await screen.findByRole('heading', { name: 'API' });
     await waitFor(() => expect(useMindmapStore.getState().wikiPage).toBe('docs/api.md'));
+    await waitFor(() => expect(scrolled).toContain('sessions'));
     // The conversation stays: the panel is not remounted by the page change.
     expect(screen.getByText('Through sessions.')).toBeTruthy();
   });

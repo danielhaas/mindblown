@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useClock } from '../useClock.js';
-import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, startedLabel, etaLabel, durationLabels, outsideGate, personHolds } from '../kanban.js';
+import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, startedLabel, etaLabel, durationLabels, outsideGate, sameFilesWaits, personHolds } from '../kanban.js';
 import { computeIsBlocked, type NodeMap } from '@mindblown/core';
 import type { MindMap, StatusDef } from '@mindblown/core';
 import type { NodeWithComputed } from '../api.js';
@@ -49,6 +49,10 @@ export function MobileKanbanView({ nodes, map, onSelect }: Props) {
   const now = useClock();
   const holds = useMemo(() => personHolds(nodes, map.statusWorkflow, new Date(now)), [nodes, map.statusWorkflow, now]);
   const later = useMemo(() => outsideGate(nodes, map.dispatchGate ?? [], map.statusWorkflow), [nodes, map.dispatchGate, map.statusWorkflow]);
+  const sameFiles = useMemo(
+    () => sameFilesWaits(nodes, map.statusWorkflow, map.holdSameFiles !== false, new Date(now)),
+    [nodes, map.statusWorkflow, map.holdSameFiles, now],
+  );
 
   const breadcrumbs = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -148,9 +152,11 @@ export function MobileKanbanView({ nodes, map, onSelect }: Props) {
                 (id) => nodeMap.get(id)?.text ?? id,
                 holds.get(n.id) ?? null,
                 later.get(n.id) ?? null,
+                false,
+                sameFiles.get(n.id) ?? null,
               );
               const human = block?.kind === 'human';
-              const isLater = block?.kind === 'later' || block?.kind === 'fleet' || block?.kind === 'session';
+              const isLater = block?.kind === 'later' || block?.kind === 'files' || block?.kind === 'fleet' || block?.kind === 'session';
               const inProgress = col.status?.category === 'in_progress';
               const started = inProgress ? startedLabel(n.startedAt) : null;
               const eta = inProgress ? etaLabel(n.expectedDoneAt) : null;

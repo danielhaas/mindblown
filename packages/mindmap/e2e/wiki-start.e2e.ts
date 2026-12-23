@@ -31,7 +31,7 @@ async function open(page: Page, topics: boolean) {
       repo: { owner: 'example', name: 'harbour', branch: 'main', webUrl: 'https://example.com/r', fileWebUrlBase: 'https://example.com/r/blob/main/' },
       treeSha: 't',
       topics: topics ? TOPICS : [],
-      docs: Object.entries(PAGES).map(([path, [, topicId]]) => ({ path, sha: `sha-${path}`, size: 20, ...(topics && topicId ? { topicId } : {}) })),
+      docs: Object.entries(PAGES).map(([path, [title, topicId]]) => ({ path, sha: `sha-${path}`, size: 20, title, ...(topics && topicId ? { topicId } : {}) })),
       truncated: false,
     },
     '/wiki/bookmarks': { bookmarks: [bookmark('b1', 'README.md', 'What Harbour is', 1), bookmark('b2', 'docs/handbook/guests.md', 'Welcoming guests', 2)] },

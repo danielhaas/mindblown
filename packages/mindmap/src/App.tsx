@@ -1790,11 +1790,13 @@ export function App() {
   // Back on the map list after a map was open: fetch it again, so a map's
   // "% done" there is today's, not the one from sign-in — the open map's
   // header said 91% while the list still said 86% (PM round, 03.12.2026).
-  const lastMapId = useRef(currentMapId);
+  // The loaded map, not its id: one that failed to load keeps its error on the list.
+  const openedMapId = currentMap?.id ?? null;
+  const lastMapId = useRef(openedMapId);
   useEffect(() => {
-    if (user && currentMapId === null && lastMapId.current !== null) loadMaps();
-    lastMapId.current = currentMapId;
-  }, [user, currentMapId, loadMaps]);
+    if (user && openedMapId === null && lastMapId.current !== null) loadMaps();
+    lastMapId.current = openedMapId;
+  }, [user, openedMapId, loadMaps]);
 
   // Load cycles and versions when map is opened
   useEffect(() => {
@@ -1861,9 +1863,11 @@ export function App() {
   // ── Product page (Products 2/7) ──────────────────────────────
   // ?product=<id> without a map: when is the whole product done, per map
   // and combined. Reached from the map header's product name and the map list.
-  const productPageId = !currentMapId ? new URLSearchParams(window.location.search).get('product') : null;
+  // Beside `?map=` it is the product wiki around that map (ProductWiki.tsx): leaving the map leads to the map list.
+  const productParams = new URLSearchParams(window.location.search);
+  const productPageId = !currentMapId && !productParams.has('map') ? productParams.get('product') : null;
   if (productPageId) {
-    return <ProductPage productId={productPageId} />;
+    return <ProductPage productId={productPageId} tab={productParams.get('tab') === 'wiki' ? 'wiki' : 'overview'} />;
   }
   // ?approvals without a map: every proposed ticket waiting for a yes, across projects.
   if (!currentMapId && isApprovalsPage(window.location.search)) {
@@ -1932,8 +1936,8 @@ export function App() {
   const nodeCount = Object.keys(nodes).length;
   const hasActiveFilter = !!(activeVersionFilter || activeCycleFilter || activePhaseFilter);
 
-  // Loading overlay for map load
-  if (loading && nodeCount === 0) {
+  // Loading overlay for map load. Not over the Wiki: it opens before the map is in.
+  if (activeView !== 'wiki' && (!currentMap || (loading && nodeCount === 0))) {
     return (
       <div
         style={{
@@ -2026,9 +2030,9 @@ export function App() {
           )}
 
           <EditableMapName
-            name={currentMap?.name ?? 'Untitled'}
+            name={currentMap?.name ?? maps.find((m) => m.id === currentMapId)?.name ?? ''}
             onChange={updateMapName}
-            readOnly={viewOnly}
+            readOnly={viewOnly || !currentMap}
           />
 
           <div style={{ width: 1, height: 20, background: '#e2e8f0', flexShrink: 0 }} />
@@ -2301,7 +2305,7 @@ export function App() {
               ),
             }] : []),
             // Combined status readout: nodes / progress / effort / health / connection
-            {
+            ...(currentMap ? [{
               key: 'health', fold: 9, divider: true, attention: !wsConnected, keepsMenuOpen: true,
               node: (
                 <HealthChip
@@ -2313,7 +2317,7 @@ export function App() {
                   onShowHealthList={setHealthListHealth}
                 />
               ),
-            },
+            }] : []),
             // AI Chat toggle
             ...(aiChatAvailable ? [{
               key: 'aiChat', fold: 4, divider: true,

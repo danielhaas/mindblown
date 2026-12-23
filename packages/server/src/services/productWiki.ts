@@ -1,0 +1,168 @@
+/**
+ * The product wiki, read: start page, sidebar and search over the wikis of
+ * all maps of a product (shapes in core productWiki.ts). Nothing here is
+ * stored; opening, editing and creating a page go through the page's map.
+ *
+ * Access is decided per map, with that map's own rules: only maps the reader
+ * can view count (`readable`, as on the product overview), and of each only
+ * the docs its doc list answers this reader. A map they can't view is in no
+ * title, count, topic or "missing" line.
+ *
+ * A map whose repo can't be read is named in `missing`; the others show.
+ */
+import { createHash } from 'node:crypto';
+import {
+  canHaveWikiTopic,
+  indexWiki,
+  parseProductPageKey,
+  productPageKey,
+  productWikiPages,
+  searchWiki,
+  type MindMap,
+  type Product,
+  type ProductWiki,
+  type ProductWikiPage,
+  type ProductWikiSearch,
+  type ProductWikiStartLink,
+  type WikiSearchIndex,
+} from '@mindblown/core';
+import { listTopics, hasSharedTopics } from '../db/wikiTopics.js';
+import { listWikiBookmarks } from '../db/wikiBookmarks.js';
+import { readable, type ProductAccessError } from './products.js';
+import { isReader } from './readerVisibility.js';
+import { readListedDocTexts, RepoDocsError } from './repoDocs.js';
+import { listDocsWithTopics } from './wikiTopics.js';
+
+/** One map's pages with their texts. `key` changes when a page, its text or its topic does. */
+interface MapPages {
+  key: string;
+  pages: ProductWikiPage[];
+  texts: Map<string, string | null>;
+}
+
+/**
+ * Titles come from the texts and the search index from all of them, so both
+ * are kept while nothing changed: a page poll or a keystroke reads no blob.
+ * The keys are made of what the reader may see, so two readers with
+ * different rights never share an entry. Bounded, oldest out first.
+ */
+const mapPages = new Map<string, MapPages>();
+const indexes = new Map<string, WikiSearchIndex>();
+const MAP_PAGES_MAX = 40;
+const INDEXES_MAX = 8;
+
+function remember<T>(cache: Map<string, T>, max: number, key: string, value: T): T {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > max) cache.delete(cache.keys().next().value!);
+  return value;
+}
+
+/** Test seam. */
+export function _resetProductWikiForTests(): void {
+  mapPages.clear();
+  indexes.clear();
+}
+
+interface ReadMap extends MapPages {
+  canEdit: boolean;
+  startHere: ProductWikiStartLink[];
+}
+
+async function readMap(m: MindMap, userId: string): Promise<ReadMap> {
+  const [list, reader, bookmarks] = await Promise.all([listDocsWithTopics(m.id, userId), isReader(m.id, userId), listWikiBookmarks(m.id, userId)]);
+  const docs = list.docs.filter((d) => canHaveWikiTopic(d.path));
+  const key = createHash('sha256')
+    .update(JSON.stringify([m.id, docs.map((d) => [d.path, d.sha, d.topicId]), list.topics]))
+    .digest('hex');
+  let read = mapPages.get(key);
+  if (!read) {
+    const texts = await readListedDocTexts(m.id, docs);
+    read = { key, texts, pages: productWikiPages(m.id, docs.map((d) => ({ path: d.path, text: texts.get(d.path) ?? null, topicId: d.topicId })), list.topics ?? []) };
+    // A text that could not be read is asked for again next time.
+    if (docs.every((d) => texts.has(d.path))) remember(mapPages, MAP_PAGES_MAX, key, read);
+  }
+  const visible = new Set(list.docs.map((d) => d.path));
+  return {
+    ...read,
+    canEdit: !reader,
+    startHere: bookmarks
+      .filter((b) => b.scope === 'team' && visible.has(b.docPath))
+      .map((b) => ({ id: b.id, mapId: m.id, path: b.docPath, headingId: b.headingId, label: b.label })),
+  };
+}
+
+interface Loaded {
+  product: Product;
+  read: Array<{ map: MindMap; data: ReadMap }>;
+  missing: ProductWiki['missing'];
+}
+
+async function load(userId: string, productId: string): Promise<Loaded | ProductAccessError> {
+  const r = await readable(userId, productId);
+  if ('status' in r) return r;
+  const maps = r.visible.filter((m) => m.productId === r.product.id).sort((a, b) => a.name.localeCompare(b.name));
+  const missing: ProductWiki['missing'] = [];
+  const read = await Promise.all(
+    maps.map(async (map) => {
+      try {
+        return { map, data: await readMap(map, userId) };
+      } catch (err) {
+        const known = err instanceof RepoDocsError;
+        if (!known) console.error(`[wiki] map ${map.id} is missing in the wiki of product ${productId}:`, err);
+        missing.push({ id: map.id, name: map.name, noRepo: known && err.code === 'NO_REPO', reason: known ? err.message : 'Its wiki could not be read' });
+        return null;
+      }
+    }),
+  );
+  return { product: r.product, read: read.filter((x) => x !== null), missing: missing.sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+export async function getProductWiki(userId: string, productId: string): Promise<ProductWiki | ProductAccessError> {
+  const l = await load(userId, productId);
+  if ('status' in l) return l;
+  const isOwner = l.product.ownerId === userId;
+  const sharedTopics = await hasSharedTopics(l.product.id);
+  const topics = sharedTopics ? await listTopics({ of: 'product', id: l.product.id }) : [];
+  const known = new Set(topics.map((t) => t.id));
+  // Off: a page's topic is its own map's, which means nothing here.
+  const pages = l.read.flatMap(({ data }) => data.pages.map((p) => (p.topicId !== null && !known.has(p.topicId) ? { ...p, topicId: null } : p)));
+  const used = new Set(pages.map((p) => p.topicId));
+  return {
+    product: { id: l.product.id, name: l.product.name, isOwner },
+    sharedTopics,
+    // Who sorts pages needs all topics, as in their map's own Wiki tab.
+    topics: isOwner || l.read.some(({ data }) => data.canEdit) ? topics : topics.filter((t) => used.has(t.id)),
+    maps: l.read.map(({ map, data }) => ({ id: map.id, name: map.name, canEdit: data.canEdit })),
+    missing: l.missing,
+    pages,
+    startHere: l.read.flatMap(({ data }) => data.startHere),
+  };
+}
+
+const HITS_MAX = 50;
+
+/** The pages that match, best first whichever map they are in — the Wiki tab's own search (core wikiSearch.ts). */
+export async function searchProductWiki(userId: string, productId: string, query: string): Promise<ProductWikiSearch | ProductAccessError> {
+  const l = await load(userId, productId);
+  if ('status' in l) return l;
+  const names = new Map(l.read.map(({ map }) => [map.id, map.name]));
+  const key = l.read.map(({ data }) => data.key).join();
+  const complete = l.read.every(({ data }) => mapPages.has(data.key));
+  let index = complete ? indexes.get(key) : undefined;
+  if (!index) {
+    index = indexWiki(
+      l.read.flatMap(({ data }) => data.pages.map((p) => ({ path: productPageKey(p.mapId, p.path), title: p.title, text: data.texts.get(p.path) ?? null, matchPath: p.path }))),
+    );
+    if (complete) remember(indexes, INDEXES_MAX, key, index);
+  }
+  const found = searchWiki(index, query, HITS_MAX + 1);
+  return {
+    hits: found.slice(0, HITS_MAX).map((h) => {
+      const { mapId, path } = parseProductPageKey(h.path)!;
+      return { ...h, path, mapId, mapName: names.get(mapId)! };
+    }),
+    more: found.length > HITS_MAX,
+    missing: l.missing,
+  };
+}

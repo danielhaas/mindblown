@@ -112,6 +112,11 @@ describe('list_docs / read_doc', () => {
     expect(out).not.toContain('NOTE');
   });
 
+  it('list_docs prints a wiki page with its title', async () => {
+    const backend = { listRepoDocs: async () => ({ ...LIST, docs: [{ path: 'docs/a.md', sha: 'a', size: 5, title: 'Berth prices' }] }) } as unknown as ToolBackend;
+    expect(await listDocsTool.handler(backend, { mapId: 'm' })).toContain('- docs/a.md (5 bytes) — "Berth prices"');
+  });
+
   it('list_docs says when the tree was cut short', async () => {
     const backend = { listRepoDocs: async () => ({ ...LIST, truncated: true }) } as unknown as ToolBackend;
     expect(await listDocsTool.handler(backend, { mapId: 'm' })).toContain('some docs are missing');

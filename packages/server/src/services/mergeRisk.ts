@@ -33,6 +33,7 @@ import {
 } from '@mindblown/core';
 import type { MergeReview, MergeReviewInput, MergeRiskPolicy } from '@mindblown/core';
 import * as reviewDb from '../db/mergeReviews.js';
+import * as nodeDb from '../db/nodes.js';
 import { forgeError, locate } from './prMerge.js';
 import { mapMergeRiskPolicy, type MergeRiskError } from './mergeRiskPolicy.js';
 
@@ -92,6 +93,13 @@ export async function recordReview(
   if (detail.merged || detail.state !== 'open') return fail(409, 'NOT_OPEN', `PR #${number} is ${detail.merged ? 'already merged' : 'closed'}.`);
   if (!detail.headSha.toLowerCase().startsWith(input.headSha)) {
     return fail(409, 'HEAD_MOVED', `PR #${number}'s head is now ${detail.headSha.slice(0, 10)}, not ${input.headSha.slice(0, 10)} — review the new head.`);
+  }
+  // The PR's real files go on the mirror: what the same-files hold reads
+  // for work in flight (core inFlightFiles) — on forges whose webhook
+  // brings no file list too. A failed write never fails the review.
+  const paths = files.map((f) => f.path);
+  if (node.linkedPr && node.linkedPr.number === number && node.linkedPr.state === 'open' && paths.join('\n') !== (node.linkedPr.changedFiles ?? []).join('\n')) {
+    await nodeDb.updateNode(node.id, { linkedPr: { ...node.linkedPr, changedFiles: paths } }).catch(() => null);
   }
   const policy = await mapMergeRiskPolicy(mapId);
   const floor = riskFloor(files, policy, {

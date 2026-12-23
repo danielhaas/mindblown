@@ -14,7 +14,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk, WikiBookmark, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion } from '@mindblown/core';
 import type { PriorArtRunView, FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
@@ -125,6 +125,10 @@ export interface NodeWithComputed {
   estimateSource?: 'ai' | null;
   /** 'ai' = the description is a brief drafted by AI; null/absent = a person's. */
   descriptionSource?: 'ai' | null;
+  /** What the node will change (repo paths or tags) — the same-files hold reads them. */
+  scopes?: string[];
+  /** 'ai' = the scopes are drafted by AI; null/absent = a person's. */
+  scopesSource?: 'ai' | null;
   /** How what was built differs from the idea, and why (My page 2/7). */
   ideaOutcomeNote?: string | null;
   /** 'ai' = the outcome note is an AI draft; null/absent = a person's. */
@@ -594,6 +598,7 @@ export function updateMap(
     docsFill?: boolean;
     wikiEditsNeedApproval?: boolean;
     aiSortWikiPages?: boolean;
+    holdSameFiles?: boolean;
     lintAutoFix?: Partial<Record<string, boolean>>;
     holidayJurisdiction?: string | null;
     holidayOverrides?: { add: string[]; remove: string[] };
@@ -642,6 +647,32 @@ export function createProduct(name: string): Promise<ProductWithMaps> {
 
 export function getProductOverview(productId: string): Promise<ProductOverview> {
   return request<ProductOverview>(`/api/products/${encodeURIComponent(productId)}/overview`);
+}
+
+const productWikiPath = (productId: string) => `/api/products/${encodeURIComponent(productId)}/wiki`;
+
+export function getProductWiki(productId: string): Promise<ProductWiki> {
+  return request<ProductWiki>(productWikiPath(productId));
+}
+
+export function searchProductWiki(productId: string, query: string): Promise<ProductWikiSearch> {
+  return request<ProductWikiSearch>(`${productWikiPath(productId)}/search?q=${encodeURIComponent(query)}`);
+}
+
+export async function setProductSharedTopics(productId: string, on: boolean): Promise<WikiTopic[]> {
+  return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/shared-topics`, { method: 'PUT', body: JSON.stringify({ on }) })).topics;
+}
+
+export async function addProductWikiTopics(productId: string, names: string[]): Promise<WikiTopic[]> {
+  return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/topics`, { method: 'POST', body: JSON.stringify({ names }) })).topics;
+}
+
+export async function updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]> {
+  return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(input) })).topics;
+}
+
+export async function deleteProductWikiTopic(productId: string, topicId: string): Promise<WikiTopic[]> {
+  return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'DELETE' })).topics;
 }
 
 export function deleteMap(mapId: string): Promise<void> {

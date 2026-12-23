@@ -1,6 +1,7 @@
 /**
  * New wiki pages sort themselves: the map's AI puts a page without a topic
- * into one of the topics the map HAS, and the page shows "sorted by AI"
+ * into one of the topics the map HAS (its product's, when the maps of the
+ * product share one list), and the page shows "sorted by AI"
  * until a person chooses or confirms its topic. A new topic is only ever
  * suggested, through the same suggestion a person approves in "Edit topics".
  *
@@ -53,7 +54,8 @@ async function readPages(mapId: string, paths: string[]): Promise<WikiSuggestPag
 async function sortNow(mapId: string): Promise<number> {
   const [map] = await db.select({ on: maps.aiSortWikiPages, archivedAt: maps.archivedAt, repo: maps.githubRepoName }).from(maps).where(eq(maps.id, mapId));
   if (!map?.on || map.archivedAt || !map.repo) return 0;
-  const topics = await topicsDb.listTopics(mapId);
+  const { list } = await topicsDb.topicListOf(mapId);
+  const topics = await topicsDb.listTopics(list);
   if (topics.length === 0) return 0;
   let provider: ChatProvider;
   try {
@@ -65,7 +67,7 @@ async function sortNow(mapId: string): Promise<number> {
   }
 
   forgetRepoTree(mapId);
-  const [{ docs }, rows] = await Promise.all([listRepoDocs(mapId), topicsDb.pageTopics(mapId)]);
+  const [{ docs }, rows] = await Promise.all([listRepoDocs(mapId), topicsDb.pageTopics(list, mapId)]);
   const askedFor = new Map(docs.map((d) => [d.path, askedForKey(d.sha, topics)]));
   const isOpen = (path: string) => {
     const row = rows.get(path);
@@ -83,26 +85,30 @@ async function sortNow(mapId: string): Promise<number> {
   const reply = splitWikiSortReply(raw, names, pages.map((p) => p.path));
   if (!reply) throw new Error('the AI gave no usable answer');
 
+  // The map uses another list by now (its product's switched on or off, or it moved): the next run asks with that one.
+  if ((await topicsDb.topicListOf(mapId)).list.id !== list.id) return 0;
   const idOf = new Map(topics.map((t) => [t.name, t.id]));
   const sorted = await topicsDb.savePagesSortedByAi(
+    list,
     mapId,
     reply.sorted.map(({ path, topic }) => ({ path, topicId: topic === null ? null : idOf.get(topic)!, askedFor: askedFor.get(path)! })),
   );
-  const suggested = reply.suggestion !== null && (await suggest(mapId, reply.suggestion));
+  const suggested = reply.suggestion !== null && (await suggest(list, mapId, reply.suggestion));
   if (sorted > 0 || suggested) broadcast(mapId, { type: 'docs:updated' });
   return sorted;
 }
 
 /** Store the new topics for a person to approve, unless a suggestion already waits for one. */
-async function suggest(mapId: string, suggestion: Parameters<typeof topicsDb.saveSuggestionIfNone>[1]): Promise<boolean> {
-  const [{ docs }, rows, old] = await Promise.all([listRepoDocs(mapId), topicsDb.pageTopics(mapId), topicsDb.getSuggestion(mapId)]);
+async function suggest(list: topicsDb.TopicList, mapId: string, suggestion: Parameters<typeof topicsDb.saveSuggestionIfNone>[1]): Promise<boolean> {
+  const scope = { list, mapId };
+  const [{ docs }, rows, old] = await Promise.all([listRepoDocs(mapId), topicsDb.pageTopics(list, mapId), topicsDb.getSuggestion(scope)]);
   if (old) {
     const withTopics = docs.map((d) => ({ ...d, topicId: rows.get(d.path)?.topicId ?? undefined }));
-    if (await openSuggestion(mapId, withTopics)) return false;
+    if (await openSuggestion(scope, withTopics)) return false;
     // All its pages are gone or sorted by now: nobody is shown it any more.
-    await topicsDb.dropSuggestion(mapId, old.id);
+    await topicsDb.dropSuggestion(scope, old.id);
   }
-  return topicsDb.saveSuggestionIfNone(mapId, suggestion);
+  return topicsDb.saveSuggestionIfNone(scope, suggestion);
 }
 
 /** The last run per map: a second one starts after it, so no page is asked about twice. */

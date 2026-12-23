@@ -78,6 +78,12 @@ function makeRecordingBackend(): {
     listProducts: async () => { throw new Error('not implemented'); },
     createProduct: async () => { throw new Error('not implemented'); },
     getProductOverview: async () => { throw new Error('not implemented'); },
+    getProductWiki: async () => { throw new Error('not implemented'); },
+    searchProductWiki: async () => { throw new Error('not implemented'); },
+    setProductSharedTopics: async () => { throw new Error('not implemented'); },
+    addProductWikiTopics: async () => { throw new Error('not implemented'); },
+    updateProductWikiTopic: async () => { throw new Error('not implemented'); },
+    deleteProductWikiTopic: async () => { throw new Error('not implemented'); },
     freezeBaseline: async () => { throw new Error('not implemented'); },
     exportMarkdown: async () => { throw new Error('not implemented'); },
     publishToWiki: async () => { throw new Error('not implemented'); },
@@ -1669,6 +1675,26 @@ describe('descriptionSource round trip (AI brief drafts)', () => {
     // "Accept" on an AI brief.
     await updateNodeTool.handler(recorder.backend, { mapId: 'm1', nodeId: 'n1', descriptionSource: null } as never);
     expect(recorder.lastUpdate?.fields).toEqual({ descriptionSource: null });
+  });
+});
+
+describe('scopesSource round trip (same files: AI scope drafts)', () => {
+  it('create_node and update_node accept it and forward it with the scopes', async () => {
+    for (const tool of [createNodeTool, updateNodeTool]) {
+      const schema = z.object(tool.schema);
+      const base = { mapId: 'm', nodeId: 'n', parentId: 'p', text: 't' };
+      expect(schema.parse({ ...base, scopes: ['packages/server/src/services/wiki.ts'], scopesSource: 'ai' }).scopesSource).toBe('ai');
+      expect(schema.parse({ ...base, scopesSource: null }).scopesSource).toBeNull();
+      expect(() => schema.parse({ ...base, scopesSource: 'person' })).toThrow();
+    }
+    const recorder = makeRecordingBackend();
+    await createNodeTool.handler(recorder.backend, { mapId: 'm1', parentId: 'p1', text: 'x', scopes: ['packages/mindmap/src/wiki'], scopesSource: 'ai' } as never);
+    expect(recorder.lastCreate?.fields).toMatchObject({ scopes: ['packages/mindmap/src/wiki'], scopesSource: 'ai' });
+    // "Accept" on AI scopes, and a person's own scopes.
+    await updateNodeTool.handler(recorder.backend, { mapId: 'm1', nodeId: 'n1', scopesSource: null } as never);
+    expect(recorder.lastUpdate?.fields).toEqual({ scopesSource: null });
+    await updateNodeTool.handler(recorder.backend, { mapId: 'm1', nodeId: 'n1', scopes: ['packages/mindmap/src/DocsView.tsx'] } as never);
+    expect(recorder.lastUpdate?.fields).toEqual({ scopes: ['packages/mindmap/src/DocsView.tsx'] });
   });
 });
 

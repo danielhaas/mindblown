@@ -9,6 +9,7 @@
  */
 import { markdownToPlain, wikiSidebarPages, WIKI_UNSORTED, type WikiBookmark, type WikiPageLink, type WikiStructure } from '@mindblown/core';
 import { StartHereLinks } from './WikiBookmarks.js';
+import { MapLabel, TitleWithMap } from './WikiPageList.js';
 
 /** `openTopic` for the pages without a topic. */
 export const START_UNSORTED = 'unsorted';
@@ -32,11 +33,12 @@ export function WikiStart({
   name,
   description,
   wiki,
-  ready,
   openTopic,
   onOpenTopic,
   bookmarks,
+  bookmarkMap,
   docExists,
+  searchLabel = 'Search pages, files and tickets…',
   onSearch,
   onOpenPage,
   onOpenBookmark,
@@ -45,13 +47,14 @@ export function WikiStart({
   name: string;
   description: string | null | undefined;
   wiki: WikiStructure;
-  /** The page titles are read; before that the pages would show by file name. */
-  ready: boolean;
   /** The topic whose pages are listed in place of the cards. */
   openTopic: string | null;
   onOpenTopic: (id: string | null) => void;
   bookmarks: WikiBookmark[] | null;
+  /** The product wiki: the name of the map a bookmark belongs to. */
+  bookmarkMap?: (b: WikiBookmark) => string;
   docExists: (path: string) => boolean;
+  searchLabel?: string;
   onSearch: () => void;
   onOpenPage: (path: string) => void;
   onOpenBookmark: (b: WikiBookmark) => void;
@@ -68,6 +71,7 @@ export function WikiStart({
           <button type="button" className="mb-start-link" title={p.path} onClick={() => onOpenPage(p.path)}>
             {p.title}
           </button>
+          {p.label && <MapLabel name={p.label} />}
         </li>
       ))}
     </ul>
@@ -100,16 +104,14 @@ export function WikiStart({
   return (
     <div className="mb-start" data-testid="wiki-start">
       {head}
-      <button type="button" className="mb-start-search" aria-haspopup="dialog" onClick={onSearch}>
+      <button type="button" className="mb-start-search" aria-haspopup={bookmarkMap ? undefined : 'dialog'} onClick={onSearch}>
         <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden>
           <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
           <path d="M10.5 10.5l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>
-        Search pages, files and tickets…
+        {searchLabel}
       </button>
-      {!ready ? (
-        <p className="mb-start-note">Loading the pages…</p>
-      ) : open ? (
+      {open ? (
         <section aria-label={open.name}>
           <button type="button" className="mb-start-back" onClick={() => onOpenTopic(null)}>
             ← All topics
@@ -127,7 +129,7 @@ export function WikiStart({
               </span>
               {t.pages.slice(0, CARD_PAGES).map((p) => (
                 <span key={p.path} className="mb-start-title">
-                  {p.title}
+                  {p.label ? <TitleWithMap title={p.title} map={p.label} /> : p.title}
                 </span>
               ))}
             </button>
@@ -144,7 +146,7 @@ export function WikiStart({
           ))}
         </section>
       )}
-      <StartHereLinks bookmarks={bookmarks} docExists={docExists} onOpen={onOpenBookmark} />
+      <StartHereLinks bookmarks={bookmarks} docExists={docExists} onOpen={onOpenBookmark} mapOf={bookmarkMap} />
       {newPage}
     </div>
   );

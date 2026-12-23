@@ -53,8 +53,8 @@ beforeEach(() => {
     repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/o/r', fileWebUrlBase: 'https://f/o/r/blob/main/' },
     treeSha: 't',
     docs: [
-      { path: 'README.md', sha: 'a', size: 1 },
-      { path: 'docs/sync.md', sha: 'b', size: 1 },
+      { path: 'README.md', sha: 'a', size: 1, title: 'Readme' },
+      { path: 'docs/sync.md', sha: 'b', size: 1, title: 'Sync' },
     ],
     truncated: false,
   });

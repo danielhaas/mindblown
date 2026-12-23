@@ -188,9 +188,9 @@ export function MobileFleetView({ mapId, map, versions, onChanged }: Props) {
   const snapshot = useMemo(
     () =>
       hasWorkflow && snapshotNodes
-        ? dispatchQueueSnapshot(snapshotNodes, { workflow: map.statusWorkflow, cap, gate: map.dispatchGate, phases: map.phases })
+        ? dispatchQueueSnapshot(snapshotNodes, { workflow: map.statusWorkflow, cap, gate: map.dispatchGate, phases: map.phases, holdSameFiles: map.holdSameFiles !== false })
         : null,
-    [hasWorkflow, snapshotNodes, map.statusWorkflow, cap, map.dispatchGate, map.phases],
+    [hasWorkflow, snapshotNodes, map.statusWorkflow, cap, map.dispatchGate, map.phases, map.holdSameFiles],
   );
 
   if (!hasWorkflow) {

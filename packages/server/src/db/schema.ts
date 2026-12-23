@@ -167,6 +167,8 @@ export const maps = pgTable('maps', {
   wikiEditsNeedApproval: boolean('wiki_edits_need_approval').notNull().default(false),
   // "Sort new pages with AI" (services/wikiTopicSort.ts).
   aiSortWikiPages: boolean('ai_sort_wiki_pages').notNull().default(true),
+  // "Hold tickets on the same files" (core dispatch sameFilesHolds).
+  holdSameFiles: boolean('hold_same_files').notNull().default(true),
   // Daily self-check (lint/daily.ts): rule id → false switches that rule's
   // auto-fix off. {} = every safe fix on.
   lintAutoFix: jsonb('lint_auto_fix').notNull().default({}),
@@ -292,6 +294,8 @@ export const products = pgTable('products', {
   workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
   name: text('name').notNull(),
   ownerId: uuid('owner_id').notNull().references(() => users.id),
+  // Its maps use one wiki topic list, the product's (db/wikiTopics.ts).
+  sharedWikiTopics: boolean('shared_wiki_topics').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -441,6 +445,7 @@ export const nodes = pgTable('nodes', {
   claimedBySession: text('claimed_by_session'),
   claimedAt: timestamp('claimed_at', { withTimezone: true }),
   scopes: jsonb('scopes').notNull().default([]),
+  scopesSource: text('scopes_source'), // 'ai' = scopes drafted by AI; null = person
   // linked_pr: GH PR state mirrored onto the node so dispatch/review
   // automation (Kira) can read it without polling GitHub.
   // Populated by `pull_request.opened` / `.synchronize` / `.reopened` /
@@ -1466,16 +1471,18 @@ export const wikiBookmarks = pgTable(
 );
 
 // ── Wiki topics (core wikiTopics.ts, services/wikiTopics.ts) ──────
-// The map's ordered topic list. Positions are renumbered 1…n on a move.
+// The ordered topic list of a map or of a product: exactly one of the two
+// ids is set. Positions are renumbered 1…n on a move.
 export const wikiTopics = pgTable(
   'wiki_topics',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    mapId: uuid('map_id').references(() => maps.id, { onDelete: 'cascade' }),
+    productId: uuid('product_id').references(() => products.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     position: integer('position').notNull(),
   },
-  (t) => [index('wiki_topics_map_idx').on(t.mapId, t.position)],
+  (t) => [index('wiki_topics_map_idx').on(t.mapId, t.position), index('wiki_topics_product_idx').on(t.productId, t.position)],
 );
 
 // The topic of a page, by path; no row = not sorted. A row may name a path
@@ -1495,6 +1502,33 @@ export const wikiPageTopics = pgTable(
   },
   (t) => [primaryKey({ columns: [t.mapId, t.docPath] })],
 );
+
+// The same for the topics of a product's list. A table of its own, so what a
+// map sorted into its own list is still there when it goes back to it.
+export const wikiProductPageTopics = pgTable(
+  'wiki_product_page_topics',
+  {
+    mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
+    docPath: text('doc_path').notNull(),
+    topicId: uuid('topic_id').references(() => wikiTopics.id, { onDelete: 'cascade' }),
+    setBy: text('set_by').$type<'person' | 'ai'>().notNull().default('person'),
+    askedFor: text('asked_for'),
+  },
+  (t) => [primaryKey({ columns: [t.mapId, t.docPath] })],
+);
+
+// A suggestion for a product's list. scope_id = the product (pages of all
+// its maps, `path` is core productPageKey) or one of its maps.
+export const wikiProductTopicSuggestions = pgTable('wiki_product_topic_suggestions', {
+  scopeId: uuid('scope_id').primaryKey(),
+  productId: uuid('product_id').notNull().references(() => products.id, { onDelete: 'cascade' }),
+  id: uuid('id').notNull().defaultRandom(),
+  topics: jsonb('topics').notNull(),
+  pages: jsonb('pages').notNull(),
+  // One map's "Start here" proposal (scope_id = the map), as on wikiTopicSuggestions.
+  startHere: jsonb('start_here').notNull().default([]),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 // The AI's suggestion that waits for a person — one per map, gone once
 // approved or dropped. topics: string[]; pages: { path, topic }[].

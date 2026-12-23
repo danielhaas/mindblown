@@ -172,17 +172,19 @@ function DispatchCard({ knobs, writes, events, auditError, readOnly }: { knobs: 
 
   const workflow = currentMap?.statusWorkflow;
   const phases = currentMap?.phases;
+  const holdSameFiles = currentMap?.holdSameFiles !== false;
   const snapshot: DispatchQueueSnapshot | null = useMemo(() => {
     if (!workflow) return null;
-    return dispatchQueueSnapshot(Object.values(nodes), { workflow, cap, gate, phases });
-  }, [nodes, workflow, cap, gate, phases]);
+    return dispatchQueueSnapshot(Object.values(nodes), { workflow, cap, gate, phases, holdSameFiles });
+  }, [nodes, workflow, cap, gate, phases, holdSameFiles]);
+  const [filesBusy, setFilesBusy] = useState(false);
 
   // What the DRAFT gate would leave grantable — shown while editing so a
   // fail-closed typo is visible before it goes live.
   const draftInGate = useMemo(() => {
     if (!workflow || sameList(gateDraft, gate)) return null;
-    return dispatchQueueSnapshot(Object.values(nodes), { workflow, cap, gate: gateDraft, phases }).inGate;
-  }, [nodes, workflow, cap, gate, gateDraft, phases]);
+    return dispatchQueueSnapshot(Object.values(nodes), { workflow, cap, gate: gateDraft, phases, holdSameFiles }).inGate;
+  }, [nodes, workflow, cap, gate, gateDraft, phases, holdSameFiles]);
 
   const versionOptions = useMemo(() => versionGateOptions(versions), [versions]);
   // Null when the audit window came back FULL without ever seeing a
@@ -266,6 +268,13 @@ function DispatchCard({ knobs, writes, events, auditError, readOnly }: { knobs: 
     </div>
   );
 
+  // Same files (23.12.2026): ready work that waits for a ticket in flight on the same files.
+  const sameFilesNote = snapshot.sameFilesWaiting > 0 && (
+    <div style={{ ...warnBox, background: '#f0f9ff', borderColor: '#bae6fd', color: '#075985' }} data-testid="dispatch-same-files-wait">
+      {snapshot.sameFilesWaiting} ready ticket{snapshot.sameFilesWaiting === 1 ? '' : 's'} {snapshot.sameFilesWaiting === 1 ? 'waits' : 'wait'} for work in flight on the same files — the Kanban card says which.
+    </div>
+  );
+
   // Developer lens: the same facts, none of the levers. Saved values only —
   // no drafts, no Apply, no presets. Steering stays a PM/operator action.
   if (readOnly) {
@@ -275,6 +284,7 @@ function DispatchCard({ knobs, writes, events, auditError, readOnly }: { knobs: 
         {emptyDiagnosis}
         {parentHoldNote}
         {milestoneNote}
+        {sameFilesNote}
         <KnobRow field="maxActiveClaims" write={writes.maxActiveClaims} versions={versions} hint={KNOB_HINT.maxActiveClaims}>
           <div style={row}>
             <span style={{ fontSize: 13, color: '#334155' }}>
@@ -345,6 +355,7 @@ function DispatchCard({ knobs, writes, events, auditError, readOnly }: { knobs: 
       {emptyDiagnosis}
       {parentHoldNote}
       {milestoneNote}
+      {sameFilesNote}
       {saveError && <div style={{ ...warnBox, marginBottom: 8 }}>{saveError}</div>}
 
       {/* ── Cap ── */}
@@ -550,6 +561,29 @@ function DispatchCard({ knobs, writes, events, auditError, readOnly }: { knobs: 
         )}
       </KnobRow>
 
+      {/* ── Same files (23.12.2026) ── */}
+      <div style={{ ...row, flexWrap: 'wrap', marginTop: 10 }}>
+        <label
+          title="A ready ticket whose scopes overlap with what a ticket in flight changes (its open PR's files, else its scopes) waits for it: the fleet takes the next ready ticket without overlap. Not held: P0, a ticket tagged start-anyway. The hold ends when the other ticket is done, released, blocked or waits on a person for 2 hours. Tickets without scopes get them drafted by the map's AI."
+          style={{ fontSize: 12, color: '#334155', display: 'flex', alignItems: 'center', gap: 4 }}
+        >
+          <input
+            type="checkbox"
+            data-testid="dispatch-hold-same-files"
+            checked={holdSameFiles}
+            disabled={busyAny || filesBusy}
+            onChange={async (e) => {
+              setFilesBusy(true);
+              setSaveError(null);
+              const ok = await updateMapSettings({ holdSameFiles: e.target.checked });
+              setFilesBusy(false);
+              if (!ok) setSaveError('Save failed — the value shown is what the server still has.');
+            }}
+          />
+          Hold tickets on the same files as work in flight
+        </label>
+      </div>
+
       {/* ── Presets ── */}
       <div style={{ marginTop: 12, paddingTop: 10, borderTop: '1px solid #f1f5f9' }}>
         <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>
@@ -616,8 +650,8 @@ function FleetCard({ knobs, writes }: { knobs: KnobState; writes: Writes }) {
   const claims = claimRows(nodes, now);
   const workflow = currentMap?.statusWorkflow;
   const snapshot = useMemo(
-    () => (workflow ? dispatchQueueSnapshot(Object.values(nodes), { workflow, cap, gate }) : null),
-    [nodes, workflow, cap, gate],
+    () => (workflow ? dispatchQueueSnapshot(Object.values(nodes), { workflow, cap, gate, holdSameFiles: currentMap?.holdSameFiles !== false }) : null),
+    [nodes, workflow, cap, gate, currentMap?.holdSameFiles],
   );
   if (!currentMap || !snapshot) return null;
 

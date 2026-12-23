@@ -19,11 +19,11 @@ const REPO: WikiDocInput[] = [
 const shape = (docs: WikiDocInput[], topics: WikiTopic[]) => buildWiki(docs, topics).topics.map((g) => [g.topic?.name ?? null, g.pages.map((p) => p.title)]);
 
 describe('buildWiki with topics', () => {
-  it('groups every page under its topic in the map order, reference pages too, unsorted last, empty topics left out', () => {
+  it('groups every page under its topic by its own title, in the map order, reference pages too, unsorted last, empty topics left out', () => {
     const w = buildWiki(REPO, [OPS, EMPTY, HOW]);
     expect(w.topics.map((g) => [g.topic?.name ?? null, g.pages.map((p) => p.title)])).toEqual([
       ['Infrastructure', ['Backup', 'Zebra']],
-      ['How it works', ['Overview', 'Architecture']],
+      ['How it works', ['Navy', 'Architecture']],
       [null, ['Loose page']],
     ]);
     expect(w.reference).toEqual([]);
@@ -43,7 +43,7 @@ describe('buildWiki with topics', () => {
 
   it('a deleted topic leaves its pages under "Not sorted yet"; no page is lost', () => {
     expect(shape(REPO, [HOW])).toEqual([
-      ['How it works', ['Overview', 'Architecture']],
+      ['How it works', ['Navy', 'Architecture']],
       [null, ['Backup', 'Loose page', 'Zebra']],
     ]);
     const all = (topics: WikiTopic[]) => wikiSidebarPages(buildWiki(REPO, topics)).map((p) => p.path).sort();

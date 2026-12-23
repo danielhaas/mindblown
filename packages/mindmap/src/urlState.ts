@@ -240,6 +240,11 @@ export function parseUrlState(search: string): UrlState {
 export function serializeUrlState(search: string, state: UrlState): string {
   const params = new URLSearchParams(search);
 
+  // `?product=` beside a map is the product wiki around that map's page
+  // (ProductWiki.tsx). Off the Wiki, or back on the map list, it would open
+  // the product page instead.
+  if (params.has(PARAM.map) && !(state.map && state.view === 'wiki')) params.delete('product');
+
   for (const key of OWNED_PARAMS) params.delete(key);
 
   if (state.map) params.set(PARAM.map, state.map);

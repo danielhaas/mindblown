@@ -194,8 +194,15 @@ export {
   MINDBLOWN_LOCAL_TAGS,
   fleetFixAction,
   planUnblock,
+  SAME_FILES_RELEASE_MS,
+  START_ANYWAY_TAG,
+  sameFilesText,
+  inFlightFiles,
+  holdsItsFiles,
+  sameFilesHolds,
 } from './dispatch.js';
-export type { DispatchPolicyKey, GateEntry, GateTerm, DispatchState, DispatchQueueSnapshot, DispatchHold, ParentHold, UnblockPlan, GatedOutReady, MilestoneRef, MilestoneFence } from './dispatch.js';
+export type { DispatchPolicyKey, GateEntry, GateTerm, DispatchState, DispatchQueueSnapshot, DispatchHold, ParentHold, UnblockPlan, GatedOutReady, MilestoneRef, MilestoneFence, SameFilesHold } from './dispatch.js';
+export { COMMON_FILE_GLOBS, NARROW_AREA_SEGMENTS, isNarrowArea, isCommonFile, fileOverlap } from './fileScopes.js';
 
 // Wrong-map guard — a ticket that names another map's repo
 export { MISFILED_TAG, namedRepos, parseRepoRef, findMisfiledRepo, misfiledHint } from './misfiled.js';
@@ -988,7 +995,7 @@ export {
   isDocsPagePath,
 } from './docsFill.js';
 // The Wiki tab (epic 99c56387): home page, sidebar sections, search
-export { isWikiPagePath, wikiReadsText, wikiTitle, buildWiki, newDocPathProblem, findDocPath, docPathForTitle, suggestDocPath, wikiSidebarPages } from './wiki.js';
+export { isWikiPagePath, wikiReadsText, wikiHeading, wikiTitle, buildWiki, newDocPathProblem, findDocPath, docPathForTitle, suggestDocPath, wikiSidebarPages } from './wiki.js';
 export type { WikiDocInput, WikiPageLink, WikiReferencePage, WikiGroup, WikiTopicGroup, WikiStructure } from './wiki.js';
 // Wiki topics: the map's own topic list, a topic per page, "Suggest topics"
 export {
@@ -1014,6 +1021,9 @@ export {
 export type { WikiTopic, WikiTopicSuggestion, WikiStartHereProposal, WikiStructureMissing, WikiSuggestPage } from './wikiTopics.js';
 export { indexWiki, searchWiki } from './wikiSearch.js';
 export type { WikiSearchHit, WikiSearchIndex } from './wikiSearch.js';
+// The product wiki: the wikis of all maps of a product as one
+export { productPageKey, parseProductPageKey, productWikiPages, productWikiStructure } from './productWiki.js';
+export type { ProductWiki, ProductWikiPage, ProductWikiStartLink, ProductWikiHit, ProductWikiSearch } from './productWiki.js';
 export { wikiFreshness, wikiDriftReason, wikiCheckedLine } from './wikiFreshness.js';
 export type { WikiFreshness } from './wikiFreshness.js';
 export type { DocsPageKind, DocsGapStatus, DocsPageSpec, DocsGapEntry, DocsGap, RepoDocInput, DocsFillPrFile, DocsFillReadiness, DocsFillStart } from './docsFill.js';

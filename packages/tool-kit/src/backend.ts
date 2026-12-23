@@ -10,7 +10,7 @@
 
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
 import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -264,6 +264,13 @@ export interface ReadyNodesResult {
    * Map-wide, not in `total`.
    */
   justFiled?: Array<{ id: string; text: string; pullableInSeconds: number }>;
+  /**
+   * Ready leaves that wait for a ticket in flight on the same files (core
+   * `sameFilesHolds`: their scopes overlap with its open PR's files or its
+   * scopes) — get_next_ticket passes them over. `reason` reads
+   * `waits for "<ticket>": same files (<areas>)`. Map-wide, not in `total`.
+   */
+  sameFiles?: Array<{ id: string; text: string; reason: string; waitsFor: { id: string; text: string }; areas: string[] }>;
 }
 
 export interface ClaimNodeResult {
@@ -393,11 +400,18 @@ export interface SkippedTicket {
    * needs-brief: no description and no linked issue; human-only: tagged for
    * a person (#266) or flagged with a blocker; awaiting-approval: not
    * approved yet (#492), on the ticket or an open ancestor; milestone: the
-   * gate `milestone:current` holds it until `waitingFor` is done (#675).
+   * gate `milestone:current` holds it until `waitingFor` is done (#675);
+   * same-files: a ticket in flight (`waitsFor`) changes the same files
+   * (`areas`) — it waits until that one is done, released, blocked or waits
+   * on a person for 2 hours (core sameFilesHolds).
    */
-  reason: 'needs-brief' | 'human-only' | 'awaiting-approval' | 'milestone';
-  /** The milestone a `milestone` ticket waits for. */
+  reason: 'needs-brief' | 'human-only' | 'awaiting-approval' | 'milestone' | 'same-files';
+  /** The milestone a `milestone` ticket waits for; the ticket's title a `same-files` one waits for. */
   waitingFor?: string;
+  /** same-files: the ticket in flight it waits for. */
+  waitsFor?: { id: string; text: string };
+  /** same-files: the files or narrow areas both touch. */
+  areas?: string[];
   /** The skip tag, for human-only. */
   tag?: string;
   /** The manual blocker text, for human-only. */
@@ -595,6 +609,8 @@ export interface ToolBackend {
       wikiEditsNeedApproval?: boolean;
       /** Admin only: the AI sorts new wiki pages into the map's topics. */
       aiSortWikiPages?: boolean;
+      /** The pull holds tickets on the same files as work in flight (core sameFilesHolds). */
+      holdSameFiles?: boolean;
       lintAutoFix?: Partial<Record<string, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };
@@ -619,6 +635,16 @@ export interface ToolBackend {
   createProduct(name: string): Promise<ProductWithMaps>;
   /** Products 2/7: per visible map + combined — finish, remaining, health, risks (GET /api/products/:id/overview). */
   getProductOverview(productId: string): Promise<ProductOverview>;
+  /** The wikis of the product's maps as one, as the caller may see each — `GET /api/products/:id/wiki`. */
+  getProductWiki(productId: string): Promise<ProductWiki>;
+  /** Its pages that match, best first — `GET /api/products/:id/wiki/search?q=`. */
+  searchProductWiki(productId: string, query: string): Promise<ProductWikiSearch>;
+  /** One topic list for all maps of the product, or each map's own again (owner) — `PUT …/wiki/shared-topics`. Answers the product's list. */
+  setProductSharedTopics(productId: string, on: boolean): Promise<WikiTopic[]>;
+  /** The product's topic list (owner); like the map ones below — `POST/PATCH/DELETE /api/products/:id/wiki/topics`. */
+  addProductWikiTopics(productId: string, names: string[]): Promise<WikiTopic[]>;
+  updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]>;
+  deleteProductWikiTopic(productId: string, topicId: string): Promise<WikiTopic[]>;
   /** Freeze the current projected schedule as a named baseline (#113). */
   freezeBaseline(mapId: string, name?: string): Promise<FrozenBaseline>;
   /** The map (or a subtree) as a Markdown timeline for readers outside the project (#637). */
@@ -1060,11 +1086,15 @@ export interface RepoDocsList {
    * Sorted by path. `sha` is the blob's — it changes exactly when the file does.
    * `readerHidden`: why users below edit do not see it (only edit and admin
    * users get such a doc at all — for readers it is left out).
+   * `title`: a wiki page's first heading, else its file name; absent for
+   * other files, and when it could not be read just now.
    * `topicId`: the page's wiki topic, one of `topics`; absent = not sorted.
    */
-  docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true }[];
   /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. */
   topics?: WikiTopic[];
+  /** Set when `topics` is the list all maps of the product share; `canEdit`: the caller owns the product and may change it. */
+  sharedTopics?: { productId: string; productName: string; canEdit: boolean };
   /** Edit only: suggested topics wait for a person in the Wiki tab's "Edit topics". */
   topicSuggestionWaits?: true;
   /** The forge cut a very large tree short; `docs` is incomplete. */

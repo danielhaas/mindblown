@@ -253,6 +253,8 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
       description?: unknown;
       tags?: string[];
       scopes?: string[];
+      /** 'ai' = the scopes are an AI draft (the brief-draft job); a person's scopes are null. */
+      scopesSource?: 'ai' | null;
       versionId?: string | null;
       cycleId?: string | null;
       /**

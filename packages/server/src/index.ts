@@ -19,6 +19,7 @@ import { runWebhookAuthCheck } from './sync/webhookAuthCheck.js';
 import { runTrashGc } from './sync/trashGc.js';
 import { runSprintAutomation } from './sync/sprintAutomation.js';
 import { runBriefDrafts } from './services/briefDrafts.js';
+import { runScopeDrafts } from './services/scopeDrafts.js';
 import { runDocDriftSweep } from './services/docDrift.js';
 import { retryDocChangeMerges } from './services/askDocs.js';
 import { settleLandedEdits } from './services/docPrInbox.js';
@@ -65,6 +66,7 @@ import { fleetRoutes, fleetTelemetryRoutes } from './routes/fleet.js';
 import { fleetWorkerReleaseRoutes } from './routes/fleetWorkerRelease.js';
 import { fleetEntityRoutes } from './routes/fleets.js';
 import { productRoutes } from './routes/products.js';
+import { productWikiRoutes } from './routes/productWiki.js';
 import { fleetPairingRoutes } from './routes/fleetPairings.js';
 import { asksRoutes } from './routes/asks.js';
 import { approvalsRoutes } from './routes/approvals.js';
@@ -240,6 +242,7 @@ async function main(): Promise<void> {
   await app.register(wikiRoutes);
   await app.register(wikiBookmarkRoutes);
   await app.register(wikiTopicRoutes);
+  await app.register(productWikiRoutes);
   await app.register(showcaseRoutes);
   await app.register(askDocsRoutes);
   await app.register(myPageRoutes);
@@ -681,6 +684,10 @@ async function main(): Promise<void> {
       const r = await runBriefDrafts();
       if (r.drafted > 0 || r.asked > 0 || r.errors.length > 0) console.log(`[brief-drafts] drafted=${r.drafted} asked=${r.asked} errors=${r.errors.length}`);
       for (const err of r.errors.slice(0, 5)) console.warn(`[brief-drafts] ${err}`);
+      // The same job drafts scopes for the same-files hold (services/scopeDrafts).
+      const sc = await runScopeDrafts();
+      if (sc.scoped > 0 || sc.errors.length > 0) console.log(`[brief-drafts] scoped=${sc.scoped} errors=${sc.errors.length}`);
+      for (const err of sc.errors.slice(0, 5)) console.warn(`[brief-drafts] ${err}`);
     } catch (err) {
       console.error('[brief-drafts] tick caught unexpected error:', err);
     } finally {

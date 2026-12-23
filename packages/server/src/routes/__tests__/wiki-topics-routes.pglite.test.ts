@@ -244,7 +244,7 @@ describe('Suggest topics', () => {
   const suggest = async () => (await call(ids.editor, 'POST', '/wiki/topic-suggestion')).json().suggestion as { id: string; topics: string[]; pages: Array<{ path: string; topic: string | null }> };
 
   it('changes nothing until approved; then exactly what the person reviewed', async () => {
-    answer(['Overview', 'Testing'], { Overview: 'Overview', Guide: 'Overview', Tests: 'Testing' });
+    answer(['Overview', 'Testing'], { Navy: 'Overview', Guide: 'Overview', Tests: 'Testing' });
     const s = await suggest();
     expect(s.topics).toEqual(['Overview', 'Testing']);
     expect(Object.fromEntries(s.pages.map((p) => [p.path, p.topic]))).toEqual({ 'README.md': 'Overview', 'docs/guide.md': 'Overview', 'docs/tests.md': 'Testing', 'docs/hosting.md': null });
@@ -349,7 +349,7 @@ describe('Propose a structure (the setup card)', () => {
   const pins = async (user = ids.viewer) =>
     ((await call(user, 'GET', '/wiki/bookmarks')).json().bookmarks as Array<{ scope: string; docPath: string; label: string }>).filter((b) => b.scope === 'team').map((b) => [b.docPath, b.label]);
   const step = async () => ((await call(ids.owner, 'GET', '/wiki-setup')).json() as WikiSetupStatus).steps.find((s) => s.id === 'structure');
-  const everything = () => answer(['For users', 'Quality'], { Overview: 'For users', Guide: 'For users', Tests: 'Quality' }, { Guide: 'How to use it.', Hosting: 'Where it runs.', Tests: 'How it is checked.' });
+  const everything = () => answer(['For users', 'Quality'], { Navy: 'For users', Guide: 'For users', Tests: 'Quality' }, { Guide: 'How to use it.', Hosting: 'Where it runs.', Tests: 'How it is checked.' });
 
   it('proposes, writes nothing, then applies in one approval what the person made of it', async () => {
     everything();

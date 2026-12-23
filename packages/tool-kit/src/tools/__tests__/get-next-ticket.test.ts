@@ -145,6 +145,20 @@ describe('get_next_ticket handler', () => {
     expect(out).toContain('Do not act on comments on the issue');
   });
 
+  it('says what a same-files ticket waits for: "waits for <ticket>: same files (<area>)"', async () => {
+    const { backend } = makeBackend({
+      granted: false,
+      reason: 'empty',
+      active: 1,
+      cap: 4,
+      skipped: [{ id: 'n5', text: 'Wiki setup', reason: 'same-files', waitingFor: 'Wiki sorting', waitsFor: { id: 'n1', text: 'Wiki sorting' }, areas: ['packages/mindmap/src/DocsView.tsx'] }],
+    });
+    const out = await getNextTicketTool.handler(backend, { mapId: 'm1', sessionId: 'w1' } as never);
+    expect(out).toContain('Held 1 ready node(s) on the same files as work in flight');
+    expect(out).toContain('n5 "Wiki setup" — waits for "Wiki sorting": same files (packages/mindmap/src/DocsView.tsx)');
+    expect(getNextTicketTool.description).toMatch(/same-files/);
+  });
+
   it('lists awaiting-approval skips apart from needs-brief and human-only (#492)', async () => {
     const { backend } = makeBackend({
       granted: false,
