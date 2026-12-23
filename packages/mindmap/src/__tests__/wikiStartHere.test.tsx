@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Wiki bookmarks 3/3: the team's "Start here" list at the top of the Wiki
- * sidebar (and on the home page), for every reader, in the team's order.
+ * sidebar (and on the start page), for every reader, in the team's order.
  * People who can edit the map pin a page / section ("Pin for the team"),
  * drag to reorder, rename inline and unpin; a reader sees the list only —
  * no controls, and a page gone from the repo is left out for them while an
@@ -110,8 +110,14 @@ describe('Start here (team bookmarks)', () => {
     expect(screen.queryByRole('navigation', { name: 'Start here' })).toBeNull();
   });
 
-  it('the home page links the list too', async () => {
+  it('the start page links the list too, the overview does not', async () => {
     as('reader', 'README.md');
+    const overview = render(<DocsView />);
+    await screen.findByRole('heading', { name: /Readme/ });
+    await box();
+    expect(screen.queryByRole('region', { name: 'Start here links' })).toBeNull();
+    overview.unmount();
+    as('reader', null);
     render(<DocsView />);
     const links = await screen.findByRole('region', { name: 'Start here links' });
     expect(within(links).getAllByRole('button').map((b) => b.textContent)).toEqual(['Set up', 'Use it']);

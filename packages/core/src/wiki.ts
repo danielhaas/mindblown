@@ -1,11 +1,10 @@
 /**
  * The Wiki tab (epic 99c56387): the repo's `docs/` folder read as a wiki.
- * Pure rules only — which page is home, how the sidebar is ordered and
- * grouped. Search is wikiSearch.ts, the view mindmap DocsView.tsx.
+ * Pure rules only — which page is the overview, how the sidebar is ordered
+ * and grouped. Search is wikiSearch.ts, the view mindmap DocsView.tsx.
  *
- *   - Home: the page the docs fill treats as the overview (docsGapCheck),
- *     else docs/README.md, docs/index.md, the repo README.md — never none
- *     while the repo has any markdown.
+ *   - Overview: the page the docs fill treats as the overview (docsGapCheck),
+ *     else docs/README.md, docs/index.md, the repo README.md.
  *   - Sidebar: first the reference pages in the docs fill's order
  *     (DOCS_FILL_PAGES), only those that exist; then every other page
  *     under docs/, grouped by subfolder and titled by its first `#`
@@ -48,8 +47,8 @@ export interface WikiTopicGroup {
 }
 
 export interface WikiStructure {
-  /** The page the tab opens on; null only when the repo has no markdown at all. */
-  home: string | null;
+  /** The page the sidebar lists first; null when none is an overview. */
+  overview: string | null;
   /** The pages by topic, empty topics left out. Empty on a map without topics; with topics `reference` and `groups` are empty instead. */
   topics: WikiTopicGroup[];
   reference: WikiReferencePage[];
@@ -160,8 +159,6 @@ export function buildWiki(docs: readonly WikiDocInput[], topics: readonly WikiTo
     (gapOverview && gapOverview.status !== 'missing' && gapOverview.doc && has.has(gapOverview.doc.path) ? gapOverview.doc.path : null) ??
     ['docs/readme.md', 'docs/index.md', 'readme.md'].map((p) => lower.get(p)).find((p) => p !== undefined) ??
     null;
-  // No overview: still open on a page, never on an empty screen — it just isn't called the Overview.
-  const home = overview ?? wikiPages[0] ?? [...paths].sort((a, b) => depth(a) - depth(b) || a.localeCompare(b))[0] ?? null;
 
   const used = new Set<string>();
   const reference: WikiReferencePage[] = [];
@@ -198,7 +195,7 @@ export function buildWiki(docs: readonly WikiDocInput[], topics: readonly WikiTo
       groups.get(topicId)!.pages.push({ path: d.path, title: referenceTitles.get(d.path) ?? titles.get(d.path)! });
     }
     for (const g of groups.values()) g.pages.sort(byTitle);
-    return { home, topics: [...groups.values()].filter((g) => g.pages.length > 0), reference: [], groups: [], other: otherThan((p) => shown.has(p)), missing };
+    return { overview, topics: [...groups.values()].filter((g) => g.pages.length > 0), reference: [], groups: [], other: otherThan((p) => shown.has(p)), missing };
   }
 
   const byDir = new Map<string, WikiPageLink[]>();
@@ -213,5 +210,5 @@ export function buildWiki(docs: readonly WikiDocInput[], topics: readonly WikiTo
     .sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)))
     .map(([dir, pages]) => ({ dir, pages: pages.sort(byTitle) }));
 
-  return { home, topics: [], reference, groups, other: otherThan((p) => used.has(p)), missing };
+  return { overview, topics: [], reference, groups, other: otherThan((p) => used.has(p)), missing };
 }

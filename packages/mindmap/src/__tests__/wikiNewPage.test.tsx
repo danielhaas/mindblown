@@ -42,7 +42,7 @@ function signInAs(permission: 'view' | 'edit') {
     membersMapId: 'm1',
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
-    wikiPage: null,
+    wikiPage: 'README.md',
     wikiTour: null,
     nodes: {},
   });
@@ -91,7 +91,7 @@ describe('Wiki tab — New page', () => {
     cleanup();
     setRepo([]);
     render(<DocsView />);
-    await screen.findByText('No docs');
+    await screen.findByText(/This wiki has no pages yet/);
     expect(newPageButton()).toBeNull();
   });
 
@@ -141,7 +141,7 @@ describe('Wiki tab — New page', () => {
   it('an empty wiki offers it in the page too', async () => {
     setRepo([]);
     render(<DocsView />);
-    await screen.findByText('No docs');
+    await screen.findByText(/This wiki has no pages yet/);
     fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'New page' }));
     typeTitle('First');
     fireEvent.click(screen.getByRole('button', { name: 'Start writing' }));

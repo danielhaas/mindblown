@@ -95,7 +95,7 @@ async function open(page: Page, permission: Permission) {
     }
     return rest in known ? json(known[rest]) : json({ error: { code: 'NOT_FOUND', message: 'not in this test' } }, 404);
   });
-  await page.goto('/e2e/harness.html?shell=wiki');
+  await page.goto('/e2e/harness.html?shell=wiki&page=README.md');
   await expect(page.getByRole('main').getByRole('heading', { name: /^Harbour/ })).toBeVisible();
   await expect(pages(page).getByRole('button', { name: 'Berth prices' })).toBeAttached();
   await expect(page.getByText('Can you help? (1)')).toBeAttached();

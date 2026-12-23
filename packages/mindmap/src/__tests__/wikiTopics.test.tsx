@@ -59,7 +59,7 @@ function signInAs(permission: 'view' | 'edit') {
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
     activeView: 'wiki',
-    wikiPage: null,
+    wikiPage: 'README.md',
     wikiTour: null,
     nodes: {},
   });
@@ -113,13 +113,14 @@ async function openPane() {
 const valueOf = (el: HTMLElement) => (el as HTMLSelectElement).value;
 
 describe('sidebar', () => {
-  it('pages under their topic in the map order, the rest under "Not sorted yet" at the end', async () => {
+  it('pages under their topic in the map order, the rest under "Not sorted yet" at the end; the overview before them', async () => {
     await open();
     expect(groups()).toEqual([
       ['Testing', ['Checks']],
       ['Infrastructure', ['Servers']],
-      ['Not sorted yet', ['Overview', 'Loose']],
+      ['Not sorted yet', ['Loose']],
     ]);
+    expect(within(sidebar()).getAllByRole('button')[0].textContent).toBe('Overview');
   });
 
   it('a map without topics: folders as before, no topic on a page, but the way to add some', async () => {
@@ -196,7 +197,7 @@ describe('Edit topics', () => {
     fireEvent.click(p.getByRole('button', { name: 'Delete Infrastructure' }));
     expect(confirm.mock.calls[0][0]).toContain('Its pages stay');
     // The page is still there, unsorted.
-    await waitFor(() => expect(groups().at(-1)).toEqual(['Not sorted yet', ['Overview', 'Loose', 'Servers']]));
+    await waitFor(() => expect(groups().at(-1)).toEqual(['Not sorted yet', ['Loose', 'Servers']]));
   });
 
   it('shows why a change was refused', async () => {
