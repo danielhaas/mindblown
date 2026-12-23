@@ -17,6 +17,7 @@ vi.mock('drizzle-orm', () => ({
   eq: (_col: unknown, v: unknown) => ({ eq: v }),
   isNull: () => ({ isNull: true }),
   inArray: (_col: unknown, v: unknown[]) => ({ inArray: v }),
+  getTableColumns: () => ({}),
 }));
 
 type Cond = { and?: Cond[]; eq?: string; inArray?: string[] };

@@ -52,6 +52,7 @@ vi.mock('../../db/connection.js', () => ({
 vi.mock('../../db/schema.js', () => ({
   maps: { id: 'id', aiEstimateDrafts: 'd', archivedAt: 'a' },
   nodes: { id: 'n.id', effortEstimate: 'n.est', deletedAt: 'n.del', percentComplete: 'n.pct' },
+  nodeColumns: {},
 }));
 vi.mock('../../db/helpers.js', () => ({ dbNodeToCore: (r: unknown) => r }));
 vi.mock('../../db/events.js', () => ({

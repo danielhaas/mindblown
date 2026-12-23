@@ -26,7 +26,7 @@
 
 import { and, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
 import { db } from '../db/connection.js';
-import { nodes, maps } from '../db/schema.js';
+import { nodes, nodeColumns, maps } from '../db/schema.js';
 import { dbNodeToCore } from '../db/helpers.js';
 import { notDeleted } from '../db/nodes.js';
 import { broadcast } from '../ws.js';
@@ -50,7 +50,7 @@ export async function runStaleClaimSweep(): Promise<StaleClaimSweepResult> {
   // We do a raw join so we don't need to fetch all maps separately.
   const claimedRows = await db
     .select({
-      node: nodes,
+      node: nodeColumns,
       staleClaimHours: maps.staleClaimHours,
     })
     .from(nodes)
@@ -112,7 +112,7 @@ export async function runStaleClaimSweep(): Promise<StaleClaimSweepResult> {
             notDeleted,
           ),
         )
-        .returning();
+        .returning(nodeColumns);
 
       if (updated) {
         result.cleared++;

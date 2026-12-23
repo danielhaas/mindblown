@@ -74,6 +74,7 @@ vi.mock('../../db/connection.js', () => ({
 
 vi.mock('../../db/schema.js', () => ({
   nodes: { __name: 'nodes' },
+  nodeColumns: {},
   maps: { __name: 'maps' },
 }));
 

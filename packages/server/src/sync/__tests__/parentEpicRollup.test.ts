@@ -27,7 +27,7 @@ vi.mock('../../db/nodes.js', () => ({
   updateNode: (...args: unknown[]) => updateNodeMock(...args),
 }));
 vi.mock('../../db/connection.js', () => ({ db: {} }));
-vi.mock('../../db/schema.js', () => ({ nodes: {} }));
+vi.mock('../../db/schema.js', () => ({ nodes: {}, nodeColumns: {} }));
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
 
 import {

@@ -9,7 +9,7 @@ const selects: unknown[][] = [];
 vi.mock('../../db/connection.js', () => ({
   db: { select: () => ({ from: () => ({ where: async () => selects.shift() ?? [] }) }) },
 }));
-vi.mock('../../db/schema.js', () => ({ nodes: {}, maps: {}, cycles: {} }));
+vi.mock('../../db/schema.js', () => ({ nodes: {}, nodeColumns: {}, maps: {}, cycles: {} }));
 vi.mock('../../db/nodes.js', () => ({ notDeleted: {} }));
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
 vi.mock('../../db/events.js', () => ({ recordClaimed: vi.fn(), recordReleased: vi.fn() }));

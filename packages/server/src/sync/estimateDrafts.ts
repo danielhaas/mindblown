@@ -18,7 +18,7 @@
 import { and, eq, isNull, lt, or } from 'drizzle-orm';
 import { proseMirrorToPlainText, resolveStatusDef, type Node as CoreNode } from '@mindblown/core';
 import { db } from '../db/connection.js';
-import { maps, nodes } from '../db/schema.js';
+import { maps, nodes, nodeColumns } from '../db/schema.js';
 import { dbNodeToCore } from '../db/helpers.js';
 import { recordEvent } from '../db/events.js';
 import * as mapDb from '../db/maps.js';
@@ -121,7 +121,7 @@ export async function runEstimateDrafts(now: number = Date.now()): Promise<Estim
               or(isNull(nodes.percentComplete), lt(nodes.percentComplete, 100)),
             ),
           )
-          .returning();
+          .returning(nodeColumns);
         if (!row) continue;
         const updated = dbNodeToCore(row);
         // In the history under no person (userId null = the system), so a

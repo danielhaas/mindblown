@@ -1,6 +1,6 @@
 import { eq, asc, and, isNull } from 'drizzle-orm';
 import { db } from './connection.js';
-import { cycles, nodes, versions, maps } from './schema.js';
+import { cycles, nodes, nodeColumns, versions, maps } from './schema.js';
 import { dbNodeToCore } from './helpers.js';
 import { notDeleted } from './nodes.js';
 import type { Cycle, Node as CoreNode, StatusDef } from '@mindblown/core';
@@ -132,7 +132,7 @@ export async function updateCycle(id: string, input: UpdateCycleInput): Promise<
     const swept = await db.update(nodes)
       .set({ status: 'todo', updatedAt: new Date() })
       .where(and(eq(nodes.cycleId, id), isNull(nodes.status)))
-      .returning();
+      .returning(nodeColumns);
     sweptNodes = swept.map((n) => dbNodeToCore(n as unknown as Record<string, unknown>));
   }
 
@@ -154,7 +154,7 @@ export async function deleteCycle(id: string): Promise<boolean> {
 // ── Get cycle nodes ───────────────────────────────────────────────────
 
 export async function getCycleNodes(cycleId: string): Promise<CoreNode[]> {
-  const rows = await db.select()
+  const rows = await db.select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.cycleId, cycleId), notDeleted));
 
@@ -186,7 +186,7 @@ export async function assignNodeToCycle(nodeId: string, cycleId: string): Promis
   const [row] = await db.update(nodes)
     .set(updates)
     .where(eq(nodes.id, nodeId))
-    .returning();
+    .returning(nodeColumns);
   if (!row) return null;
   return dbNodeToCore(row as unknown as Record<string, unknown>);
 }
@@ -195,7 +195,7 @@ export async function unassignNodeFromCycle(nodeId: string): Promise<CoreNode | 
   const [row] = await db.update(nodes)
     .set({ cycleId: null, updatedAt: new Date() })
     .where(eq(nodes.id, nodeId))
-    .returning();
+    .returning(nodeColumns);
   if (!row) return null;
   return dbNodeToCore(row as unknown as Record<string, unknown>);
 }
@@ -217,7 +217,7 @@ export async function autoRollover(
   }
 
   // Get all nodes in the source cycle
-  const sourceNodes = await db.select()
+  const sourceNodes = await db.select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.cycleId, fromCycleId), notDeleted));
 
