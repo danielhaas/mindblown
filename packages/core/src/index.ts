@@ -1001,6 +1001,7 @@ export {
   wikiTopicsMessage,
   wikiTopicsMaxTokens,
   parseWikiTopicsReply,
+  splitWikiSortReply,
 } from './wikiTopics.js';
 export type { WikiTopic, WikiTopicSuggestion, WikiSuggestPage } from './wikiTopics.js';
 export { indexWiki, searchWiki } from './wikiSearch.js';

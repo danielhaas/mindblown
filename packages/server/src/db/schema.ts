@@ -165,6 +165,8 @@ export const maps = pgTable('maps', {
   docsFill: boolean('docs_fill').notNull().default(true),
   // "Wiki edits need approval first" (services/wikiEdits.ts): off = a person's save in the Wiki tab goes live at once.
   wikiEditsNeedApproval: boolean('wiki_edits_need_approval').notNull().default(false),
+  // "Sort new pages with AI" (services/wikiTopicSort.ts).
+  aiSortWikiPages: boolean('ai_sort_wiki_pages').notNull().default(true),
   // Daily self-check (lint/daily.ts): rule id → false switches that rule's
   // auto-fix off. {} = every safe fix on.
   lintAutoFix: jsonb('lint_auto_fix').notNull().default({}),
@@ -1479,12 +1481,17 @@ export const wikiTopics = pgTable(
 // The topic of a page, by path; no row = not sorted. A row may name a path
 // that is not in the repo (a new page whose PR is open, a deleted file):
 // it is never listed, only applied to the files that are there.
+// A row without a topic says why the page has none: a person took it away
+// (set_by 'person'; the AI leaves the page alone), or the AI found none that
+// fits (set_by 'ai'; asked_for = the text and topic list it was asked about).
 export const wikiPageTopics = pgTable(
   'wiki_page_topics',
   {
     mapId: uuid('map_id').notNull().references(() => maps.id, { onDelete: 'cascade' }),
     docPath: text('doc_path').notNull(),
-    topicId: uuid('topic_id').notNull().references(() => wikiTopics.id, { onDelete: 'cascade' }),
+    topicId: uuid('topic_id').references(() => wikiTopics.id, { onDelete: 'cascade' }),
+    setBy: text('set_by').$type<'person' | 'ai'>().notNull().default('person'),
+    askedFor: text('asked_for'),
   },
   (t) => [primaryKey({ columns: [t.mapId, t.docPath] })],
 );

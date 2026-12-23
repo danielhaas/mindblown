@@ -96,9 +96,9 @@ export const wikiTopicsMaxTokens = (pages: number): number => 400 + pages * 20;
 /**
  * The answer, checked: the map's own topics stay as they are, new ones are
  * kept only when a page uses them, and only pages that were asked about are
- * sorted. Null when it sorts no page.
+ * sorted. Null when it is not the JSON that was asked for.
  */
-export function parseWikiTopicsReply(raw: string, topics: readonly string[], paths: readonly string[]): Pick<WikiTopicSuggestion, 'topics' | 'pages'> | null {
+function readWikiTopicsReply(raw: string, topics: readonly string[], paths: readonly string[]): Pick<WikiTopicSuggestion, 'topics' | 'pages'> | null {
   const start = raw.indexOf('{');
   const end = raw.lastIndexOf('}');
   let reply: { topics?: unknown; pages?: unknown };
@@ -121,6 +121,35 @@ export function parseWikiTopicsReply(raw: string, topics: readonly string[], pat
     return { path, topic: (typeof t === 'string' && known.get(wikiTopicKey(t))) || null };
   });
   const used = new Set(pages.map((p) => p.topic));
-  if (pages.every((p) => p.topic === null)) return null;
   return { topics: [...known.values()].filter((t) => topics.includes(t) || used.has(t)), pages };
+}
+
+/** `readWikiTopicsReply` for "Suggest topics": also null when it sorts no page. */
+export function parseWikiTopicsReply(raw: string, topics: readonly string[], paths: readonly string[]): Pick<WikiTopicSuggestion, 'topics' | 'pages'> | null {
+  const reply = readWikiTopicsReply(raw, topics, paths);
+  return reply?.pages.some((p) => p.topic !== null) ? reply : null;
+}
+
+/** Pages a new topic needs before the AI's own sorting suggests it. */
+const NEW_TOPIC_PAGES_MIN = 2;
+
+/**
+ * An answer about new pages, split by who decides (server
+ * services/wikiTopicSort.ts): `sorted` is every page with the one of the
+ * map's `topics` that fits, or null; `suggestion` is the new topics several
+ * of these pages would need, which a person has to approve. Null = unusable.
+ */
+export function splitWikiSortReply(
+  raw: string,
+  topics: readonly string[],
+  paths: readonly string[],
+): { sorted: WikiTopicSuggestion['pages']; suggestion: Pick<WikiTopicSuggestion, 'topics' | 'pages'> | null } | null {
+  const reply = readWikiTopicsReply(raw, topics, paths);
+  if (!reply) return null;
+  const isNew = (topic: string | null): topic is string => topic !== null && !topics.includes(topic);
+  const fresh = reply.topics.filter((t) => isNew(t) && reply.pages.filter((p) => p.topic === t).length >= NEW_TOPIC_PAGES_MIN);
+  return {
+    sorted: reply.pages.map((p) => (isNew(p.topic) ? { ...p, topic: null } : p)),
+    suggestion: fresh.length > 0 ? { topics: [...topics, ...fresh], pages: reply.pages.filter((p) => p.topic !== null && fresh.includes(p.topic)) } : null,
+  };
 }

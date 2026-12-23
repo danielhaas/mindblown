@@ -111,21 +111,33 @@ export async function authorizeFleetCiChange(
 /**
  * `wikiEditsNeedApproval` decides whether an editor's wiki save goes live
  * without anybody looking at it: a map admin's call, never a fleet key's.
- * An editor may resend the value it has (a settings form).
+ * `aiSortWikiPages` decides whether the AI changes the wiki's order on its
+ * own: the same rule. An editor may resend the value it has (a settings form).
  */
-export async function authorizeWikiApprovalChange(
+export async function authorizeWikiSettingsChange(
   userId: string,
   mapId: string,
-  input: { wikiEditsNeedApproval?: unknown },
+  input: { wikiEditsNeedApproval?: unknown; aiSortWikiPages?: unknown },
 ): Promise<RepoBindingError | null> {
-  if (input.wikiEditsNeedApproval === undefined) return null;
-  if (typeof input.wikiEditsNeedApproval !== 'boolean') {
-    return { status: 400, code: 'VALIDATION_ERROR', message: 'wikiEditsNeedApproval must be true or false' };
+  const sent = WIKI_SETTINGS.filter(({ field }) => input[field] !== undefined);
+  if (sent.length === 0) return null;
+  for (const { field } of sent) {
+    if (typeof input[field] !== 'boolean') return { status: 400, code: 'VALIDATION_ERROR', message: `${field} must be true or false` };
   }
-  const [current] = await db.select({ on: maps.wikiEditsNeedApproval }).from(maps).where(eq(maps.id, mapId)).limit(1);
-  if (!current || current.on === input.wikiEditsNeedApproval) return null;
+  const [current] = await db
+    .select({ wikiEditsNeedApproval: maps.wikiEditsNeedApproval, aiSortWikiPages: maps.aiSortWikiPages })
+    .from(maps)
+    .where(eq(maps.id, mapId))
+    .limit(1);
+  const change = current && sent.find(({ field }) => current[field] !== input[field]);
+  if (!change) return null;
   if (!permDb.hasPermission(await permDb.getPermission(mapId, userId), 'admin') || (await isFleetUser(userId))) {
-    return { status: 403, code: 'FORBIDDEN', message: 'Only map admins can change whether wiki edits need approval first' };
+    return { status: 403, code: 'FORBIDDEN', message: `Only map admins can change whether ${change.what}` };
   }
   return null;
 }
+
+const WIKI_SETTINGS = [
+  { field: 'wikiEditsNeedApproval', what: 'wiki edits need approval first' },
+  { field: 'aiSortWikiPages', what: 'the AI sorts new wiki pages' },
+] as const;
