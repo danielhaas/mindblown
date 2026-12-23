@@ -37,7 +37,9 @@
  * merged yet (or the map wants approval first) the page says "Saved, not
  * live yet" with the reason, for every editor and after a reload, and the
  * waiting text can be opened (WikiWaiting.tsx). A doc that moved on
- * meanwhile is a conflict, and the draft stays in the editor.
+ * meanwhile is a conflict, and the draft stays in the editor. Lines typed
+ * under each other stay lines: a save writes the hard breaks Markdown needs,
+ * the editor hides them (lineBreaks.ts).
  *
  * "New page" (edit permission; WikiNewPage.tsx) asks for a title and opens
  * the same editor on a page that isn't there yet: `baseSha` is null, the
@@ -125,6 +127,7 @@ import {
   restoreLineEndings,
   siblingWebUrl,
 } from './docs.js';
+import { hideLineBreaks, withLineBreaks } from './lineBreaks.js';
 import { MARKDOWN_CSS, Markdown, MarkdownPre } from './Markdown.js';
 import { Marked } from './Marked.js';
 import { mainPageOf, readPageTexts, searchablePages, topicNames, wikiOf, type PageTexts } from './wikiTexts.js';
@@ -182,8 +185,10 @@ interface EditState {
   path: string;
   /** The blob the draft started from — the server refuses the proposal if the doc moved on. Null = a new page. */
   baseSha: string | null;
-  /** Text as loaded, line endings normalised to LF (a textarea only ever yields LF). */
+  /** Text as loaded, line endings normalised to LF (a textarea only ever yields LF), without hard-break marks (`hideLineBreaks`). */
   original: string;
+  /** The same text with its hard-break marks, kept only when it has some: saving puts them back (`withLineBreaks`). */
+  marked?: string;
   draft: string;
   /** The doc as loaded, kept only when it has CRLF endings: the proposal puts them back (`restoreLineEndings`). */
   raw?: string;
@@ -231,6 +236,9 @@ function writeDraft(mapId: string, edit: EditState | null) {
 /** What changes in a list without a commit: the topics and whose list they are, which page has which and who chose it, and a title the server could not read before. */
 const topicsKey = (list: api.RepoDocsList) =>
   JSON.stringify([list.topics ?? [], list.sharedTopics ?? null, list.docs.map((d) => [d.topicId ?? null, d.topicByAi ?? null, d.title ?? null]), list.topicSuggestionWaits ?? null]);
+
+/** The text a save writes (LF endings), and the preview shows: the lines the person typed stay lines. */
+const savedText = (edit: EditState) => withLineBreaks(edit.marked ?? edit.original, edit.draft);
 
 const MARKDOWN_PLUGINS = [remarkGfm, remarkHeadingIds];
 
@@ -491,9 +499,11 @@ export function DocsView() {
 
   const startEdit = () => {
     if (!doc || !mapId) return;
-    const original = doc.text.replace(/\r\n/g, '\n');
+    const text = doc.text.replace(/\r\n/g, '\n');
+    const original = hideLineBreaks(text);
+    const marked = original === text ? undefined : text;
     const raw = doc.text.includes('\r\n') ? doc.text : undefined;
-    setEdit({ mapId, path: doc.path, baseSha: doc.sha, original, draft: original, raw, message: '', preview: false });
+    setEdit({ mapId, path: doc.path, baseSha: doc.sha, original, marked, draft: original, raw, message: '', preview: false });
     setEditError(null);
     setProposed(null);
     setRestored(false);
@@ -636,7 +646,7 @@ export function DocsView() {
     if (!mapId || !edit || !canPropose || inFlight.current || pendingProposals.has(mapId)) return;
     const p = startProposal(mapId, {
       path: edit.path,
-      text: edit.raw === undefined ? edit.draft : restoreLineEndings(edit.raw, edit.draft),
+      text: edit.raw === undefined ? savedText(edit) : restoreLineEndings(edit.raw, savedText(edit)),
       baseSha: edit.baseSha,
       message: edit.message.trim() || undefined,
       // A topic deleted since the draft was begun is left out, as is one for a file outside the wiki.
@@ -1679,7 +1689,7 @@ export function DocsView() {
       {edit.preview ? (
         <article className="mb-md">
           <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={components}>
-            {edit.draft}
+            {savedText(edit)}
           </Markdown>
         </article>
       ) : (
