@@ -277,6 +277,8 @@ The page is generated, so there is nothing to maintain. **Home** at the top of t
 
 With edit permission, open a page and click **Edit**, or click **New page**. **Save** puts the text live at once: everyone who can read the page sees it, and a new page is in the sidebar and in the search. The repository keeps a record of every save; **View change** opens it. If someone else changed the page while you were writing, nothing is saved, your text stays in the editor, and you are told so.
 
+Lines you type under each other stay separate lines on the page. For this, MindBlown saves two spaces at the end of such a line, the Markdown line break; the editor doesn't show them. Existing text that was wrapped by hand still reads as one paragraph, also after you edit it.
+
 Sometimes a save cannot go live yet, for example while the repository's checks are running. The page then says **Saved, not live yet** with the reason, also after a reload and for every other editor, and **Read the waiting text** shows what was saved. A new page that waits is listed under **Not live yet** in the sidebar. MindBlown keeps trying for an hour; after that a person merges it on the Approvals page. People who can only view the map do not see waiting changes.
 
 Two kinds of save always wait for a person:

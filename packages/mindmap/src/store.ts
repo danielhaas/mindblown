@@ -400,6 +400,12 @@ export interface MindmapState {
 let wsClient: WsClient | null = null;
 /** Counts `closeMap` calls: a load that began before one must not reopen its map. */
 let closedMaps = 0;
+/** The map asked for last: an older load that comes in after it must not replace it. */
+let lastLoad: string | null = null;
+/** Counts the views a person picked; see `viewPickCount`. */
+let viewPicks = 0;
+/** Goes up on every pick of a view, also of the one on screen: `useUrlState` lets a pick win over the landing view. */
+export const viewPickCount = () => viewPicks;
 /** The Wiki of map `id` is open, the map itself still loading (`openWikiAhead`). */
 const isWikiAhead = (s: Pick<MindmapState, 'currentMapId' | 'currentMap'>, id: string) => s.currentMapId === id && s.currentMap === null;
 
@@ -575,6 +581,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
 
   loadMap: async (id: string) => {
     const closed = closedMaps;
+    lastLoad = id;
     set({ loading: true, error: null });
 
     // Disconnect previous WebSocket
@@ -585,21 +592,24 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
 
     try {
       const data = await api.fetchMap(id);
-      // Closed while it loaded (the wiki shows before the map is in): stay closed.
-      if (closed !== closedMaps) return;
+      // Closed while it loaded (the wiki shows before the map is in), or another map was opened: stay there.
+      if (closed !== closedMaps || lastLoad !== id) return;
       const nodesMap: Record<string, Node> = {};
       for (const n of data.nodes) {
         nodesMap[n.id] = n;
       }
       const ahead = isWikiAhead(get(), id);
+      // A ticket opened from the wiki before the map was in stays selected.
+      const picked = ahead ? get().selectedNodeId : null;
+      const selected = picked && nodesMap[picked] ? picked : null;
 
       set({
         currentMapId: id,
         currentMap: data.map,
         nodes: nodesMap,
         rootNodeId: data.map.rootNodeId,
-        selectedNodeIds: [],
-        selectedNodeId: null,
+        selectedNodeIds: selected ? [selected] : [],
+        selectedNodeId: selected,
         editingNodeId: null,
         // Another map, another repo: its wiki opens on its own home page. One that is open already stays where the reader is.
         ...(ahead
@@ -622,8 +632,10 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
         (connected) => set({ wsConnected: connected }),
       );
     } catch (e: any) {
-      if (closed !== closedMaps) return;
-      if (isWikiAhead(get(), id)) get().closeMap();
+      if (closed !== closedMaps || lastLoad !== id) return;
+      // Also when the wiki that is open ahead is another map's: its own load was dropped for this one.
+      const { currentMapId, currentMap } = get();
+      if (currentMapId !== null && currentMap === null) get().closeMap();
       set({ loading: false, error: e.message ?? 'Failed to load map' });
     }
   },
@@ -755,7 +767,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
     }
     try {
       const cycles = await api.fetchCycles(mapId);
-      set({ cycles });
+      if (get().currentMapId === mapId) set({ cycles });
     } catch (e: any) {
       set({ error: e.message ?? 'Failed to load cycles' });
     }
@@ -866,7 +878,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
     }
     try {
       const versions = await api.fetchVersions(mapId);
-      set({ versions });
+      if (get().currentMapId === mapId) set({ versions });
     } catch (e: any) {
       set({ error: e.message ?? 'Failed to load versions' });
     }
@@ -983,9 +995,15 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
 
   // ── View actions ─────────────────────────────────────────────
 
-  setActiveView: (view) => set((s) => ({ activeView: view, searchRequest: s.searchRequest?.view === view ? s.searchRequest : null })),
+  setActiveView: (view) => {
+    viewPicks++;
+    set((s) => ({ activeView: view, searchRequest: s.searchRequest?.view === view ? s.searchRequest : null }));
+  },
   searchRequest: null,
-  requestFromSearch: (request) => set({ activeView: request.view, searchRequest: request }),
+  requestFromSearch: (request) => {
+    viewPicks++;
+    set({ activeView: request.view, searchRequest: request });
+  },
   clearSearchRequest: () => set({ searchRequest: null }),
   mapSearchOpen: false,
   setMapSearchOpen: (open) => set({ mapSearchOpen: open }),
@@ -1009,6 +1027,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   },
   openMap: async (mapId) => {
     const closed = closedMaps;
+    const picks = viewPicks;
     let loading = true;
     const loaded = get().loadMap(mapId).finally(() => {
       loading = false;
@@ -1019,7 +1038,8 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
     if (view === 'wiki' && loading && get().openWikiAhead(mapId)) return loaded;
     await loaded;
     if (get().currentMapId !== mapId) return;
-    if (view === 'wiki' || view === 'me') set({ activeView: view });
+    // The map can be on screen before the access is known: a tab picked there stays.
+    if (picks === viewPicks && (view === 'wiki' || view === 'me')) set({ activeView: view });
   },
   wikiTour: null,
   setWikiTour: (tour) => set({ wikiTour: tour }),
@@ -1032,6 +1052,7 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   viewRole: readStoredRole(),
   setViewRole: (role) => {
     writeStoredRole(role);
+    viewPicks++;
     set((state) => ({ viewRole: role, activeView: reconcileView(role, state.activeView) }));
   },
 
