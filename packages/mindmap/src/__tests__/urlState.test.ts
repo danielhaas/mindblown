@@ -97,6 +97,14 @@ describe('parseUrlState', () => {
     expect(serializeUrlState('?map=m1&view=docs', parseUrlState('?map=m1&view=docs'))).toBe('?map=m1&view=wiki');
   });
 
+  it('?product= stays beside a wiki page and on the product page, and goes with the Wiki or the map', () => {
+    const page = '?product=p1&map=m1&view=wiki&page=docs%2Fa.md';
+    expect(new URLSearchParams(serializeUrlState(page, parseUrlState(page))).get('product')).toBe('p1');
+    expect(serializeUrlState(page, state({ map: 'm1', view: 'list' }))).toBe('?map=m1&view=list');
+    expect(new URLSearchParams(serializeUrlState(page, state({}))).has('product')).toBe(false);
+    expect(new URLSearchParams(serializeUrlState('?product=p1&tab=wiki', state({}))).get('product')).toBe('p1');
+  });
+
   it('reads the wiki page only with view=wiki, and round-trips it', () => {
     expect(parseUrlState('?view=wiki&page=docs%2Fapi.md').page).toBe('docs/api.md');
     expect(parseUrlState('?view=list&page=docs/api.md').page).toBeNull();

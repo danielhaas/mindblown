@@ -2411,6 +2411,34 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── One topic list for a product's wiki ─────────────────────────
+  // While shared_wiki_topics is on, the product's maps use its list; their
+  // own rows above stay untouched.
+  await db.execute(sql`ALTER TABLE products ADD COLUMN IF NOT EXISTS shared_wiki_topics BOOLEAN NOT NULL DEFAULT FALSE`);
+  await db.execute(sql`ALTER TABLE wiki_topics ALTER COLUMN map_id DROP NOT NULL`);
+  await db.execute(sql`ALTER TABLE wiki_topics ADD COLUMN IF NOT EXISTS product_id UUID REFERENCES products(id) ON DELETE CASCADE`);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_topics_product_idx ON wiki_topics (product_id, position)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_product_page_topics (
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      doc_path TEXT NOT NULL,
+      topic_id UUID REFERENCES wiki_topics(id) ON DELETE CASCADE,
+      set_by TEXT NOT NULL DEFAULT 'person',
+      asked_for TEXT,
+      PRIMARY KEY (map_id, doc_path)
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_product_topic_suggestions (
+      scope_id UUID PRIMARY KEY,
+      product_id UUID NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      id UUID NOT NULL DEFAULT gen_random_uuid(),
+      topics JSONB NOT NULL,
+      pages JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
   // ── Wiki edits go live at once ──────────────────────────────────
   // On = what a person saves in the Wiki tab waits for approval first.
   await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS wiki_edits_need_approval BOOLEAN NOT NULL DEFAULT FALSE`);
@@ -2425,6 +2453,7 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
 
   // ── Wiki setup proposes the structure ───────────────────────────
   await db.execute(sql`ALTER TABLE wiki_topic_suggestions ADD COLUMN IF NOT EXISTS start_here JSONB NOT NULL DEFAULT '[]'::jsonb`);
+  await db.execute(sql`ALTER TABLE wiki_product_topic_suggestions ADD COLUMN IF NOT EXISTS start_here JSONB NOT NULL DEFAULT '[]'::jsonb`);
 
   // ── "View as" log ───────────────────────────────────────────────
   await db.execute(sql`

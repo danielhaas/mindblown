@@ -21,7 +21,7 @@ const DOC_MAX_CHARS = 200_000;
 export const listDocsTool = defineTool({
   name: 'list_docs',
   description:
-    "List the markdown documents (*.md, *.markdown) on the default branch of the map's connected GitHub/Gitea repo — the same files the Wiki tab shows. Read one with read_doc. Docs the map hides from readers are left out for a caller below edit, and marked \"hidden from readers\" for edit and admin callers. On a map with wiki topics each page shows its topic (list_wiki_topics lists them by topic). Fails when the map has no repo connected.",
+    "List the markdown documents (*.md, *.markdown) on the default branch of the map's connected GitHub/Gitea repo — the same files the Wiki tab shows. Wiki pages (under docs/, and Markdown at the top of the repo) show their title. Read one with read_doc. Docs the map hides from readers are left out for a caller below edit, and marked \"hidden from readers\" for edit and admin callers. On a map with wiki topics each page shows its topic (list_wiki_topics lists them by topic). Fails when the map has no repo connected.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },
@@ -29,7 +29,7 @@ export const listDocsTool = defineTool({
     const res = await backend.listRepoDocs(args.mapId);
     const head = `${res.docs.length} doc${res.docs.length === 1 ? '' : 's'} in ${res.repo.owner}/${res.repo.name} @ ${res.repo.branch}`;
     const topics = new Map((res.topics ?? []).map((t) => [t.id, t.name]));
-    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})${d.topicId && topics.has(d.topicId) ? ` — topic: ${topics.get(d.topicId)}${d.topicByAi ? ' (sorted by AI)' : ''}` : ''}${d.readerHidden ? ` — hidden from readers: ${d.readerHidden}` : ''}`);
+    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})${d.title ? ` — "${d.title}"` : ''}${d.topicId && topics.has(d.topicId) ? ` — topic: ${topics.get(d.topicId)}${d.topicByAi ? ' (sorted by AI)' : ''}` : ''}${d.readerHidden ? ` — hidden from readers: ${d.readerHidden}` : ''}`);
     const note = res.truncated ? '\n\nNOTE: the repo tree is too large for one listing — some docs are missing.' : '';
     return `${head}\n\n${lines.join('\n')}${note}`;
   },

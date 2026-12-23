@@ -19,6 +19,7 @@ vi.mock('../api.js', async (importOriginal) => ({
 }));
 
 import { CommandPalette } from '../CommandPalette.js';
+import { wikiTitle } from '@mindblown/core';
 import { DocsView } from '../DocsView.js';
 import { ApiError } from '../api.js';
 import { useMindmapStore } from '../store.js';
@@ -51,7 +52,7 @@ beforeEach(() => {
   m.listRepoDocs.mockImplementation(async () => ({
     repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/o/r', fileWebUrlBase: 'https://f/o/r/blob/main/' },
     treeSha: JSON.stringify(files),
-    docs: Object.entries(files).map(([path, text]) => ({ path, sha: `sha-${text}`, size: 10 })),
+    docs: Object.entries(files).map(([path, text]) => ({ path, sha: `sha-${text}`, size: 10, title: wikiTitle(path, text) })),
     truncated: false,
   }));
   m.readRepoDoc.mockImplementation(async (_m: string, path: string) => ({ path, sha: `sha-${files[path]}`, size: 10, text: files[path], utf8: true, webUrl: `https://f/${path}` }));

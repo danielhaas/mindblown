@@ -18,7 +18,7 @@ import { db } from '../db/connection.js';
 import { maps, users } from '../db/schema.js';
 import { getForgeContextForMap } from '../lib/githubContext.js';
 import { broadcast } from '../ws.js';
-import { findDocPath, hiddenProbePath, newDocPathProblem, pathsNamedIn, READER_VISIBILITY_DEFAULT, readerHiddenEntries, readerOnlySourcesRule } from '@mindblown/core';
+import { findDocPath, hiddenProbePath, newDocPathProblem, pathsNamedIn, READER_VISIBILITY_DEFAULT, readerHiddenEntries, readerOnlySourcesRule, wikiHeading, wikiReadsText, wikiTitle } from '@mindblown/core';
 import { _resetReaderScansForTests, getReaderVisibility, readerGate, type ReaderGate } from './readerVisibility.js';
 import { sortNewWikiPagesSoon } from './wikiTopicQueue.js';
 
@@ -73,6 +73,11 @@ const blobs = new Map<string, Uint8Array>();
 /** One forge read per blob, however many viewers miss at once. */
 const blobsInFlight = new Map<string, Promise<Uint8Array>>();
 let blobBytes = 0;
+/** First headings by blob key (null = the text has none): a page's title outlives its text in `blobs`. Oldest out first. */
+const headings = new Map<string, string | null>();
+const HEADINGS_MAX = 20_000;
+/** A larger page is listed by its file name. */
+const TITLE_MAX_BYTES = 512 * 1024;
 
 /** Test seam. */
 export function _resetRepoDocsCacheForTests(): void {
@@ -81,6 +86,7 @@ export function _resetRepoDocsCacheForTests(): void {
   blobs.clear();
   blobsInFlight.clear();
   blobBytes = 0;
+  headings.clear();
   _resetReaderScansForTests();
 }
 
@@ -185,9 +191,11 @@ export function forgetRepoTree(mapId: string): void {
   trees.delete(mapId);
 }
 
+const blobKey = (snap: Snapshot, sha: string) => `${snap.owner}/${snap.repo}@${sha}`.toLowerCase();
+
 /** One blob's bytes, cached by sha — shared with services/repoCode. */
 export async function blob(snap: Snapshot, file: RepoTreeFile): Promise<Uint8Array> {
-  const key = `${snap.owner}/${snap.repo}@${file.sha}`.toLowerCase();
+  const key = blobKey(snap, file.sha);
   const hit = blobs.get(key);
   if (hit) {
     blobs.delete(key);
@@ -241,7 +249,7 @@ export async function gateFor(mapId: string, viewer: string | null | undefined, 
   return readerGate(mapId, viewer, {
     key: (path) => {
       const f = imageType(path) ? undefined : snap.files.get(path);
-      return f && f.size <= DOC_MAX_BYTES ? `${snap.owner}/${snap.repo}@${f.sha}`.toLowerCase() : null;
+      return f && f.size <= DOC_MAX_BYTES ? blobKey(snap, f.sha) : null;
     },
     text: async (path) => new TextDecoder().decode(await blob(snap, snap.files.get(path)!)),
   });
@@ -294,12 +302,29 @@ export async function readerOnlyBriefRule(mapId: string): Promise<string[]> {
   return readerOnlySourcesRule(readerHiddenEntries(snap ? snap.files.keys() : [], setting), setting);
 }
 
+/** A wiki page's title, read once per blob sha; undefined when the page could not be read now. */
+async function pageTitle(snap: Snapshot, path: string): Promise<string | undefined> {
+  const file = snap.files.get(path)!;
+  if (file.size > TITLE_MAX_BYTES) return wikiTitle(path, null);
+  const key = blobKey(snap, file.sha);
+  if (!headings.has(key)) {
+    try {
+      headings.set(key, wikiHeading(new TextDecoder().decode(await blob(snap, file))));
+    } catch {
+      return undefined;
+    }
+    while (headings.size > HEADINGS_MAX) headings.delete(headings.keys().next().value!);
+  }
+  return headings.get(key) ?? wikiTitle(path, null);
+}
+
 /**
  * The docs of the default branch. With a `viewer` below edit, the ones
  * hidden from readers are left out; edit and admin users get them all,
- * each hidden one marked with its reason.
+ * each hidden one marked with its reason. `titles`: the wiki's pages come
+ * with their title, read only for the docs this viewer gets.
  */
-export async function listRepoDocs(mapId: string, viewer?: string | null): Promise<RepoDocsList> {
+export async function listRepoDocs(mapId: string, viewer?: string | null, opts: { titles?: boolean } = {}): Promise<RepoDocsList> {
   const snap = await snapshot(mapId);
   let docs: RepoDocsList['docs'] = [...snap.files.values()]
     .filter((f) => DOC_PATH.test(f.path))
@@ -310,12 +335,44 @@ export async function listRepoDocs(mapId: string, viewer?: string | null): Promi
     const reasons = await hiddenReasons(gate, docs.map((d) => d.path));
     docs = gate.reader ? docs.filter((_, i) => !reasons[i]) : docs.map((d, i) => (reasons[i] ? { ...d, readerHidden: reasons[i]! } : d));
   }
+  if (opts.titles) {
+    const pages = docs.filter((d) => wikiReadsText(d.path));
+    for (let i = 0; i < pages.length; i += 8) {
+      await Promise.all(
+        pages.slice(i, i + 8).map(async (d) => {
+          const title = await pageTitle(snap, d.path);
+          if (title !== undefined) d.title = title;
+        }),
+      );
+    }
+  }
   return {
     repo: { owner: snap.owner, name: snap.repo, branch: snap.branch, webUrl: webUrl(snap), fileWebUrlBase: webUrl(snap, '') },
     treeSha: snap.treeSha,
     docs,
     truncated: snap.truncated,
   };
+}
+
+/**
+ * The texts of `docs`, which `listRepoDocs` just answered for a viewer: that
+ * list is the gate, so none is asked again here. null = too large; a doc
+ * that could not be read, or moved on meanwhile, is left out.
+ */
+export async function readListedDocTexts(mapId: string, docs: RepoDocsList['docs']): Promise<Map<string, string | null>> {
+  const snap = await snapshot(mapId);
+  const out = new Map<string, string | null>();
+  for (let i = 0; i < docs.length; i += 8) {
+    await Promise.all(
+      docs.slice(i, i + 8).map(async (d) => {
+        const file = snap.files.get(d.path);
+        if (!file || file.sha !== d.sha) return;
+        if (file.size > DOC_MAX_BYTES) out.set(d.path, null);
+        else await blob(snap, file).then((bytes) => out.set(d.path, new TextDecoder().decode(bytes)), () => {});
+      }),
+    );
+  }
+  return out;
 }
 
 /**

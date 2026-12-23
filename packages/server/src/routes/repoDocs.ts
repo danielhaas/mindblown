@@ -1,7 +1,7 @@
 /**
  * Repo docs (#550) — the Docs tab and the list_docs / read_doc tools.
  *
- *   GET /api/maps/:id/docs                 → the markdown files on the default branch, with the map's wiki topics (services/wikiTopics)
+ *   GET /api/maps/:id/docs                 → the markdown files on the default branch, with the wiki pages' titles and the map's wiki topics (services/wikiTopics)
  *   GET /api/maps/:id/docs/file?path=      → one of them, as text
  *   GET /api/maps/:id/docs/image?path=     → an image a doc embeds by relative path
  *   POST /api/maps/:id/docs/propose        → branch + commit + PR with an edited doc (#552), or a new one (baseSha: null);

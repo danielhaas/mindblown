@@ -8,7 +8,7 @@ import type { WikiTopic } from '@mindblown/core';
 import type { ToolBackend } from '../../backend.js';
 import { allTools } from '../../index.js';
 import { listDocsTool, proposeDocEditTool } from '../docs.js';
-import { editWikiTopicsTool, listWikiTopicsTool, proposeWikiStructureTool, setPageTopicTool } from '../wikiTopics.js';
+import { editWikiTopicsTool, listWikiTopicsTool, proposeWikiStructureTool, searchProductWikiTool, setPageTopicTool, shareWikiTopicsTool } from '../wikiTopics.js';
 
 function memoryBackend() {
   let topics: WikiTopic[] = [];
@@ -73,6 +73,42 @@ describe('wiki topic tools', () => {
     expect(await editWikiTopicsTool.handler(backend, { ...m, action: 'delete', topicId: 't1' })).not.toContain('Tests');
     expect(await listDocsTool.handler(backend, m)).toContain('- docs/a.md (10 bytes)\n');
     expect(await setPageTopicTool.handler(backend, { ...m, path: 'docs/a.md', topicId: null })).toContain('no topic now');
+  });
+
+  it('with a productId, not the map the chat adds, they work on the product’s wiki', async () => {
+    const productId = '11111111-2222-4333-8444-555555555555';
+    const calls: unknown[][] = [];
+    const t = { id: 't1', name: 'Install' };
+    const missing = [{ id: 'm3', name: 'Gamma', noRepo: false, reason: 'down' }];
+    const note = (...c: unknown[]) => (calls.push(c), [t]);
+    const backend = {
+      getProductWiki: async () => ({
+        product: { id: productId, name: 'Sonar', isOwner: true },
+        sharedTopics: true,
+        topics: [t],
+        maps: [{ id: 'm1', name: 'Alpha', canEdit: true }, { id: 'm2', name: 'Beta', canEdit: true }],
+        missing,
+        pages: [{ mapId: 'm1', path: 'docs/a.md', title: 'A', topicId: 't1' }, { mapId: 'm2', path: 'docs/a.md', title: 'A', topicId: null }],
+        startHere: [],
+      }),
+      searchProductWiki: async (_p: string, q: string) => ({ hits: q === 'a' ? [{ mapId: 'm2', mapName: 'Beta', path: 'docs/a.md', title: 'A', snippet: 'an a', marks: [], close: false }] : [], more: false, missing }),
+      addProductWikiTopics: async (...a: unknown[]) => note('add', ...a),
+      updateProductWikiTopic: async (...a: unknown[]) => note('update', ...a),
+      deleteProductWikiTopic: async (...a: unknown[]) => note('delete', ...a),
+      setProductSharedTopics: async (...a: unknown[]) => note('share', ...a),
+    } as unknown as ToolBackend;
+    const p = { mapId: 'm1', productId };
+    const listed = await listWikiTopicsTool.handler(backend, p);
+    expect(listed).toContain('1. Install [id: t1]\n   - A — docs/a.md · map Alpha (mapId: m1)\nNot sorted yet\n   - A — docs/a.md · map Beta (mapId: m2)');
+    expect(listed).toContain('map "Gamma" (mapId: m3) are missing here: down');
+    expect(await searchProductWikiTool.handler(backend, { productId, query: 'a' })).toContain('- A — docs/a.md · map Beta (mapId: m2)\n    an a\nNOTE:');
+    expect(await searchProductWikiTool.handler(backend, { productId, query: 'x' })).toContain('No page matches');
+    await editWikiTopicsTool.handler(backend, { ...p, action: 'add', name: 'Install' });
+    await editWikiTopicsTool.handler(backend, { ...p, action: 'move', topicId: 't1', position: 2 });
+    await editWikiTopicsTool.handler(backend, { ...p, action: 'delete', topicId: 't1' });
+    expect(await shareWikiTopicsTool.handler(backend, { productId, on: true })).toContain('1. Install');
+    expect(calls).toEqual([['add', productId, ['Install']], ['update', productId, 't1', { position: 2 }], ['delete', productId, 't1'], ['share', productId, true]]);
+    await expect(listWikiTopicsTool.handler(backend, {})).rejects.toThrow(/mapId is required/);
   });
 
   it('both lists mark a page the AI sorted', async () => {

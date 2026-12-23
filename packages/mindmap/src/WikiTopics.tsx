@@ -6,8 +6,9 @@
  * pages of "Propose a structure" (WikiSetupCard). Nothing in the sidebar
  * moves before "Approve". `TopicSelect` is the picker on a page and on a new page.
  *
- * The topics and the pages come from DocsView's list; every change goes to
- * the server and `onChanged` reads that list again.
+ * The topics and the pages come from the caller's list; every change goes to
+ * the server (`store`: the map's topics, or a product's) and `onChanged`
+ * reads that list again.
  */
 import { useEffect, useRef, useState } from 'react';
 import { cleanWikiTopicName, wikiTopicKey, WIKI_START_TOPICS, WIKI_TOPIC_NAME_MAX, WIKI_UNSORTED, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
@@ -67,8 +68,43 @@ const reviewOf = (s: WikiTopicSuggestion): Review => ({
   pins: new Set(s.startHere.map((p) => p.path)),
 });
 
+/** Where the pane reads and writes. */
+export interface TopicStore {
+  add(names: string[]): Promise<unknown>;
+  update(topicId: string, patch: { name?: string; position?: number }): Promise<unknown>;
+  remove(topicId: string): Promise<unknown>;
+  suggest(): Promise<WikiTopicSuggestion | null>;
+  suggestion(): Promise<WikiTopicSuggestion | null>;
+  /** `startHere`: the paths to pin; a product-wide suggestion has none. */
+  approve(id: string, reviewed: Pick<WikiTopicSuggestion, 'topics' | 'pages'> & { startHere: string[] }): Promise<unknown>;
+  drop(id: string): Promise<void>;
+}
+
+/** The topics of a map: its own, or its product's when the maps share one list. */
+export const mapTopicStore = (mapId: string): TopicStore => ({
+  add: (names) => api.addWikiTopics(mapId, names),
+  update: (id, patch) => api.updateWikiTopic(mapId, id, patch),
+  remove: (id) => api.deleteWikiTopic(mapId, id),
+  suggest: () => api.suggestWikiTopics(mapId),
+  suggestion: () => api.getWikiTopicSuggestion(mapId),
+  approve: (id, reviewed) => api.approveWikiTopicSuggestion(mapId, id, reviewed),
+  drop: (id) => api.dropWikiTopicSuggestion(mapId, id),
+});
+
+/** The one list of all maps of a product; a page's path is its key (core productPageKey). */
+export const productTopicStore = (productId: string): TopicStore => ({
+  add: (names) => api.addProductWikiTopics(productId, names),
+  update: (id, patch) => api.updateProductWikiTopic(productId, id, patch),
+  remove: (id) => api.deleteProductWikiTopic(productId, id),
+  suggest: () => api.suggestProductWikiTopics(productId),
+  suggestion: () => api.getProductWikiTopicSuggestion(productId),
+  approve: (id, { topics, pages }) => api.approveProductWikiTopicSuggestion(productId, id, { topics, pages }),
+  drop: (id) => api.dropProductWikiTopicSuggestion(productId, id),
+});
+
 export function WikiTopicsPane({
-  mapId,
+  store,
+  shared,
   topics,
   pageCount,
   pageTitle,
@@ -76,7 +112,10 @@ export function WikiTopicsPane({
   onChanged,
   onPinned,
 }: {
-  mapId: string;
+  /** The same object from render to render: a new one reads the suggestion again. */
+  store: TopicStore;
+  /** On a map: the list is the product's. Only its owner changes it; the map's editors sort pages into it. */
+  shared?: { productName: string; canEdit: boolean };
   topics: readonly WikiTopic[];
   /** How many pages a topic has. */
   pageCount: (topicId: string) => number;
@@ -85,7 +124,7 @@ export function WikiTopicsPane({
   canSuggest: boolean;
   onChanged: () => Promise<void> | void;
   /** Pages were pinned under "Start here". */
-  onPinned: () => Promise<void> | void;
+  onPinned?: () => Promise<void> | void;
 }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -104,7 +143,7 @@ export function WikiTopicsPane({
   useEffect(() => {
     let live = true;
     const load = () =>
-      void api.getWikiTopicSuggestion(mapId).then(
+      void store.suggestion().then(
         (s) => live && show(s),
         () => {
           // Not readable right now: the topic list still works.
@@ -117,7 +156,7 @@ export function WikiTopicsPane({
       live = false;
       window.removeEventListener('ws:docs', load);
     };
-  }, [mapId]);
+  }, [store]);
 
   const run = async (change: () => Promise<unknown>): Promise<boolean> => {
     setBusy(true);
@@ -137,12 +176,13 @@ export function WikiTopicsPane({
 
   const suggest = async () => {
     setAsking(true);
-    await run(async () => show(await api.suggestWikiTopics(mapId)));
+    await run(async () => show(await store.suggest()));
     setAsking(false);
     // It is above the button.
     reviewRef.current?.scrollIntoView?.({ block: 'start' });
   };
 
+  const canEditList = shared?.canEdit ?? true;
   const own = new Set(topics.map((t) => wikiTopicKey(t.name)));
   const reviewRows = suggestion && review ? suggestion.pages.filter((p) => review.pages.has(p.path)) : [];
   const startHere = suggestion?.startHere ?? [];
@@ -153,7 +193,7 @@ export function WikiTopicsPane({
     if (!review) return;
     const nameOf = new Map(review.topics.map((t) => [t.key, cleanWikiTopicName(t.name)]));
     void run(async () => {
-      await api.approveWikiTopicSuggestion(mapId, review.id, {
+      await store.approve(review.id, {
         topics: [...nameOf.values()],
         pages: reviewRows.map(({ path }) => {
           const key = review.pages.get(path);
@@ -162,7 +202,7 @@ export function WikiTopicsPane({
         startHere: startHere.map((p) => p.path).filter((path) => review.pins.has(path)),
       });
       show(null);
-      if (review.pins.size > 0) await onPinned();
+      if (review.pins.size > 0) await onPinned?.();
     });
   };
 
@@ -284,7 +324,7 @@ export function WikiTopicsPane({
             <button type="button" disabled={busy || !namesOk || (reviewRows.length === 0 && review.pins.size === 0)} onClick={approve} style={primaryStyle}>
               Approve
             </button>
-            <button type="button" disabled={busy} onClick={() => void run(() => api.dropWikiTopicSuggestion(mapId, review.id).then(() => show(null)))} style={buttonStyle}>
+            <button type="button" disabled={busy} onClick={() => void run(() => store.drop(review.id).then(() => show(null)))} style={buttonStyle}>
               Drop the suggestion
             </button>
           </div>
@@ -295,60 +335,73 @@ export function WikiTopicsPane({
       <p style={{ fontSize: 13, color: MUTED, margin: '0 0 12px' }}>
         The pages in the sidebar are grouped by these topics, in this order. A page has one topic or none: open the page to change it. No file in the repository is moved.
       </p>
+      {shared && (
+        <p role="note" style={{ fontSize: 13, color: INK, margin: '0 0 12px' }}>
+          All maps of {shared.productName} share this list; the page counts are this map's.{' '}
+          {shared.canEdit ? 'A change here shows on every one of them.' : "Only the product's owner can change it. You can sort this map's pages into it."}
+        </p>
+      )}
 
       {topics.length > 0 && (
         <ul aria-label="Topics" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {topics.map((t, i) => (
             <li key={t.id} style={rowStyle}>
-              <TopicName key={t.name} name={t.name} disabled={busy} onRename={(name) => void run(() => api.updateWikiTopic(mapId, t.id, { name }))} />
+              <TopicName key={t.name} name={t.name} disabled={busy || !canEditList} onRename={(name) => void run(() => store.update(t.id, { name }))} />
               <span style={{ fontSize: 12, color: MUTED, minWidth: 60 }}>
                 {pageCount(t.id)} {pageCount(t.id) === 1 ? 'page' : 'pages'}
               </span>
-              <button type="button" aria-label={`Move ${t.name} up`} disabled={busy || i === 0} onClick={() => void run(() => api.updateWikiTopic(mapId, t.id, { position: i }))} style={buttonStyle}>
-                ↑
-              </button>
-              <button
-                type="button"
-                aria-label={`Move ${t.name} down`}
-                disabled={busy || i === topics.length - 1}
-                onClick={() => void run(() => api.updateWikiTopic(mapId, t.id, { position: i + 2 }))}
-                style={buttonStyle}
-              >
-                ↓
-              </button>
-              <button
-                type="button"
-                aria-label={`Delete ${t.name}`}
-                disabled={busy}
-                onClick={() => {
-                  if (pageCount(t.id) > 0 && !window.confirm(`Delete the topic "${t.name}"? Its pages stay and move to "${WIKI_UNSORTED}".`)) return;
-                  void run(() => api.deleteWikiTopic(mapId, t.id));
-                }}
-                style={buttonStyle}
-              >
-                Delete
-              </button>
+              {canEditList && (
+                <>
+                  <button type="button" aria-label={`Move ${t.name} up`} disabled={busy || i === 0} onClick={() => void run(() => store.update(t.id, { position: i }))} style={buttonStyle}>
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Move ${t.name} down`}
+                    disabled={busy || i === topics.length - 1}
+                    onClick={() => void run(() => store.update(t.id, { position: i + 2 }))}
+                    style={buttonStyle}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${t.name}`}
+                    disabled={busy}
+                    onClick={() => {
+                      // Shared: pages of other maps may be in it, which this map's count doesn't say.
+                      if ((shared || pageCount(t.id) > 0) && !window.confirm(`Delete the topic "${t.name}"? Its pages stay and move to "${WIKI_UNSORTED}".`)) return;
+                      void run(() => store.remove(t.id));
+                    }}
+                    style={buttonStyle}
+                  >
+                    Delete
+                  </button>
+                </>
+              )}
             </li>
           ))}
         </ul>
       )}
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const name = cleanWikiTopicName(newName);
-          if (name) void run(() => api.addWikiTopics(mapId, [name])).then((ok) => ok && setNewName(''));
-        }}
-        style={{ display: 'flex', gap: 8, marginTop: 10 }}
-      >
-        <input value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={WIKI_TOPIC_NAME_MAX} placeholder="New topic" aria-label="Name of the new topic" style={{ ...inputStyle, flex: 1 }} />
-        <button type="submit" disabled={busy || !newName.trim()} style={buttonStyle}>
-          Add topic
-        </button>
-      </form>
+      {canEditList && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = cleanWikiTopicName(newName);
+            if (name) void run(() => store.add([name])).then((ok) => ok && setNewName(''));
+          }}
+          style={{ display: 'flex', gap: 8, marginTop: 10 }}
+        >
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={WIKI_TOPIC_NAME_MAX} placeholder="New topic" aria-label="Name of the new topic" style={{ ...inputStyle, flex: 1 }} />
+          <button type="submit" disabled={busy || !newName.trim()} style={buttonStyle}>
+            Add topic
+          </button>
+        </form>
+      )}
 
-      {topics.length === 0 && !review && (
-        <button type="button" disabled={busy} onClick={() => void run(() => api.addWikiTopics(mapId, [...WIKI_START_TOPICS]))} style={{ ...buttonStyle, marginTop: 10 }}>
+      {canEditList && topics.length === 0 && !review && (
+        <button type="button" disabled={busy} onClick={() => void run(() => store.add([...WIKI_START_TOPICS]))} style={{ ...buttonStyle, marginTop: 10 }}>
           Start with {WIKI_START_TOPICS.join(', ')}
         </button>
       )}
@@ -364,7 +417,7 @@ export function WikiTopicsPane({
             </p>
           </>
         ) : (
-          <p style={{ fontSize: 12, color: MUTED, margin: 0 }}>AI is not available on this map, so topics can't be suggested. Everything above works without it.</p>
+          <p style={{ fontSize: 12, color: MUTED, margin: 0 }}>AI is not available here, so topics can't be suggested. Everything above works without it.</p>
         )}
       </div>
 
