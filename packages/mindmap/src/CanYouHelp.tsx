@@ -18,7 +18,16 @@ const HAIRLINE = '#e2e8f0';
 const ACCENT = '#4f46e5';
 const HELP = '#7c3aed';
 
-export function CanYouHelp({ mapId, onOpenDoc }: { mapId: string; onOpenDoc: (path: string) => void }) {
+export function CanYouHelp({
+  mapId,
+  onOpenDoc,
+  onCount,
+}: {
+  mapId: string;
+  onOpenDoc: (path: string) => void;
+  /** How many still wait for an answer (the sidebar's closed "More" line shows it). */
+  onCount?: (n: number) => void;
+}) {
   const asksRev = useMindmapStore((s) => s.asksRev);
   const [items, setItems] = useState<AskHelpItem[]>([]);
   const [open, setOpen] = useState<string | null>(null);
@@ -36,12 +45,15 @@ export function CanYouHelp({ mapId, onOpenDoc }: { mapId: string; onOpenDoc: (pa
     };
   }, [mapId, asksRev]);
 
+  const waiting = items.filter((i) => !done[i.askId]).length;
+  useEffect(() => onCount?.(waiting), [onCount, waiting]);
+
   const answered = Object.keys(done);
   if (items.length === 0 && answered.length === 0) return null;
   return (
     <nav aria-label="Can you help?" data-testid="can-you-help" style={{ padding: '6px 0 8px', borderBottom: `1px solid ${HAIRLINE}` }}>
       <div style={{ padding: '8px 14px 2px', fontSize: 11, fontWeight: 600, color: HELP }}>
-        Can you help?{items.length > 0 ? ` (${items.length})` : ''}
+        Can you help?{waiting > 0 ? ` (${waiting})` : ''}
       </div>
       {items.map((i) =>
         done[i.askId] ? null : (

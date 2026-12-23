@@ -4,9 +4,11 @@
  *
  * The plan lives in the map, but its specs, ADRs and READMEs live in the
  * repo; reading one meant leaving for the forge. The tab opens on the
- * overview page and lists, in the sidebar, the reference pages in the docs
- * fill's order, then the other `docs/` pages by subfolder, then — collapsed
- * — the markdown outside `docs/` (core wiki.ts holds those rules). Search
+ * overview page. The sidebar, top to bottom: search and "New page"; "Start
+ * here" and "My bookmarks"; the pages — the reference pages in the docs
+ * fill's order, then the other `docs/` pages by subfolder (core wiki.ts
+ * holds those rules); and one collapsed "More" (WikiMore.tsx) for all the
+ * rest, the markdown outside `docs/` and the admins' tools included. Search
  * runs over the titles and text of the pages, read once per blob sha
  * (core wikiSearch.ts).
  * Links between docs stay inside the view, images come through the server
@@ -35,7 +37,7 @@
  * pull request adds the file. Offered in the sidebar, on a search that
  * finds nothing and on an empty wiki.
  *
- * Tours (Wiki 3/5): the map's showcase, listed above the pages — one
+ * Tours (Wiki 3/5): the map's showcase, listed under "More" — one
  * tour, or one per audience — and read here (ShowcaseView, `?tour=`); the
  * Showcase tab is gone and `?view=showcase` lands on the tour. A draft is
  * held back from all but the admins by the server, as before. No showcase:
@@ -133,6 +135,7 @@ import { ProposalMarker, ProposalsPane, WIKI_PROPOSALS_CSS, YourInput, useDecide
 import { CanYouHelp } from './CanYouHelp.js';
 import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecisions.js';
 import { PeoplePane } from './WikiPeople.js';
+import { WikiMore, WIKI_MORE_CSS } from './WikiMore.js';
 import { landsOnTour } from './InviteWelcome.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
@@ -328,6 +331,8 @@ export function DocsView() {
   const [showcase, setShowcase] = useState<ShowcaseData | null>(null);
   /** The page this view last wrote to the store — a different one came from outside (Back, a link). */
   const wrotePage = useRef<string | null | undefined>(undefined);
+  /** Open asks "Can you help?" lists, for the closed "More" line. */
+  const [helpCount, setHelpCount] = useState(0);
   /** Bumped to read the open doc again after a failed read. */
   const [retry, setRetry] = useState(0);
   const pendingHash = useRef<string | null>(null);
@@ -1122,7 +1127,7 @@ export function DocsView() {
     />
   );
   // "Can you help?" (Onboarding 3/6): open asks routed to this user or to anyone; renders nothing when none.
-  const helpSection = mapId && <CanYouHelp key={mapId} mapId={mapId} onOpenDoc={select} />;
+  const helpSection = mapId && <CanYouHelp key={mapId} mapId={mapId} onOpenDoc={select} onCount={setHelpCount} />;
   const tourPane = tour !== null && (
     <div className="mb-docs-tour">
       <ShowcaseView
@@ -1270,6 +1275,18 @@ export function DocsView() {
       : [];
   /** The page on screen — none while a new one is written. */
   const current = creating ? null : selected;
+  /** What is on screen, when its sidebar entry sits inside "More". */
+  const insideMore =
+    tour !== null ? `tour:${tour}`
+    : showPeople ? 'people'
+    : showDecisions ? 'decisions'
+    : proposalPane ? 'proposals'
+    : showVisibility ? 'visibility'
+    : showChanges ? 'changes'
+    : !creating && otherOpen ? `page:${selected}`
+    : null;
+  /** The badges inside "More", added up. */
+  const waitingInMore = helpCount + openCount + freshDecided.size + (isAdmin && tours.length > 0 ? showcasePending : 0);
   const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
     <button
       key={p.path}
@@ -1413,78 +1430,46 @@ export function DocsView() {
       <div className="mb-docs-grid">
         <aside className="mb-docs-rail">
           <div style={{ padding: '12px 14px 8px', borderBottom: `1px solid ${HAIRLINE}` }}>
-            <a href={list.repo.webUrl} target="_blank" rel="noreferrer" style={{ fontSize: 12, fontWeight: 600, color: INK, textDecoration: 'none' }}>
-              {list.repo.owner}/{list.repo.name}
-            </a>
-            <span style={{ fontSize: 11, color: FAINT }}> @ {list.repo.branch}</span>
-            <input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Search the wiki…"
-              aria-label="Search the wiki"
-              type="search"
-              style={searchStyle}
-            />
-            {canEdit &&
-              (askTitle ? (
-                <NewPageForm
-                  key={`${mapId}:${newTitle}`}
-                  docPaths={docPaths}
-                  initialTitle={newTitle}
-                  onCreate={startNewPage}
-                  onOpen={(path) => {
-                    setAskTitle(false);
-                    setNewTitle('');
-                    select(path);
-                  }}
-                  onCancel={() => {
-                    setAskTitle(false);
-                    setNewTitle('');
-                  }}
-                />
-              ) : (
-                <button type="button" onClick={() => setAskTitle(true)} style={{ ...secondaryButtonStyle, display: 'block', marginTop: 8 }}>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Search the wiki…"
+                aria-label="Search the wiki"
+                type="search"
+                style={searchStyle}
+              />
+              {canEdit && !askTitle && (
+                <button type="button" onClick={() => setAskTitle(true)} style={{ ...secondaryButtonStyle, flexShrink: 0 }}>
                   New page
                 </button>
-              ))}
-            {/* Fill the docs (Showcase 16): offered when the gap check finds reference pages missing. */}
-            {textsLoaded && structure.missing.length > 0 && <DocsFillButton style={{ marginTop: 8 }} />}
-            {mapId && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => void openFromAsk(path, null)} style={{ display: 'block', marginTop: 8 }} />}
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowVisibility(false);
-                  setShowDecisions(false);
-                  setShowPeople(false);
-                  setProposalPane(null);
-                  setShowDecisions(false);
-                  setShowPeople(false);
-                  setShowChanges((v) => !v);
+              )}
+            </div>
+            {canEdit && askTitle && (
+              <NewPageForm
+                key={`${mapId}:${newTitle}`}
+                docPaths={docPaths}
+                initialTitle={newTitle}
+                onCreate={startNewPage}
+                onOpen={(path) => {
+                  setAskTitle(false);
+                  setNewTitle('');
+                  select(path);
                 }}
-                aria-pressed={showChanges}
-                style={{ ...linkButtonStyle, display: 'block', marginTop: 8, fontWeight: showChanges ? 700 : 600 }}
-              >
-                Docs written from questions
-              </button>
-            )}
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => {
-                  setShowChanges(false);
-                  setProposalPane(null);
-                  setShowDecisions(false);
-                  setShowPeople(false);
-                  setShowVisibility((v) => !v);
+                onCancel={() => {
+                  setAskTitle(false);
+                  setNewTitle('');
                 }}
-                aria-pressed={showVisibility}
-                style={{ ...linkButtonStyle, display: 'block', marginTop: 4, fontWeight: showVisibility ? 700 : 600 }}
-              >
-                What readers may see
-              </button>
+              />
             )}
+            <div style={{ marginTop: 6 }}>
+              <a href={list.repo.webUrl} target="_blank" rel="noreferrer" style={{ fontSize: 11, color: MUTED, textDecoration: 'none' }}>
+                {list.repo.owner}/{list.repo.name}
+              </a>
+              <span style={{ fontSize: 11, color: FAINT }}> @ {list.repo.branch}</span>
+            </div>
           </div>
+          <div className="mb-docs-rail-pages">
           <StartHere
             bookmarks={bookmarks.bookmarks}
             docExists={(path) => docPaths.has(path)}
@@ -1501,13 +1486,7 @@ export function DocsView() {
             onOpen={openBookmark}
             onRemove={bookmarks.remove}
           />
-          {helpSection}
-          {toursSection}
-          {proposalsSection}
-          {decisionsSection}
-          {peopleSection}
-          {yourInputSection}
-          <nav aria-label="Wiki pages" style={{ overflow: 'auto', flex: 1, padding: '6px 0 12px' }}>
+          <nav aria-label="Wiki pages" style={{ padding: '6px 0 12px' }}>
             {list.docs.length === 0 && <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No markdown files on this branch.</div>}
             {hits ? (
               <>
@@ -1543,12 +1522,9 @@ export function DocsView() {
                     {g.pages.map((p) => pageButton(p, g.dir ? 24 : 14))}
                   </div>
                 ))}
-                {structure.other.length > 0 && (
-                  // Keyed by the open page: opening one of them unfolds the group.
-                  <details key={otherOpen ? 'open' : 'closed'} open={otherOpen} style={{ marginTop: 10 }}>
-                    <summary style={{ ...dirStyle, cursor: 'pointer' }}>Other files in the repo ({structure.other.length})</summary>
-                    {structure.other.map((p) => pageButton(p, 24))}
-                  </details>
+                {/* Nothing under docs/: say where the files are rather than show an empty list. */}
+                {structure.reference.length === 0 && structure.groups.length === 0 && structure.other.length > 0 && (
+                  <div style={{ padding: '10px 14px', fontSize: 12, color: MUTED }}>No pages in docs/ yet. The repo's other files are under More.</div>
                 )}
               </>
             )}
@@ -1558,6 +1534,58 @@ export function DocsView() {
               </div>
             )}
           </nav>
+          </div>
+          <WikiMore userId={userId} inside={insideMore} waiting={waitingInMore}>
+            {toursSection}
+            {helpSection}
+            {proposalsSection}
+            {decisionsSection}
+            {peopleSection}
+            {yourInputSection}
+            {mapId && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => void openFromAsk(path, null)} style={{ display: 'block', padding: '10px 14px 6px' }} />}
+            {structure.other.length > 0 && (
+              // Keyed by the open page: opening one of them unfolds the group.
+              <details key={otherOpen ? 'open' : 'closed'} open={otherOpen} style={{ paddingBottom: 8 }}>
+                <summary style={{ ...dirStyle, cursor: 'pointer' }}>Other files in the repo ({structure.other.length})</summary>
+                {structure.other.map((p) => pageButton(p, 24))}
+              </details>
+            )}
+            {isAdmin && (
+              <div role="group" aria-label="Manage" style={{ padding: '4px 14px 12px', borderTop: `1px solid ${HAIRLINE}` }}>
+                <div style={{ ...dirStyle, padding: '4px 0 0' }}>Manage</div>
+                {/* Fill the docs (Showcase 16): offered when the gap check finds reference pages missing. */}
+                {textsLoaded && structure.missing.length > 0 && <DocsFillButton style={{ marginTop: 8 }} />}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowVisibility(false);
+                    setProposalPane(null);
+                    setShowDecisions(false);
+                    setShowPeople(false);
+                    setShowChanges((v) => !v);
+                  }}
+                  aria-pressed={showChanges}
+                  style={{ ...linkButtonStyle, display: 'block', marginTop: 8, fontWeight: showChanges ? 700 : 600 }}
+                >
+                  Docs written from questions
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowChanges(false);
+                    setProposalPane(null);
+                    setShowDecisions(false);
+                    setShowPeople(false);
+                    setShowVisibility((v) => !v);
+                  }}
+                  aria-pressed={showVisibility}
+                  style={{ ...linkButtonStyle, display: 'block', marginTop: 4, fontWeight: showVisibility ? 700 : 600 }}
+                >
+                  What readers may see
+                </button>
+              </div>
+            )}
+          </WikiMore>
         </aside>
 
         {tourPane || (
@@ -1905,10 +1933,9 @@ const containerStyle: React.CSSProperties = {
 };
 
 const searchStyle: React.CSSProperties = {
-  display: 'block',
-  width: '100%',
+  flex: 1,
+  minWidth: 0,
   boxSizing: 'border-box',
-  marginTop: 8,
   padding: '5px 8px',
   fontSize: 12,
   border: `1px solid ${HAIRLINE}`,
@@ -2023,6 +2050,7 @@ const docHeaderStyle: React.CSSProperties = {
 const docsCss = `
   .mb-docs-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); height: 100%; }
   .mb-docs-rail { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid ${HAIRLINE}; background: ${RAISED}; }
+  .mb-docs-rail-pages { flex: 1 1 0; min-height: 0; overflow: auto; }
   .mb-docs-item { display: block; width: 100%; text-align: left; border: none; padding: 4px 14px; font-size: 12.5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: inherit; }
   .mb-docs-item:hover { background: ${PAPER}; }
   .mb-docs-drift-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #f59e0b; vertical-align: middle; }
@@ -2033,6 +2061,7 @@ const docsCss = `
   ${SHOWCASE_ASK_CSS}
   ${WIKI_PROPOSALS_CSS}
   ${WIKI_BOOKMARKS_CSS}
+  ${WIKI_MORE_CSS}
   .mb-docs-section-link { margin-left: 6px; padding: 2px; border: none; background: none; color: ${FAINT}; cursor: pointer; vertical-align: middle; line-height: 0; border-radius: 4px; opacity: 0; user-select: none; -webkit-user-select: none; }
   .mb-md :is(h1, h2, h3, h4):hover .mb-docs-section-link, .mb-docs-section-link:focus-visible { opacity: 1; }
   .mb-docs-section-link:hover { color: ${ACCENT}; }
@@ -2041,7 +2070,7 @@ const docsCss = `
   .mb-docs-textarea { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; padding: 12px 14px; font-family: Menlo, Monaco, monospace; font-size: 13px; line-height: 1.55; color: ${INK}; background: ${RAISED}; border: 1px solid ${HAIRLINE}; border-radius: 8px; resize: vertical; }
   .mb-docs-textarea:focus { outline: 2px solid #c7d2fe; border-color: ${ACCENT}; }
   @media (max-width: 760px) {
-    .mb-docs-grid { grid-template-columns: 1fr; grid-template-rows: minmax(0, 35vh) minmax(0, 1fr); }
+    .mb-docs-grid { grid-template-columns: 1fr; grid-template-rows: minmax(0, 45vh) minmax(0, 1fr); }
     .mb-docs-rail { border-right: none; border-bottom: 1px solid ${HAIRLINE}; }
     .mb-docs-body { padding: 16px; }
   }
