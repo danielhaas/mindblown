@@ -10,15 +10,20 @@
  *     (DOCS_FILL_PAGES), only those that exist; then every other page
  *     under docs/, grouped by subfolder and titled by its first `#`
  *     heading; then the markdown outside docs/ ("Other files").
+ *   - A map with topics (wikiTopics.ts): the same pages, reference pages
+ *     included, under their topic in the map's order, then the ones without
+ *     a topic. Root-level markdown with a topic is a page too.
  *   - docs/showcase-draft.md is the showcase import format, not a page.
  */
 import { DOCS_FILL_DIR, DOCS_FILL_PAGES, docsGapCheck, isDocsPagePath, type DocsPageKind } from './docsFill.js';
 import { SHOWCASE_DRAFT_PATH } from './showcaseDraft.js';
+import type { WikiTopic } from './wikiTopics.js';
 
 export interface WikiDocInput {
   path: string;
   /** The text, when it was read; null = not read (a file outside the wiki, or one too large). */
   text: string | null;
+  topicId?: string | null;
 }
 
 export interface WikiPageLink {
@@ -36,9 +41,17 @@ export interface WikiGroup {
   pages: WikiPageLink[];
 }
 
+export interface WikiTopicGroup {
+  /** null = the pages without a topic ("Not sorted yet"), always last. */
+  topic: WikiTopic | null;
+  pages: WikiPageLink[];
+}
+
 export interface WikiStructure {
   /** The page the tab opens on; null only when the repo has no markdown at all. */
   home: string | null;
+  /** The pages by topic, empty topics left out. Empty on a map without topics; with topics `reference` and `groups` are empty instead. */
+  topics: WikiTopicGroup[];
   reference: WikiReferencePage[];
   groups: WikiGroup[];
   /** Markdown outside docs/, by path — collapsed in the sidebar. */
@@ -128,7 +141,13 @@ const depth = (path: string) => path.split('/').length;
 const byTitle = (a: WikiPageLink, b: WikiPageLink) =>
   Number(README.test(b.path)) - Number(README.test(a.path)) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.path.localeCompare(b.path);
 
-export function buildWiki(docs: readonly WikiDocInput[]): WikiStructure {
+/** Every page the sidebar lists above "Other files", in its order. */
+export function wikiSidebarPages(wiki: WikiStructure): WikiPageLink[] {
+  return [...wiki.topics.flatMap((t) => t.pages), ...wiki.reference, ...wiki.groups.flatMap((g) => g.pages)];
+}
+
+/** `topics`: the map's topic list, in order. A `topicId` that is not in it counts as none. */
+export function buildWiki(docs: readonly WikiDocInput[], topics: readonly WikiTopic[] = []): WikiStructure {
   const paths = docs.map((d) => d.path);
   const has = new Set(paths);
   const lower = new Map(paths.map((p) => [p.toLowerCase(), p]));
@@ -161,6 +180,27 @@ export function buildWiki(docs: readonly WikiDocInput[]): WikiStructure {
     reference.push({ kind: spec.kind, path, title: spec.title });
   }
 
+  const missing = gap.pages.filter((p) => p.status === 'missing').map((p) => p.kind);
+  const otherThan = (shown: (path: string) => boolean): WikiPageLink[] =>
+    paths
+      .filter((p) => !isWikiPagePath(p) && !shown(p) && p.toLowerCase() !== SHOWCASE_DRAFT_PATH)
+      .sort((a, b) => depth(a) - depth(b) || a.localeCompare(b))
+      .map((path) => ({ path, title: path }));
+
+  if (topics.length > 0) {
+    const groups = new Map<string | null, WikiTopicGroup>([...topics, null].map((topic) => [topic?.id ?? null, { topic, pages: [] }]));
+    const referenceTitles = new Map(reference.map((r) => [r.path, r.title]));
+    const shown = new Set<string>();
+    for (const d of docs) {
+      const topicId = d.topicId != null && groups.has(d.topicId) ? d.topicId : null;
+      if (!isWikiPagePath(d.path) && d.path !== overview && !(topicId && wikiReadsText(d.path))) continue;
+      shown.add(d.path);
+      groups.get(topicId)!.pages.push({ path: d.path, title: referenceTitles.get(d.path) ?? titles.get(d.path)! });
+    }
+    for (const g of groups.values()) g.pages.sort(byTitle);
+    return { home, topics: [...groups.values()].filter((g) => g.pages.length > 0), reference: [], groups: [], other: otherThan((p) => shown.has(p)), missing };
+  }
+
   const byDir = new Map<string, WikiPageLink[]>();
   for (const path of wikiPages) {
     if (used.has(path)) continue;
@@ -173,10 +213,5 @@ export function buildWiki(docs: readonly WikiDocInput[]): WikiStructure {
     .sort(([a], [b]) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)))
     .map(([dir, pages]) => ({ dir, pages: pages.sort(byTitle) }));
 
-  const other = paths
-    .filter((p) => !isWikiPagePath(p) && !used.has(p) && p.toLowerCase() !== SHOWCASE_DRAFT_PATH)
-    .sort((a, b) => depth(a) - depth(b) || a.localeCompare(b))
-    .map((path) => ({ path, title: path }));
-
-  return { home, reference, groups, other, missing: gap.pages.filter((p) => p.status === 'missing').map((p) => p.kind) };
+  return { home, topics: [], reference, groups, other: otherThan((p) => used.has(p)), missing };
 }

@@ -14,7 +14,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk, WikiBookmark } from '@mindblown/core';
+import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk, WikiBookmark, WikiTopic } from '@mindblown/core';
 import type { PriorArtRunView, FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
 
@@ -822,6 +822,26 @@ export async function updateWikiBookmark(mapId: string, bookmarkId: string, inpu
   return (
     await request<{ bookmark: WikiBookmark }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'PATCH', body: JSON.stringify(input) })
   ).bookmark;
+}
+
+// ── Wiki topics ─────────────────────────────────────────────────
+
+export async function addWikiTopics(mapId: string, names: string[]): Promise<WikiTopic[]> {
+  return (await request<{ topics: WikiTopic[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/topics`, { method: 'POST', body: JSON.stringify({ names }) })).topics;
+}
+
+export async function updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]> {
+  return (
+    await request<{ topics: WikiTopic[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(input) })
+  ).topics;
+}
+
+export async function deleteWikiTopic(mapId: string, topicId: string): Promise<WikiTopic[]> {
+  return (await request<{ topics: WikiTopic[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/topics/${encodeURIComponent(topicId)}`, { method: 'DELETE' })).topics;
+}
+
+export function setWikiPageTopic(mapId: string, path: string, topicId: string | null): Promise<{ path: string; topic: WikiTopic | null }> {
+  return request(`/api/maps/${encodeURIComponent(mapId)}/wiki/page-topic`, { method: 'PUT', body: JSON.stringify({ path, topicId }) });
 }
 
 export function getWikiSetup(mapId: string): Promise<WikiSetupStatus> {

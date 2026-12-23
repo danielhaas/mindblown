@@ -91,7 +91,7 @@ import type {
 import type { ClaudeRefusalView, DocDriftRun, ForeignPredecessor } from '@mindblown/core';
 import type { ReaderAsk, ReaderAskDocs } from '@mindblown/core';
 import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
-import type { WikiBookmark } from '@mindblown/core';
+import type { WikiBookmark, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
@@ -3618,7 +3618,9 @@ export interface RepoDocsList {
   repo: { owner: string; name: string; branch: string; webUrl: string; fileWebUrlBase: string };
   treeSha: string;
   /** `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc. */
-  docs: { path: string; sha: string; size: number; readerHidden?: string }[];
+  docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string }[];
+  /** The map's wiki topics, in order; a reader gets only those with a page they may see. */
+  topics?: WikiTopic[];
   truncated: boolean;
 }
 
@@ -3689,14 +3691,51 @@ export async function updateWikiBookmark(mapId: string, bookmarkId: string, patc
   return (await request<{ bookmark: WikiBookmark }>(`/api/maps/${mapId}/wiki/bookmarks/${encodeURIComponent(bookmarkId)}`, { method: 'PATCH', body: JSON.stringify(patch) })).bookmark;
 }
 
+// ── Wiki topics (edit on the map; the list itself comes with listRepoDocs) ──
+
+export function addWikiTopics(mapId: string, names: string[]): Promise<unknown> {
+  return request(`/api/maps/${mapId}/wiki/topics`, { method: 'POST', body: JSON.stringify({ names }) });
+}
+
+/** Rename and/or move (position 1 = first). */
+export function updateWikiTopic(mapId: string, topicId: string, patch: { name?: string; position?: number }): Promise<unknown> {
+  return request(`/api/maps/${mapId}/wiki/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+}
+
+/** Its pages are "Not sorted yet" again. */
+export function deleteWikiTopic(mapId: string, topicId: string): Promise<unknown> {
+  return request(`/api/maps/${mapId}/wiki/topics/${encodeURIComponent(topicId)}`, { method: 'DELETE' });
+}
+
+export function setWikiPageTopic(mapId: string, path: string, topicId: string | null): Promise<unknown> {
+  return request(`/api/maps/${mapId}/wiki/page-topic`, { method: 'PUT', body: JSON.stringify({ path, topicId }) });
+}
+
+/** The map's AI proposes; nothing changes until approved. */
+export async function suggestWikiTopics(mapId: string): Promise<WikiTopicSuggestion | null> {
+  return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${mapId}/wiki/topic-suggestion`, { method: 'POST', body: '{}' })).suggestion;
+}
+
+export async function getWikiTopicSuggestion(mapId: string): Promise<WikiTopicSuggestion | null> {
+  return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${mapId}/wiki/topic-suggestion`)).suggestion;
+}
+
+export function approveWikiTopicSuggestion(mapId: string, id: string, reviewed: Pick<WikiTopicSuggestion, 'topics' | 'pages'>): Promise<unknown> {
+  return request(`/api/maps/${mapId}/wiki/topic-suggestion/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(reviewed) });
+}
+
+export async function dropWikiTopicSuggestion(mapId: string, id: string): Promise<void> {
+  await request<void>(`/api/maps/${mapId}/wiki/topic-suggestion/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
 export function readRepoDoc(mapId: string, path: string): Promise<RepoDocText> {
   return request<RepoDocText>(`/api/maps/${mapId}/docs/file?path=${encodeURIComponent(path)}`);
 }
 
-/** #552 — branch + commit + PR; never the default branch. 409 CONFLICT when the doc moved on since `baseSha`. `baseSha: null` = a new page; 409 EXISTS when one is there. */
+/** #552 — branch + commit + PR; never the default branch. 409 CONFLICT when the doc moved on since `baseSha`. `baseSha: null` = a new page, with its `topicId` if it has one; 409 EXISTS when one is there. */
 export function proposeRepoDocEdit(
   mapId: string,
-  input: { path: string; text: string; baseSha: string | null; message?: string },
+  input: { path: string; text: string; baseSha: string | null; message?: string; topicId?: string },
 ): Promise<{ path: string; branch: string; commitSha: string; pullRequest: { number: number; url: string } }> {
   return request(`/api/maps/${mapId}/docs/propose`, { method: 'POST', body: JSON.stringify(input) });
 }

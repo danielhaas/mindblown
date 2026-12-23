@@ -981,8 +981,25 @@ export {
   isDocsPagePath,
 } from './docsFill.js';
 // The Wiki tab (epic 99c56387): home page, sidebar sections, search
-export { isWikiPagePath, wikiReadsText, wikiTitle, buildWiki, newDocPathProblem, findDocPath, docPathForTitle, suggestDocPath } from './wiki.js';
-export type { WikiDocInput, WikiPageLink, WikiReferencePage, WikiGroup, WikiStructure } from './wiki.js';
+export { isWikiPagePath, wikiReadsText, wikiTitle, buildWiki, newDocPathProblem, findDocPath, docPathForTitle, suggestDocPath, wikiSidebarPages } from './wiki.js';
+export type { WikiDocInput, WikiPageLink, WikiReferencePage, WikiGroup, WikiTopicGroup, WikiStructure } from './wiki.js';
+// Wiki topics: the map's own topic list, a topic per page, "Suggest topics"
+export {
+  WIKI_START_TOPICS,
+  WIKI_UNSORTED,
+  WIKI_TOPIC_NAME_MAX,
+  WIKI_TOPICS_MAX,
+  WIKI_SUGGEST_PAGES_MAX,
+  WIKI_TOPICS_SYSTEM_PROMPT,
+  canHaveWikiTopic,
+  cleanWikiTopicName,
+  wikiTopicKey,
+  wikiTopicNameProblem,
+  wikiTopicsMessage,
+  wikiTopicsMaxTokens,
+  parseWikiTopicsReply,
+} from './wikiTopics.js';
+export type { WikiTopic, WikiTopicSuggestion, WikiSuggestPage } from './wikiTopics.js';
 export { indexWiki, searchWiki } from './wikiSearch.js';
 export type { WikiSearchHit, WikiSearchIndex } from './wikiSearch.js';
 export { wikiFreshness, wikiDriftReason, wikiCheckedLine } from './wikiFreshness.js';

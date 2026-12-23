@@ -2380,5 +2380,36 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
       (map_id, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid), doc_path, COALESCE(heading_id, ''))
   `);
 
+  // ── Wiki topics ─────────────────────────────────────────────────
+  // The map's ordered topic list, the topic of each page by path, and the
+  // one suggestion that waits for a person. Deleting a topic deletes only
+  // the rows that say which pages had it: those pages are unsorted again.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_topics (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      position INTEGER NOT NULL
+    )
+  `);
+  await db.execute(sql`CREATE INDEX IF NOT EXISTS wiki_topics_map_idx ON wiki_topics (map_id, position)`);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_page_topics (
+      map_id UUID NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+      doc_path TEXT NOT NULL,
+      topic_id UUID NOT NULL REFERENCES wiki_topics(id) ON DELETE CASCADE,
+      PRIMARY KEY (map_id, doc_path)
+    )
+  `);
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS wiki_topic_suggestions (
+      map_id UUID PRIMARY KEY REFERENCES maps(id) ON DELETE CASCADE,
+      id UUID NOT NULL DEFAULT gen_random_uuid(),
+      topics JSONB NOT NULL,
+      pages JSONB NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
   console.log('[db] Migrations complete.');
 }

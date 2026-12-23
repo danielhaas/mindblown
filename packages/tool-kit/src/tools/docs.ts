@@ -21,14 +21,15 @@ const DOC_MAX_CHARS = 200_000;
 export const listDocsTool = defineTool({
   name: 'list_docs',
   description:
-    "List the markdown documents (*.md, *.markdown) on the default branch of the map's connected GitHub/Gitea repo — the same files the Wiki tab shows. Read one with read_doc. Docs the map hides from readers are left out for a caller below edit, and marked \"hidden from readers\" for edit and admin callers. Fails when the map has no repo connected.",
+    "List the markdown documents (*.md, *.markdown) on the default branch of the map's connected GitHub/Gitea repo — the same files the Wiki tab shows. Read one with read_doc. Docs the map hides from readers are left out for a caller below edit, and marked \"hidden from readers\" for edit and admin callers. On a map with wiki topics each page shows its topic (list_wiki_topics lists them by topic). Fails when the map has no repo connected.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },
   handler: async (backend, args) => {
     const res = await backend.listRepoDocs(args.mapId);
     const head = `${res.docs.length} doc${res.docs.length === 1 ? '' : 's'} in ${res.repo.owner}/${res.repo.name} @ ${res.repo.branch}`;
-    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})${d.readerHidden ? ` — hidden from readers: ${d.readerHidden}` : ''}`);
+    const topics = new Map((res.topics ?? []).map((t) => [t.id, t.name]));
+    const lines = res.docs.map((d) => `- ${d.path} (${formatBytes(d.size)})${d.topicId && topics.has(d.topicId) ? ` — topic: ${topics.get(d.topicId)}` : ''}${d.readerHidden ? ` — hidden from readers: ${d.readerHidden}` : ''}`);
     const note = res.truncated ? '\n\nNOTE: the repo tree is too large for one listing — some docs are missing.' : '';
     return `${head}\n\n${lines.join('\n')}${note}`;
   },
@@ -83,6 +84,7 @@ export const proposeDocEditTool = defineTool({
       .string()
       .optional()
       .describe('Commit message; its first line is the PR title (default "docs: update <path>", for a new page "docs: add <path>")'),
+    topicId: z.string().optional().describe('New pages only: id of the wiki topic (from list_wiki_topics) the page gets once it is merged. For an existing page use set_page_topic'),
     allowLargeDeletion: z
       .boolean()
       .optional()
@@ -102,7 +104,7 @@ export const proposeDocEditTool = defineTool({
         );
       }
     }
-    const res = await backend.proposeRepoDocEdit(args.mapId, { path: args.path, text: args.text, baseSha: args.baseSha, message: args.message });
+    const res = await backend.proposeRepoDocEdit(args.mapId, { path: args.path, text: args.text, baseSha: args.baseSha, message: args.message, topicId: args.topicId });
     return (
       `Opened PR #${res.pullRequest.number} for ${args.baseSha === null ? 'the new page ' : ''}${res.path}: ${res.pullRequest.url}\nbranch ${res.branch} · commit ${res.commitSha.slice(0, 7)}` +
       (args.baseSha === null ? '\nThe page appears in the wiki once the PR is merged.' : '')

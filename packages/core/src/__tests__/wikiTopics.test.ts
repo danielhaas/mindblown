@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import { buildWiki, wikiSidebarPages, type WikiDocInput } from '../wiki.js';
+import { parseWikiTopicsReply, wikiTopicNameProblem, wikiTopicsMessage, WIKI_START_TOPICS, type WikiTopic } from '../wikiTopics.js';
+
+const HOW: WikiTopic = { id: 't-how', name: 'How it works' };
+const OPS: WikiTopic = { id: 't-ops', name: 'Infrastructure' };
+const EMPTY: WikiTopic = { id: 't-empty', name: 'Testing' };
+
+const doc = (path: string, title: string, topicId?: string): WikiDocInput => ({ path, text: `# ${title}`, topicId });
+const REPO: WikiDocInput[] = [
+  doc('README.md', 'Navy', 't-how'),
+  doc('NOTES.md', 'Notes'),
+  doc('docs/architecture.md', 'Architecture', 't-how'),
+  doc('docs/zebra.md', 'Zebra', 't-ops'),
+  doc('docs/ops/backup.md', 'Backup', 't-ops'),
+  doc('docs/loose.md', 'Loose page'),
+  doc('docs/showcase-draft.md', 'Draft', 't-ops'),
+];
+const shape = (docs: WikiDocInput[], topics: WikiTopic[]) => buildWiki(docs, topics).topics.map((g) => [g.topic?.name ?? null, g.pages.map((p) => p.title)]);
+
+describe('buildWiki with topics', () => {
+  it('groups every page under its topic in the map order, reference pages too, unsorted last, empty topics left out', () => {
+    const w = buildWiki(REPO, [OPS, EMPTY, HOW]);
+    expect(w.topics.map((g) => [g.topic?.name ?? null, g.pages.map((p) => p.title)])).toEqual([
+      ['Infrastructure', ['Backup', 'Zebra']],
+      ['How it works', ['Overview', 'Architecture']],
+      [null, ['Loose page']],
+    ]);
+    expect(w.reference).toEqual([]);
+    expect(w.groups).toEqual([]);
+    expect(w.other.map((p) => p.path)).toEqual(['NOTES.md']);
+    expect(w.home).toBe('README.md');
+    // The map's order, not the alphabet.
+    expect(shape(REPO, [HOW, OPS]).map(([name]) => name)).toEqual(['How it works', 'Infrastructure', null]);
+  });
+
+  it('without topics the wiki is as before, whatever is stored on the pages', () => {
+    const plain = buildWiki(REPO.map(({ path, text }) => ({ path, text })));
+    expect(buildWiki(REPO, [])).toEqual(plain);
+    expect(plain.topics).toEqual([]);
+    expect(plain.reference.map((r) => r.title)).toEqual(['Overview', 'Architecture']);
+  });
+
+  it('a deleted topic leaves its pages under "Not sorted yet"; no page is lost', () => {
+    expect(shape(REPO, [HOW])).toEqual([
+      ['How it works', ['Overview', 'Architecture']],
+      [null, ['Backup', 'Loose page', 'Zebra']],
+    ]);
+    const all = (topics: WikiTopic[]) => wikiSidebarPages(buildWiki(REPO, topics)).map((p) => p.path).sort();
+    expect(all([HOW])).toEqual(all([]));
+  });
+
+  it('a renamed file leaves no ghost and shows unsorted under its new path', () => {
+    const renamed = REPO.filter((d) => d.path !== 'docs/zebra.md').concat(doc('docs/zebra-2.md', 'Zebra'));
+    const paths = buildWiki(renamed, [OPS, HOW]).topics.map((g) => [g.topic?.name ?? null, g.pages.map((p) => p.path)]);
+    expect(paths[0]).toEqual(['Infrastructure', ['docs/ops/backup.md']]);
+    expect(paths[2]).toEqual([null, ['docs/loose.md', 'docs/zebra-2.md']]);
+  });
+
+  it('a root file with a topic is a page of the wiki', () => {
+    const w = buildWiki(REPO.map((d) => (d.path === 'NOTES.md' ? { ...d, topicId: 't-ops' } : d)), [OPS]);
+    expect(w.topics[0].pages.map((p) => p.title)).toContain('Notes');
+    expect(w.other).toEqual([]);
+  });
+});
+
+describe('topic names', () => {
+  it('refuses an empty, an overlong and the reserved name', () => {
+    expect(wikiTopicNameProblem('How it works')).toBeNull();
+    expect(wikiTopicNameProblem('')).toBeTruthy();
+    expect(wikiTopicNameProblem('x'.repeat(61))).toBeTruthy();
+    expect(wikiTopicNameProblem('not sorted YET')).toBeTruthy();
+  });
+});
+
+describe('Suggest topics', () => {
+  const page = (n: number, text: string | null = null) => ({ path: `docs/p${n}.md`, title: `Page ${n}`, text });
+
+  it('offers the starting list on a map without topics, the own list otherwise', () => {
+    expect(wikiTopicsMessage([], [page(1, 'Hello  \n world')])).toContain(JSON.stringify(WIKI_START_TOPICS));
+    const own = wikiTopicsMessage(['Boats'], [page(1, 'Hello  \n world')]);
+    expect(own).toContain('["Boats"]');
+    expect(own).not.toContain('How it works');
+    expect(own).toContain('P1 | docs/p1.md | Page 1\n    Hello world');
+  });
+
+  it('gives each page less room the more there are', () => {
+    const long = 'word '.repeat(500);
+    expect(wikiTopicsMessage([], Array.from({ length: 200 }, (_, i) => page(i, long))).length).toBeLessThan(75_000);
+  });
+
+  it('keeps own topics, adds used new ones, and sorts only the pages asked about', () => {
+    const raw = 'Sure: {"topics":["boats","Harbours","Unused","Not sorted yet"],"pages":{"P1":"Boats","P2":"harbours","P3":"Nope","P9":"Boats"}}';
+    expect(parseWikiTopicsReply(raw, ['Boats', 'Crew'], ['a.md', 'b.md', 'c.md'])).toEqual({
+      topics: ['Boats', 'Crew', 'Harbours'],
+      pages: [
+        { path: 'a.md', topic: 'Boats' },
+        { path: 'b.md', topic: 'Harbours' },
+        { path: 'c.md', topic: null },
+      ],
+    });
+  });
+
+  it('is null for anything unusable', () => {
+    for (const raw of ['', 'no json', '{"topics":[]}', '{"topics":["A"],"pages":{}}', '{"topics":["A"],"pages":{"P1":7}}', 'null']) {
+      expect(parseWikiTopicsReply(raw, [], ['a.md'])).toBeNull();
+    }
+  });
+});

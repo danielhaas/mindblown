@@ -112,10 +112,17 @@ function OpenMapSearch({
     const own = g.hits.map((h): SearchRow => {
       const snippet = h.snippet && <Marked text={h.snippet} marks={h.marks} />;
       if (g.kind === 'pages') {
+        const topic = search.pageTopic(h.path);
         return {
           key: `page-${h.path}`,
           section,
-          label: h.title,
+          label: topic ? (
+            <>
+              {h.title} <span style={{ fontSize: mobile ? 13 : 11, fontWeight: 400, color: MUTED }}>{topic}</span>
+            </>
+          ) : (
+            h.title
+          ),
           detail: snippet || h.path,
           run: () => onOpenPage(h.path, matchingSection(search.pageText(h.path) ?? '', query)),
         };

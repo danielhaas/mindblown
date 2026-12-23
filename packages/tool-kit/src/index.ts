@@ -106,7 +106,8 @@ import { suggestionTools } from './tools/suggestions.js';
 import { showcaseTools } from './tools/showcase.js';
 import { wikiSetupTools } from './tools/wikiSetup.js';
 import { wikiBookmarkTools } from './tools/wikiBookmarks.js';
-export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, productTools, docsTools, repoCodeTools, docDriftTools, priorArtTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools, wikiSetupTools, wikiBookmarkTools };
+import { wikiTopicTools } from './tools/wikiTopics.js';
+export { mapTools, nodeTools, bulkTools, triageTools, orchestrationTools, githubAuditTools, asksTools, fleetJournalTools, attachmentTools, fleetTools, productTools, docsTools, repoCodeTools, docDriftTools, priorArtTools, approvalTools, proposalTools, decisionTools, peopleTools, reporterCheckTools, prMergeTools, webhookTools, waitingOnHumansTools, commentTools, leaveTools, answererTools, slackTools, setupTools, suggestionTools, showcaseTools, wikiSetupTools, wikiBookmarkTools, wikiTopicTools };
 export { renderAskList } from './tools/asks.js';
 export { renderPendingApprovals } from './tools/approvals.js';
 
@@ -143,4 +144,5 @@ export const allTools = [
   ...showcaseTools,
   ...wikiSetupTools,
   ...wikiBookmarkTools,
+  ...wikiTopicTools,
 ];
