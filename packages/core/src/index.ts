@@ -984,7 +984,7 @@ export {
   isDocsPagePath,
 } from './docsFill.js';
 // The Wiki tab (epic 99c56387): home page, sidebar sections, search
-export { isWikiPagePath, wikiReadsText, wikiTitle, buildWiki, newDocPathProblem, findDocPath, docPathForTitle, suggestDocPath, wikiSidebarPages } from './wiki.js';
+export { isWikiPagePath, wikiReadsText, wikiHeading, wikiTitle, buildWiki, newDocPathProblem, findDocPath, docPathForTitle, suggestDocPath, wikiSidebarPages } from './wiki.js';
 export type { WikiDocInput, WikiPageLink, WikiReferencePage, WikiGroup, WikiTopicGroup, WikiStructure } from './wiki.js';
 // Wiki topics: the map's own topic list, a topic per page, "Suggest topics"
 export {
@@ -1002,8 +1002,12 @@ export {
   wikiTopicsMaxTokens,
   parseWikiTopicsReply,
   splitWikiSortReply,
+  WIKI_START_HERE_MAX,
+  wikiStructurePrompt,
+  wikiStructureMessage,
+  parseWikiStructureReply,
 } from './wikiTopics.js';
-export type { WikiTopic, WikiTopicSuggestion, WikiSuggestPage } from './wikiTopics.js';
+export type { WikiTopic, WikiTopicSuggestion, WikiStartHereProposal, WikiStructureMissing, WikiSuggestPage } from './wikiTopics.js';
 export { indexWiki, searchWiki } from './wikiSearch.js';
 export type { WikiSearchHit, WikiSearchIndex } from './wikiSearch.js';
 // The product wiki: the wikis of all maps of a product as one

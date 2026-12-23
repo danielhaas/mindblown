@@ -2451,6 +2451,10 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   await db.execute(sql`ALTER TABLE wiki_page_topics ADD COLUMN IF NOT EXISTS asked_for TEXT`);
   await db.execute(sql`ALTER TABLE wiki_page_topics ALTER COLUMN topic_id DROP NOT NULL`);
 
+  // ── Wiki setup proposes the structure ───────────────────────────
+  await db.execute(sql`ALTER TABLE wiki_topic_suggestions ADD COLUMN IF NOT EXISTS start_here JSONB NOT NULL DEFAULT '[]'::jsonb`);
+  await db.execute(sql`ALTER TABLE wiki_product_topic_suggestions ADD COLUMN IF NOT EXISTS start_here JSONB NOT NULL DEFAULT '[]'::jsonb`);
+
   // ── "View as" log ───────────────────────────────────────────────
   await db.execute(sql`
     CREATE TABLE IF NOT EXISTS view_as_sessions (

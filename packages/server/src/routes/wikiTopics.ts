@@ -11,8 +11,9 @@
  *   PUT    /api/maps/:id/wiki/page-topic        { path, topicId | null } → { path, topic }
  *
  *   POST   /api/maps/:id/wiki/topic-suggestion                         → 201 { suggestion } — the map's AI proposes; nothing changes yet (503 AI_POLICY, 502 AI_FAILED)
+ *          { structure: true }: what the map has none of, topics and/or "Start here" pages; one that waits comes back as it is (409 when nothing is missing)
  *   GET    /api/maps/:id/wiki/topic-suggestion                         → { suggestion | null } — the one that waits
- *   POST   /api/maps/:id/wiki/topic-suggestion/:suggestionId/approve   { topics: string[], pages: { path, topic | null }[] } → { topics } — applies exactly this
+ *   POST   /api/maps/:id/wiki/topic-suggestion/:suggestionId/approve   { topics: string[], pages: { path, topic | null }[], startHere?: path[] } → { topics } — applies exactly this
  *   DELETE /api/maps/:id/wiki/topic-suggestion/:suggestionId           → 204
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -26,6 +27,7 @@ import {
   dropWikiTopicSuggestion,
   getWikiTopicSuggestion,
   setWikiPageTopic,
+  suggestWikiStructure,
   suggestWikiTopics,
   updateWikiTopic,
   WikiTopicError,
@@ -76,9 +78,10 @@ export async function wikiTopicRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post<{ Params: MapParams }>('/api/maps/:id/wiki/topic-suggestion', async (req, reply) => {
+  app.post<{ Params: MapParams; Body: { structure?: unknown } | null }>('/api/maps/:id/wiki/topic-suggestion', async (req, reply) => {
     try {
-      return reply.status(201).send({ suggestion: await suggestWikiTopics(req.params.id, req.userId!) });
+      const suggest = req.body?.structure === true ? suggestWikiStructure : suggestWikiTopics;
+      return reply.status(201).send({ suggestion: await suggest(req.params.id, req.userId!) });
     } catch (err) {
       return sendError(reply, err);
     }
@@ -92,7 +95,7 @@ export async function wikiTopicRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  app.post<{ Params: MapParams & { suggestionId: string }; Body: { topics?: unknown; pages?: unknown } | null }>(
+  app.post<{ Params: MapParams & { suggestionId: string }; Body: { topics?: unknown; pages?: unknown; startHere?: unknown } | null }>(
     '/api/maps/:id/wiki/topic-suggestion/:suggestionId/approve',
     async (req, reply) => {
       try {

@@ -1,8 +1,8 @@
 /**
  * Wiki topics: the map's own ordered topic list, and the topic of each wiki
- * page. View on the map reads them, edit changes them. "Suggest topics"
- * (the map's AI proposes, a person approves) is in the Wiki tab only: its
- * approval is a person's.
+ * page. View on the map reads them, edit changes them. An agent can have
+ * the map's AI propose the structure of a wiki that has none
+ * (propose_wiki_structure); the approval is a person's, in the Wiki tab.
  *
  * With `productId` the same tools work on a product's wiki: the pages of all
  * its maps the caller can view, and the topic list those maps share.
@@ -166,4 +166,27 @@ export const searchProductWikiTool = defineTool({
   },
 });
 
-export const wikiTopicTools = [listWikiTopicsTool, setPageTopicTool, editWikiTopicsTool, shareWikiTopicsTool, searchProductWikiTool];
+export const proposeWikiStructureTool = defineTool({
+  name: 'propose_wiki_structure',
+  description:
+    'The Wiki setup card\'s "Propose a structure": the map\'s AI reads the wiki pages and proposes what the map has none of — up to 8 topics with the pages sorted into them, and 2 to 5 "Start here" pages with a reason each. Topics and pins that exist are kept. Changes nothing: the proposal waits until a person reviews and approves it in the Wiki tab (More > Edit topics). One that already waits comes back as it is. Takes up to two minutes. Needs edit permission and a map whose AI policy allows a model.',
+  schema: {
+    mapId: z.string().describe('The map ID'),
+  },
+  handler: async (backend, { mapId }) => {
+    const s = await backend.proposeWikiStructure(mapId);
+    if (!s) return 'Nothing is left to propose: the wiki was set up in the meantime.';
+    const pages = (topic: string | null) => s.pages.filter((p) => p.topic === topic).map((p) => `   - ${p.path}`);
+    const topics = s.topics.map((t, i) => [`${i + 1}. ${t}`, ...pages(t)].join('\n'));
+    const unsorted = pages(null);
+    return [
+      'Proposed, nothing is changed yet. A person approves it in the Wiki tab: More > Edit topics.',
+      ...(s.pages.length > 0 ? ['', 'Topics:', ...topics, ...(unsorted.length > 0 ? [`${WIKI_UNSORTED}\n${unsorted.join('\n')}`] : [])] : []),
+      ...(s.startHere.length > 0
+        ? ['', 'Start here:', ...s.startHere.map((p, i) => `${i + 1}. ${p.path}${p.reason ? ` — ${p.reason}` : ''}${p.readerHidden ? ` (view-only readers don't see this page: ${p.readerHidden})` : ''}`)]
+        : []),
+    ].join('\n');
+  },
+});
+
+export const wikiTopicTools = [listWikiTopicsTool, setPageTopicTool, editWikiTopicsTool, proposeWikiStructureTool, shareWikiTopicsTool, searchProductWikiTool];

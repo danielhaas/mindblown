@@ -3,18 +3,21 @@
  * Pure rules only — which page is the overview, how the sidebar is ordered
  * and grouped. Search is wikiSearch.ts, the view mindmap DocsView.tsx.
  *
- *   - Overview: the page the docs fill treats as the overview (docsGapCheck),
- *     else docs/README.md, docs/index.md, the repo README.md.
+ *   - Overview: the page whose file name says so (OVERVIEW_FILES), in docs/
+ *     before the root; then docs/README.md, docs/index.md, the repo README.md.
+ *     A page that only has a matching heading ("What is…") counts when none
+ *     of these is there. Names come first everywhere here: they are known
+ *     from the page list, so nothing moves once the texts are read.
  *   - Sidebar: first the reference pages in the docs fill's order
  *     (DOCS_FILL_PAGES), only those that exist; then every other page
  *     under docs/, grouped by subfolder and titled by its first `#`
  *     heading; then the markdown outside docs/ ("Other files").
  *   - A map with topics (wikiTopics.ts): the same pages, reference pages
- *     included, under their topic in the map's order, then the ones without
- *     a topic. Root-level markdown with a topic is a page too.
+ *     included, by their own titles under their topic in the map's order,
+ *     then the ones without a topic. Root-level markdown with a topic is a page too.
  *   - docs/showcase-draft.md is the showcase import format, not a page.
  */
-import { DOCS_FILL_DIR, DOCS_FILL_PAGES, docsGapCheck, isDocsPagePath, type DocsPageKind } from './docsFill.js';
+import { DOCS_FILL_DIR, DOCS_FILL_PAGES, docsGapCheck, isDocsPagePath, type DocsGap, type DocsPageKind, type DocsPageSpec } from './docsFill.js';
 import { SHOWCASE_DRAFT_PATH } from './showcaseDraft.js';
 import type { WikiTopic } from './wikiTopics.js';
 
@@ -22,6 +25,8 @@ export interface WikiDocInput {
   path: string;
   /** The text, when it was read; null = not read (a file outside the wiki, or one too large). */
   text: string | null;
+  /** The page's title (wikiTitle), when it is known without the text: the server's page list has it. */
+  title?: string;
   topicId?: string | null;
 }
 
@@ -123,18 +128,42 @@ export function suggestDocPath(title: string, paths: Iterable<string>): string {
   return path;
 }
 
-/** The page's first `#` heading outside code fences, else its file name without the extension. */
-export function wikiTitle(path: string, text: string | null): string {
-  if (text) {
-    let fence = false;
-    for (const line of text.split('\n')) {
-      if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-      if (fence) continue;
-      const m = /^#\s+(.+?)\s*#*\s*$/.exec(line);
-      if (m) return m[1].replace(/\s+/g, ' ').slice(0, 120);
-    }
+const fileStem = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(MD, '');
+
+/** The text's first `#` heading outside code fences; null when it has none. */
+export function wikiHeading(text: string): string | null {
+  let fence = false;
+  for (const line of text.split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
+    if (fence) continue;
+    const m = /^#\s+(.+?)\s*#*\s*$/.exec(line);
+    if (m) return m[1].replace(/\s+/g, ' ').slice(0, 120);
   }
-  return path.slice(path.lastIndexOf('/') + 1).replace(MD, '');
+  return null;
+}
+
+/** The page's first `#` heading, else its file name without the extension. */
+export function wikiTitle(path: string, text: string | null): string {
+  return (text ? wikiHeading(text) : null) ?? fileStem(path);
+}
+
+/** File names that make a page the overview, best first. */
+const OVERVIEW_FILES = [
+  /^docs\/overview\.(md|markdown)$/i,
+  /^overview\.(md|markdown)$/i,
+  /^docs\/readme\.(md|markdown)$/i,
+  /^docs\/index\.(md|markdown)$/i,
+  /^readme\.(md|markdown)$/i,
+];
+
+const nameKey = (name: string) => name.toLowerCase().replace(/[-_ ]/g, '');
+
+/** The wiki page whose file name says it is this reference page: nearest to docs/ first, then `api.md` before `api-keys.md`. */
+function referencePath(spec: DocsPageSpec, wikiPages: readonly string[]): string | undefined {
+  const named = (p: string) => [spec.stem, spec.kind].some((n) => nameKey(n) === nameKey(fileStem(p)));
+  return wikiPages
+    .filter((p) => isDocsPagePath(spec.kind, p))
+    .sort((a, b) => depth(a) - depth(b) || Number(named(b)) - Number(named(a)) || fileStem(a).length - fileStem(b).length || a.localeCompare(b))[0];
 }
 
 const dirOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
@@ -151,30 +180,22 @@ export function wikiSidebarPages(wiki: WikiStructure): WikiPageLink[] {
 /** `topics`: the map's topic list, in order. A `topicId` that is not in it counts as none. */
 export function buildWiki(docs: readonly WikiDocInput[], topics: readonly WikiTopic[] = []): WikiStructure {
   const paths = docs.map((d) => d.path);
-  const has = new Set(paths);
-  const lower = new Map(paths.map((p) => [p.toLowerCase(), p]));
-  const titles = new Map(docs.map((d) => [d.path, wikiTitle(d.path, d.text)]));
+  const titles = new Map(docs.map((d) => [d.path, d.title ?? wikiTitle(d.path, d.text)]));
   const gap = docsGapCheck(docs.map((d) => ({ path: d.path, text: d.text ?? '' })));
   const wikiPages = paths.filter(isWikiPagePath).sort((a, b) => depth(a) - depth(b) || a.localeCompare(b));
 
-  const gapOverview = gap.pages.find((p) => p.kind === 'overview');
+  const byHeading = (g: DocsGap) => g.pages.find((p) => p.kind === 'overview')?.doc?.path;
   const overview =
-    (gapOverview && gapOverview.status !== 'missing' && gapOverview.doc && has.has(gapOverview.doc.path) ? gapOverview.doc.path : null) ??
-    ['docs/readme.md', 'docs/index.md', 'readme.md'].map((p) => lower.get(p)).find((p) => p !== undefined) ??
+    OVERVIEW_FILES.map((name) => paths.find((p) => name.test(p))).find((p) => p !== undefined) ??
+    // The titles before the texts: the pick by title stays when the texts come in.
+    byHeading(docsGapCheck(docs.map((d) => ({ path: d.path, text: `# ${titles.get(d.path)}` })))) ??
+    byHeading(gap) ??
     null;
 
   const used = new Set<string>();
   const reference: WikiReferencePage[] = [];
   for (const spec of DOCS_FILL_PAGES) {
-    let path: string | null = null;
-    if (spec.kind === 'overview') {
-      path = overview;
-    } else {
-      // The docs fill's own pick when it is a whole page of the wiki, else a wiki page its file name names.
-      const g = gap.pages.find((p) => p.kind === spec.kind);
-      if (g?.doc && g.status !== 'missing' && g.doc.heading === null && isWikiPagePath(g.doc.path) && !used.has(g.doc.path)) path = g.doc.path;
-      path ??= wikiPages.find((p) => !used.has(p) && isDocsPagePath(spec.kind, p)) ?? null;
-    }
+    const path = spec.kind === 'overview' ? overview : referencePath(spec, wikiPages.filter((p) => !used.has(p)));
     if (!path) continue;
     used.add(path);
     reference.push({ kind: spec.kind, path, title: spec.title });
@@ -189,13 +210,12 @@ export function buildWiki(docs: readonly WikiDocInput[], topics: readonly WikiTo
 
   if (topics.length > 0) {
     const groups = new Map<string | null, WikiTopicGroup>([...topics, null].map((topic) => [topic?.id ?? null, { topic, pages: [] }]));
-    const referenceTitles = new Map(reference.map((r) => [r.path, r.title]));
     const shown = new Set<string>();
     for (const d of docs) {
       const topicId = d.topicId != null && groups.has(d.topicId) ? d.topicId : null;
       if (!isWikiPagePath(d.path) && d.path !== overview && !(topicId && wikiReadsText(d.path))) continue;
       shown.add(d.path);
-      groups.get(topicId)!.pages.push({ path: d.path, title: referenceTitles.get(d.path) ?? titles.get(d.path)! });
+      groups.get(topicId)!.pages.push({ path: d.path, title: titles.get(d.path)! });
     }
     for (const g of groups.values()) g.pages.sort(byTitle);
     return { overview, topics: [...groups.values()].filter((g) => g.pages.length > 0), reference: [], groups: [], other: otherThan((p) => shown.has(p)), missing };

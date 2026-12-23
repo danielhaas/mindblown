@@ -10,6 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 
 const m = vi.hoisted(() => ({
   listRepoDocs: vi.fn(),
+  listWikiBookmarks: vi.fn(),
   aiConfig: vi.fn(),
   proposeRepoDocEdit: vi.fn(),
   addWikiTopics: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('../api.js', async (importOriginal) => ({
   getShowcase: vi.fn(async () => ({ showcase: null, chapters: [] })),
 }));
 
+import { wikiTitle } from '@mindblown/core';
 import { CommandPalette } from '../CommandPalette.js';
 import { DocsView } from '../DocsView.js';
 import { useMindmapStore } from '../store.js';
@@ -76,12 +78,13 @@ beforeEach(() => {
   m.listRepoDocs.mockImplementation(async () => ({
     repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/o/r', fileWebUrlBase: 'https://f/o/r/blob/main/' },
     treeSha: 'same',
-    docs: Object.keys(TEXT).map((path) => ({ path, sha: `sha-${path}`, size: 10, ...(pages[path] ? { topicId: pages[path] } : {}) })),
+    docs: Object.keys(TEXT).map((path) => ({ path, sha: `sha-${path}`, size: 10, title: wikiTitle(path, TEXT[path]), ...(pages[path] ? { topicId: pages[path] } : {}) })),
     topics: [...topics],
     truncated: false,
   }));
   m.aiConfig.mockResolvedValue({ capabilities: { chat: false, structured: true, embeddings: false } });
   m.getWikiTopicSuggestion.mockResolvedValue(null);
+  m.listWikiBookmarks.mockResolvedValue([]);
   m.setWikiPageTopic.mockImplementation(async (_m: string, path: string, id: string | null) => {
     if (id) pages[path] = id;
     else delete pages[path];
@@ -258,6 +261,7 @@ describe('Suggest topics', () => {
       { path: 'README.md', topic: 'Basics' },
       { path: 'docs/ops/loose.md', topic: 'Extra' },
     ],
+    startHere: [],
     createdAt: '2026-12-01T10:00:00Z',
   };
 
@@ -268,7 +272,7 @@ describe('Suggest topics', () => {
     const before = groups();
     fireEvent.click(await p.findByRole('button', { name: 'Suggest topics' }));
     const review = within(await p.findByRole('region', { name: 'Suggested topics' }));
-    expect(valueOf(review.getByLabelText('Topic of Overview'))).toBe('Basics');
+    expect(valueOf(review.getByLabelText('Topic of Navy'))).toBe('Basics');
     expect(valueOf(review.getByLabelText('Topic of Loose'))).toBe('Extra');
     expect(groups()).toEqual(before);
 
@@ -290,7 +294,38 @@ describe('Suggest topics', () => {
         { path: 'README.md', topic: 'Start' },
         { path: 'docs/ops/loose.md', topic: 'Infrastructure' },
       ],
+      startHere: [],
     });
+  });
+
+  it('a proposed structure: "Start here" pages with their reason, one hidden from readers marked; unticked ones are not pinned', async () => {
+    m.getWikiTopicSuggestion.mockResolvedValue({
+      ...SUGGESTION,
+      startHere: [
+        { path: 'README.md', reason: 'What Navy is.' },
+        { path: 'docs/servers.md', reason: 'Where it runs.', readerHidden: 'it names a server' },
+      ],
+    });
+    m.approveWikiTopicSuggestion.mockResolvedValue([]);
+    const p = await openPane();
+    const review = within(await p.findByRole('region', { name: 'Proposed structure' }));
+    expect(review.getByText('What Navy is.')).toBeTruthy();
+    expect(review.getByText(/only view the map don't see this page: it names a server/)).toBeTruthy();
+    expect(m.listWikiBookmarks).toHaveBeenCalledTimes(1);
+    fireEvent.click(review.getByRole('checkbox', { name: /Servers/ }));
+    fireEvent.click(review.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(m.approveWikiTopicSuggestion).toHaveBeenCalledWith('m1', 's1', expect.objectContaining({ startHere: ['README.md'] })));
+    // The sidebar reads the pins again.
+    await waitFor(() => expect(m.listWikiBookmarks).toHaveBeenCalledTimes(2));
+  });
+
+  it('only "Start here" proposed: no topics to review, and nothing to approve with nothing ticked', async () => {
+    m.getWikiTopicSuggestion.mockResolvedValue({ ...SUGGESTION, topics: [], pages: [], startHere: [{ path: 'README.md', reason: 'What Navy is.' }] });
+    const p = await openPane();
+    const review = within(await p.findByRole('region', { name: 'Proposed structure' }));
+    expect(review.queryByRole('heading', { name: 'Topics' })).toBeNull();
+    fireEvent.click(review.getByRole('checkbox', { name: /Navy/ }));
+    expect((review.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('one that waits is there on opening, and can be dropped', async () => {

@@ -63,7 +63,6 @@ export function ProductWikiPage({ productId }: { productId: string }) {
                 name={wiki.product.name}
                 description={null}
                 wiki={structure}
-                ready
                 openTopic={topic}
                 onOpenTopic={setTopic}
                 bookmarks={startLinks(wiki)}

@@ -9,7 +9,13 @@ import Fastify, { type FastifyInstance } from 'fastify';
 vi.mock('../../db/connection.js', async () => (await import('../../test/pgliteDb.js')).pgliteConnection());
 const state = vi.hoisted(() => ({ ctx: null as unknown, broadcast: vi.fn(), complete: vi.fn() }));
 vi.mock('../../ws.js', () => ({ broadcast: state.broadcast }));
-vi.mock('../../lib/githubContext.js', () => ({ getForgeContextForMap: async () => state.ctx, getGitHubContextForMap: async () => state.ctx }));
+vi.mock('../../lib/githubContext.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/githubContext.js')>()),
+  getForgeContextForMap: async () => state.ctx,
+  getGitHubContextForMap: async () => state.ctx,
+  getForgeBindingForMap: async () => ({ repo: { forge: 'github' }, bindingKey: 'test-binding' }),
+  getMapForgeKind: async () => 'github',
+}));
 vi.mock('@mindblown/integrations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@mindblown/integrations')>()),
   getRepoDefaultBranch: async () => 'main',
@@ -22,12 +28,14 @@ vi.mock('../../ai/providers/index.js', async (importOriginal) => ({
 
 import { eq, sql } from 'drizzle-orm';
 import { ForgeApiError } from '@mindblown/integrations';
-import type { WikiTopic } from '@mindblown/core';
+import type { WikiSetupStatus, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { runDdl } from '../../db/migrate.js';
 import { mapPermissions, maps, users, wikiPageTopics, workspaces } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import { repoDocsRoutes } from '../repoDocs.js';
+import { wikiBookmarkRoutes } from '../wikiBookmarks.js';
+import { wikiSetupRoutes } from '../wikiSetup.js';
 import { wikiTopicRoutes } from '../wikiTopics.js';
 import { _resetRepoDocsCacheForTests } from '../../services/repoDocs.js';
 import { executeTool } from '../../ai/tools.js';
@@ -98,6 +106,8 @@ beforeEach(async () => {
   });
   await app.register(repoDocsRoutes);
   await app.register(wikiTopicRoutes);
+  await app.register(wikiBookmarkRoutes);
+  await app.register(wikiSetupRoutes);
 });
 
 describe('the topic list and a page’s topic', () => {
@@ -234,7 +244,7 @@ describe('Suggest topics', () => {
   const suggest = async () => (await call(ids.editor, 'POST', '/wiki/topic-suggestion')).json().suggestion as { id: string; topics: string[]; pages: Array<{ path: string; topic: string | null }> };
 
   it('changes nothing until approved; then exactly what the person reviewed', async () => {
-    answer(['Overview', 'Testing'], { Overview: 'Overview', Guide: 'Overview', Tests: 'Testing' });
+    answer(['Overview', 'Testing'], { Navy: 'Overview', Guide: 'Overview', Tests: 'Testing' });
     const s = await suggest();
     expect(s.topics).toEqual(['Overview', 'Testing']);
     expect(Object.fromEntries(s.pages.map((p) => [p.path, p.topic]))).toEqual({ 'README.md': 'Overview', 'docs/guide.md': 'Overview', 'docs/tests.md': 'Testing', 'docs/hosting.md': null });
@@ -318,5 +328,147 @@ describe('Suggest topics', () => {
       expect([res.statusCode, res.json().error.code]).toEqual([502, 'AI_FAILED']);
     }
     expect((await db.execute(sql`SELECT 1 FROM wiki_topic_suggestions`)).rows).toEqual([]);
+  });
+});
+
+describe('Propose a structure (the setup card)', () => {
+  /** The stub's answer; pages and "Start here" by title, as the prompt numbered them. */
+  const answer = (topics: string[], byTitle: Record<string, string>, startHere: Record<string, string>) =>
+    state.complete.mockImplementation(async (opts: { parts: Array<{ text: string }> }) => {
+      const ref = new Map([...opts.parts[0].text.matchAll(/^(P\d+) \| [^|]+ \| (.+)$/gm)].map(([, r, title]) => [title, r]));
+      return JSON.stringify({
+        topics,
+        pages: Object.fromEntries(Object.entries(byTitle).map(([title, t]) => [ref.get(title), t])),
+        startHere: Object.entries(startHere).map(([title, reason]) => ({ page: ref.get(title), reason })),
+      });
+    });
+  const propose = () => call(ids.editor, 'POST', '/wiki/topic-suggestion', { structure: true });
+  const proposed = async () => (await propose()).json().suggestion as WikiTopicSuggestion;
+  const waiting = async () => (await call(ids.editor, 'GET', '/wiki/topic-suggestion')).json().suggestion as WikiTopicSuggestion | null;
+  const approve = (id: string, body: object) => call(ids.editor, 'POST', `/wiki/topic-suggestion/${id}/approve`, body);
+  const pins = async (user = ids.viewer) =>
+    ((await call(user, 'GET', '/wiki/bookmarks')).json().bookmarks as Array<{ scope: string; docPath: string; label: string }>).filter((b) => b.scope === 'team').map((b) => [b.docPath, b.label]);
+  const step = async () => ((await call(ids.owner, 'GET', '/wiki-setup')).json() as WikiSetupStatus).steps.find((s) => s.id === 'structure');
+  const everything = () => answer(['For users', 'Quality'], { Navy: 'For users', Guide: 'For users', Tests: 'Quality' }, { Guide: 'How to use it.', Hosting: 'Where it runs.', Tests: 'How it is checked.' });
+
+  it('proposes, writes nothing, then applies in one approval what the person made of it', async () => {
+    everything();
+    expect(await step()).toMatchObject({ state: 'open', action: 'propose-structure' });
+    const s = await proposed();
+    expect(s.topics).toEqual(['For users', 'Quality']);
+    expect(s.startHere).toEqual([
+      { path: 'docs/guide.md', reason: 'How to use it.' },
+      // It names an internal host: a view-only reader cannot open it.
+      { path: 'docs/hosting.md', reason: 'Where it runs.', readerHidden: expect.any(String) },
+      { path: 'docs/tests.md', reason: 'How it is checked.' },
+    ]);
+    expect((await docsOf(ids.editor)).topics).toEqual([]);
+    expect(await pins()).toEqual([]);
+    expect(await step()).toMatchObject({ state: 'open', action: 'review-structure' });
+
+    const res = await approve(s.id, {
+      topics: ['Handbook', 'Quality'],
+      pages: s.pages.map((p) => ({ path: p.path, topic: p.topic === 'For users' ? 'Handbook' : p.topic })),
+      startHere: ['docs/guide.md', 'docs/tests.md', 'docs/gone.md'],
+    });
+    expect(res.statusCode).toBe(200);
+    expect(await docsOf(ids.editor)).toEqual({
+      topics: ['Handbook', 'Quality'],
+      pages: { 'README.md': 'Handbook', 'docs/guide.md': 'Handbook', 'docs/tests.md': 'Quality', 'docs/hosting.md': null, 'packages/x/README.md': null },
+    });
+    expect(await pins()).toEqual([
+      ['docs/guide.md', 'Guide'],
+      ['docs/tests.md', 'Tests'],
+    ]);
+    expect(await waiting()).toBeNull();
+    expect(await step()).toMatchObject({ state: 'done', action: null, detail: '2 topics and 2 "Start here" pages.' });
+    // Nothing is missing any more.
+    expect((await propose()).statusCode).toBe(409);
+    expect(state.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('with topics but no pins only "Start here" is asked for and proposed; the topics stay', async () => {
+    const [own] = await add('Own');
+    await call(ids.editor, 'PUT', '/wiki/page-topic', { path: 'docs/guide.md', topicId: own.id });
+    everything();
+    const s = await proposed();
+    expect(state.complete.mock.calls[0][0].systemPrompt).not.toContain('"topics"');
+    expect(s).toMatchObject({ topics: [], pages: [] });
+    expect(s.startHere.map((p) => p.path)).toEqual(['docs/guide.md', 'docs/hosting.md', 'docs/tests.md']);
+    await approve(s.id, { topics: [], pages: [], startHere: ['docs/guide.md'] });
+    expect(await docsOf(ids.editor)).toMatchObject({ topics: ['Own'], pages: { 'docs/guide.md': 'Own', 'docs/tests.md': null } });
+    expect(await pins()).toEqual([['docs/guide.md', 'Guide']]);
+  });
+
+  it('with pins but no topics only topics are proposed; the pins stay', async () => {
+    await call(ids.editor, 'POST', '/wiki/bookmarks', { docPath: 'README.md', label: 'Mine', scope: 'team' });
+    everything();
+    const s = await proposed();
+    expect(s.startHere).toEqual([]);
+    await approve(s.id, { topics: s.topics, pages: s.pages });
+    expect((await docsOf(ids.editor)).topics).toEqual(['For users', 'Quality']);
+    expect(await pins()).toEqual([['README.md', 'Mine']]);
+  });
+
+  it('a page pinned by a person while the proposal waits: their list stays as it is', async () => {
+    everything();
+    const s = await proposed();
+    await call(ids.editor, 'POST', '/wiki/bookmarks', { docPath: 'README.md', label: 'Mine', scope: 'team' });
+    expect((await waiting())!.startHere).toEqual([]);
+    expect((await approve(s.id, { topics: s.topics, pages: s.pages, startHere: ['docs/guide.md'] })).statusCode).toBe(200);
+    expect(await pins()).toEqual([['README.md', 'Mine']]);
+  });
+
+  it('one that waits comes back as it is, and neither kind of suggestion loses the other', async () => {
+    everything();
+    const s = await proposed();
+    expect((await proposed()).id).toBe(s.id);
+    expect(state.complete).toHaveBeenCalledTimes(1);
+    // "Suggest topics" replaces the topics only.
+    const again = (await call(ids.editor, 'POST', '/wiki/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+    expect(again.id).not.toBe(s.id);
+    expect(again.startHere).toEqual(s.startHere);
+
+    // New topics that wait on a map with topics are still there after "Start here" was proposed.
+    await call(ids.editor, 'DELETE', `/wiki/topic-suggestion/${again.id}`);
+    await add('Own');
+    const topicsOnly = (await call(ids.editor, 'POST', '/wiki/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+    expect(topicsOnly.startHere).toEqual([]);
+    expect(await step()).toMatchObject({ action: 'propose-structure' });
+    const merged = await proposed();
+    expect(merged.pages).toEqual(topicsOnly.pages);
+    expect(merged.startHere).toHaveLength(3);
+  });
+
+  it('a page deleted while it waits is neither shown nor pinned; a wrong list applies nothing', async () => {
+    everything();
+    const s = await proposed();
+    const { 'docs/guide.md': _gone, ...rest } = files;
+    setFiles(rest);
+    expect((await waiting())!.startHere.map((p) => p.path)).toEqual(['docs/hosting.md', 'docs/tests.md']);
+    for (const startHere of ['docs/tests.md', [7], ['a', 'b', 'c', 'd', 'e', 'f']]) expect((await approve(s.id, { topics: [], pages: [], startHere })).statusCode).toBe(400);
+    expect(await pins()).toEqual([]);
+    expect((await waiting())!.id).toBe(s.id);
+  });
+
+  it('AI off, an archived map, no pages, a viewer: nothing is asked', async () => {
+    expect((await call(ids.viewer, 'POST', '/wiki/topic-suggestion', { structure: true })).statusCode).toBe(403);
+    await db.update(maps).set({ aiPolicy: 'none' }).where(eq(maps.id, mapId));
+    expect((await propose()).json().error).toMatchObject({ code: 'AI_POLICY', policy: 'none' });
+    expect(await step()).toMatchObject({ state: 'open', action: null });
+    await db.update(maps).set({ aiPolicy: 'any', archivedAt: new Date() }).where(eq(maps.id, mapId));
+    expect((await propose()).json().error.code).toBe('ARCHIVED');
+    expect(await step()).toBeUndefined();
+    await db.update(maps).set({ archivedAt: null }).where(eq(maps.id, mapId));
+    setFiles({ 'src/a.ts': 'x' });
+    expect((await propose()).statusCode).toBe(409);
+    expect(await step()).toMatchObject({ state: 'unavailable', reason: 'the wiki has no pages yet' });
+    expect(state.complete).not.toHaveBeenCalled();
+  });
+
+  it('an unusable answer stores nothing', async () => {
+    state.complete.mockResolvedValueOnce('{"topics":[],"pages":{},"startHere":[]}');
+    expect((await propose()).json().error.code).toBe('AI_FAILED');
+    expect(await waiting()).toBeNull();
   });
 });

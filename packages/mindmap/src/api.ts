@@ -3648,9 +3648,10 @@ export interface RepoDocsList {
   treeSha: string;
   /**
    * `readerHidden` (editors only): readers of the map don't see this doc, and why. Readers get no such doc.
+   * `title`: a wiki page's own title; absent for other files.
    * `topicByAi` (editors only): the map's AI chose the topic and no person has confirmed it.
    */
-  docs: { path: string; sha: string; size: number; readerHidden?: string; topicId?: string; topicByAi?: true }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string; topicByAi?: true }[];
   /** The map's wiki topics, in order; a reader gets only those with a page they may see. */
   topics?: WikiTopic[];
   /** The topics are the product's, one list for all its maps. `canEdit`: this person may change that list. */
@@ -3752,11 +3753,16 @@ export async function suggestWikiTopics(mapId: string): Promise<WikiTopicSuggest
   return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${mapId}/wiki/topic-suggestion`, { method: 'POST', body: '{}' })).suggestion;
 }
 
+/** "Propose a structure": what the map has none of, topics and/or "Start here" pages. One that waits comes back as it is. */
+export async function suggestWikiStructure(mapId: string): Promise<WikiTopicSuggestion | null> {
+  return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${mapId}/wiki/topic-suggestion`, { method: 'POST', body: JSON.stringify({ structure: true }) })).suggestion;
+}
+
 export async function getWikiTopicSuggestion(mapId: string): Promise<WikiTopicSuggestion | null> {
   return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${mapId}/wiki/topic-suggestion`)).suggestion;
 }
 
-export function approveWikiTopicSuggestion(mapId: string, id: string, reviewed: Pick<WikiTopicSuggestion, 'topics' | 'pages'>): Promise<unknown> {
+export function approveWikiTopicSuggestion(mapId: string, id: string, reviewed: Pick<WikiTopicSuggestion, 'topics' | 'pages'> & { startHere: string[] }): Promise<unknown> {
   return request(`/api/maps/${mapId}/wiki/topic-suggestion/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(reviewed) });
 }
 

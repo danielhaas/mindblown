@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildWiki, wikiSidebarPages, type WikiDocInput } from '../wiki.js';
-import { parseWikiTopicsReply, splitWikiSortReply,wikiTopicNameProblem, wikiTopicsMessage, WIKI_START_TOPICS, type WikiTopic } from '../wikiTopics.js';
+import { parseWikiStructureReply, parseWikiTopicsReply, splitWikiSortReply, wikiStructureMessage, wikiStructurePrompt, wikiTopicNameProblem, wikiTopicsMessage, WIKI_START_TOPICS, type WikiTopic } from '../wikiTopics.js';
 
 const HOW: WikiTopic = { id: 't-how', name: 'How it works' };
 const OPS: WikiTopic = { id: 't-ops', name: 'Infrastructure' };
@@ -19,11 +19,11 @@ const REPO: WikiDocInput[] = [
 const shape = (docs: WikiDocInput[], topics: WikiTopic[]) => buildWiki(docs, topics).topics.map((g) => [g.topic?.name ?? null, g.pages.map((p) => p.title)]);
 
 describe('buildWiki with topics', () => {
-  it('groups every page under its topic in the map order, reference pages too, unsorted last, empty topics left out', () => {
+  it('groups every page under its topic by its own title, in the map order, reference pages too, unsorted last, empty topics left out', () => {
     const w = buildWiki(REPO, [OPS, EMPTY, HOW]);
     expect(w.topics.map((g) => [g.topic?.name ?? null, g.pages.map((p) => p.title)])).toEqual([
       ['Infrastructure', ['Backup', 'Zebra']],
-      ['How it works', ['Overview', 'Architecture']],
+      ['How it works', ['Navy', 'Architecture']],
       [null, ['Loose page']],
     ]);
     expect(w.reference).toEqual([]);
@@ -43,7 +43,7 @@ describe('buildWiki with topics', () => {
 
   it('a deleted topic leaves its pages under "Not sorted yet"; no page is lost', () => {
     expect(shape(REPO, [HOW])).toEqual([
-      ['How it works', ['Overview', 'Architecture']],
+      ['How it works', ['Navy', 'Architecture']],
       [null, ['Backup', 'Loose page', 'Zebra']],
     ]);
     const all = (topics: WikiTopic[]) => wikiSidebarPages(buildWiki(REPO, topics)).map((p) => p.path).sort();
@@ -132,5 +132,38 @@ describe('splitWikiSortReply', () => {
   it('"none fits" is an answer, no JSON is not', () => {
     expect(split({ topics: [], pages: {} })).toMatchObject({ sorted: [{ topic: null }, { topic: null }, { topic: null }, { topic: null }], suggestion: null });
     expect(splitWikiSortReply('Sorry, no.', ['Boats'], ['a.md'])).toBeNull();
+  });
+});
+
+describe('Propose a structure', () => {
+  const both = { topics: true, startHere: true };
+  const paths = ['a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'f.md', 'g.md'];
+  const parse = (reply: object, missing = both) => parseWikiStructureReply(JSON.stringify(reply), missing, paths);
+
+  it('asks only for what is missing', () => {
+    expect(wikiStructurePrompt(both)).toMatch(/"topics".*"pages".*"startHere"/s);
+    expect(wikiStructurePrompt({ topics: false, startHere: true })).not.toContain('"topics"');
+    expect(wikiStructurePrompt({ topics: true, startHere: false })).not.toContain('startHere');
+    expect(wikiStructureMessage({ name: 'Navy', description: 'Tracks\n fleets.' }, [{ path: 'a.md', title: 'A', text: 'x' }])).toBe('The project: Navy\n    Tracks fleets.\n\nThe pages:\nP1 | a.md | A\n    x');
+  });
+
+  it('"Start here": only pages asked about, each once, at most five, the reason on one line', () => {
+    const page = (n: number) => ({ page: `P${n}`, reason: `Why\n ${n}` });
+    const reply = parse({ startHere: [page(2), page(2), page(99), page(0), null, { page: 7 }, { page: 'P1' }, page(3), page(4), page(5), page(6)] })!;
+    expect(reply.startHere.map((p) => p.path)).toEqual(['b.md', 'a.md', 'c.md', 'd.md', 'e.md']);
+    expect(reply.startHere.slice(0, 2)).toEqual([
+      { path: 'b.md', reason: 'Why 2' },
+      { path: 'a.md', reason: '' },
+    ]);
+    expect(reply).toMatchObject({ topics: [], pages: [] });
+  });
+
+  it('leaves out what was not asked for, at most eight topics, null when nothing is usable', () => {
+    const full = { topics: Array.from({ length: 10 }, (_, i) => `T${i}`), pages: Object.fromEntries(paths.map((_, i) => [`P${i + 1}`, `T${i + 3}`])), startHere: [{ page: 'P1', reason: 'x' }] };
+    expect(parse(full)!.topics).toEqual(['T3', 'T4', 'T5', 'T6', 'T7']);
+    expect(parse(full, { topics: false, startHere: true })).toEqual({ topics: [], pages: [], startHere: [{ path: 'a.md', reason: 'x' }] });
+    expect(parse(full, { topics: true, startHere: false })!.startHere).toEqual([]);
+    expect(parse({ topics: [], pages: {}, startHere: 'P1' })).toBeNull();
+    expect(parseWikiStructureReply('Sorry, no.', both, paths)).toBeNull();
   });
 });

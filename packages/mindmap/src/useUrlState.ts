@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMindmapStore } from './store.js';
+import { useMindmapStore, type ActiveView } from './store.js';
 import {
   EMPTY_URL_STATE,
   isNavChange,
@@ -22,7 +22,9 @@ import {
  * 1. **Hydrate** — once, after auth: read the URL, load the map it names,
  *    then apply the rest *after* the load resolves. Ordering matters:
  *    `loadMap` resets focus, depth and selection, so applying first would
- *    be silently undone.
+ *    be silently undone. The Wiki needs the map id only, so it opens
+ *    before the map is in (`openWikiAhead`); what the reader did there
+ *    meanwhile wins over the landing URL.
  * 2. **Mirror** — subscribe to the store and write changes back to the URL.
  *    Navigation (map / view / focus / node) pushes a history entry; lens
  *    adjustments (depth, filters) replace, so the back stack doesn't fill
@@ -102,6 +104,12 @@ function applyToStore(state: UrlState): void {
   s.selectNode(state.node);
 }
 
+/** The view on screen and where its wiki is, for a wiki that opened before its map was in. */
+function openWiki(): Pick<UrlState, 'view' | 'page' | 'at' | 'tour' | 'proposal' | 'chapter' | 'dive'> {
+  const { view, page, at, tour, proposal, chapter, dive } = readStoreUrlState();
+  return { view, page, at, tour, proposal, chapter, dive };
+}
+
 /** Load the sprint/version lists a filter id has to be validated against. */
 async function loadScopeLists(): Promise<void> {
   const s = useMindmapStore.getState();
@@ -162,17 +170,33 @@ export function useUrlState(): boolean {
       if (target.map) {
         mapClaimed.current = true;
         try {
-          await useMindmapStore.getState().loadMap(target.map);
+          const store = useMindmapStore.getState();
+          let loading = true;
+          const loaded = store.loadMap(target.map).finally(() => {
+            loading = false;
+          });
+          // No ?view=: the access level picks it — view-only opens on the Wiki (Onboarding 1/6),
+          // an idea-giver on My page (My page 1/7).
+          const landing = async () => {
+            const access = target.view ? null : await store.loadMapAccess(target.map!);
+            return landingView(target.view, access?.permission ?? null, useMindmapStore.getState().viewRole, access?.ideaGiver === true);
+          };
+          const openAhead = (view: ActiveView): boolean => {
+            if (view !== 'wiki' || !loading) return false;
+            const { page, at, tour, proposal, chapter, dive } = target;
+            const open = store.openWikiAhead(target.map!, { wikiPage: page, wikiAt: at ?? null, wikiTour: tour, wikiProposal: proposal ?? null, wikiChapter: chapter ?? null, wikiDive: dive ?? null });
+            if (open) setRestoring(false);
+            return open;
+          };
+          const landed = landing().then((view) => ({ view, ahead: openAhead(view) }));
+          await loaded;
           // A dead map id leaves currentMapId unset and an error on the
           // store — surface that rather than applying view state onto
           // nothing.
           if (useMindmapStore.getState().currentMapId === target.map) {
-            // No ?view=: the access level picks it — view-only opens on the Wiki (Onboarding 1/6),
-            // an idea-giver on My page (My page 1/7).
-            const access = target.view ? null : await useMindmapStore.getState().loadMapAccess(target.map);
+            const { view, ahead } = await landed;
             await loadScopeLists();
-            const view = landingView(target.view, access?.permission ?? null, useMindmapStore.getState().viewRole, access?.ideaGiver === true);
-            applyToStore(validateUrlState({ ...target, view }, buildContext()));
+            applyToStore(validateUrlState({ ...target, view, ...(ahead ? openWiki() : {}) }, buildContext()));
           }
         } finally {
           setRestoring(false);

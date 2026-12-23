@@ -13,7 +13,7 @@
 import { and, asc, eq, exists, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { productPageKey, wikiTopicKey, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
 import { db } from './connection.js';
-import { maps, products, wikiPageTopics, wikiProductPageTopics, wikiProductTopicSuggestions, wikiTopics, wikiTopicSuggestions } from './schema.js';
+import { maps, products, wikiBookmarks, wikiPageTopics, wikiProductPageTopics, wikiProductTopicSuggestions, wikiTopics, wikiTopicSuggestions } from './schema.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -170,6 +170,9 @@ export async function mapsToSort(): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
+/** How many entries the map's team "Start here" list has. */
+export const countStartHere = (mapId: string, q: Tx | typeof db = db): Promise<number> => q.$count(wikiBookmarks, and(eq(wikiBookmarks.mapId, mapId), isNull(wikiBookmarks.userId)));
+
 // ── One list for a product ────────────────────────────────────────
 
 /**
@@ -256,12 +259,12 @@ export async function getSuggestion(scope: SuggestionScope): Promise<WikiTopicSu
       ? await db.select().from(wikiTopicSuggestions).where(eq(wikiTopicSuggestions.mapId, scopeId(scope)))
       : await db.select().from(wikiProductTopicSuggestions).where(eq(wikiProductTopicSuggestions.scopeId, scopeId(scope)));
   if (!row) return null;
-  return { id: row.id, topics: row.topics as string[], pages: row.pages as WikiTopicSuggestion['pages'], createdAt: new Date(row.createdAt).toISOString() };
+  return { id: row.id, topics: row.topics as string[], pages: row.pages as WikiTopicSuggestion['pages'], startHere: row.startHere as WikiTopicSuggestion['startHere'], createdAt: new Date(row.createdAt).toISOString() };
 }
 
-/** Takes the place of the earlier one. */
-export async function saveSuggestion(scope: SuggestionScope, s: Pick<WikiTopicSuggestion, 'topics' | 'pages'>): Promise<void> {
-  const set = { id: sql`gen_random_uuid()`, topics: s.topics, pages: s.pages, createdAt: new Date() };
+/** Takes the place of the earlier one. "Start here" is a map's: a product-wide suggestion has none. */
+export async function saveSuggestion(scope: SuggestionScope, s: Pick<WikiTopicSuggestion, 'topics' | 'pages' | 'startHere'>): Promise<void> {
+  const set = { id: sql`gen_random_uuid()`, topics: s.topics, pages: s.pages, startHere: scope.mapId ? s.startHere : [], createdAt: new Date() };
   if (scope.list.of === 'map') {
     await db.insert(wikiTopicSuggestions).values({ mapId: scopeId(scope), ...set }).onConflictDoUpdate({ target: wikiTopicSuggestions.mapId, set });
   } else {
@@ -305,13 +308,15 @@ export const dropSuggestion = async (scope: SuggestionScope, id: string): Promis
  * What a person approved, all or nothing: topics the list doesn't have yet
  * go to its end, each page gets its topic, the suggestion is gone. A page
  * the person took out of its suggested topic (null) stays unsorted for good,
- * one the AI had no topic for either is still open. False when it no longer
- * waits — someone else decided on it.
+ * one the AI had no topic for either is still open. The "Start here" pages
+ * are pinned for the map's team, unless someone has pinned something since:
+ * a person's list stays as it is. False when it no longer waits — someone
+ * else decided on it.
  */
 export function applySuggestion(
   scope: SuggestionScope,
   id: string,
-  approved: { topics: string[]; pages: Array<{ mapId: string; path: string; topic: string | null }> },
+  approved: { topics: string[]; pages: Array<{ mapId: string; path: string; topic: string | null }>; startHere: Array<{ docPath: string; label: string }>; by: string },
   check: (current: WikiTopic[], added: string[]) => void,
 ): Promise<boolean> {
   const { list } = scope;
@@ -336,6 +341,13 @@ export function applySuggestion(
       if (topicId) await setPageTopic(list, p.mapId, p.path, topicId, tx);
       // Sorted by someone else since: that stays.
       else if (topicId === null && suggested.has(key) && !hasTopic.has(key)) await setPageTopic(list, p.mapId, p.path, null, tx);
+    }
+    const pinOn = scope.mapId;
+    if (pinOn && approved.startHere.length > 0 && (await countStartHere(pinOn, tx)) === 0) {
+      await tx
+        .insert(wikiBookmarks)
+        .values(approved.startHere.map((p, n) => ({ mapId: pinOn, userId: null, ...p, position: n + 1, createdBy: approved.by })))
+        .onConflictDoNothing();
     }
     return true;
   });

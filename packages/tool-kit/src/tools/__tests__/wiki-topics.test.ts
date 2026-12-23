@@ -8,7 +8,7 @@ import type { WikiTopic } from '@mindblown/core';
 import type { ToolBackend } from '../../backend.js';
 import { allTools } from '../../index.js';
 import { listDocsTool, proposeDocEditTool } from '../docs.js';
-import { editWikiTopicsTool, listWikiTopicsTool, searchProductWikiTool, setPageTopicTool, shareWikiTopicsTool } from '../wikiTopics.js';
+import { editWikiTopicsTool, listWikiTopicsTool, proposeWikiStructureTool, searchProductWikiTool, setPageTopicTool, shareWikiTopicsTool } from '../wikiTopics.js';
 
 function memoryBackend() {
   let topics: WikiTopic[] = [];
@@ -50,7 +50,7 @@ function memoryBackend() {
 
 describe('wiki topic tools', () => {
   it('are registered', () => {
-    expect(allTools.map((t) => t.name)).toEqual(expect.arrayContaining(['list_wiki_topics', 'set_page_topic', 'edit_wiki_topics']));
+    expect(allTools.map((t) => t.name)).toEqual(expect.arrayContaining(['list_wiki_topics', 'set_page_topic', 'edit_wiki_topics', 'propose_wiki_structure']));
   });
 
   it('round trip: add, sort a page, see it in both lists, rename, move, delete', async () => {
@@ -120,6 +120,24 @@ describe('wiki topic tools', () => {
     const marked = { ...backend, listRepoDocs: async () => ({ ...list, docs: list.docs.map((d) => (d.topicId ? { ...d, topicByAi: true as const } : d)) }) };
     expect(await listWikiTopicsTool.handler(marked, m)).toContain('1. Testing [id: t1]\n   - docs/a.md (sorted by AI)\n');
     expect(await listDocsTool.handler(marked, m)).toContain('- docs/a.md (10 bytes) — topic: Testing (sorted by AI)\n');
+  });
+
+  it('propose_wiki_structure prints the proposal and that a person approves it', async () => {
+    const proposal = {
+      id: 's1',
+      topics: ['For guests'],
+      pages: [
+        { path: 'docs/a.md', topic: 'For guests' },
+        { path: 'docs/b.md', topic: null },
+      ],
+      startHere: [{ path: 'docs/a.md', reason: 'What it costs.', readerHidden: 'it names a server' }],
+      createdAt: '2026-12-01T10:00:00Z',
+    };
+    const out = await proposeWikiStructureTool.handler({ proposeWikiStructure: async () => proposal } as unknown as ToolBackend, { mapId: 'm1' });
+    expect(out).toContain('nothing is changed yet. A person approves it in the Wiki tab');
+    expect(out).toContain('1. For guests\n   - docs/a.md\nNot sorted yet\n   - docs/b.md');
+    expect(out).toContain("1. docs/a.md — What it costs. (view-only readers don't see this page: it names a server)");
+    expect(await proposeWikiStructureTool.handler({ proposeWikiStructure: async () => null } as unknown as ToolBackend, { mapId: 'm1' })).toContain('Nothing is left to propose');
   });
 
   it('says what an action is missing', async () => {

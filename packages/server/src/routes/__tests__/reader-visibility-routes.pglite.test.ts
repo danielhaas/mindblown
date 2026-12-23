@@ -118,6 +118,22 @@ describe('the doc list and read routes', () => {
     expect((await get(app, ids.viewer, `/api/maps/${mapId}/docs/file?path=README.md`)).statusCode).toBe(200);
   });
 
+  it('the list carries the titles, read once per blob; nothing of a hidden page reaches a view user', async () => {
+    const forge = memoryForge(FILES);
+    const getBlob = vi.spyOn(forge, 'getBlob');
+    forgeState.ctx = { forge, owner: 'o', repo: 'navy' };
+    const app = await buildApp();
+    const titles = (body: string) => Object.fromEntries((JSON.parse(body).docs as Array<{ path: string; title?: string }>).map((d) => [d.path, d.title]));
+    const mine = await get(app, ids.viewer, `/api/maps/${mapId}/docs`);
+    expect(titles(mine.body)).toEqual({ 'README.md': 'Navy', 'docs/guide.md': 'Guide' });
+    expect(mine.body).not.toMatch(/hosting|deploy/i);
+    // Files outside the wiki have none.
+    expect(titles((await get(app, ids.editor, `/api/maps/${mapId}/docs`)).body)).toEqual({ 'README.md': 'Navy', 'docs/guide.md': 'Guide', 'docs/hosting.md': 'Hosting', 'deploy/README.md': undefined });
+    const reads = getBlob.mock.calls.length;
+    await get(app, ids.editor, `/api/maps/${mapId}/docs`);
+    expect(getBlob).toHaveBeenCalledTimes(reads);
+  });
+
   it('an edit user sees everything, the hidden docs marked with the reason', async () => {
     const app = await buildApp();
     const list = await get(app, ids.editor, `/api/maps/${mapId}/docs`);

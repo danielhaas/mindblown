@@ -26,7 +26,7 @@ describe('buildWiki', () => {
   it('orders the reference pages as the docs fill does, then the other docs/ pages by folder, then the rest', () => {
     const w = buildWiki(repo);
     expect(w.reference.map((r) => [r.title, r.path])).toEqual([
-      ['Overview', 'README.md'],
+      ['Overview', 'docs/overview.md'],
       ['Architecture', 'docs/architecture.md'],
       ['API', 'docs/api.md'],
       ['Data model', 'docs/data-model.md'],
@@ -34,17 +34,42 @@ describe('buildWiki', () => {
       ['Glossary', 'docs/glossary.md'],
     ]);
     expect(w.groups.map((g) => [g.dir, g.pages.map((p) => p.title)])).toEqual([
-      ['', ['Multi-team isolation', 'Overview']],
+      ['', ['Multi-team isolation']],
       ['feature-tour', ['Feature tour', 'cockpit', 'Kanban board']],
     ]);
-    expect(w.overview).toBe('README.md');
-    expect(w.other.map((o) => o.path)).toEqual(['NEXT_STEPS.md', 'packages/app/README.md']);
+    expect(w.overview).toBe('docs/overview.md');
+    expect(w.other.map((o) => o.path)).toEqual(['NEXT_STEPS.md', 'README.md', 'packages/app/README.md']);
   });
 
-  it('the overview is the page the docs fill treats as one', () => {
-    const w = buildWiki(repo.filter((d) => d.path !== 'README.md'));
-    expect(w.overview).toBe('docs/overview.md');
-    expect(w.reference[0]).toEqual({ kind: 'overview', path: 'docs/overview.md', title: 'Overview' });
+  it('the overview is the page whose file name says so, not one with a "What is…" heading', () => {
+    const files = [
+      doc('README.md', '# Harbour'),
+      doc('docs/BEACON.md', `# Beacon\n\n## What is Beacon?\n\n${words(80)}`),
+      doc('docs/OVERVIEW.md', '# Harbour: Overview'),
+      doc('docs/index.md', '# Index'),
+      doc('OVERVIEW.md', '# Root'),
+    ];
+    const without = (...gone: string[]) => buildWiki(files.filter((d) => !gone.includes(d.path)));
+    expect(buildWiki(files).overview).toBe('docs/OVERVIEW.md');
+    expect(buildWiki(files).reference[0]).toEqual({ kind: 'overview', path: 'docs/OVERVIEW.md', title: 'Overview' });
+    expect(without('docs/OVERVIEW.md').overview).toBe('OVERVIEW.md');
+    expect(without('docs/OVERVIEW.md', 'OVERVIEW.md').overview).toBe('docs/index.md');
+    expect(without('docs/OVERVIEW.md', 'OVERVIEW.md', 'docs/index.md').overview).toBe('README.md');
+    expect(without('docs/OVERVIEW.md', 'OVERVIEW.md', 'docs/index.md', 'README.md').overview).toBe('docs/BEACON.md');
+  });
+
+  it('the other reference pages go by file name too: the exact name first, whatever the texts say', () => {
+    const endpoints = '- GET /a\n- GET /b\n- GET /c';
+    const w = buildWiki([doc('docs/api-keys.md', `# API keys\n\n${endpoints}`), doc('docs/api.md', '# API'), doc('docs/billing.md', `# Billing\n\n## API\n\n${endpoints}`)]);
+    expect(w.reference.map((r) => r.path)).toEqual(['docs/api.md']);
+  });
+
+  it('is the same from the titles alone as with the texts', () => {
+    const shape = ({ missing: _, ...w }: ReturnType<typeof buildWiki>) => w;
+    for (const topics of [[], [{ id: 't', name: 'T' }]]) {
+      const fromList = repo.map((d) => ({ path: d.path, text: null, title: wikiTitle(d.path, d.text) }));
+      expect(shape(buildWiki(fromList, topics))).toEqual(shape(buildWiki(repo, topics)));
+    }
   });
 
   it('never lists the showcase draft', () => {

@@ -1522,6 +1522,8 @@ export const wikiProductTopicSuggestions = pgTable('wiki_product_topic_suggestio
   id: uuid('id').notNull().defaultRandom(),
   topics: jsonb('topics').notNull(),
   pages: jsonb('pages').notNull(),
+  // One map's "Start here" proposal (scope_id = the map), as on wikiTopicSuggestions.
+  startHere: jsonb('start_here').notNull().default([]),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -1532,6 +1534,8 @@ export const wikiTopicSuggestions = pgTable('wiki_topic_suggestions', {
   id: uuid('id').notNull().defaultRandom(),
   topics: jsonb('topics').notNull(),
   pages: jsonb('pages').notNull(),
+  // The proposed "Start here" pages: [{ path, reason }].
+  startHere: jsonb('start_here').notNull().default([]),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

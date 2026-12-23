@@ -10,9 +10,10 @@
  * or on a map without topics the reference pages in the docs fill's order,
  * then the other `docs/` pages by subfolder (core wiki.ts holds those
  * rules); and one collapsed "More" (WikiMore.tsx) for all the
- * rest, the markdown outside `docs/` and the admins' tools included. Search
- * runs over the titles and text of the pages, read once per blob sha
- * (core wikiSearch.ts).
+ * rest, the markdown outside `docs/` and the admins' tools included. The
+ * page list carries the titles, so all of that is drawn from the list
+ * alone. Search runs over the titles and text of the pages; the texts are
+ * read after it, once per blob sha (core wikiSearch.ts).
  * Links between docs stay inside the view, images come through the server
  * (an <img src> carries no token). The open page is `?page=` in the URL;
  * without it the start page shows.
@@ -170,6 +171,7 @@ const DANGER = '#b91c1c';
 const WARN = '#b45309';
 
 const POLL_MS = 60_000;
+const TEXTS_AFTER_MS = 300;
 const NO_TOPICS: WikiTopic[] = [];
 /** The wiki's Ask panel names no showcase chapters (an open tour's does). */
 const NO_CHAPTERS: [] = [];
@@ -225,8 +227,9 @@ function writeDraft(mapId: string, edit: EditState | null) {
   }
 }
 
-/** The topics of a list, which page has which and who chose it — they change without a commit. */
-const topicsKey = (list: api.RepoDocsList) => JSON.stringify([list.topics ?? [], list.sharedTopics, list.docs.map((d) => [d.topicId, d.topicByAi]), list.topicSuggestionWaits]);
+/** What changes in a list without a commit: the topics and whose list they are, which page has which and who chose it, and a title the server could not read before. */
+const topicsKey = (list: api.RepoDocsList) =>
+  JSON.stringify([list.topics ?? [], list.sharedTopics ?? null, list.docs.map((d) => [d.topicId ?? null, d.topicByAi ?? null, d.title ?? null]), list.topicSuggestionWaits ?? null]);
 
 const MARKDOWN_PLUGINS = [remarkGfm, remarkHeadingIds];
 
@@ -347,9 +350,9 @@ export function DocsView() {
   const nodes = useMindmapStore((s) => s.nodes);
   const selectNode = useMindmapStore((s) => s.selectNode);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
-  /** Texts of the wiki pages (titles, search), by blob sha. */
+  /** Texts of the wiki pages (search), by blob sha. */
   const [texts, setTexts] = useState<PageTexts>(new Map());
-  /** The first full read of the texts is in — the titles are known. */
+  /** The first full read of the texts is in. */
   const [textsLoaded, setTextsLoaded] = useState(false);
   const textsRef = useRef(texts);
   textsRef.current = texts;
@@ -359,7 +362,7 @@ export function DocsView() {
   /** The open tour (`?tour=`); null = a page shows. */
   const tour = useMindmapStore((s) => s.wikiTour);
   const setWikiTour = useMindmapStore((s) => s.setWikiTour);
-  const mapName = useMindmapStore((s) => s.currentMap?.name ?? '');
+  const mapName = useMindmapStore((s) => s.currentMap?.name ?? s.maps.find((m) => m.id === s.currentMapId)?.name ?? '');
   const mapDescription = useMindmapStore((s) => s.currentMap?.description);
   const mapProductId = useMindmapStore((s) => s.currentMap?.productId ?? null);
   const mapProductName = useMindmapStore((s) => s.currentMap?.productName ?? 'Product');
@@ -761,17 +764,21 @@ export function DocsView() {
     };
   }, [loadList]);
 
-  // Read the texts of the wiki pages — again only for a blob whose sha moved.
+  // Read the texts of the wiki pages, for the search — again only for a blob whose sha moved,
+  // and a moment after the list, so that what is on screen loads first.
   useEffect(() => {
     if (!mapId || !list) return;
     let cancelled = false;
-    void readPageTexts(mapId, list.docs, textsRef.current, () => cancelled || mapRef.current !== mapId).then((next) => {
-      if (!next) return;
-      setTexts(next);
-      setTextsLoaded(true);
-    });
+    const start = setTimeout(() => {
+      void readPageTexts(mapId, list.docs, textsRef.current, () => cancelled || mapRef.current !== mapId).then((next) => {
+        if (!next) return;
+        setTexts(next);
+        setTextsLoaded(true);
+      });
+    }, TEXTS_AFTER_MS);
     return () => {
       cancelled = true;
+      clearTimeout(start);
     };
   }, [mapId, list]);
 
@@ -809,9 +816,9 @@ export function DocsView() {
   }, [list, selected, edit]);
 
   useEffect(() => {
-    if (!overviewSection || (!selected && !textsLoaded)) return;
+    if (!overviewSection || !wiki || (!selected && !wiki.overview && !textsLoaded)) return;
     setOverviewSection(null);
-    if (selected || !wiki?.overview) return;
+    if (selected || !wiki.overview) return;
     pendingHash.current = overviewSection;
     wrotePage.current = wiki.overview;
     setWikiPage(wiki.overview);
@@ -822,13 +829,14 @@ export function DocsView() {
 
   // The open page goes to the URL (`?page=`); the start page is the bare `?view=wiki`.
   useEffect(() => {
-    if (!list || (selected && !list.docs.some((d) => d.path === selected))) return;
+    // A section link without a page: the effect above is about to open the overview.
+    if (!list || overviewSection || (selected && !list.docs.some((d) => d.path === selected))) return;
     const live = useMindmapStore.getState().wikiPage;
     // Back or a link came in since the last render: don't write over it, the effect below follows it.
     if (live !== wrotePage.current) return;
     wrotePage.current = selected;
     if (live !== selected) setWikiPage(selected);
-  }, [selected, list, setWikiPage]);
+  }, [selected, list, overviewSection, setWikiPage]);
 
   // …and back: Back / Forward, or a link, changed the page.
   useEffect(() => {
@@ -1291,21 +1299,22 @@ export function DocsView() {
       </button>
     </nav>
   );
+  const openTopics = () => {
+    if (edit && !leaveEdit()) return;
+    setWikiTour(null);
+    setShowChanges(false);
+    setShowVisibility(false);
+    setProposalPane(null);
+    setShowDecisions(false);
+    setSidePane('topics');
+    bodyRef.current?.scrollTo({ top: 0 });
+  };
   const topicsSection = canEdit && (
     <nav aria-label="Topics" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
       <button
         type="button"
         className="mb-docs-item"
-        onClick={() => {
-          if (edit && !leaveEdit()) return;
-          setWikiTour(null);
-          setShowChanges(false);
-          setShowVisibility(false);
-          setProposalPane(null);
-          setShowDecisions(false);
-          setSidePane('topics');
-          bodyRef.current?.scrollTo({ top: 0 });
-        }}
+        onClick={openTopics}
         aria-current={showTopics ? 'page' : undefined}
         style={{ background: showTopics ? ACCENT_SOFT : 'transparent', color: showTopics ? ACCENT : INK, fontWeight: 600 }}
       >
@@ -1811,7 +1820,7 @@ export function DocsView() {
             ) : (
               <>
                 {notLiveGroup}
-                {overview && pageButton(overview, 14)}
+                {overview && pageButton({ ...overview, title: 'Overview' }, 14)}
                 <WikiPageGroups wiki={structure} page={pageButton} except={overview} />
                 {/* Nothing under docs/: say where the files are rather than show an empty list. */}
                 {wikiSidebarPages(structure).length === 0 && structure.other.length > 0 && (
@@ -1906,10 +1915,10 @@ export function DocsView() {
 
         {tourPane || (
         <main className="mb-docs-body" ref={bodyRef}>
-          {/* The Wiki setup card (admins): what is still open before the wiki is ready for readers. */}
-          {!atStart && (
+          {/* The Wiki setup card (admins): what is still open before the wiki is ready for readers. Not above the review it opens. */}
+          {!atStart && !showTopics && (
             <div style={{ maxWidth: 860 }}>
-              <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+              <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} onReviewStructure={openTopics} />
             </div>
           )}
           {/* Hidden, not unmounted, on the start page: the conversation is still there on the next page. */}
@@ -1970,6 +1979,7 @@ export function DocsView() {
                 pageTitle={(path) => titles.get(path) ?? path}
                 canSuggest={canSuggestTopics}
                 onChanged={loadList}
+                onPinned={bookmarks.reload}
               />
             </div>
           ) : showDecisions && mapId ? (
@@ -2144,7 +2154,6 @@ export function DocsView() {
                 name={mapName}
                 description={mapDescription}
                 wiki={structure}
-                ready={textsLoaded}
                 openTopic={startTopic}
                 onOpenTopic={setStartTopic}
                 bookmarks={bookmarks.bookmarks}
@@ -2155,7 +2164,7 @@ export function DocsView() {
                 onNewPage={canEdit && !askTitle ? () => setAskTitle(true) : undefined}
               />
               <div style={{ maxWidth: 860 }}>
-                <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+                <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} onReviewStructure={openTopics} />
               </div>
             </>
           )}
