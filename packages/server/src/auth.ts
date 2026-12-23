@@ -71,6 +71,35 @@ export function verifyToken(token: string): JwtPayload {
   return payload;
 }
 
+// ── "View as" sessions ────────────────────────────────────────────
+//
+// An admin looking at the app as another person. Carries `typ`, so
+// verifyToken refuses it: only code that asks for a view-as token, and
+// then enforces its limits (lib/viewAs.ts), accepts one.
+
+const VIEW_AS_TYP = 'view-as';
+export const VIEW_AS_MINUTES = 30;
+
+export interface ViewAsPayload {
+  /** The person being viewed. */
+  userId: string;
+  /** The admin who is looking. */
+  impersonatedBy: string;
+  iat: number;
+  exp: number;
+}
+
+export function signViewAsToken(payload: Pick<ViewAsPayload, 'userId' | 'impersonatedBy'>): string {
+  return jwt.sign({ ...payload, typ: VIEW_AS_TYP }, JWT_SECRET, { expiresIn: VIEW_AS_MINUTES * 60 });
+}
+
+export function verifyViewAsToken(token: string): ViewAsPayload {
+  const payload = jwt.verify(token, JWT_SECRET) as ViewAsPayload & { typ?: unknown };
+  if (payload.typ !== VIEW_AS_TYP) throw new Error('not a view-as token');
+  if (typeof payload.userId !== 'string' || typeof payload.impersonatedBy !== 'string') throw new Error('malformed token');
+  return payload;
+}
+
 // ── Revocation on password change (#315) ──────────────────────────
 //
 // JWTs are stateless, so a password change or an admin reset used to

@@ -37,6 +37,19 @@ export const users = pgTable('users', {
   kind: text('kind').notNull().default('person'),
 });
 
+// ── "View as" log ──────────────────────────────────────────────────
+// One row per started session: which admin looked at the app as whom.
+// No foreign keys, emails copied: the log outlives both accounts.
+
+export const viewAsSessions = pgTable('view_as_sessions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  adminId: uuid('admin_id').notNull(),
+  adminEmail: text('admin_email').notNull(),
+  targetId: uuid('target_id').notNull(),
+  targetEmail: text('target_email').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ── Personal leave (#664) ──────────────────────────────────────────
 // A person's days off, both ends inclusive. Applied on every map whose
 // work that person does (maps.workers, node assignees).

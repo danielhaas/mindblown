@@ -15,11 +15,13 @@ import {
   type AiProviderSettings,
   type AiProviderPreference,
 } from '../db/settings.js';
-import { requireAdmin, hashPassword, markPasswordChanged } from '../auth.js';
+import { requireAdmin, hashPassword, markPasswordChanged, signViewAsToken, VIEW_AS_MINUTES } from '../auth.js';
 import { db } from '../db/connection.js';
-import { users } from '../db/schema.js';
+import { users, viewAsSessions } from '../db/schema.js';
 import { FLEET_RETIRED } from '../db/fleets.js';
-import { eq, sql } from 'drizzle-orm';
+import { canBeViewedAs } from '../lib/viewAs.js';
+import { isUuid } from '../middleware/uuidParams.js';
+import { eq, inArray, sql } from 'drizzle-orm';
 
 export async function systemRoutes(app: FastifyInstance): Promise<void> {
   // ── GET /api/system/registration-policy ────────────────────────
@@ -153,5 +155,65 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     // session and long-lived token of that user ends here (#315).
     await markPasswordChanged(user.id);
     return { email: user.email, tempPassword };
+  });
+
+  // ── GET /api/system/view-as ────────────────────────────────────
+  // Admin-only: the people an admin may view as.
+  app.get('/api/system/view-as', async (req, reply) => {
+    if (!(await requireAdmin(req))) {
+      return reply.status(403).send({
+        error: { code: 'FORBIDDEN', message: 'Admin access required' },
+      });
+    }
+    const rows = await db
+      .select({ id: users.id, name: users.name, email: users.email, kind: users.kind, isAdmin: users.isAdmin })
+      .from(users)
+      .orderBy(users.name);
+    return { people: rows.filter(canBeViewedAs).map(({ id, name, email }) => ({ id, name, email })) };
+  });
+
+  // ── POST /api/system/view-as ───────────────────────────────────
+  // Admin-only, web session only (requireAdmin). Answers a 30-minute
+  // read-only token for the person (lib/viewAs.ts). The start is logged
+  // before the token leaves: no log row, no session.
+  app.post('/api/system/view-as', async (req, reply) => {
+    if (!(await requireAdmin(req))) {
+      return reply.status(403).send({
+        error: { code: 'FORBIDDEN', message: 'Admin access required' },
+      });
+    }
+    const targetId = (req.body as { userId?: unknown } | undefined)?.userId;
+    if (typeof targetId !== 'string' || !isUuid(targetId)) {
+      return reply.status(400).send({
+        error: { code: 'VALIDATION_ERROR', message: 'userId is required' },
+      });
+    }
+    const people = await db
+      .select({ id: users.id, name: users.name, email: users.email, kind: users.kind, isAdmin: users.isAdmin })
+      .from(users)
+      .where(inArray(users.id, [targetId, req.userId!]));
+    const target = people.find((p) => p.id === targetId.toLowerCase());
+    const admin = people.find((p) => p.id === req.userId);
+    if (!target || !admin) {
+      return reply.status(404).send({
+        error: { code: 'USER_NOT_FOUND', message: 'User not found' },
+      });
+    }
+    if (!canBeViewedAs(target)) {
+      return reply.status(403).send({
+        error: { code: 'FORBIDDEN', message: 'Admins and fleet users cannot be viewed as' },
+      });
+    }
+    await db.insert(viewAsSessions).values({
+      adminId: admin.id,
+      adminEmail: admin.email,
+      targetId: target.id,
+      targetEmail: target.email,
+    });
+    return {
+      token: signViewAsToken({ userId: target.id, impersonatedBy: admin.id }),
+      name: target.name,
+      expiresAt: new Date(Date.now() + VIEW_AS_MINUTES * 60_000).toISOString(),
+    };
   });
 }

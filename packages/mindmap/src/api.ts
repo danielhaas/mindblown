@@ -95,6 +95,7 @@ import type { WikiBookmark, WikiTopic, WikiTopicSuggestion } from '@mindblown/co
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList, WaitingDocText } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
+import { exitViewAs, getViewAs, type ViewAsSession } from './viewAs.js';
 
 // Empty = same origin. In dev, Vite proxies `/api` and `/ws` to the server
 // (see vite.config.ts); in production UI and API sit behind the same host
@@ -108,8 +109,9 @@ const BASE_URL: string = import.meta.env.VITE_API_URL ?? '';
 
 const TOKEN_KEY = 'mindblown_token';
 
+/** This tab's credential: the "view as" session when there is one, else the sign-in. */
 export function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return getViewAs()?.token ?? localStorage.getItem(TOKEN_KEY);
 }
 
 export function setToken(token: string): void {
@@ -118,6 +120,8 @@ export function setToken(token: string): void {
 }
 
 export function clearToken(): void {
+  // Signing out while viewing as someone ends that, not the admin's own sign-in.
+  if (getViewAs()) return exitViewAs();
   clearApiCache();
   localStorage.removeItem(TOKEN_KEY);
 }
@@ -149,6 +153,22 @@ export function setRegistrationPolicy(policy: RegistrationPolicy): Promise<Regis
     method: 'PUT',
     body: JSON.stringify(policy),
   });
+}
+
+export interface ViewAsPerson {
+  id: string;
+  name: string;
+  email: string;
+}
+
+/** Admin-only: the people an admin may view the app as. */
+export function listViewAsPeople(): Promise<{ people: ViewAsPerson[] }> {
+  return request('/api/system/view-as');
+}
+
+/** Admin-only: a 30-minute read-only session as that person. */
+export function startViewAs(userId: string): Promise<ViewAsSession> {
+  return request('/api/system/view-as', { method: 'POST', body: JSON.stringify({ userId }) });
 }
 
 export function createLongLivedToken(): Promise<{ token: string }> {
@@ -343,13 +363,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   const url = `${BASE_URL}${path}`;
   const isGet = (init?.method ?? 'GET').toUpperCase() === 'GET';
+  // The offline copies are shared by every tab and belong to the signed-in
+  // user: a "view as" tab neither reads nor fills them.
+  const viewAs = getViewAs() !== null;
   let res: Response;
   try {
     res = await fetch(url, { ...init, headers });
   } catch (err) {
     // No response at all: serve the last copy of a read, read-only (#572).
     if (err instanceof TypeError) {
-      const hit = isGet ? await cachedResponse(url) : null;
+      const hit = isGet && !viewAs ? await cachedResponse(url) : null;
       markOffline(hit?.cachedAt);
       if (hit) return hit.data as T;
     }
@@ -358,6 +381,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   markOnline();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    if (viewAs && res.status === 401 && getViewAs()) exitViewAs(); // the 30 minutes are over
     if (!isGet && res.status === 403) announceWriteRefused(body?.error?.message);
     throw new ApiError(
       res.status,
@@ -369,7 +393,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!isGet) notifyApiWrite();
   if (res.status === 204) return undefined as unknown as T;
   const data = await res.json();
-  if (isGet) void saveResponse(url, data);
+  if (isGet && !viewAs) void saveResponse(url, data);
   return data;
 }
 
