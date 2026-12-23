@@ -263,9 +263,9 @@ describe('docChangeMergeDecision', () => {
   });
 
   it("follows the map's merge-risk setting: approvalAt safe = a person decides every merge", () => {
-    const r = docChangeMergeDecision({ files, check: pass, scan: [], usedToday: 0, policy: { approvalAt: 'safe', highPaths: [], safePaths: [] } });
+    const r = docChangeMergeDecision({ files, check: pass, scan: [], usedToday: 0, policy: { approvalAt: 'safe', highPaths: [], safePaths: [], additiveDbMayMerge: false } });
     expect(r).toEqual({ merge: false, reasons: ["the map's merge-risk setting has a person decide every merge"] });
-    expect(docChangeMergeDecision({ files, check: pass, scan: [], usedToday: 0, policy: { approvalAt: 'high', highPaths: ['docs/**'], safePaths: [] } }).merge).toBe(false);
+    expect(docChangeMergeDecision({ files, check: pass, scan: [], usedToday: 0, policy: { approvalAt: 'high', highPaths: ['docs/**'], safePaths: [], additiveDbMayMerge: false } }).merge).toBe(false);
   });
 
   it('the PR body names who asked, the sources and why it waits — never the question', () => {

@@ -238,5 +238,6 @@ export function formatMergeRisk(p: MergeRiskPolicy | null): string {
     .filter(Boolean)
     .join('; ');
   const waits = p.approvalAt === 'high' ? 'high-risk PRs wait' : p.approvalAt === 'low' ? 'low- and high-risk PRs wait' : 'every PR waits';
-  return `Merge risk: ${waits} for a person${extra ? ` (${extra})` : ''}`;
+  const additive = p.additiveDbMayMerge ? '; additive database changes may merge by themselves' : '';
+  return `Merge risk: ${waits} for a person${extra ? ` (${extra})` : ''}${additive}`;
 }

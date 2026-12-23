@@ -51,7 +51,13 @@ export function WikiMore({
   const [closedOn, setClosedOn] = useState<string | null>(null);
   /** Opened by itself, then used: it doesn't fold away under a person's answer or idea. */
   const [used, setUsed] = useState(false);
-  useEffect(() => setClosedOn(null), [inside]);
+  // Reset while rendering, not in an effect: the effect of the first render
+  // could run after a quick click and undo it.
+  const [shownFor, setShownFor] = useState(inside);
+  if (inside !== shownFor) {
+    setShownFor(inside);
+    setClosedOn(null);
+  }
   const open = chosen || used || (inside !== null && inside !== closedOn);
 
   return (

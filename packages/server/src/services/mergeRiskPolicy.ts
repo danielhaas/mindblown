@@ -29,11 +29,16 @@ export async function mapMergeRiskPolicy(mapId: string): Promise<MergeRiskPolicy
  * Gate and normalize `mergeRisk` sent with a map update (REST PUT, chat
  * backend), before anything is written. A person who is admin on the map;
  * a fleet key never. Rewrites `fields.mergeRisk` to the cleaned policy.
+ *
+ * Switching `additiveDbMayMerge` on also takes a web session (`webSession`:
+ * a person in the browser, not an API key, the MCP or the AI chat) — it lets
+ * migrations merge without a person. Leaving it on or switching it off doesn't.
  */
 export async function authorizeMergeRiskChange(
   userId: string,
   mapId: string,
   fields: { mergeRisk?: unknown },
+  opts: { webSession: boolean },
 ): Promise<MergeRiskError | null> {
   if (fields.mergeRisk === undefined) return null;
   const [user] = await db.select({ kind: users.kind }).from(users).where(eq(users.id, userId));
@@ -43,6 +48,9 @@ export async function authorizeMergeRiskChange(
   }
   const checked = checkMergeRiskPolicy(fields.mergeRisk);
   if ('error' in checked) return fail(400, 'VALIDATION_ERROR', checked.error);
+  if (checked.value?.additiveDbMayMerge && !opts.webSession && !(await mapMergeRiskPolicy(mapId)).additiveDbMayMerge) {
+    return fail(403, 'FORBIDDEN', 'Letting additive database changes merge by themselves is switched on in the map settings, by a person in the browser — not with an API key');
+  }
   fields.mergeRisk = checked.value;
   return null;
 }

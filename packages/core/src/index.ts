@@ -616,8 +616,12 @@ export {
   checkMergeRiskPolicy,
   readMergeRiskPolicy,
   ticketMergeRule,
+  ADDITIVE_DB_REASON,
+  ADDITIVE_DB_REVIEWER_NOTE,
 } from './mergeRisk.js';
 export type { MergeRiskTier, MergeRiskPolicy, MergeDecision, MergeReview, MergeReviewInput, RiskAssessment } from './mergeRisk.js';
+export { additiveDbFile, additiveMigration, additiveSchema, additiveStatement } from './additiveDb.js';
+export type { AdditiveCheck } from './additiveDb.js';
 
 // Guided onboarding: the project setup checklist
 export { projectSetup } from './setup.js';

@@ -12,6 +12,7 @@ import * as productService from '../services/products.js';
 import { authorizeFleetCiChange, authorizeMapRepoBinding, authorizeWikiSettingsChange } from '../services/mapRepoBinding.js';
 import * as trustService from '../services/trustPolicy.js';
 import { authorizeMergeRiskChange } from '../services/mergeRiskPolicy.js';
+import { isAgentRequest } from '../auth.js';
 import { visibleMapData } from '../services/proposalSpam.js';
 import { isFleetUser } from '../db/fleets.js';
 import { checkMapAccess, guardMapRoutes } from '../lib/mapAccess.js';
@@ -518,7 +519,7 @@ export async function mapRoutes(app: FastifyInstance): Promise<void> {
       return reply.status(repoDenied.status).send({ error: { code: repoDenied.code, message: repoDenied.message } });
     }
     // Merge risk (#740): a person and admin only, normalized before anything is written.
-    const riskDenied = await authorizeMergeRiskChange(userId, req.params.id, body);
+    const riskDenied = await authorizeMergeRiskChange(userId, req.params.id, body, { webSession: !isAgentRequest(req) });
     if (riskDenied) {
       return reply.status(riskDenied.status).send({ error: { code: riskDenied.code, message: riskDenied.message } });
     }

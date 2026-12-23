@@ -28,10 +28,12 @@ import { authorizeMergeRiskChange } from '../mergeRiskPolicy.js';
 import { prSummary, prsWaiting } from '../prMerge.js';
 
 const SHA = '0cd8f910799de3b216d420a490c541cf575b18f6';
+const WEB = { webSession: true };
+const KEY = { webSession: false };
 
 /** GitHub with PR #12 on o/r touching `files`; `changedFiles` = what the PR says it has. */
 function github(
-  files: Array<[string, number, number]>,
+  files: Array<[string, number, number, string?]>,
   over: { headSha?: string; changedFiles?: number | null; state?: string; secondHeadSha?: string } = {},
 ) {
   const head = over.headSha ?? SHA;
@@ -46,7 +48,7 @@ function github(
         additions: 10, deletions: 1, changed_files: over.changedFiles === null ? undefined : (over.changedFiles ?? files.length), merge_commit_sha: null, merged_at: null, created_at: 'x', updated_at: 'x',
       },
     }),
-    'GET /repos/o/r/pulls/12/files': () => ({ status: 200, body: files.map(([filename, additions, deletions]) => ({ filename, additions, deletions })) }),
+    'GET /repos/o/r/pulls/12/files': () => ({ status: 200, body: files.map(([filename, additions, deletions, patch]) => ({ filename, additions, deletions, ...(patch ? { patch } : {}) })) }),
     [`GET /repos/o/r/commits/${head}/check-runs`]: () => ({ status: 200, body: { check_runs: [{ name: 'test', status: 'completed', conclusion: 'success' }] } }),
     [`GET /repos/o/r/commits/${head}/status`]: () => ({ status: 200, body: { statuses: [] } }),
   };
@@ -183,13 +185,68 @@ describe('merge risk on PGlite (#740)', () => {
   describe('the map setting', () => {
     it('a fleet key is refused even as admin; an editor is refused; the owner sets it, normalized', async () => {
       const s = await seed();
-      expect(await authorizeMergeRiskChange(s.fleetUser.id, s.map.id, { mergeRisk: { approvalAt: 'safe' } })).toMatchObject({ status: 403 });
-      expect(await authorizeMergeRiskChange(s.editor.id, s.map.id, { mergeRisk: { approvalAt: 'safe' } })).toMatchObject({ status: 403 });
+      expect(await authorizeMergeRiskChange(s.fleetUser.id, s.map.id, { mergeRisk: { approvalAt: 'safe' } }, WEB)).toMatchObject({ status: 403 });
+      expect(await authorizeMergeRiskChange(s.editor.id, s.map.id, { mergeRisk: { approvalAt: 'safe' } }, WEB)).toMatchObject({ status: 403 });
       const fields: { mergeRisk?: unknown } = { mergeRisk: { highPaths: ['a/**'] } };
-      expect(await authorizeMergeRiskChange(s.owner.id, s.map.id, fields)).toBeNull();
-      expect(fields.mergeRisk).toEqual({ approvalAt: 'high', highPaths: ['a/**'], safePaths: [] });
-      expect(await authorizeMergeRiskChange(s.owner.id, s.map.id, { mergeRisk: { approvalAt: 'never' } })).toMatchObject({ status: 400 });
-      expect(await authorizeMergeRiskChange(s.fleetUser.id, s.map.id, {})).toBeNull();
+      expect(await authorizeMergeRiskChange(s.owner.id, s.map.id, fields, WEB)).toBeNull();
+      expect(fields.mergeRisk).toEqual({ approvalAt: 'high', highPaths: ['a/**'], safePaths: [], additiveDbMayMerge: false });
+      expect(await authorizeMergeRiskChange(s.owner.id, s.map.id, { mergeRisk: { approvalAt: 'never' } }, WEB)).toMatchObject({ status: 400 });
+      expect(await authorizeMergeRiskChange(s.fleetUser.id, s.map.id, {}, WEB)).toBeNull();
+    });
+
+    it('additive DB merges: switched on only in a web session; kept on or switched off with a key', async () => {
+      const s = await seed();
+      const on = () => ({ mergeRisk: { additiveDbMayMerge: true } as unknown });
+      expect(await authorizeMergeRiskChange(s.owner.id, s.map.id, on(), KEY)).toMatchObject({ status: 403, code: 'FORBIDDEN' });
+      expect(await authorizeMergeRiskChange(s.fleetUser.id, s.map.id, on(), WEB)).toMatchObject({ status: 403 });
+      const fields = on();
+      expect(await authorizeMergeRiskChange(s.owner.id, s.map.id, fields, WEB)).toBeNull();
+      expect(fields.mergeRisk).toMatchObject({ additiveDbMayMerge: true });
+      await db.update(maps).set({ mergeRisk: fields.mergeRisk }).where(eq(maps.id, s.map.id));
+      // Already on: a key may send the policy with it kept on, or switch it off.
+      expect(await authorizeMergeRiskChange(s.owner.id, s.map.id, { mergeRisk: { additiveDbMayMerge: true, highPaths: ['x/**'] } }, KEY)).toBeNull();
+      expect(await authorizeMergeRiskChange(s.owner.id, s.map.id, { mergeRisk: { additiveDbMayMerge: false } }, KEY)).toBeNull();
+    });
+  });
+
+  describe('additive database changes (switch on)', () => {
+    const MIGRATE = 'packages/server/src/db/migrate.ts';
+    const ADD = [
+      '@@ -10,2 +10,4 @@',
+      '   await x();',
+      '+  // a new column',
+      "+  await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS ai_sort_wiki_pages BOOLEAN NOT NULL DEFAULT TRUE`);",
+      ' ',
+    ].join('\n');
+    const DROP = ['@@ -10,2 +10,3 @@', '   await x();', '+  await db.execute(sql`ALTER TABLE maps DROP COLUMN legacy`);', ' '].join('\n');
+
+    it('off (default): an additive migration still waits for a person, no note to the reviewer', async () => {
+      const s = await seed();
+      github([[MIGRATE, 2, 0, ADD]]);
+      const out = await recordReview(s.fleetUser.id, s.map.id, s.leaf.id, { headSha: SHA, tier: 'low' });
+      expect(out).toMatchObject({ floor: 'high', tier: 'high', decision: 'wait-approval', reasons: [`database migration: ${MIGRATE}`] });
+      expect(out).not.toHaveProperty('reviewerNote');
+    });
+
+    it('on: an additive migration is low, merges and is listed with what it adds; the answer tells the reviewer', async () => {
+      const s = await seed();
+      await db.update(maps).set({ mergeRisk: { approvalAt: 'high', highPaths: [], safePaths: [], additiveDbMayMerge: true } }).where(eq(maps.id, s.map.id));
+      github([[MIGRATE, 2, 0, ADD]]);
+      const out = await recordReview(s.fleetUser.id, s.map.id, s.leaf.id, { headSha: SHA, tier: 'safe' });
+      expect(out).toMatchObject({ floor: 'low', tier: 'low', decision: 'merge-notify', reasons: ['additive database change: maps.ai_sort_wiki_pages'] });
+      expect((out as { reviewerNote?: string }).reviewerNote).toMatch(/additive migration alone .* is no reason for "high"/);
+      expect(await getReview(s.map.id, s.leaf.id)).toHaveProperty('reviewerNote');
+      // The reviewer still wins when it raises.
+      expect(await recordReview(s.fleetUser.id, s.map.id, s.leaf.id, { headSha: SHA, tier: 'high', reasons: ['backfills data'] })).toMatchObject({ tier: 'high', decision: 'wait-approval' });
+    });
+
+    it('on: a DROP, or a forge that sends no diff, still waits', async () => {
+      const s = await seed();
+      await db.update(maps).set({ mergeRisk: { approvalAt: 'high', highPaths: [], safePaths: [], additiveDbMayMerge: true } }).where(eq(maps.id, s.map.id));
+      github([[MIGRATE, 1, 0, DROP]]);
+      expect(await recordReview(s.fleetUser.id, s.map.id, s.leaf.id, { headSha: SHA, tier: 'safe' })).toMatchObject({ tier: 'high', reasons: [`database migration: ${MIGRATE}`] });
+      github([[MIGRATE, 2, 0]]);
+      expect(await recordReview(s.fleetUser.id, s.map.id, s.leaf.id, { headSha: SHA, tier: 'safe' })).toMatchObject({ tier: 'high' });
     });
   });
 });

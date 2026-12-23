@@ -299,6 +299,7 @@ export const updateMapTool = defineTool({
         approvalAt: z.enum(['safe', 'low', 'high']).optional().describe('From this level on a reviewed fleet PR waits for a person (default "high"; "low" = low and high wait; "safe" = every PR waits).'),
         highPaths: z.array(z.string().min(1).max(200)).max(50).optional().describe("This map's own sensitive path globs (e.g. \"packages/server/src/lib/mapAccess.ts\", \"worker/merge*\"): a PR touching one is high risk. On top of the built-in list (migrations, auth, secrets, CI, agent settings, dependencies, deploy)."),
         safePaths: z.array(z.string().min(1).max(200)).max(50).optional().describe('Path globs a PR may touch and still be safe, on top of docs and tests. A high path still wins.'),
+        additiveDbMayMerge: z.boolean().optional().describe('"Additive database changes may merge by themselves" (default false). On: a migration/schema change the server proves only adds (CREATE TABLE / ADD COLUMN / CREATE INDEX IF NOT EXISTS, nullable or constant-default columns, non-unique indexes, DROP NOT NULL) is no longer high by itself; such a merge is low and listed in the daily mail. Switching it ON is refused over an API key (a person does it in the map settings); keeping it on or switching it off works here.'),
       })
       .strict()
       .nullable()
