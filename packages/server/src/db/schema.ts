@@ -167,6 +167,8 @@ export const maps = pgTable('maps', {
   wikiEditsNeedApproval: boolean('wiki_edits_need_approval').notNull().default(false),
   // "Sort new pages with AI" (services/wikiTopicSort.ts).
   aiSortWikiPages: boolean('ai_sort_wiki_pages').notNull().default(true),
+  // "Hold tickets on the same files" (core dispatch sameFilesHolds).
+  holdSameFiles: boolean('hold_same_files').notNull().default(true),
   // Daily self-check (lint/daily.ts): rule id → false switches that rule's
   // auto-fix off. {} = every safe fix on.
   lintAutoFix: jsonb('lint_auto_fix').notNull().default({}),
@@ -443,6 +445,7 @@ export const nodes = pgTable('nodes', {
   claimedBySession: text('claimed_by_session'),
   claimedAt: timestamp('claimed_at', { withTimezone: true }),
   scopes: jsonb('scopes').notNull().default([]),
+  scopesSource: text('scopes_source'), // 'ai' = scopes drafted by AI; null = person
   // linked_pr: GH PR state mirrored onto the node so dispatch/review
   // automation (Kira) can read it without polling GitHub.
   // Populated by `pull_request.opened` / `.synchronize` / `.reopened` /

@@ -21,7 +21,7 @@ import {
 } from './productBoard.js';
 import { StopTicketButton } from './StopTicketButton.js';
 import { NoteToAgentButton } from './NoteToAgent.js';
-import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, dueLabel, durationLabels, outsideGate, personHolds, holdPersonName, needsLabel, type CardBlock } from './kanban.js';
+import { groupDone, groupByPriority, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, dueLabel, durationLabels, outsideGate, sameFilesWaits, personHolds, holdPersonName, needsLabel, type CardBlock } from './kanban.js';
 
 // ── Constants ────────────────────────────────────────────────────
 
@@ -117,6 +117,7 @@ function blockLook(block: CardBlock, who = 'Needs a person') {
     return { label: block.kind === 'brief' ? 'Needs brief' : who, card: '#fffbeb', border: '#f59e0b', badge: '#fde68a', text: '#92400e' };
   }
   if (block.kind === 'later') return { label: 'Later', card: '#eef2ff', border: '#a5b4fc', badge: '#e0e7ff', text: '#3730a3' };
+  if (block.kind === 'files') return { label: 'Same files', card: '#eef2ff', border: '#a5b4fc', badge: '#e0e7ff', text: '#3730a3' };
   if (block.kind === 'session') return { label: 'Session', card: '#eef2ff', border: '#a5b4fc', badge: '#e0e7ff', text: '#3730a3' };
   if (block.kind === 'fleet') return { label: 'Fleet', card: '#eef2ff', border: '#6366f1', badge: '#c7d2fe', text: '#3730a3' };
   return { label: block.kind === 'blocked' ? 'Blocked' : 'Waiting', card: '#e2e8f0', border: '#94a3b8', badge: '#cbd5e1', text: '#475569' };
@@ -170,7 +171,7 @@ function Card({
   const eta = showStarted ? etaLabel(node.expectedDoneAt) : null;
   const { took, planned, over } = durationLabels(node);
   const human = block?.kind === 'human' || block?.kind === 'brief';
-  const later = block?.kind === 'later';
+  const later = block?.kind === 'later' || block?.kind === 'files';
   const greyed = block !== null && !human && !later && block.kind !== 'fleet' && block.kind !== 'session';
   const look = blockLook(block, who);
 
@@ -291,7 +292,7 @@ function Card({
       </div>
 
       {/* The reason on the card, two lines; the whole text on hover. */}
-      {block?.kind === 'blocked' && block.detail !== 'Blocked' && (
+      {((block?.kind === 'blocked' && block.detail !== 'Blocked') || block?.kind === 'files') && (
         <div
           data-testid="kanban-card-reason"
           style={{
@@ -469,6 +470,7 @@ function Column({
   holds,
   who,
   later,
+  sameFiles,
   phases,
   mapChips,
   onSelectNode,
@@ -487,6 +489,8 @@ function Column({
   who: Map<string, string>;
   /** Tickets outside the dispatch gate (`outsideGate`) → hover text. */
   later: Map<string, string>;
+  /** Tickets waiting for work in flight on the same files (`sameFilesWaits`) → the reason. */
+  sameFiles: Map<string, string>;
   /** Fleet tickets' phases (`useTicketPhases`), shown in in-progress columns. */
   phases: Map<string, CardPhase>;
   /** Whole-product board: each card's map. */
@@ -540,7 +544,7 @@ function Column({
   const blocks = new Map(
     column.cards.map((c) => [
       c.node.id,
-      cardBlockState(c.node, c.blockedBy, isDone, (id) => nodes[id]?.text ?? id, holds.get(c.node.id) ?? null, later.get(c.node.id) ?? null, c.node.description !== undefined && needsBriefOnBoard(c.node, column.category)),
+      cardBlockState(c.node, c.blockedBy, isDone, (id) => nodes[id]?.text ?? id, holds.get(c.node.id) ?? null, later.get(c.node.id) ?? null, c.node.description !== undefined && needsBriefOnBoard(c.node, column.category), sameFiles.get(c.node.id) ?? null),
     ]),
   );
   // Ready = nothing in its way: not blocked, not waiting on a dependency, not held for a person, not fenced out by the gate.
@@ -845,6 +849,11 @@ export function KanbanView() {
     () => outsideGate(Object.values(nodes), gate ?? [], statusColumns, (id) => versions.find((v) => v.id === id)?.name ?? null),
     [nodes, gate, statusColumns, versions],
   );
+  const holdSameFiles = currentMap?.holdSameFiles !== false;
+  const sameFiles = useMemo(
+    () => sameFilesWaits(Object.values(nodes), workflow ?? [], holdSameFiles, new Date(now)),
+    [nodes, workflow, holdSameFiles, now],
+  );
 
   // Kanban shows ALL leaves regardless of the mindmap's collapse state or
   // depth limit — those are mindmap-only concerns. We still respect the
@@ -957,6 +966,11 @@ export function KanbanView() {
     for (const o of others) for (const [id, text] of outsideGate(o.list, o.map.dispatchGate ?? [], o.workflow)) out.set(id, text);
     return out;
   }, [others]);
+  const otherSameFiles = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const o of others) for (const [id, text] of sameFilesWaits(o.list, o.map.statusWorkflow ?? [], o.map.holdSameFiles !== false, new Date(now))) out.set(id, text);
+    return out;
+  }, [others, now]);
   const otherPhases = useTicketPhasesForMaps(useMemo(() => others.map((o) => ({ mapId: o.map.id, fleetId: o.map.fleetId ?? null })), [others]));
 
   /** The product's maps on the board, in the product's order, each with its chip. */
@@ -1015,9 +1029,10 @@ export function KanbanView() {
       holds: new Map([...holds, ...otherHolds.holds]),
       who: new Map([...who, ...otherHolds.who]),
       later: new Map([...later, ...otherLater]),
+      sameFiles: new Map([...sameFiles, ...otherSameFiles]),
       phases: new Map([...phases, ...otherPhases]),
     };
-  }, [productMode, currentMapId, currentMap, statusColumns, leafNodes, others, activeMapFilter, productMaps, cardFor, nodes, holds, who, later, phases, otherHolds, otherLater, otherPhases]);
+  }, [productMode, currentMapId, currentMap, statusColumns, leafNodes, others, activeMapFilter, productMaps, cardFor, nodes, holds, who, later, sameFiles, phases, otherHolds, otherLater, otherSameFiles, otherPhases]);
 
   // Drag and drop handlers
   const handleDragStart = useCallback((e: React.DragEvent, nodeId: string) => {
@@ -1114,7 +1129,7 @@ export function KanbanView() {
     [product, currentMapId, selectNode, loadMap],
   );
 
-  const shown = product ?? { columns, nodes, holds, who, later, phases, chips: undefined };
+  const shown = product ?? { columns, nodes, holds, who, later, sameFiles, phases, chips: undefined };
 
   return (
     <div
@@ -1248,6 +1263,7 @@ export function KanbanView() {
             holds={shown.holds}
             who={shown.who}
             later={shown.later}
+            sameFiles={shown.sameFiles}
             phases={shown.phases}
             mapChips={shown.chips}
             onSelectNode={openCard}

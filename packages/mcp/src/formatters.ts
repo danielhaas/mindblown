@@ -425,6 +425,9 @@ export function formatNodeDetail(node: NodeWithComputed, mapData: MapDetail): st
   lines.push(`- **Start date:** ${node.startDate ?? 'unset'}`);
   lines.push(`- **Due date:** ${node.dueDate ?? 'unset'}`);
   lines.push(`- **Tags:** ${node.tags.length > 0 ? node.tags.join(', ') : 'none'}`);
+  if ((node.scopes ?? []).length > 0) {
+    lines.push(`- **Scopes:** ${(node.scopes ?? []).join(', ')}${node.scopesSource === 'ai' ? ' _(drafted by AI — edit them, or accept them with update_node scopesSource: null)_' : ''}`);
+  }
   lines.push(`- **Assignees:** ${node.assigneeIds.length > 0 ? node.assigneeIds.join(', ') : 'none'}`);
   lines.push(`- **Sprint:** ${node.cycleId ?? 'unassigned'}`);
   lines.push(`- **Reported by:** ${formatReporter(node.reportedBy) ?? 'unknown'}`);

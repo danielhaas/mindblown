@@ -51,7 +51,16 @@ export const readyNodesTool = defineTool({
     '    children and dependencies before the fleet pulls. Younger leaves are listed apart',
     '    under "Just filed", with the seconds left',
     '',
-    'The "Awaiting approval", "Outside the dispatch gate", "Needs a brief" and "Just filed" sections are',
+    '  - It does not change the same files as a ticket in flight (map setting holdSameFiles, on by',
+    '    default): its scopes do not overlap with the open PR\'s changed files, or the scopes, of a',
+    '    claimed / in-progress leaf. Overlap = the same file or a narrow area (two specific path',
+    '    segments, e.g. packages/server/src/services/wiki), never a common file alone (db/schema,',
+    '    db/migrate, src/index.ts, src/types.ts, lock files, package.json). Not held: P0, a ticket',
+    '    tagged start-anyway, a ticket without scopes. The hold ends when the other ticket is done,',
+    '    released, blocked, or waits on a person for 2 hours. Listed apart under "Same files as work',
+    '    in flight", as: waits for "<ticket>": same files (<areas>)',
+    '',
+    'The "Awaiting approval", "Outside the dispatch gate", "Needs a brief", "Same files" and "Just filed" sections are',
     'map-wide (not limited by sprint or scopeFilter) and not counted in the total.',
     '',
     'Scoped to the map\'s ACTIVE sprint by default (the node or an ancestor carries it);',
@@ -109,6 +118,11 @@ export const readyNodesTool = defineTool({
     section(
       `Needs a brief (${briefless.length}) — the fleet refuses these until they get a description, a linked issue, or a longer title:`,
       briefless.map((b) => `  - ${b.id} "${b.text}" — ${b.reason}`),
+    );
+    const sameFiles = result.sameFiles ?? [];
+    section(
+      `Same files as work in flight (${sameFiles.length}) — the fleet passes these over until that ticket is done, released, blocked or waits on a person for 2 hours (start one anyway: tag it start-anyway, or claim it):`,
+      sameFiles.map((s) => `  - ${s.id} "${s.text}" — ${s.reason}`),
     );
     const fresh = result.justFiled ?? [];
     section(
@@ -185,6 +199,16 @@ export const getNextTicketTool = defineTool({
     '     at creation from the map\'s trust policy, so work from an untrusted reporter',
     '     waits for a trusted person; a proposed/rejected not-done ancestor holds its',
     '     subtree. Listed in skipped[] with reason "awaiting-approval".',
+    '  7. Same files (map setting holdSameFiles, on by default): a ticket whose scopes',
+    '     overlap with what a claimed / in-progress leaf changes (its open PR\'s files,',
+    '     else its scopes) is passed over for the next ready ticket without overlap;',
+    '     when only overlapping ones are left, none is granted. Overlap = the same file',
+    '     or a narrow area, never a common file alone (db/schema, db/migrate,',
+    '     src/index.ts, src/types.ts, lock files). P0, a ticket tagged start-anyway and',
+    '     a ticket without scopes are never held. The hold ends when the other ticket',
+    '     is done, released, blocked or waits on a person for 2 hours. Listed in',
+    '     skipped[] with reason "same-files", waitsFor and areas:',
+    '     waits for "<ticket>": same files (<areas>).',
     '',
     'merge: pr-only in the brief: the ticket is approved work from an untrusted',
     'reporter. Open the PR, mark the node done, then STOP — do not merge, do not',
@@ -351,6 +375,15 @@ export const getNextTicketTool = defineTool({
       }
       lines.push('');
       for (const [m, n] of byMilestone) lines.push(`${n} ready ticket(s) in later milestones wait for ${m} to finish (gate milestone:current).`);
+    }
+    const sameFiles = result.skipped.filter((s) => s.reason === 'same-files');
+    if (sameFiles.length > 0) {
+      lines.push('');
+      lines.push(`Held ${sameFiles.length} ready node(s) on the same files as work in flight — granted once that ticket is done, released, blocked or waits on a person for 2 hours:`);
+      for (const s of sameFiles) {
+        const areas = (s.areas ?? []).slice(0, 3).join(', ') + ((s.areas ?? []).length > 3 ? `, +${(s.areas ?? []).length - 3}` : '');
+        lines.push(`  - ${s.id} "${s.text}" — waits for "${s.waitingFor ?? s.waitsFor?.text ?? 'a ticket in flight'}": same files (${areas})${s.mapId && fleetId !== undefined ? ` (map ${s.mapId})` : ''}`);
+      }
     }
     if (awaiting.length > 0) {
       lines.push('');

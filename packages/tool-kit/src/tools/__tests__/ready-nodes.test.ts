@@ -91,6 +91,19 @@ describe('ready_nodes output (#323)', () => {
     expect(out).toContain('j "Onboarding 1" — Just filed: pullable in 73s');
   });
 
+  it('lists the leaves waiting for work in flight on the same files apart, with the reason', async () => {
+    const out = await readyNodesTool.handler(
+      backendWith({
+        mapId: 'm', total: 1, returned: 1, ready: [n({ id: 'c', text: 'View as' })], sprintScope: { mode: 'all', cycles: [] }, awaitingApproval: [],
+        sameFiles: [{ id: 'b', text: 'Wiki setup', reason: 'waits for "Wiki sorting": same files (packages/mindmap/src/DocsView.tsx)', waitsFor: { id: 'a', text: 'Wiki sorting' }, areas: ['packages/mindmap/src/DocsView.tsx'] }],
+      }),
+      { mapId: 'm' } as never,
+    );
+    expect(out).toContain('Same files as work in flight (1)');
+    expect(out).toContain('b "Wiki setup" — waits for "Wiki sorting": same files (packages/mindmap/src/DocsView.tsx)');
+    expect(readyNodesTool.description).toMatch(/holdSameFiles/);
+  });
+
   it('the description names the brief and gate rules', () => {
     expect(readyNodesTool.description).toMatch(/dispatch gate/);
     expect(readyNodesTool.description).toMatch(/brief/);

@@ -194,8 +194,15 @@ export {
   MINDBLOWN_LOCAL_TAGS,
   fleetFixAction,
   planUnblock,
+  SAME_FILES_RELEASE_MS,
+  START_ANYWAY_TAG,
+  sameFilesText,
+  inFlightFiles,
+  holdsItsFiles,
+  sameFilesHolds,
 } from './dispatch.js';
-export type { DispatchPolicyKey, GateEntry, GateTerm, DispatchState, DispatchQueueSnapshot, DispatchHold, ParentHold, UnblockPlan, GatedOutReady, MilestoneRef, MilestoneFence } from './dispatch.js';
+export type { DispatchPolicyKey, GateEntry, GateTerm, DispatchState, DispatchQueueSnapshot, DispatchHold, ParentHold, UnblockPlan, GatedOutReady, MilestoneRef, MilestoneFence, SameFilesHold } from './dispatch.js';
+export { COMMON_FILE_GLOBS, NARROW_AREA_SEGMENTS, isNarrowArea, isCommonFile, fileOverlap } from './fileScopes.js';
 
 // Wrong-map guard — a ticket that names another map's repo
 export { MISFILED_TAG, namedRepos, parseRepoRef, findMisfiledRepo, misfiledHint } from './misfiled.js';

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Node, StatusDef } from '@mindblown/core';
-import { groupDone, groupByPriority, doneGroupBounds, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, durationLabels, formatSpan, outsideGate, personHolds, nodeWaits, nothingWaits, parentStepWaitsOn } from '../kanban.js';
+import { groupDone, groupByPriority, doneGroupBounds, cardBlockState, hiddenFromBoard, kanbanColumnId, needsBriefOnBoard, startedLabel, etaLabel, durationLabels, formatSpan, outsideGate, sameFilesWaits, personHolds, nodeWaits, nothingWaits, parentStepWaitsOn } from '../kanban.js';
 
 describe('needsBriefOnBoard — the pull queue\'s empty-brief guard', () => {
   const issue = { id: 'l', provider: 'github', url: 'https://github.com/o/r/issues/1', externalId: 'o/r#1', isPullRequest: false, syncEnabled: true };
@@ -45,6 +45,37 @@ describe('hiddenFromBoard', () => {
     expect(hiddenFromBoard({ status: 'todo', tags: ['proposal'], approval: stamp('approved') }, [todo])).toBe(false);
     // A proposed stamp without the tag is an ordinary ticket waiting for approval — it stays.
     expect(hiddenFromBoard({ status: null, tags: [], approval: stamp('proposed') }, [todo])).toBe(false);
+  });
+});
+
+describe('sameFilesWaits — the card says what a held ticket waits for', () => {
+  const workflow: StatusDef[] = [
+    { id: 'todo', name: 'Todo', category: 'todo', color: '#000', position: 0 },
+    { id: 'doing', name: 'Doing', category: 'in_progress', color: '#000', position: 1 },
+    { id: 'done', name: 'Done', category: 'done', color: '#000', position: 2 },
+  ];
+  const approval = { state: 'approved' };
+  const node = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, text: id, parentId: 'root', childrenIds: [], status: 'todo', tags: [], scopes: [], approval, claimedBySession: null, blockedReason: null, priority: null, ...extra }) as unknown as Node;
+  const nodes = [
+    node('root', { parentId: null, childrenIds: ['a', 'b', 'c'], approval: null }),
+    node('a', { text: 'Wiki sorting', status: 'doing', claimedBySession: 'w1', scopes: ['packages/mindmap/src/DocsView.tsx'] }),
+    node('b', { text: 'Wiki setup', scopes: ['packages/mindmap/src/DocsView.tsx'] }),
+    node('c', { text: 'View as', scopes: ['packages/server/src/services/viewAs.ts'] }),
+  ];
+
+  it('marks a ready ticket on the same files as work in flight, and nothing with the map setting off', () => {
+    expect(Object.fromEntries(sameFilesWaits(nodes, workflow, true))).toEqual({
+      b: 'Waits for "Wiki sorting": same files (packages/mindmap/src/DocsView.tsx)',
+    });
+    expect(sameFilesWaits(nodes, workflow, false).size).toBe(0);
+  });
+
+  it('a "Same files" card, after Later and a person', () => {
+    const n = node('x');
+    expect(cardBlockState(n, null, false, (id) => id, null, null, false, 'Waits for "a"')).toEqual({ kind: 'files', detail: 'Waits for "a"' });
+    expect(cardBlockState(n, null, false, (id) => id, null, 'Later', false, 'Waits for "a"')?.kind).toBe('later');
+    expect(cardBlockState(n, null, false, (id) => id, 'Needs a person', null, false, 'Waits for "a"')?.kind).toBe('human');
   });
 });
 

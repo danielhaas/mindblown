@@ -125,6 +125,10 @@ export interface NodeWithComputed {
   estimateSource?: 'ai' | null;
   /** 'ai' = the description is a brief drafted by AI; null/absent = a person's. */
   descriptionSource?: 'ai' | null;
+  /** What the node will change (repo paths or tags) — the same-files hold reads them. */
+  scopes?: string[];
+  /** 'ai' = the scopes are drafted by AI; null/absent = a person's. */
+  scopesSource?: 'ai' | null;
   /** How what was built differs from the idea, and why (My page 2/7). */
   ideaOutcomeNote?: string | null;
   /** 'ai' = the outcome note is an AI draft; null/absent = a person's. */
@@ -594,6 +598,7 @@ export function updateMap(
     docsFill?: boolean;
     wikiEditsNeedApproval?: boolean;
     aiSortWikiPages?: boolean;
+    holdSameFiles?: boolean;
     lintAutoFix?: Partial<Record<string, boolean>>;
     holidayJurisdiction?: string | null;
     holidayOverrides?: { add: string[]; remove: string[] };

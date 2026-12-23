@@ -19,8 +19,9 @@ import { isForgeLink } from './types.js';
 import { effectiveVersionId } from './versions.js';
 import { isReady, type ForeignDone } from './dependencies.js';
 import { MISFILED_TAG } from './misfiled.js';
-import { buildIsDonePredicate, buildTodoIds } from './statusWorkflow.js';
+import { buildIsDonePredicate, buildInProgressIds, buildTodoIds } from './statusWorkflow.js';
 import { proseMirrorToPlainText } from './richtext.js';
+import { fileOverlap } from './fileScopes.js';
 
 /** Default ranking when `dispatchPolicy` is empty. */
 export const DEFAULT_DISPATCH_POLICY = ['bugs', 'priority', 'age'];
@@ -704,6 +705,106 @@ export function milestoneFence(
   };
 }
 
+// ── Same files (23.12.2026) ──────────────────────────────────────
+
+/**
+ * How long an in-flight ticket that waits on a person (any blocker: a
+ * question, red CI, a refused merge) still holds the tickets on its files.
+ * After that the held ones go: no deadlock behind a person who is away.
+ */
+export const SAME_FILES_RELEASE_MS = 2 * 60 * 60_000;
+
+/** A person's "start it anyway": a ticket with this tag is never held for the same files. Case-insensitive. */
+export const START_ANYWAY_TAG = 'start-anyway';
+
+/** Why a ready ticket waits: an in-flight ticket changes the same files. */
+export interface SameFilesHold {
+  waitsFor: { id: string; text: string };
+  /** The files or narrow areas both touch (core fileOverlap). */
+  areas: string[];
+}
+
+/** The card / ready_nodes / get_next_ticket text: `waits for "<ticket>": same files (<areas>)`. */
+export function sameFilesText(hold: SameFilesHold): string {
+  const areas = hold.areas.slice(0, 3).join(', ') + (hold.areas.length > 3 ? `, +${hold.areas.length - 3}` : '');
+  return `waits for "${hold.waitsFor.text}": same files (${areas})`;
+}
+
+/**
+ * What an in-flight ticket changes: its open PR's real changed files
+ * (`linkedPr.changedFiles`, refreshed by the PR webhook and the merge-risk
+ * review), else — still being built — its scopes.
+ */
+export function inFlightFiles(node: Pick<Node, 'scopes' | 'linkedPr'>): string[] {
+  const pr = node.linkedPr;
+  if (pr && pr.state === 'open' && (pr.changedFiles ?? []).length > 0) return pr.changedFiles;
+  return node.scopes ?? [];
+}
+
+/**
+ * Whether a ticket is work in flight that holds the tickets on its files: a
+ * leaf, not done, claimed or in an in-progress status — and not let go:
+ * not blocked (the `blocked` tag or status the give-up path writes), not
+ * waiting on a person for SAME_FILES_RELEASE_MS or longer (a blocker with
+ * no "Fleet can fix it" run on it). Released to the queue = unclaimed in
+ * a todo status = not in flight.
+ */
+export function holdsItsFiles(
+  node: Node,
+  ctx: { isDone: (status: string | null) => boolean; inProgressIds: Set<string>; now: Date },
+): boolean {
+  if (ctx.isDone(node.status)) return false;
+  if (node.claimedBySession === null && !(node.status !== null && ctx.inProgressIds.has(node.status))) return false;
+  if ((node.tags ?? []).includes(BLOCKED_TAG) || (node.status ?? '').toLowerCase() === BLOCKED_TAG) return false;
+  const fixing = (node.tags ?? []).includes(FLEET_FIX_TAG) || (node.tags ?? []).includes(FLEET_CHECK_TAG);
+  if ((node.blockedReason ?? '').trim() !== '' && !fixing) {
+    const since = Date.parse(node.blockedAt ?? '');
+    if (!Number.isFinite(since) || ctx.now.getTime() - since >= SAME_FILES_RELEASE_MS) return false;
+  }
+  return true;
+}
+
+/**
+ * The same-files hold, one predicate for get_next_ticket, ready_nodes, the
+ * Dispatch card and the Kanban card: a ready ticket whose `scopes` overlap
+ * (core `fileOverlap`: the same file or a narrow area, common files never
+ * alone) with what a ticket in flight changes (`inFlightFiles`,
+ * `holdsItsFiles`) waits for it. The pull passes it over for the next
+ * ready ticket without overlap; when none is left, nothing is granted.
+ *
+ * Never held: a P0, a ticket tagged `start-anyway` (a person's call), a
+ * ticket without scopes (nothing to compare), or any ticket while the map's
+ * `holdSameFiles` is off. A person can always start a held ticket by hand
+ * (claim it, or drag it to In progress): the hold is the pull's, not a lock.
+ * The ticket it waits for is the earliest-started one it overlaps with.
+ */
+export function sameFilesHolds(
+  nodes: Node[],
+  opts: { workflow: StatusDef[]; enabled: boolean; now?: Date },
+): (node: Node) => SameFilesHold | null {
+  if (!opts.enabled) return () => null;
+  const ctx = { isDone: buildIsDonePredicate(opts.workflow), inProgressIds: buildInProgressIds(opts.workflow), now: opts.now ?? new Date() };
+  const hasChild = new Set(nodes.map((n) => n.parentId).filter((p): p is string => p !== null));
+  const startedAt = (n: Node) => n.claimedAt ?? n.startedAt ?? n.createdAt ?? '';
+  const inFlight = nodes
+    .filter((n) => n.parentId !== null && !hasChild.has(n.id) && holdsItsFiles(n, ctx))
+    .map((n) => ({ node: n, files: inFlightFiles(n) }))
+    .filter((f) => f.files.length > 0)
+    .sort((a, b) => startedAt(a.node).localeCompare(startedAt(b.node)) || a.node.id.localeCompare(b.node.id));
+  if (inFlight.length === 0) return () => null;
+  return (node) => {
+    if (node.priority === 'P0') return null;
+    if ((node.tags ?? []).some((t) => t.toLowerCase() === START_ANYWAY_TAG)) return null;
+    if ((node.scopes ?? []).length === 0) return null;
+    for (const f of inFlight) {
+      if (f.node.id === node.id) continue;
+      const areas = fileOverlap(node.scopes, f.files);
+      if (areas.length > 0) return { waitsFor: { id: f.node.id, text: f.node.text }, areas };
+    }
+    return null;
+  };
+}
+
 export type DispatchState = 'hold' | 'full' | 'empty' | 'running';
 
 export interface DispatchQueueSnapshot {
@@ -742,6 +843,8 @@ export interface DispatchQueueSnapshot {
    */
   currentMilestone: string | null;
   milestoneWaiting: number;
+  /** Briefed, in-gate tickets that wait for a ticket in flight on the same files (`sameFilesHolds`) — not in `inGate`. */
+  sameFilesWaiting: number;
   /** Grantable ticket ids, for drill-down lists. */
   inGateIds: string[];
   /** The `needsBrief` tickets — each a brief row on the Questions card. */
@@ -766,7 +869,7 @@ export interface DispatchQueueSnapshot {
  */
 export function dispatchQueueSnapshot(
   nodes: Node[],
-  opts: { workflow: StatusDef[]; cap: number; gate: string[]; phases?: readonly PhaseDef[] | null; now?: Date },
+  opts: { workflow: StatusDef[]; cap: number; gate: string[]; phases?: readonly PhaseDef[] | null; now?: Date; holdSameFiles?: boolean },
 ): DispatchQueueSnapshot {
   const cap = Math.max(0, Math.floor(opts.cap));
   const activeClaims = nodes.filter(holdsCapSlot).length;
@@ -780,7 +883,9 @@ export function dispatchQueueSnapshot(
   const awaitingApproval = gatedAll.filter((n) => holds.get(n.id)?.approval != null).length;
   const fence = milestoneFence(nodes, opts);
   const briefed = gated.filter(hasBrief);
-  const inGate = briefed.filter((n) => !fence.waits(n.id));
+  const sameFiles = sameFilesHolds(nodes, { workflow: opts.workflow, enabled: opts.holdSameFiles ?? false, now: opts.now });
+  const unfenced = briefed.filter((n) => !fence.waits(n.id));
+  const inGate = unfenced.filter((n) => sameFiles(n) === null);
   const gateHasVersion = gateVersionIds(opts.gate).length > 0;
   // Unversioned tickets the gate keeps out — with `type:bug|version:X` an
   // unversioned bug is inside, so count against the gate itself.
@@ -800,7 +905,7 @@ export function dispatchQueueSnapshot(
     cap,
     pullable: pullable.length,
     inGate: inGate.length,
-    needsBrief: gated.length - inGate.length,
+    needsBrief: gated.length - unfenced.length,
     unestimated: inGate.filter((n) => n.effortEstimate === null).length,
     humanOnly: gatedAll.length - gated.length - awaitingApproval,
     awaitingApproval,
@@ -808,7 +913,8 @@ export function dispatchQueueSnapshot(
     unversionedOutsideGate,
     unknownGateEntries,
     currentMilestone: fence.current?.name ?? null,
-    milestoneWaiting: briefed.length - inGate.length,
+    milestoneWaiting: briefed.length - unfenced.length,
+    sameFilesWaiting: unfenced.length - inGate.length,
     inGateIds: inGate.map((n) => n.id),
     needsBriefIds: gated.filter((n) => !hasBrief(n)).map((n) => n.id),
     state,
