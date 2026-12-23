@@ -63,7 +63,10 @@ export {
   computeIsBlocked,
   computeTree,
   computeParkedEffort,
+  datedHealthLeaves,
+  worstLeafHealth,
 } from './compute.js';
+export type { HealthInput, RollupNode } from './compute.js';
 export { parkedNodeIds, isInParkedBranch, parkedHolders, withoutParked } from './parked.js';
 export { explainBlockedParent, outsideBranch } from './blockedParent.js';
 export type { BlockedRootCause, BlockedParentExplanation } from './blockedParent.js';

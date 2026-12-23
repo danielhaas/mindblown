@@ -8,6 +8,19 @@ import type {
 } from './types.js';
 import { isLeadTimeNode } from './types.js';
 
+/** What `leafHealth` reads of a node. */
+export type HealthInput = Pick<Node, 'percentComplete' | 'dueDate' | 'startDate' | 'createdAt'>;
+
+/**
+ * What `computeProgress` and `computeHealth` read of a node. A caller that
+ * needs only those two can load just these fields; the compiler keeps the
+ * list honest when the functions start reading another one.
+ */
+export type RollupNode = HealthInput &
+  Pick<Node, 'id' | 'childrenIds' | 'parked' | 'effortEstimate' | 'leadTime'>;
+
+type RollupNodeMap = ReadonlyMap<NodeId, RollupNode>;
+
 /**
  * Compute the effort rollup for a node — the user-facing total.
  *
@@ -42,7 +55,7 @@ export function computeEffort(node: Node, nodeMap: NodeMap, inParked: boolean = 
  * progress, health, blocked — unless the parent sits in a parked branch
  * itself (then the branch's own totals count everything in it).
  */
-function skipsParked(child: Node, inParked: boolean): boolean {
+function skipsParked(child: RollupNode, inParked: boolean): boolean {
   return child.parked === true && !inParked;
 }
 
@@ -70,7 +83,7 @@ export function computeParkedEffort(node: Node, nodeMap: NodeMap): number {
  * partly-done parent next to fully-done estimated siblings reads as
  * 100% even though work remains).
  */
-function effortWeight(node: Node, nodeMap: NodeMap, inParked: boolean): number {
+function effortWeight(node: RollupNode, nodeMap: RollupNodeMap, inParked: boolean): number {
   if (node.childrenIds.length === 0) {
     // A wait carries no weight in % complete (#654).
     if (isLeadTimeNode(node)) return 0;
@@ -95,7 +108,7 @@ function effortWeight(node: Node, nodeMap: NodeMap, inParked: boolean): number {
  * where unestimated leaves count as weight 1 (see `effortWeight`).
  * If total weight is 0, returns 0.
  */
-export function computeProgress(node: Node, nodeMap: NodeMap, inParked: boolean = node.parked === true): number {
+export function computeProgress(node: RollupNode, nodeMap: RollupNodeMap, inParked: boolean = node.parked === true): number {
   if (node.childrenIds.length === 0) {
     // Leaf node
     return node.percentComplete ?? 0;
@@ -126,7 +139,7 @@ export function computeProgress(node: Node, nodeMap: NodeMap, inParked: boolean 
  * @param now         - Override for current date (for testing). Defaults to Date.now().
  */
 export function leafHealth(
-  node: Node,
+  node: HealthInput,
   threshold: number = 0.2,
   now?: Date,
 ): HealthSignal {
@@ -175,8 +188,8 @@ export function leafHealth(
  * Parent: worst-child-wins (one 'behind' child makes the whole chain 'behind').
  */
 export function computeHealth(
-  node: Node,
-  nodeMap: NodeMap,
+  node: RollupNode,
+  nodeMap: RollupNodeMap,
   threshold: number = 0.2,
   now?: Date,
   inParked: boolean = node.parked === true,
@@ -201,6 +214,41 @@ export function computeHealth(
     }
   }
 
+  return worst;
+}
+
+/**
+ * The dated leaves `computeHealth` judges for this node. Health moves with
+ * the clock while the tree stands still, so a cache keeps these and asks
+ * `worstLeafHealth` again instead of keeping the signal.
+ */
+export function datedHealthLeaves(
+  node: RollupNode,
+  nodeMap: RollupNodeMap,
+  inParked: boolean = node.parked === true,
+): HealthInput[] {
+  if (node.childrenIds.length === 0) {
+    if (node.dueDate == null) return []; // always on_track
+    const { percentComplete, dueDate, startDate, createdAt } = node;
+    return [{ percentComplete, dueDate, startDate, createdAt }];
+  }
+  const leaves: HealthInput[] = [];
+  for (const childId of node.childrenIds) {
+    const child = nodeMap.get(childId);
+    if (!child || skipsParked(child, inParked)) continue;
+    for (const leaf of datedHealthLeaves(child, nodeMap, inParked)) leaves.push(leaf);
+  }
+  return leaves;
+}
+
+/** `computeHealth` of the node whose `datedHealthLeaves` these are. */
+export function worstLeafHealth(leaves: HealthInput[], threshold: number = 0.2, now: Date = new Date()): HealthSignal {
+  let worst: HealthSignal = 'on_track';
+  for (const leaf of leaves) {
+    const health = leafHealth(leaf, threshold, now);
+    if (health === 'behind') return 'behind';
+    if (health === 'at_risk') worst = 'at_risk';
+  }
   return worst;
 }
 

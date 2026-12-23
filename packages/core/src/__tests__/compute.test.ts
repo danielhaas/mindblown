@@ -6,6 +6,8 @@ import {
   computeIsBlocked,
   computeTree,
   leafHealth,
+  datedHealthLeaves,
+  worstLeafHealth,
 } from '../compute.js';
 import type { Node, NodeMap } from '../types.js';
 
@@ -460,6 +462,28 @@ describe('computeIsBlocked', () => {
 
     const okResult = computeIsBlocked(okLeaf, map);
     expect(okResult.isBlocked).toBe(false);
+  });
+
+  it('worstLeafHealth of the dated leaves is computeHealth, at any time and inside or outside a parked branch', () => {
+    const dates = { createdAt: '2030-01-01T00:00:00Z', dueDate: '2030-01-11' };
+    const nodes = [
+      makeNode({ id: 'root', childrenIds: ['a', 'shelf', 'undated', 'gone'] }),
+      makeNode({ id: 'a', ...dates, percentComplete: 50 }),
+      makeNode({ id: 'undated' }),
+      makeNode({ id: 'shelf', parked: true, childrenIds: ['b'] }),
+      makeNode({ id: 'b', ...dates, dueDate: '2030-01-03' }),
+    ];
+    const map = toMap(nodes);
+    const healthOn = (id: string, day: string) => {
+      const node = map.get(id)!;
+      const now = new Date(day);
+      const health = worstLeafHealth(datedHealthLeaves(node, map), 0.2, now);
+      expect(health).toBe(computeHealth(node, map, 0.2, now));
+      return health;
+    };
+    expect(['2030-01-05', '2030-01-10', '2030-01-12'].map((d) => healthOn('root', d))).toEqual(['on_track', 'at_risk', 'behind']);
+    expect(healthOn('shelf', '2030-01-05')).toBe('behind');
+    expect(healthOn('undated', '2030-01-12')).toBe('on_track');
   });
 
   it('computeTree attaches isBlocked + blockedBy to every node', () => {
