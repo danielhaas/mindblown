@@ -3751,11 +3751,16 @@ export async function suggestWikiTopics(mapId: string): Promise<WikiTopicSuggest
   return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${mapId}/wiki/topic-suggestion`, { method: 'POST', body: '{}' })).suggestion;
 }
 
+/** "Propose a structure": what the map has none of, topics and/or "Start here" pages. One that waits comes back as it is. */
+export async function suggestWikiStructure(mapId: string): Promise<WikiTopicSuggestion | null> {
+  return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${mapId}/wiki/topic-suggestion`, { method: 'POST', body: JSON.stringify({ structure: true }) })).suggestion;
+}
+
 export async function getWikiTopicSuggestion(mapId: string): Promise<WikiTopicSuggestion | null> {
   return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${mapId}/wiki/topic-suggestion`)).suggestion;
 }
 
-export function approveWikiTopicSuggestion(mapId: string, id: string, reviewed: Pick<WikiTopicSuggestion, 'topics' | 'pages'>): Promise<unknown> {
+export function approveWikiTopicSuggestion(mapId: string, id: string, reviewed: Pick<WikiTopicSuggestion, 'topics' | 'pages'> & { startHere: string[] }): Promise<unknown> {
   return request(`/api/maps/${mapId}/wiki/topic-suggestion/${encodeURIComponent(id)}/approve`, { method: 'POST', body: JSON.stringify(reviewed) });
 }
 

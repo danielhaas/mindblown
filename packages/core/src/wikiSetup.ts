@@ -8,11 +8,12 @@
  *   1. repo          — a repository is connected (GitHub App or Gitea): without one there is no wiki.
  *   2. ai            — the map's AI policy is not `none`; which model answers.
  *   3. docs          — the gap check (core docsFill.ts) finds every reference page covered.
- *   4. tourDraft     — a tour (showcase) exists, drafted by the fleet ("Draft the tour").
- *   5. tourPublished — the tour is published; Publish is always the owner's click.
- *   6. docCheck      — the weekly docs check (`docDriftSweep`) is on.
- *   7. weeklyMail    — the weekly "what changed" mail (`weekly_digest`) is on.
- *   8. readers       — no reader-visible doc or tour chapter cites a file hidden from readers.
+ *   4. structure     — the wiki has topics and "Start here" pages; the AI proposes them, a person approves. Not on an archived map.
+ *   5. tourDraft     — a tour (showcase) exists, drafted by the fleet ("Draft the tour").
+ *   6. tourPublished — the tour is published; Publish is always the owner's click.
+ *   7. docCheck      — the weekly docs check (`docDriftSweep`) is on.
+ *   8. weeklyMail    — the weekly "what changed" mail (`weekly_digest`) is on.
+ *   9. readers       — no reader-visible doc or tour chapter cites a file hidden from readers.
  *
  * Each step is `done`, `open` (with the action, or what is under way) or
  * `unavailable` (with why). The owner dismisses steps they do not want
@@ -24,7 +25,7 @@ import type { AiPolicy, ForgeKindName } from './types.js';
 import type { DocsGap } from './docsFill.js';
 import { WEEKDAY_NAMES } from './weeklyDigest.js';
 
-export const WIKI_SETUP_STEPS = ['repo', 'ai', 'docs', 'tourDraft', 'tourPublished', 'docCheck', 'weeklyMail', 'readers'] as const;
+export const WIKI_SETUP_STEPS = ['repo', 'ai', 'docs', 'structure', 'tourDraft', 'tourPublished', 'docCheck', 'weeklyMail', 'readers'] as const;
 export type WikiSetupStepId = (typeof WIKI_SETUP_STEPS)[number];
 
 export function isWikiSetupStepId(v: unknown): v is WikiSetupStepId {
@@ -38,6 +39,8 @@ export type WikiSetupState = 'done' | 'open' | 'unavailable';
  *   connect-repo → the map's repository settings
  *   ai-policy    → Settings → AI policy
  *   fill-docs    → POST /api/maps/:id/showcase/docs-fill
+ *   propose-structure → POST /api/maps/:id/wiki/topic-suggestion { structure: true }, then the review
+ *   review-structure  → the review of the proposal that waits; nothing changes before "Approve" there
  *   draft-tour   → POST /api/maps/:id/showcase/draft
  *   import-tour  → POST /api/maps/:id/showcase/draft/import (the draft ticket is done, nothing was imported)
  *   open-tour    → the tour, for review; Publish stays the owner's click there
@@ -45,7 +48,7 @@ export type WikiSetupState = 'done' | 'open' | 'unavailable';
  *   weekly-mail  → PUT /api/maps/:id/weekly-digest { enabled, weekday }
  *   file-fix     → POST /api/maps/:id/wiki-setup/reader-fix
  */
-export type WikiSetupAction = 'connect-repo' | 'ai-policy' | 'fill-docs' | 'draft-tour' | 'import-tour' | 'open-tour' | 'doc-check' | 'weekly-mail' | 'file-fix';
+export type WikiSetupAction = 'connect-repo' | 'ai-policy' | 'fill-docs' | 'propose-structure' | 'review-structure' | 'draft-tour' | 'import-tour' | 'open-tour' | 'doc-check' | 'weekly-mail' | 'file-fix';
 
 export interface WikiSetupTicket {
   id: string;
@@ -82,7 +85,7 @@ export interface WikiCitationHit {
   paths: string[];
 }
 
-/** Step 8's read: what readers do not see, and who cites it anyway. */
+/** The `readers` step's read: what readers do not see, and who cites it anyway. */
 export interface WikiReaderSummary {
   /** Files of the repo hidden from readers. */
   hiddenFiles: number;
@@ -105,6 +108,8 @@ export interface WikiSetupInput {
   /** The docs could not be read for the gap check. */
   gapError: string | null;
   docsFillTicket: WikiSetupTicket | null;
+  /** How many topics, "Start here" pages and pages there are (null = not readable), and whether a proposal for what is missing waits. Null = not offered: the map is archived. */
+  structure: { topics: number; startHere: number; pages: number | null; waits: boolean } | null;
   tour: { status: 'draft' | 'published' } | null;
   tourTicket: WikiSetupTicket | null;
   /**
@@ -138,7 +143,7 @@ export interface WikiSetupStatus {
   readers: WikiReaderSummary | null;
 }
 
-/** The ticket tag of "File a fix" (step 8). */
+/** The ticket tag of "File a fix" (the `readers` step). */
 export const WIKI_READER_FIX_TAG = 'wiki-reader-fix';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -151,6 +156,7 @@ const LABELS: Record<WikiSetupStepId, string> = {
   repo: 'Repository connected',
   ai: 'AI on for this map',
   docs: 'Docs filled',
+  structure: 'Structure',
   tourDraft: 'Tour drafted',
   tourPublished: 'Tour published',
   docCheck: 'Weekly docs check on',
@@ -187,6 +193,18 @@ function docsStep(i: WikiSetupInput): Draft {
   if (i.docsFillTicket) return { state: 'open', detail: `The fleet is writing: ${missing}.`, underWay: i.docsFillTicket };
   if (!i.fleet) return { state: 'unavailable', detail: `To write: ${missing}.`, reason: 'no fleet works this map — the fleet writes the docs from the code' };
   return { state: 'open', detail: `${plural(gap.toWrite.length, 'page')} to write: ${missing}.`, action: 'fill-docs' };
+}
+
+function structureStep(i: WikiSetupInput): Draft {
+  if (!i.repo) return { state: 'unavailable', detail: 'Topics and "Start here" pages sort the repository\'s docs.', reason: 'no repository' };
+  const { topics, startHere, pages, waits } = i.structure!;
+  if (topics > 0 && startHere > 0) return { state: 'done', detail: `${plural(topics, 'topic')} and ${plural(startHere, '"Start here" page')}.` };
+  const missing = topics > 0 ? 'Nothing is pinned under "Start here"' : startHere > 0 ? 'The wiki has no topics' : 'The wiki has no topics and nothing under "Start here"';
+  if (waits) return { state: 'open', detail: `${missing}. A proposal waits for your review.`, action: 'review-structure' };
+  if (pages === null) return { state: 'open', detail: `${missing}. The pages could not be read.` };
+  if (pages === 0) return { state: 'unavailable', detail: `${missing}.`, reason: 'the wiki has no pages yet' };
+  if (i.aiPolicy === 'none' || !i.aiModel) return { state: 'open', detail: `${missing}. Without AI, add topics under More > Edit topics and pin pages for the team by hand.` };
+  return { state: 'open', detail: `${missing}. The AI proposes it, you approve it once.`, action: 'propose-structure' };
 }
 
 function tourDraftStep(i: WikiSetupInput): Draft {
@@ -236,6 +254,7 @@ const RULES: Record<WikiSetupStepId, (i: WikiSetupInput) => Draft> = {
   repo: repoStep,
   ai: aiStep,
   docs: docsStep,
+  structure: structureStep,
   tourDraft: tourDraftStep,
   tourPublished: tourPublishedStep,
   docCheck: docCheckStep,
@@ -245,7 +264,7 @@ const RULES: Record<WikiSetupStepId, (i: WikiSetupInput) => Draft> = {
 
 /** The steps of the card, in order, and whether the wiki is ready. */
 export function wikiSetupSteps(input: WikiSetupInput): Pick<WikiSetupStatus, 'steps' | 'ready' | 'done' | 'wanted' | 'next'> {
-  const steps: WikiSetupStep[] = WIKI_SETUP_STEPS.map((id) => {
+  const steps: WikiSetupStep[] = WIKI_SETUP_STEPS.filter((id) => id !== 'structure' || input.structure !== null).map((id) => {
     const d = RULES[id](input);
     return {
       id,

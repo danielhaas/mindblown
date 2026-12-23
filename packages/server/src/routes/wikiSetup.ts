@@ -6,7 +6,8 @@
  *   POST /api/maps/:id/wiki-setup/reader-fix  admin → 201 { node, created, hits, message } (ticket filed) | 200 (under way, or nothing to fix)
  *
  * The other buttons of the card use the routes that already do the work:
- * POST …/showcase/docs-fill, POST …/showcase/draft, PATCH /api/maps/:id
+ * POST …/showcase/docs-fill, POST …/wiki/topic-suggestion { structure: true },
+ * POST …/showcase/draft, PATCH /api/maps/:id
  * { docDriftSweep }, PUT …/weekly-digest; publishing the tour stays the
  * owner's click in the tour.
  */

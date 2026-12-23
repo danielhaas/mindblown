@@ -1002,8 +1002,12 @@ export {
   wikiTopicsMaxTokens,
   parseWikiTopicsReply,
   splitWikiSortReply,
+  WIKI_START_HERE_MAX,
+  wikiStructurePrompt,
+  wikiStructureMessage,
+  parseWikiStructureReply,
 } from './wikiTopics.js';
-export type { WikiTopic, WikiTopicSuggestion, WikiSuggestPage } from './wikiTopics.js';
+export type { WikiTopic, WikiTopicSuggestion, WikiStartHereProposal, WikiStructureMissing, WikiSuggestPage } from './wikiTopics.js';
 export { indexWiki, searchWiki } from './wikiSearch.js';
 export type { WikiSearchHit, WikiSearchIndex } from './wikiSearch.js';
 export { wikiFreshness, wikiDriftReason, wikiCheckedLine } from './wikiFreshness.js';

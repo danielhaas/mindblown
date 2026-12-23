@@ -2,13 +2,14 @@
  * Wiki topics in the Wiki tab, for people who can edit the map (the server
  * asks too): the "Edit topics" pane — add, rename, reorder, delete — and
  * "Suggest topics", where the map's AI proposes a topic per page and a
- * person reviews all of it at once. Nothing in the sidebar moves before
- * "Approve". `TopicSelect` is the picker on a page and on a new page.
+ * person reviews all of it at once. The review also shows the "Start here"
+ * pages of "Propose a structure" (WikiSetupCard). Nothing in the sidebar
+ * moves before "Approve". `TopicSelect` is the picker on a page and on a new page.
  *
  * The topics and the pages come from DocsView's list; every change goes to
  * the server and `onChanged` reads that list again.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cleanWikiTopicName, wikiTopicKey, WIKI_START_TOPICS, WIKI_TOPIC_NAME_MAX, WIKI_UNSORTED, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
 import * as api from './api.js';
 
@@ -17,6 +18,7 @@ const MUTED = '#64748b';
 const HAIRLINE = '#e2e8f0';
 const ACCENT = '#4f46e5';
 const DANGER = '#b91c1c';
+const WARN = '#b45309';
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -54,12 +56,15 @@ interface Review {
   topics: Array<{ key: string; name: string }>;
   /** Path → the topic's key; null = leave it unsorted. */
   pages: Map<string, string | null>;
+  /** The "Start here" pages that are ticked. */
+  pins: Set<string>;
 }
 
 const reviewOf = (s: WikiTopicSuggestion): Review => ({
   id: s.id,
   topics: s.topics.map((name) => ({ key: name, name })),
   pages: new Map(s.pages.map((p) => [p.path, p.topic])),
+  pins: new Set(s.startHere.map((p) => p.path)),
 });
 
 export function WikiTopicsPane({
@@ -69,6 +74,7 @@ export function WikiTopicsPane({
   pageTitle,
   canSuggest,
   onChanged,
+  onPinned,
 }: {
   mapId: string;
   topics: readonly WikiTopic[];
@@ -78,6 +84,8 @@ export function WikiTopicsPane({
   /** The map's AI policy lets a model answer. */
   canSuggest: boolean;
   onChanged: () => Promise<void> | void;
+  /** Pages were pinned under "Start here". */
+  onPinned: () => Promise<void> | void;
 }) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -85,6 +93,7 @@ export function WikiTopicsPane({
   const [newName, setNewName] = useState('');
   const [suggestion, setSuggestion] = useState<WikiTopicSuggestion | null>(null);
   const [review, setReview] = useState<Review | null>(null);
+  const reviewRef = useRef<HTMLElement>(null);
 
   /** Another suggestion starts a new review; the same one keeps what the person changed. */
   const show = (s: WikiTopicSuggestion | null) => {
@@ -130,10 +139,13 @@ export function WikiTopicsPane({
     setAsking(true);
     await run(async () => show(await api.suggestWikiTopics(mapId)));
     setAsking(false);
+    // It is above the button.
+    reviewRef.current?.scrollIntoView?.({ block: 'start' });
   };
 
   const own = new Set(topics.map((t) => wikiTopicKey(t.name)));
   const reviewRows = suggestion && review ? suggestion.pages.filter((p) => review.pages.has(p.path)) : [];
+  const startHere = suggestion?.startHere ?? [];
   const names = review?.topics.map((t) => wikiTopicKey(t.name)) ?? [];
   const namesOk = names.every(Boolean) && new Set(names).size === names.length;
 
@@ -147,22 +159,142 @@ export function WikiTopicsPane({
           const key = review.pages.get(path);
           return { path, topic: key ? nameOf.get(key)! : null };
         }),
+        startHere: startHere.map((p) => p.path).filter((path) => review.pins.has(path)),
       });
       show(null);
+      if (review.pins.size > 0) await onPinned();
     });
   };
 
   return (
     <section aria-label="Edit topics" style={{ maxWidth: 760 }}>
-      <h2 style={{ fontSize: 18, margin: '0 0 4px', color: INK }}>Topics</h2>
-      <p style={{ fontSize: 13, color: MUTED, margin: '0 0 12px' }}>
-        The pages in the sidebar are grouped by these topics, in this order. A page has one topic or none: open the page to change it. No file in the repository is moved.
-      </p>
       {error && (
         <div role="alert" style={{ color: DANGER, fontSize: 13, margin: '6px 0' }}>
           {error}
         </div>
       )}
+
+      {review && (reviewRows.length > 0 || startHere.length > 0) && (
+        <section
+          ref={reviewRef}
+          aria-label={startHere.length > 0 ? 'Proposed structure' : 'Suggested topics'}
+          style={{ margin: '0 0 24px', padding: '14px 16px', border: `1px solid ${HAIRLINE}`, borderRadius: 10 }}
+        >
+          <h2 style={{ fontSize: 18, color: INK, margin: '0 0 4px' }}>{startHere.length > 0 ? 'Proposed structure to review' : 'Suggested topics to review'}</h2>
+          <p style={{ fontSize: 13, color: MUTED, margin: '0 0 12px' }}>The AI proposes this. Change what you like; nothing changes in the wiki until you approve.</p>
+          {startHere.length > 0 && (
+            <div style={{ marginBottom: 16 }}>
+              <h3 style={headingStyle}>Start here</h3>
+              <ul aria-label="Proposed Start here pages" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                {startHere.map(({ path, reason, readerHidden }) => (
+                  <li key={path} style={{ padding: '6px 0', borderBottom: `1px solid ${HAIRLINE}`, fontSize: 13, color: INK }}>
+                    <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={review.pins.has(path)}
+                        disabled={busy}
+                        onChange={(e) => {
+                          const pins = new Set(review.pins);
+                          if (e.target.checked) pins.add(path);
+                          else pins.delete(path);
+                          setReview({ ...review, pins });
+                        }}
+                      />
+                      <span style={{ minWidth: 0, overflowWrap: 'anywhere' }} title={path}>
+                        <strong style={{ fontWeight: 600 }}>{pageTitle(path)}</strong>
+                        {reason && <span style={{ display: 'block', color: MUTED }}>{reason}</span>}
+                        {readerHidden && <span style={{ display: 'block', fontSize: 12, color: WARN }}>People who can only view the map don't see this page: {readerHidden}.</span>}
+                      </span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {reviewRows.length > 0 && (
+            <>
+              <h3 style={headingStyle}>Topics</h3>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                {review.topics.map((t) =>
+                  own.has(wikiTopicKey(t.key)) ? (
+                    <span key={t.key} style={{ ...inputStyle, background: '#f8fafc' }}>
+                      {t.name}
+                    </span>
+                  ) : (
+                    <span key={t.key} style={{ display: 'inline-flex', gap: 4 }}>
+                      <input
+                        value={t.name}
+                        maxLength={WIKI_TOPIC_NAME_MAX}
+                        disabled={busy}
+                        aria-label={`New topic ${t.key}`}
+                        onChange={(e) => setReview({ ...review, topics: review.topics.map((x) => (x.key === t.key ? { ...x, name: e.target.value } : x)) })}
+                        style={{ ...inputStyle, width: 150 }}
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={`Leave out ${t.key}`}
+                        title="Leave this topic out; its pages stay unsorted"
+                        onClick={() =>
+                          setReview({
+                            ...review,
+                            topics: review.topics.filter((x) => x.key !== t.key),
+                            pages: new Map([...review.pages].map(([path, key]) => [path, key === t.key ? null : key])),
+                          })
+                        }
+                        style={buttonStyle}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ),
+                )}
+              </div>
+              <ul aria-label="Suggested topic per page" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                {reviewRows.map(({ path }) => (
+                  <li key={path} style={rowStyle}>
+                    <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }} title={path}>
+                      {pageTitle(path)}
+                    </span>
+                    <select
+                      aria-label={`Topic of ${pageTitle(path)}`}
+                      value={review.pages.get(path) ?? ''}
+                      disabled={busy}
+                      onChange={(e) => setReview({ ...review, pages: new Map(review.pages).set(path, e.target.value || null) })}
+                      style={selectStyle}
+                    >
+                      <option value="">{WIKI_UNSORTED}</option>
+                      {review.topics.map((t) => (
+                        <option key={t.key} value={t.key}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {!namesOk && (
+            <div role="alert" style={{ color: DANGER, fontSize: 12, marginTop: 8 }}>
+              Every topic needs a name of its own.
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button type="button" disabled={busy || !namesOk || (reviewRows.length === 0 && review.pins.size === 0)} onClick={approve} style={primaryStyle}>
+              Approve
+            </button>
+            <button type="button" disabled={busy} onClick={() => void run(() => api.dropWikiTopicSuggestion(mapId, review.id).then(() => show(null)))} style={buttonStyle}>
+              Drop the suggestion
+            </button>
+          </div>
+        </section>
+      )}
+
+      <h2 style={{ fontSize: 18, margin: '0 0 4px', color: INK }}>Topics</h2>
+      <p style={{ fontSize: 13, color: MUTED, margin: '0 0 12px' }}>
+        The pages in the sidebar are grouped by these topics, in this order. A page has one topic or none: open the page to change it. No file in the repository is moved.
+      </p>
 
       {topics.length > 0 && (
         <ul aria-label="Topics" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -228,7 +360,7 @@ export function WikiTopicsPane({
               {asking ? 'Reading the pages…' : 'Suggest topics'}
             </button>
             <p style={{ fontSize: 12, color: MUTED, margin: '6px 0 0' }}>
-              The AI reads the title and start of every page without a topic and proposes one. You review it here first; nothing changes until you approve.
+              The AI reads the title and start of every page without a topic and proposes one. You review it first; nothing changes until you approve.
             </p>
           </>
         ) : (
@@ -236,83 +368,6 @@ export function WikiTopicsPane({
         )}
       </div>
 
-      {review && reviewRows.length > 0 && (
-        <section aria-label="Suggested topics" style={{ marginTop: 18 }}>
-          <h3 style={{ fontSize: 14, color: INK, margin: '0 0 6px' }}>Suggested topics to review</h3>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-            {review.topics.map((t) =>
-              own.has(wikiTopicKey(t.key)) ? (
-                <span key={t.key} style={{ ...inputStyle, background: '#f8fafc' }}>
-                  {t.name}
-                </span>
-              ) : (
-                <span key={t.key} style={{ display: 'inline-flex', gap: 4 }}>
-                  <input
-                    value={t.name}
-                    maxLength={WIKI_TOPIC_NAME_MAX}
-                    disabled={busy}
-                    aria-label={`New topic ${t.key}`}
-                    onChange={(e) => setReview({ ...review, topics: review.topics.map((x) => (x.key === t.key ? { ...x, name: e.target.value } : x)) })}
-                    style={{ ...inputStyle, width: 150 }}
-                  />
-                  <button
-                    type="button"
-                    disabled={busy}
-                    aria-label={`Leave out ${t.key}`}
-                    title="Leave this topic out; its pages stay unsorted"
-                    onClick={() =>
-                      setReview({
-                        ...review,
-                        topics: review.topics.filter((x) => x.key !== t.key),
-                        pages: new Map([...review.pages].map(([path, key]) => [path, key === t.key ? null : key])),
-                      })
-                    }
-                    style={buttonStyle}
-                  >
-                    ×
-                  </button>
-                </span>
-              ),
-            )}
-          </div>
-          <ul aria-label="Suggested topic per page" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {reviewRows.map(({ path }) => (
-              <li key={path} style={rowStyle}>
-                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }} title={path}>
-                  {pageTitle(path)}
-                </span>
-                <select
-                  aria-label={`Topic of ${pageTitle(path)}`}
-                  value={review.pages.get(path) ?? ''}
-                  disabled={busy}
-                  onChange={(e) => setReview({ ...review, pages: new Map(review.pages).set(path, e.target.value || null) })}
-                  style={selectStyle}
-                >
-                  <option value="">{WIKI_UNSORTED}</option>
-                  {review.topics.map((t) => (
-                    <option key={t.key} value={t.key}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-              </li>
-            ))}
-          </ul>
-          {!namesOk && (
-            <div role="alert" style={{ color: DANGER, fontSize: 12, marginTop: 8 }}>
-              Every topic needs a name of its own.
-            </div>
-          )}
-          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-            <button type="button" disabled={busy || !namesOk} onClick={approve} style={primaryStyle}>
-              Approve
-            </button>
-            <button type="button" disabled={busy} onClick={() => void run(() => api.dropWikiTopicSuggestion(mapId, review.id).then(() => show(null)))} style={buttonStyle}>
-              Drop the suggestion
-            </button>
-          </div>
-        </section>
-      )}
     </section>
   );
 }
@@ -341,6 +396,7 @@ function TopicName({ name, disabled, onRename }: { name: string; disabled: boole
   );
 }
 
+const headingStyle: React.CSSProperties = { fontSize: 14, color: INK, margin: '0 0 6px' };
 const rowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: `1px solid ${HAIRLINE}`, fontSize: 13, color: INK };
 const inputStyle: React.CSSProperties = { fontSize: 13, padding: '4px 8px', border: `1px solid ${HAIRLINE}`, borderRadius: 6, background: '#ffffff', color: INK, fontFamily: 'inherit' };
 const selectStyle: React.CSSProperties = { ...inputStyle, fontSize: 12, padding: '3px 6px', maxWidth: 220 };

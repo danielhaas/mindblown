@@ -1281,21 +1281,22 @@ export function DocsView() {
       </button>
     </nav>
   );
+  const openTopics = () => {
+    if (edit && !leaveEdit()) return;
+    setWikiTour(null);
+    setShowChanges(false);
+    setShowVisibility(false);
+    setProposalPane(null);
+    setShowDecisions(false);
+    setSidePane('topics');
+    bodyRef.current?.scrollTo({ top: 0 });
+  };
   const topicsSection = canEdit && (
     <nav aria-label="Topics" style={{ padding: '4px 0', borderBottom: `1px solid ${HAIRLINE}` }}>
       <button
         type="button"
         className="mb-docs-item"
-        onClick={() => {
-          if (edit && !leaveEdit()) return;
-          setWikiTour(null);
-          setShowChanges(false);
-          setShowVisibility(false);
-          setProposalPane(null);
-          setShowDecisions(false);
-          setSidePane('topics');
-          bodyRef.current?.scrollTo({ top: 0 });
-        }}
+        onClick={openTopics}
         aria-current={showTopics ? 'page' : undefined}
         style={{ background: showTopics ? ACCENT_SOFT : 'transparent', color: showTopics ? ACCENT : INK, fontWeight: 600 }}
       >
@@ -1883,10 +1884,10 @@ export function DocsView() {
 
         {tourPane || (
         <main className="mb-docs-body" ref={bodyRef}>
-          {/* The Wiki setup card (admins): what is still open before the wiki is ready for readers. */}
-          {!atStart && (
+          {/* The Wiki setup card (admins): what is still open before the wiki is ready for readers. Not above the review it opens. */}
+          {!atStart && !showTopics && (
             <div style={{ maxWidth: 860 }}>
-              <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+              <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} onReviewStructure={openTopics} />
             </div>
           )}
           {/* Hidden, not unmounted, on the start page: the conversation is still there on the next page. */}
@@ -1946,6 +1947,7 @@ export function DocsView() {
                 pageTitle={(path) => titles.get(path) ?? path}
                 canSuggest={canSuggestTopics}
                 onChanged={loadList}
+                onPinned={bookmarks.reload}
               />
             </div>
           ) : showDecisions && mapId ? (
@@ -2128,7 +2130,7 @@ export function DocsView() {
                 onNewPage={canEdit && !askTitle ? () => setAskTitle(true) : undefined}
               />
               <div style={{ maxWidth: 860 }}>
-                <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+                <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} onReviewStructure={openTopics} />
               </div>
             </>
           )}

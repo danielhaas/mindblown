@@ -8,7 +8,7 @@
 import { and, asc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { wikiTopicKey, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
 import { db } from './connection.js';
-import { maps, wikiPageTopics, wikiTopics, wikiTopicSuggestions } from './schema.js';
+import { maps, wikiBookmarks, wikiPageTopics, wikiTopics, wikiTopicSuggestions } from './schema.js';
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -128,17 +128,20 @@ export async function mapsToSort(): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
+/** How many entries the team's "Start here" list has. */
+export const countStartHere = (mapId: string, q: Tx | typeof db = db): Promise<number> => q.$count(wikiBookmarks, and(eq(wikiBookmarks.mapId, mapId), isNull(wikiBookmarks.userId)));
+
 // ── The suggestion ────────────────────────────────────────────────
 
 export async function getSuggestion(mapId: string): Promise<WikiTopicSuggestion | null> {
   const [row] = await db.select().from(wikiTopicSuggestions).where(eq(wikiTopicSuggestions.mapId, mapId));
   if (!row) return null;
-  return { id: row.id, topics: row.topics as string[], pages: row.pages as WikiTopicSuggestion['pages'], createdAt: new Date(row.createdAt).toISOString() };
+  return { id: row.id, topics: row.topics as string[], pages: row.pages as WikiTopicSuggestion['pages'], startHere: row.startHere as WikiTopicSuggestion['startHere'], createdAt: new Date(row.createdAt).toISOString() };
 }
 
 /** Takes the place of the map's earlier one. */
-export async function saveSuggestion(mapId: string, s: Pick<WikiTopicSuggestion, 'topics' | 'pages'>): Promise<void> {
-  const set = { id: sql`gen_random_uuid()`, topics: s.topics, pages: s.pages, createdAt: new Date() };
+export async function saveSuggestion(mapId: string, s: Pick<WikiTopicSuggestion, 'topics' | 'pages' | 'startHere'>): Promise<void> {
+  const set = { id: sql`gen_random_uuid()`, topics: s.topics, pages: s.pages, startHere: s.startHere, createdAt: new Date() };
   await db.insert(wikiTopicSuggestions).values({ mapId, ...set }).onConflictDoUpdate({ target: wikiTopicSuggestions.mapId, set });
 }
 
@@ -159,13 +162,15 @@ export async function dropSuggestion(mapId: string, id: string): Promise<boolean
  * What a person approved, all or nothing: topics the map doesn't have yet
  * go to the end of its list, each page gets its topic, the suggestion is
  * gone. A page the person took out of its suggested topic (null) stays
- * unsorted for good, one the AI had no topic for either is still open.
+ * unsorted for good, one the AI had no topic for either is still open. The
+ * "Start here" pages are pinned for the team, unless someone has pinned
+ * something since: a person's list stays as it is.
  * False when it no longer waits — someone else decided on it.
  */
 export function applySuggestion(
   mapId: string,
   id: string,
-  approved: { topics: string[]; pages: Array<{ path: string; topic: string | null }> },
+  approved: { topics: string[]; pages: Array<{ path: string; topic: string | null }>; startHere: Array<{ docPath: string; label: string }>; by: string },
   check: (current: WikiTopic[], added: string[]) => void,
 ): Promise<boolean> {
   return locked(mapId, async (tx) => {
@@ -188,6 +193,12 @@ export function applySuggestion(
       if (topicId) await setPageTopic(mapId, p.path, topicId, tx);
       // Sorted by someone else since: that stays.
       else if (topicId === null && suggested.has(p.path) && !hasTopic.has(p.path)) await setPageTopic(mapId, p.path, null, tx);
+    }
+    if (approved.startHere.length > 0 && (await countStartHere(mapId, tx)) === 0) {
+      await tx
+        .insert(wikiBookmarks)
+        .values(approved.startHere.map((p, n) => ({ mapId, userId: null, ...p, position: n + 1, createdBy: approved.by })))
+        .onConflictDoNothing();
     }
     return true;
   });
