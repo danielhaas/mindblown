@@ -15,6 +15,7 @@
  * Every repo read goes through the map's ForgeClient (services/repoDocs
  * snapshot): a GitHub App repo and a Gitea one read the same way.
  */
+import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import {
   buildIsDonePredicate,
@@ -49,8 +50,8 @@ import { getMapForgeKind } from '../lib/githubContext.js';
 import { forgeProblemForMap } from '../lib/forgeProblem.js';
 import { broadcast } from '../ws.js';
 import { computeDocsGap, docsFillReadiness } from './docsFill.js';
-import { getReaderVisibility } from './readerVisibility.js';
-import { blob, DOC_PATH, hiddenReasons, readerGateForMap, readerOnlyBriefRule, snapshot } from './repoDocs.js';
+import { UNCHECKED_TEXT, type ReaderGate } from './readerVisibility.js';
+import { blob, DOC_PATH, gateFor, hiddenReasons, readerOnlyBriefRule, snapshot, type Snapshot } from './repoDocs.js';
 import { wikiStructureState } from './wikiTopics.js';
 import { showcaseDraftReadiness } from './showcaseDraft.js';
 
@@ -76,11 +77,45 @@ function pathReasonLabel(reason: string): string {
   return m ? m[1] : reason.replace(/^it /, '');
 }
 
-/** The hidden paths among `named` (a folder probed by a file in it), on one reader gate. */
-async function hiddenAmong(gate: Awaited<ReturnType<typeof readerGateForMap>>, named: string[]): Promise<Set<string>> {
-  const unique = [...new Set(named)];
-  const reasons = await hiddenReasons(gate, unique.map(hiddenProbePath));
-  return new Set(unique.filter((_, i) => reasons[i]));
+/** What the tour says and names: every chapter and every published dive (what readers read). */
+interface TourText {
+  kind: 'chapter' | 'dive';
+  id: string;
+  chapterId?: string;
+  title: string;
+  text: string;
+  sources: string[];
+}
+
+async function tourTexts(mapId: string): Promise<TourText[]> {
+  const showcase = await showcaseDb.getShowcase(mapId);
+  if (!showcase) return [];
+  const chapters = await showcaseDb.listChapters(showcase.id);
+  const dives = (await showcaseDb.listDives(chapters.map((c) => c.id))).filter((d) => d.state === 'published');
+  const pathsOf = (sources: Array<{ path: string }>) => sources.map((s) => s.path.trim().replace(/^\.?\/+/, '')).filter(Boolean);
+  return [
+    ...chapters.map((c) => ({ kind: 'chapter' as const, id: c.id, title: c.title, text: [c.body, c.example ?? ''].join('\n'), sources: pathsOf(c.sources) })),
+    ...dives.map((d) => ({ kind: 'dive' as const, id: d.id, chapterId: d.chapterId, title: d.title, text: d.body, sources: pathsOf(d.sources) })),
+  ];
+}
+
+/**
+ * The last scan per map, with a hash of everything it was made from. It
+ * names hidden files, so it goes only where the scan itself may: to admins.
+ */
+const scans = new Map<string, { inputs: string; summary: WikiReaderSummary }>();
+
+/** Every file with its blob sha, hashed once per tree read. All of them, not only the docs: the counts, and the text of a file a doc names, are part of the answer. */
+const treeHashes = new WeakMap<Snapshot, string>();
+
+function treeHash(snap: Snapshot): string {
+  let hash = treeHashes.get(snap);
+  if (!hash) {
+    const h = createHash('sha256');
+    for (const f of snap.files.values()) h.update(`${f.path}\0${f.sha}\0${f.size}\n`);
+    treeHashes.set(snap, (hash = h.digest('hex')));
+  }
+  return hash;
 }
 
 /**
@@ -88,13 +123,24 @@ async function hiddenAmong(gate: Awaited<ReturnType<typeof readerGateForMap>>, n
  * reader-visible doc, tour chapter and published dive that names one of
  * them — in its text, its links or its "Where this lives" / sources (the
  * leak the writers' gate closes for new text; this finds the old one).
- * Throws when the repo cannot be read.
+ * Scans only when the files, the visibility setting or the tour changed
+ * since the map's last scan. Throws when the repo cannot be read.
  */
 export async function scanReaderCitations(mapId: string): Promise<WikiReaderSummary> {
   const snap = await snapshot(mapId);
-  const { setting } = await getReaderVisibility(mapId);
-  const gate = await readerGateForMap(mapId, null);
+  const [readerGate, tour] = await Promise.all([gateFor(mapId, null, snap), tourTexts(mapId)]);
+  const gate = readerGate!; // null only for a system read
+  const inputs = createHash('sha256').update(JSON.stringify([treeHash(snap), gate.setting, tour])).digest('hex');
+  const last = scans.get(mapId);
+  if (last?.inputs === inputs) return last.summary;
+  const { summary, complete } = await scan(snap, gate, tour);
+  if (complete) scans.set(mapId, { inputs, summary });
+  return summary;
+}
 
+/** `complete` false: a file's text could not be read now, so the next call must scan again. */
+async function scan(snap: Snapshot, gate: ReaderGate, tour: TourText[]): Promise<{ summary: WikiReaderSummary; complete: boolean }> {
+  const { setting } = gate;
   const byReason = new Map<string, number>();
   const count = (label: string) => byReason.set(label, (byReason.get(label) ?? 0) + 1);
   let hiddenFiles = 0;
@@ -129,51 +175,38 @@ export async function scanReaderCitations(mapId: string): Promise<WikiReaderSumm
     candidates.push({ kind: 'doc', id: path, title: path, named: pathsNamedIn(text) });
   }
 
-  // The tour: every chapter and every published dive (what readers read).
-  let chapters = 0;
-  let dives = 0;
-  const showcase = await showcaseDb.getShowcase(mapId);
-  if (showcase) {
-    const chs = await showcaseDb.listChapters(showcase.id);
-    chapters = chs.length;
-    const sourcesOf = (sources: Array<{ path: string }>) => sources.map((s) => s.path.trim().replace(/^\.?\/+/, '')).filter(Boolean);
-    for (const c of chs) {
-      candidates.push({ kind: 'chapter', id: c.id, title: c.title, named: [...pathsNamedIn([c.body, c.example ?? ''].join('\n')), ...sourcesOf(c.sources)] });
-    }
-    const published = (await showcaseDb.listDives(chs.map((c) => c.id))).filter((d) => d.state === 'published');
-    dives = published.length;
-    for (const d of published) {
-      candidates.push({ kind: 'dive', id: d.id, chapterId: d.chapterId, title: d.title, named: [...pathsNamedIn(d.body), ...sourcesOf(d.sources)] });
-    }
-  }
+  for (const { text, sources, ...t } of tour) candidates.push({ ...t, named: [...pathsNamedIn(text), ...sources] });
 
-  const hidden = await hiddenAmong(gate, candidates.flatMap((c) => c.named));
+  // Which of the named paths are hidden (a folder is probed by a file in it).
+  const named = [...new Set(candidates.flatMap((c) => c.named))];
+  const namedReasons = await hiddenReasons(gate, named.map(hiddenProbePath));
+  const hidden = new Set(named.filter((_, i) => namedReasons[i]));
   const hits: WikiCitationHit[] = [];
   for (const { named, ...c } of candidates) {
     const paths = [...new Set(named.filter((p) => hidden.has(p)))].sort((a, b) => a.localeCompare(b));
     if (paths.length > 0) hits.push({ ...c, paths });
   }
   return {
-    hiddenFiles,
-    byReason: [...byReason].map(([reason, n]) => ({ reason, count: n })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
-    scanned: { docs: toScan.length, chapters, dives },
-    skippedDocs,
-    hits,
+    summary: {
+      hiddenFiles,
+      byReason: [...byReason].map(([reason, n]) => ({ reason, count: n })).sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason)),
+      scanned: { docs: toScan.length, chapters: tour.filter((t) => t.kind === 'chapter').length, dives: tour.filter((t) => t.kind === 'dive').length },
+      skippedDocs,
+      hits,
+    },
+    complete: ![...docReasons, ...namedReasons].includes(UNCHECKED_TEXT),
   };
 }
 
-function openTickets(nodes: CoreNode[], tag: string, isDone: (s: string | null) => boolean): CoreNode[] {
-  return nodes
-    .filter((n) => !n.deletedAt && n.tags.includes(tag) && !isDone(n.status) && n.status !== 'cancelled')
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+/** The newest ticket with this tag still to do; null = none. */
+async function openTicket(mapId: string, tag: string, isDone: (s: string | null) => boolean): Promise<WikiSetupTicket | null> {
+  return (await nodeDb.listTicketsByTag(mapId, tag)).find((n) => !isDone(n.status) && n.status !== 'cancelled') ?? null;
 }
 
-/** The map's tickets with this tag that are done, newest first. */
-function doneTickets(nodes: CoreNode[], tag: string, isDone: (s: string | null) => boolean): CoreNode[] {
-  return nodes.filter((n) => !n.deletedAt && n.tags.includes(tag) && isDone(n.status)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+/** The newest ticket with this tag that is done; null = none. */
+async function doneTicket(mapId: string, tag: string, isDone: (s: string | null) => boolean): Promise<WikiSetupTicket | null> {
+  return (await nodeDb.listTicketsByTag(mapId, tag)).find((n) => isDone(n.status)) ?? null;
 }
-
-const ticketOf = (n: CoreNode | undefined | null): WikiSetupTicket | null => (n ? { id: n.id, text: n.text, status: n.status } : null);
 
 async function readDismissed(mapId: string): Promise<WikiSetupStepId[]> {
   const [row] = await db.select({ v: maps.wikiSetupDismissed }).from(maps).where(eq(maps.id, mapId));
@@ -182,14 +215,13 @@ async function readDismissed(mapId: string): Promise<WikiSetupStepId[]> {
 
 /** Every step of the card; null = no such map. */
 export async function wikiSetupStatus(mapId: string): Promise<WikiSetupStatus | null> {
-  const data = await mapDb.getMap(mapId);
-  if (!data) return null;
-  const { map, nodes } = data;
+  const map = await mapDb.getMapSettings(mapId);
+  if (!map) return null;
   const isDone = buildIsDonePredicate(map.statusWorkflow ?? []);
   const hasRepo = !!(map.githubRepoOwner && map.githubRepoName);
   const aiPolicy = map.aiPolicy ?? 'any';
 
-  const [forgeKind, problem, fleet, aiModel, docsFill, draft, showcase, weekly, dismissed, structure] = await Promise.all([
+  const [forgeKind, problem, fleet, aiModel, docsFill, draft, showcase, weekly, dismissed, structure, tourTicketDone, readerFixTicket] = await Promise.all([
     getMapForgeKind(mapId).catch(() => null),
     hasRepo ? forgeProblemForMap(map).catch(() => null) : Promise.resolve(null),
     map.fleetId ? fleetDb.getFleet(map.fleetId) : Promise.resolve(null),
@@ -200,6 +232,8 @@ export async function wikiSetupStatus(mapId: string): Promise<WikiSetupStatus | 
     weeklyDb.getMapWeekly(mapId),
     readDismissed(mapId),
     map.archivedAt ? null : wikiStructureState(mapId),
+    doneTicket(mapId, SHOWCASE_DRAFT_TAG, isDone),
+    openTicket(mapId, WIKI_READER_FIX_TAG, isDone),
   ]);
 
   // The repo reads: only when the map names a repo it can reach.
@@ -233,12 +267,12 @@ export async function wikiSetupStatus(mapId: string): Promise<WikiSetupStatus | 
     structure,
     tour: showcase ? { status: showcase.status === 'published' ? 'published' : 'draft' } : null,
     tourTicket: draft?.openTicket ?? null,
-    tourTicketDone: ticketOf(doneTickets(nodes, SHOWCASE_DRAFT_TAG, isDone)[0]),
+    tourTicketDone,
     docDriftSweep: map.docDriftSweep === true,
     weekly: weekly ?? { enabled: false, weekday: 5 },
     readers,
     readersError,
-    readerFixTicket: ticketOf(openTickets(nodes, WIKI_READER_FIX_TAG, isDone)[0]),
+    readerFixTicket,
     dismissed,
   });
   return { mapId, mapName: map.name, ...steps, aiModel, weekly: weekly ?? { enabled: false, weekday: 5 }, gap, readers };
@@ -312,9 +346,8 @@ export function readerFixBrief(ctx: { mapId: string; mapName: string; hits: Wiki
  * ticket comes back as it is (`created: false`); nothing to fix → no ticket.
  */
 export async function fileReaderFix(mapId: string, userId: string | null): Promise<{ node: CoreNode | null; created: boolean; hits: WikiCitationHit[]; message: string }> {
-  const data = await mapDb.getMap(mapId);
-  if (!data) throw new WikiSetupError(404, 'NOT_FOUND', `Map ${mapId} not found`);
-  const { map, nodes } = data;
+  const map = await mapDb.getMapSettings(mapId);
+  if (!map) throw new WikiSetupError(404, 'NOT_FOUND', `Map ${mapId} not found`);
   if (!map.githubRepoOwner || !map.githubRepoName) throw new WikiSetupError(409, 'NO_REPO', 'This map has no repository connected');
   if (!map.fleetId) throw new WikiSetupError(409, 'NO_FLEET', 'No fleet works this map — rewrite the sections by hand');
   let summary: WikiReaderSummary;
@@ -323,8 +356,8 @@ export async function fileReaderFix(mapId: string, userId: string | null): Promi
   } catch (err) {
     throw new WikiSetupError(502, 'REPO_UNREADABLE', `Could not read the repository: ${errorText(err)}`);
   }
-  const open = openTickets(nodes, WIKI_READER_FIX_TAG, buildIsDonePredicate(map.statusWorkflow ?? []))[0];
-  if (open) return { node: open, created: false, hits: summary.hits, message: `A fix is under way: “${open.text}”.` };
+  const open = await openTicket(mapId, WIKI_READER_FIX_TAG, buildIsDonePredicate(map.statusWorkflow ?? []));
+  if (open) return { node: await nodeDb.getNode(open.id), created: false, hits: summary.hits, message: `A fix is under way: “${open.text}”.` };
   if (summary.hits.length === 0) return { node: null, created: false, hits: [], message: 'No doc or tour section cites a file hidden from readers — nothing to fix.' };
   if (!map.rootNodeId) throw new WikiSetupError(409, 'NO_ROOT', 'The map has no root node to put the ticket under');
   const reporter = userId ?? map.createdBy;

@@ -125,7 +125,14 @@ function expand(glob: string): string[] {
   return m[1].split(',').flatMap((alt) => expand(head + alt + tail));
 }
 
-const matches = (path: string, glob: string) => expand(glob).some((g) => pathMatches(path, g));
+/** `expand`, once per glob: a repo's every path is asked against the same few. */
+const expanded = new Map<string, string[]>();
+
+function matches(path: string, glob: string): boolean {
+  let globs = expanded.get(glob);
+  if (!globs) expanded.set(glob, (globs = expand(glob)));
+  return globs.some((g) => pathMatches(path, g));
+}
 
 /**
  * Where the glob catches the path: the folder it sits in (`deploy/`) when

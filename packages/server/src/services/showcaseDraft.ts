@@ -119,20 +119,13 @@ export function showcaseDraftBrief(ctx: {
   ].join('\n');
 }
 
-/** The map's draft tickets that are not done yet, newest first. */
-function openDraftTickets(nodes: CoreNode[], isDone: (s: string | null) => boolean): CoreNode[] {
-  return nodes
-    .filter((n) => !n.deletedAt && n.tags.includes(SHOWCASE_DRAFT_TAG) && !isDone(n.status) && n.status !== 'cancelled')
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
-
 /** Can this map draft a showcase, and why not. Null = no such map. */
 export async function showcaseDraftReadiness(mapId: string): Promise<ShowcaseDraftReadiness | null> {
-  const data = await mapDb.getMap(mapId);
-  if (!data) return null;
-  const { map, nodes } = data;
-  const showcase = await showcaseDb.getShowcase(mapId);
-  const open = openDraftTickets(nodes, buildIsDonePredicate(map.statusWorkflow ?? []))[0] ?? null;
+  const map = await mapDb.getMapSettings(mapId);
+  if (!map) return null;
+  const isDone = buildIsDonePredicate(map.statusWorkflow ?? []);
+  const [showcase, tickets] = await Promise.all([showcaseDb.getShowcase(mapId), nodeDb.listTicketsByTag(mapId, SHOWCASE_DRAFT_TAG)]);
+  const open = tickets.find((n) => !isDone(n.status) && n.status !== 'cancelled') ?? null;
   const base = {
     defaultAudience: showcase?.audiences[0]?.label?.trim() || SHOWCASE_DEFAULT_AUDIENCE,
     openTicket: open ? { id: open.id, text: open.text, status: open.status } : null,

@@ -9,6 +9,8 @@
  *     whose setup checklist is closed, and a Gitea map with a fleet;
  *   - the scan finds `deploy/ship.sh` cited in a doc and in a tour
  *     chapter's "Where this lives"; "File a fix" files one ticket;
+ *   - the scan is reused until a file, the visibility setting or the tour
+ *     changes, and then runs again on the next call;
  *   - admin only: view and edit users get 403.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -37,14 +39,16 @@ vi.mock('../../ai/policy.js', async (importOriginal) => ({
 }));
 
 import { eq } from 'drizzle-orm';
-import { createForgeClient, type ForgeFetch } from '@mindblown/integrations';
+import { createForgeClient, type ForgeClient, type ForgeFetch } from '@mindblown/integrations';
 import { SHOWCASE_DRAFT_TAG, WIKI_READER_FIX_TAG, type WikiSetupStatus, type WikiSetupStep } from '@mindblown/core';
 import { db } from '../../db/connection.js';
-import { fleets, mapPermissions, maps, nodes, users, workspaces } from '../../db/schema.js';
+import { fleets, mapPermissions, maps, nodes, showcaseDives, users, workspaces } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import * as showcaseDb from '../../db/showcase.js';
 import { wikiSetupRoutes } from '../wikiSetup.js';
-import { _resetRepoDocsCacheForTests } from '../../services/repoDocs.js';
+import { _resetRepoDocsCacheForTests, forgetRepoTree } from '../../services/repoDocs.js';
+import { saveReaderVisibility } from '../../services/readerVisibility.js';
+import { scanReaderCitations } from '../../services/wikiSetup.js';
 
 const FILES: Record<string, string> = {
   'README.md': '# Sonarpipe\n\nA sonar signal pipeline.\n\n## Usage\n\nRun `sonarpipe ingest`.',
@@ -101,8 +105,8 @@ async function makeMap(fields: Partial<typeof maps.$inferInsert> = {}): Promise<
 
 let transport: ReturnType<typeof giteaTransport>;
 
-function connectGitea() {
-  transport = giteaTransport('dan', 'sonarpipe', FILES);
+function connectGitea(files: Record<string, string> = FILES) {
+  transport = giteaTransport('dan', 'sonarpipe', files);
   const forge = createForgeClient({ kind: 'gitea', apiBaseUrl: 'https://excelsior.example', token: 't' }, transport.fetch);
   forgeState.ctx = { forge, owner: 'dan', repo: 'sonarpipe' };
   forgeState.kind = 'gitea';
@@ -243,6 +247,99 @@ describe('what readers see: the hidden-path scan', () => {
     const s = await status(await buildApp(), mapId);
     expect(s.readers!.hits).toEqual([]);
     expect(step(s, 'readers').state).toBe('done');
+  });
+});
+
+describe('the scan is reused while its inputs are the same', () => {
+  const repo = { githubRepoOwner: 'dan', githubRepoName: 'sonarpipe' };
+  let files: Record<string, string>;
+  let mapId: string;
+  let app: FastifyInstance;
+  beforeEach(async () => {
+    files = { ...FILES };
+    connectGitea(files);
+    mapId = await makeMap({ ...repo, fleetId: ids.fleet });
+    app = await buildApp();
+  });
+  /** A merge landed: the webhook drops the cached tree. */
+  const push = (path: string, text: string) => {
+    files[path] = text;
+    forgetRepoTree(mapId);
+  };
+  const cited = async () => (await status(app, mapId)).readers!.hits.map((h) => `${h.title}: ${h.paths.join(', ')}`);
+  const OPS = 'docs/operations.md: deploy/ship.sh';
+
+  it('nothing changed: the same scan, also after the tree was read again', async () => {
+    const first = await scanReaderCitations(mapId);
+    expect(await scanReaderCitations(mapId)).toBe(first);
+    forgetRepoTree(mapId);
+    expect(await scanReaderCitations(mapId)).toBe(first);
+  });
+
+  it('a changed page: scanned again', async () => {
+    expect(await cited()).toEqual([OPS]);
+    push('docs/guide.md', '# Guide\n\nNow see `deploy/README.md`.');
+    expect(await cited()).toEqual(['docs/guide.md: deploy/README.md', OPS]);
+    push('docs/operations.md', '# Operations\n\nReleases go out weekly.');
+    expect(await cited()).toEqual(['docs/guide.md: deploy/README.md']);
+  });
+
+  it('a file a page names now holds an internal host: scanned again', async () => {
+    expect(await cited()).toEqual([OPS]);
+    push('src/pipeline.ts', '// The API runs on 10.0.20.167.\n');
+    expect(await cited()).toEqual(['docs/guide.md: src/pipeline.ts', OPS]);
+  });
+
+  it('a changed visibility setting: scanned again, each time it changes', async () => {
+    expect(await cited()).toEqual([OPS]);
+    await saveReaderVisibility(mapId, { hidden: ['src/**'], shown: [], hideFlagged: true });
+    expect(await cited()).toEqual(['docs/guide.md: src/pipeline.ts']);
+    await saveReaderVisibility(mapId, null);
+    expect(await cited()).toEqual([OPS]);
+  });
+
+  it('a changed tour text, and a dive when it is published: scanned again', async () => {
+    const sc = await showcaseDb.upsertShowcase(mapId, { status: 'draft' });
+    const chapter = await showcaseDb.insertChapter(sc.id, { title: 'How it ships', body: 'One script away.', position: 0 });
+    expect(await cited()).toEqual([OPS]);
+    await showcaseDb.updateChapter(chapter.id, { body: 'Run `deploy/ship.sh`.' });
+    expect(await cited()).toEqual([OPS, 'How it ships: deploy/ship.sh']);
+    await showcaseDb.updateChapter(chapter.id, { body: 'One script away.' });
+    const [dive] = await db.insert(showcaseDives).values({ chapterId: chapter.id, title: 'The box', body: 'See `deploy/README.md`.', state: 'draft' }).returning();
+    expect(await cited()).toEqual([OPS]);
+    await db.update(showcaseDives).set({ state: 'published' }).where(eq(showcaseDives.id, dive.id));
+    expect(await cited()).toEqual([OPS, 'The box: deploy/README.md']);
+  });
+
+  it('a page that could not be read counts as hidden for that answer only', async () => {
+    const forge = (forgeState.ctx as { forge: ForgeClient }).forge;
+    const read = forge.getBlob.bind(forge);
+    const broken = vi.spyOn(forge, 'getBlob').mockImplementation(async (o, r, s) => {
+      if (s === sha(FILES['docs/operations.md'])) throw new Error('forge is down');
+      return read(o, r, s);
+    });
+    expect(await cited()).toEqual([]);
+    broken.mockRestore();
+    expect(await cited()).toEqual([OPS]);
+  });
+
+  it('two maps on one repo, each with its own setting: neither gets the other\'s scan', async () => {
+    const other = await makeMap({ ...repo, readerVisibility: { hidden: ['src/**'], shown: [], hideFlagged: true } });
+    for (let i = 0; i < 2; i++) {
+      expect((await scanReaderCitations(mapId)).hits.map((h) => h.id)).toEqual(['docs/operations.md']);
+      expect((await scanReaderCitations(other)).hits.map((h) => h.id)).toEqual(['docs/guide.md']);
+    }
+  });
+
+  it('the fix ticket is read on every call: open is under way, cancelled or in the trash is not', async () => {
+    const underWay = async () => step(await status(app, mapId), 'readers').underWay;
+    expect(await underWay()).toBeNull();
+    const [t] = await db.insert(nodes).values({ mapId, text: 'Fix', createdBy: ids.owner, tags: ['x', WIKI_READER_FIX_TAG], status: 'todo' }).returning();
+    expect(await underWay()).toEqual({ id: t.id, text: 'Fix', status: 'todo' });
+    await db.update(nodes).set({ status: 'cancelled' }).where(eq(nodes.id, t.id));
+    expect(await underWay()).toBeNull();
+    await db.update(nodes).set({ status: 'todo', deletedAt: new Date() }).where(eq(nodes.id, t.id));
+    expect(await underWay()).toBeNull();
   });
 });
 

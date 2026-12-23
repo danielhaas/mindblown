@@ -1230,6 +1230,17 @@ export async function listProposedNodes(mapIds: string[]): Promise<CoreNode[]> {
   return rows.map((r) => dbNodeToCore(r as unknown as Record<string, unknown>));
 }
 
+export type TaggedTicket = Pick<CoreNode, 'id' | 'text' | 'status'>;
+
+/** The map's live nodes with this tag, newest first — without loading the map. */
+export async function listTicketsByTag(mapId: string, tag: string): Promise<TaggedTicket[]> {
+  return db
+    .select({ id: nodes.id, text: nodes.text, status: nodes.status })
+    .from(nodes)
+    .where(and(eq(nodes.mapId, mapId), notDeleted, sql`${nodes.tags} @> ${JSON.stringify([tag])}::jsonb`))
+    .orderBy(desc(nodes.createdAt));
+}
+
 /**
  * Finished tickets that may owe their reporter a check (services/reporterCheck.ts):
  * reported on a forge, let through by a person (the approval gate), finished

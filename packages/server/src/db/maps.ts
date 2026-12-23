@@ -82,6 +82,12 @@ export async function getStatusWorkflow(mapId: string): Promise<StatusDef[] | nu
   return (row.statusWorkflow as StatusDef[]) ?? [];
 }
 
+/** The map as `getMap` has it, without loading its nodes; null = no such map. */
+export async function getMapSettings(mapId: string): Promise<MindMap | null> {
+  const [row] = await db.select().from(maps).where(eq(maps.id, mapId));
+  return row ? dbMapToCore(row as unknown as Record<string, unknown>) : null;
+}
+
 // ── Get (with all nodes) ───────────────────────────────────────────
 
 /**
