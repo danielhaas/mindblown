@@ -63,7 +63,8 @@ export function fakeTransport(): FakeTransport {
       status: next.status,
       ok: next.status >= 200 && next.status < 300,
       headers: new Headers(next.headers ?? {}),
-      json: async () => (typeof next.body === 'string' ? JSON.parse(next.body) : next.body),
+      // As fetch does: an empty body is no JSON.
+      json: async () => JSON.parse(text),
       text: async () => text,
     };
     return res;

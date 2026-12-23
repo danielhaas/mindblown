@@ -43,7 +43,7 @@ function forgeDouble(kind: ForgeKind, owner: string, repo: string, routes: Recor
     const h = routes[`${init.method} ${path}`];
     const res = h ? h(body) : { status: 404, body: { message: 'not found' } };
     const text = res.body === undefined ? '' : JSON.stringify(res.body);
-    return { status: res.status, ok: res.status >= 200 && res.status < 300, headers: { get: () => null }, json: async () => JSON.parse(text || 'null'), text: async () => text };
+    return { status: res.status, ok: res.status >= 200 && res.status < 300, headers: { get: () => null }, json: async () => JSON.parse(text), text: async () => text };
   };
   const forge = createForgeClient({ kind, apiBaseUrl: kind === 'gitea' ? 'https://git.example' : undefined, token: 't' }, fetchImpl);
   vi.mocked(getGitHubContextForMap).mockResolvedValue({ owner, repo, token: 't', forge });

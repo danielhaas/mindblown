@@ -151,6 +151,22 @@ export async function listWaitingDocChanges(mapId: string, userId: string, now: 
   return out;
 }
 
+/**
+ * Wiki edits on every map whose PR is merged (or closed) on the forge already
+ * stop waiting, also when no editor has the wiki open. Called on a timer (index.ts).
+ */
+export async function settleLandedEdits(now: Date = new Date()): Promise<number> {
+  let settled = 0;
+  for (const c of await docChangesDb.listPendingEdits()) {
+    if (!c.pr) continue;
+    const s = await prState(c.mapId, c.pr.number, now.getTime());
+    if (s.state === 'open') continue;
+    await settle(c.mapId, c.pr.number, s, now);
+    settled++;
+  }
+  return settled;
+}
+
 /** The page as a waiting wiki edit leaves it, read from the edit's own commit. The caller checked edit on the map. */
 export async function readWaitingDocText(mapId: string, changeId: string): Promise<WaitingDocText | DocPrError> {
   const change = (await docChangesDb.listPendingEdits(mapId)).find((c) => c.id === changeId);

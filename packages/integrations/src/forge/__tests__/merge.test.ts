@@ -178,13 +178,19 @@ describe('GiteaForge — a person merges', () => {
     expect(await forge.getRepoMergeSettings('dan', 'r')).toEqual({ defaultBranch: 'main', defaultMethod: 'rebase' });
   });
 
-  it('merges with POST Do + head_commit_id', async () => {
+  it('merges with POST Do + head_commit_id (empty 200)', async () => {
     const { t, forge } = make();
-    t.respond({ status: 200, body: null });
+    t.respond({ status: 200 });
     await forge.mergePullRequest('dan', 'r', 4, { method: 'merge', headSha: 'abc' });
     expect(t.calls[0].method).toBe('POST');
     expect(t.calls[0].url).toBe('https://git.example/api/v1/repos/dan/r/pulls/4/merge');
     expect(JSON.parse(t.calls[0].body!)).toEqual({ Do: 'merge', head_commit_id: 'abc' });
+  });
+
+  it.each([405, 409])('a refused merge (%i) is a ForgeApiError with what Gitea said', async (status) => {
+    const { t, forge } = make();
+    t.respond({ status, body: { message: 'no' } });
+    await expect(forge.mergePullRequest('dan', 'r', 4, { method: 'merge', headSha: 'abc' })).rejects.toMatchObject({ status, body: '{"message":"no"}' });
   });
 
   it("behind its base: the PR's merge_base is not the base branch's tip", async () => {
