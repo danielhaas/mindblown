@@ -48,9 +48,14 @@ export async function isReader(mapId: string, userId: string): Promise<boolean> 
 export interface ReaderGate {
   /** True: the viewer is a reader — hidden files must not reach them. */
   reader: boolean;
+  /** The map's setting this gate decides by. */
+  setting: ReaderVisibility;
   /** Why readers may not see this path, or null. */
   hiddenReason(path: string): Promise<string | null>;
 }
+
+/** The reason of a file whose text could not be read now: it may pass next time, so no answer built on it is kept. */
+export const UNCHECKED_TEXT = 'its text could not be checked';
 
 /** Scan verdicts by blob key (`owner/repo@sha`); bounded, oldest out first. */
 const scans = new Map<string, string | null>();
@@ -74,6 +79,7 @@ export async function readerGate(
   const [reader, { setting }] = await Promise.all([viewer ? isReader(mapId, viewer) : true, getReaderVisibility(mapId)]);
   return {
     reader,
+    setting,
     async hiddenReason(path) {
       // Path rules first: no blob read for a file a glob already hides.
       if (readerHiddenByPath(path, setting)) return readerHiddenReason(path, setting);
@@ -87,7 +93,7 @@ export async function readerGate(
           flagged = readerScanReason(await doc.text(path));
         } catch {
           // Unread is unchecked: hide it from readers this time, ask again next time.
-          return readerHiddenReason(path, setting, 'its text could not be checked');
+          return readerHiddenReason(path, setting, UNCHECKED_TEXT);
         }
         scans.set(key, flagged);
         while (scans.size > SCANS_MAX) scans.delete(scans.keys().next().value!);
