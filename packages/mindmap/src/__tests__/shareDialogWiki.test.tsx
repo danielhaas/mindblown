@@ -30,6 +30,7 @@ const ready: WikiSetupInput = {
   gap: { pages: [], toWrite: [] },
   gapError: null,
   docsFillTicket: null,
+  structure: { topics: 1, startHere: 1, pages: 3, waits: false },
   tour: { status: 'published' },
   tourTicket: null,
   tourTicketDone: null,

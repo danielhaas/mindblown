@@ -4,7 +4,7 @@
  * possible (why), and the tool or click that finishes it — so an agent
  * can walk the owner through rolling the wiki out, like
  * project_setup_status for a new project. file_wiki_reader_fix is the
- * card's "File a fix" (step 8).
+ * card's "File a fix".
  */
 import { z } from 'zod';
 import type { WikiSetupAction, WikiSetupStatus, WikiSetupStep } from '@mindblown/core';
@@ -15,6 +15,8 @@ const HOW: Record<WikiSetupAction, string> = {
   'connect-repo': 'connect_forge_repo (or connect_github_repo); the person can also connect it on the map: account menu → GitHub integration.',
   'ai-policy': "update_map(aiPolicy: 'any' or 'local') — the person decides which model may read the map's content.",
   'fill-docs': 'fill_docs(start: true) — a ticket for the fleet; the pages merge on their own when the check passes.',
+  'propose-structure': 'propose_wiki_structure — the AI proposes topics and "Start here" pages; a person approves them in the Wiki tab.',
+  'review-structure': 'A person reviews the proposal in the Wiki tab (More > Edit topics) and clicks Approve — never approve it for them.',
   'draft-tour': 'draft_showcase — a ticket for the fleet; the draft is imported when its PR merges.',
   'import-tour': 'import_showcase_draft — the draft ticket is done but its file was never imported; this reads it from the default branch now.',
   'open-tour': 'The owner reviews the draft in the Wiki tab (Tours) and clicks Publish — never publish it for them.',
@@ -51,7 +53,7 @@ export function wikiSetupText(w: WikiSetupStatus): string {
 export const wikiSetupStatusTool = defineTool({
   name: 'wiki_setup_status',
   description:
-    "The Wiki setup card of a map (map admins): what is still open before the map's wiki is ready for readers — 1. repository connected (GitHub App or Gitea), 2. AI on for the map (and which model answers; local = slower), 3. docs filled (the gap check of the six reference pages), 4. tour drafted, 5. tour published (always the owner's click), 6. weekly docs check on, 7. weekly \"what changed\" mail on, 8. what readers see (files hidden from readers by reason, and every doc, tour chapter or published dive that cites a hidden file). Each step is done [x], open [ ] or not possible [-] with why, the ticket under way if any, and the tool that finishes it. Steps the owner dismissed do not count. Use it to walk an owner through rolling the wiki out, one step at a time.",
+    "The Wiki setup card of a map (map admins): what is still open before the map's wiki is ready for readers — 1. repository connected (GitHub App or Gitea), 2. AI on for the map (and which model answers; local = slower), 3. docs filled (the gap check of the six reference pages), 4. structure (topics and \"Start here\" pages; not on an archived map), 5. tour drafted, 6. tour published (always the owner's click), 7. weekly docs check on, 8. weekly \"what changed\" mail on, 9. what readers see (files hidden from readers by reason, and every doc, tour chapter or published dive that cites a hidden file). Each step is done [x], open [ ] or not possible [-] with why, the ticket under way if any, and the tool that finishes it. Steps the owner dismissed do not count. Use it to walk an owner through rolling the wiki out, one step at a time.",
   schema: {
     mapId: z.string().describe('The map ID'),
   },

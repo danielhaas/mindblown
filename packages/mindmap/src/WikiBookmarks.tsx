@@ -37,6 +37,8 @@ export interface WikiBookmarksApi {
   remove: (bookmark: WikiBookmark) => void;
   /** Rename and/or move one (the team list: editors). */
   update: (bookmark: WikiBookmark, patch: { label?: string; position?: number }) => void;
+  /** Read the lists again: something else pinned pages. */
+  reload: () => Promise<void>;
 }
 
 const sameTarget = (b: WikiBookmark, docPath: string, headingId: string | null, scope: Scope = 'mine') =>
@@ -142,7 +144,14 @@ export function useWikiBookmarks(mapId: string | null): WikiBookmarksApi {
     );
   }, []);
 
-  return useMemo(() => ({ bookmarks, find, toggle, remove, update }), [bookmarks, find, toggle, remove, update]);
+  const reload = useCallback(async () => {
+    const forMap = mapRef.current;
+    if (!forMap) return;
+    const list = await api.listWikiBookmarks(forMap).catch(() => null);
+    if (list && mapRef.current === forMap) setBookmarks(list);
+  }, []);
+
+  return useMemo(() => ({ bookmarks, find, toggle, remove, update, reload }), [bookmarks, find, toggle, remove, update, reload]);
 }
 
 /** The bookmarks, the page on screen and whether the reader may pin for the team — what a heading's star and pin need. */

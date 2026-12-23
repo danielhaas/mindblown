@@ -1503,6 +1503,8 @@ export const wikiTopicSuggestions = pgTable('wiki_topic_suggestions', {
   id: uuid('id').notNull().defaultRandom(),
   topics: jsonb('topics').notNull(),
   pages: jsonb('pages').notNull(),
+  // The proposed "Start here" pages: [{ path, reason }].
+  startHere: jsonb('start_here').notNull().default([]),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

@@ -34,6 +34,7 @@ function status(over: Partial<Parameters<typeof wikiSetupSteps>[0]> = {}): WikiS
     gap: null,
     gapError: 'forge down',
     docsFillTicket: { id: 'n-fill', text: 'Fill the docs', status: 'in_progress' },
+    structure: { topics: 3, startHere: 2, pages: 6, waits: false },
     tour: { status: 'draft' as const },
     tourTicket: null,
     tourTicketDone: null,
@@ -59,15 +60,15 @@ describe('wiki_setup_status', () => {
     const getWikiSetup = vi.fn(async () => status());
     const out = await wikiSetupStatusTool.handler({ getWikiSetup } as unknown as ToolBackend, { mapId: 'm1' });
     expect(getWikiSetup).toHaveBeenCalledWith('m1');
-    expect(out).toContain('Wiki setup of "Sonarpipe": 3/7 wanted steps done.');
+    expect(out).toContain('Wiki setup of "Sonarpipe": 4/8 wanted steps done.');
     expect(out).toContain('1. [x] Repository connected — dan/sonarpipe on Gitea.');
     expect(out).toContain('2. [x] AI on for this map — Answers come from the local model qwen3-coder — slower answers');
     expect(out).toContain('3. [ ] Docs filled — The docs could not be read: forge down');
-    expect(out).toContain('5. [ ] Tour published — The draft waits for your review');
+    expect(out).toContain('6. [ ] Tour published — The draft waits for your review');
     expect(out).toContain("How: The owner reviews the draft in the Wiki tab (Tours) and clicks Publish — never publish it for them.");
     expect(out).toContain('How: update_map(docDriftSweep: true).');
     // Dismissed: shown as such, no How.
-    expect(out).toMatch(/7\. \[ \] Weekly "what changed" mail on \(dismissed by the owner\) — [^\n]*\n8\./);
+    expect(out).toMatch(/8\. \[ \] Weekly "what changed" mail on \(dismissed by the owner\) — [^\n]*\n9\./);
     expect(out).toContain('How: file_wiki_reader_fix');
     expect(out).toContain('Hidden from readers: deploy/ (2), matches **/.env{,.*} (1).');
     expect(out).toContain('- Doc docs/operations.md cites deploy/ship.sh');
@@ -93,7 +94,7 @@ describe('wiki_setup_status', () => {
       readers: { ...readers, hits: [] },
     });
     const out3 = await wikiSetupStatusTool.handler({ getWikiSetup: async () => ready } as unknown as ToolBackend, { mapId: 'm1' });
-    expect(out3).toContain('7/7 wanted steps done — Wiki ready ✓');
+    expect(out3).toContain('8/8 wanted steps done — Wiki ready ✓');
     expect(out3).not.toContain('Next:');
   });
 });
@@ -102,11 +103,20 @@ describe('wiki_setup_status — a draft ticket done, nothing imported', () => {
   it('"Tour drafted" stays open: the PR merged but the draft was not imported — import_showcase_draft', async () => {
     const lost = status({ tour: null, tourTicketDone: { id: 'n-draft', text: 'Showcase draft', status: 'done' } });
     const out = await wikiSetupStatusTool.handler({ getWikiSetup: async () => lost } as unknown as ToolBackend, { mapId: 'm1' });
-    expect(out).toContain('4. [ ] Tour drafted — PR merged but the draft was not imported (ticket “Showcase draft” is done) — Import now.');
+    expect(out).toContain('5. [ ] Tour drafted — PR merged but the draft was not imported (ticket “Showcase draft” is done) — Import now.');
     expect(out).toContain('How: import_showcase_draft');
     // Imported: done again, whatever the ticket.
     const imported = status({ tourTicketDone: { id: 'n-draft', text: 'Showcase draft', status: 'done' } });
     expect(imported.steps.find((s) => s.id === 'tourDraft')).toMatchObject({ state: 'done', action: null });
+  });
+});
+
+describe('wiki_setup_status — structure', () => {
+  it('names propose_wiki_structure, and leaves the approval to a person', async () => {
+    const text = async (waits: boolean) =>
+      wikiSetupStatusTool.handler({ getWikiSetup: async () => status({ structure: { topics: 0, startHere: 0, pages: 6, waits } }) } as unknown as ToolBackend, { mapId: 'm1' });
+    expect(await text(false)).toMatch(/4\. \[ \] Structure — .*\n   How: propose_wiki_structure/);
+    expect(await text(true)).toMatch(/4\. \[ \] Structure — .*waits for your review\.\n   How: A person reviews .* never approve it for them/);
   });
 });
 

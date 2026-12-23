@@ -1,7 +1,7 @@
 /**
  * The "Wiki" setup card (map admins; core wikiSetup.ts, server
  * services/wikiSetup.ts): which wiki steps are still open on this map —
- * repo, AI, docs filled, tour drafted, tour published, weekly docs check,
+ * repo, AI, docs filled, structure (topics and "Start here"), tour drafted, tour published, weekly docs check,
  * weekly mail, what readers see — each done, open or not possible (why),
  * with one button that finishes it. Every button is an existing action;
  * publishing the tour stays the owner's click in the tour.
@@ -70,7 +70,7 @@ function useWikiSetup(mapId: string | null, enabled: boolean) {
   return { status, setStatus, error, reload };
 }
 
-export function WikiSetupCard({ onOpenTour, compact = false }: { onOpenTour?: () => void; compact?: boolean }) {
+export function WikiSetupCard({ onOpenTour, onReviewStructure, compact = false }: { onOpenTour?: () => void; /** Opens the review of the proposed structure. */ onReviewStructure?: () => void; compact?: boolean }) {
   const mapId = useMindmapStore((s) => s.currentMapId);
   const updateMapSettings = useMindmapStore((s) => s.updateMapSettings);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
@@ -145,6 +145,23 @@ export function WikiSetupCard({ onOpenTour, compact = false }: { onOpenTour?: ()
             {busy === s.id ? 'Checking the docs…' : 'Fill the docs'}
           </button>
         );
+      case 'propose-structure':
+        return onReviewStructure ? (
+          <button
+            type="button"
+            style={button}
+            disabled={disabled}
+            onClick={() => void run(s.id, async () => {
+              await api.suggestWikiStructure(mapId);
+              onReviewStructure();
+              return null;
+            })}
+          >
+            {busy === s.id ? 'Reading the pages…' : 'Propose a structure'}
+          </button>
+        ) : null;
+      case 'review-structure':
+        return onReviewStructure ? <button type="button" style={button} onClick={onReviewStructure}>Review the proposal</button> : null;
       case 'draft-tour':
         return (
           <button
@@ -271,7 +288,7 @@ export function WikiSetupCard({ onOpenTour, compact = false }: { onOpenTour?: ()
                   <strong style={{ fontWeight: 600, color: '#1e293b' }}>{s.label}</strong>
                   {s.state !== 'done' && (
                     <button type="button" style={{ ...link, marginLeft: 'auto' }} disabled={busy !== null} onClick={() => setDismissed(s.id, true)}>
-                      Not wanted
+                      {s.id === 'structure' ? 'Not now' : 'Not wanted'}
                     </button>
                   )}
                 </div>

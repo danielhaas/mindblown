@@ -13,41 +13,53 @@
  *     start of every page without a topic. The answer is only stored. It
  *     changes the wiki when a person approves it, as they reviewed it.
  *
+ *   - "Propose a structure" (the Wiki setup card): the same suggestion, for
+ *     what the map has none of — topics, "Start here" pages, or both.
+ *
  * New pages are sorted into the topics there are without a click:
  * services/wikiTopicSort.
  *
  * All but the list need edit on the map: the route / chat guard checks it.
  * An editor sees every page, so a suggestion shows them nothing new.
  */
+import { eq } from 'drizzle-orm';
 import {
   buildWiki,
   canHaveWikiTopic,
   cleanWikiTopicName,
+  parseWikiStructureReply,
   parseWikiTopicsReply,
   wikiSidebarPages,
+  wikiStructureMessage,
+  wikiStructurePrompt,
   wikiTopicKey,
   wikiTopicNameProblem,
   wikiTopicsMaxTokens,
   wikiTopicsMessage,
+  WIKI_START_HERE_MAX,
   WIKI_SUGGEST_PAGES_MAX,
   WIKI_TOPICS_MAX,
   WIKI_TOPICS_SYSTEM_PROMPT,
+  type WikiStructureMissing,
   type WikiSuggestPage,
   type WikiTopic,
   type WikiTopicSuggestion,
 } from '@mindblown/core';
 import type { ProposeDocEditInput, ProposeDocEditResult, RepoDocsList } from '@mindblown/tool-kit';
+import { db as pg } from '../db/connection.js';
+import { maps } from '../db/schema.js';
 import * as db from '../db/wikiTopics.js';
 import { resolveProviderForMap, AiPolicyError } from '../ai/policy.js';
 import type { ChatProvider } from '../ai/providers/types.js';
 import { broadcast } from '../ws.js';
 import { isReader } from './readerVisibility.js';
 import { listRepoDocs, proposeRepoDocEdit, readRepoDoc } from './repoDocs.js';
+import { defaultLabel, LABEL_MAX } from './wikiBookmarks.js';
 
 export class WikiTopicError extends Error {
   constructor(
     readonly status: 400 | 404 | 409 | 502 | 503,
-    readonly code: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'EXISTS' | 'NOTHING_TO_SORT' | 'AI_FAILED' | 'AI_UNAVAILABLE',
+    readonly code: 'VALIDATION_ERROR' | 'NOT_FOUND' | 'EXISTS' | 'ARCHIVED' | 'NOTHING_TO_SORT' | 'AI_FAILED' | 'AI_UNAVAILABLE',
     message: string,
   ) {
     super(message);
@@ -77,13 +89,43 @@ export async function listDocsWithTopics(mapId: string, viewer: string | null): 
   return { ...list, docs, topics, ...((await openSuggestion(mapId, docs)) ? { topicSuggestionWaits: true as const } : {}) };
 }
 
-/** The suggestion that waits, without the pages that are gone or have a topic by now; null when nothing is left to decide. */
+/**
+ * The suggestion that waits, without the pages that are gone or have a
+ * topic by now, and without "Start here" once the team has pinned
+ * something; null when nothing is left to decide.
+ */
 export async function openSuggestion(mapId: string, docs: RepoDocsList['docs']): Promise<WikiTopicSuggestion | null> {
   const s = await db.getSuggestion(mapId);
   if (!s) return null;
   const open = new Set(docs.filter((d) => !d.topicId).map((d) => d.path));
   const pages = s.pages.filter((p) => open.has(p.path));
-  return pages.length > 0 ? { ...s, pages } : null;
+  const there = new Map(docs.map((d) => [d.path, d]));
+  const startHere = s.startHere.length > 0 && (await db.countStartHere(mapId)) === 0
+    ? s.startHere.flatMap(({ path, reason }) => {
+        const doc = there.get(path);
+        return doc ? [{ path, reason, ...(doc.readerHidden ? { readerHidden: doc.readerHidden } : {}) }] : [];
+      })
+    : [];
+  return pages.length > 0 || startHere.length > 0 ? { ...s, pages, startHere } : null;
+}
+
+/** Whether a suggestion that waits already proposes everything the map has none of. */
+const proposesMissing = (s: WikiTopicSuggestion | null, missing: WikiStructureMissing): boolean =>
+  s !== null && (!missing.topics || s.pages.some((p) => p.topic !== null)) && (!missing.startHere || s.startHere.length > 0);
+
+/** What the setup card's "Structure" step is decided by. `pages: null` = the repository could not be read. */
+export async function wikiStructureState(mapId: string): Promise<{ topics: number; startHere: number; pages: number | null; waits: boolean }> {
+  const [topics, startHere, byPath, docs] = await Promise.all([
+    db.listTopics(mapId),
+    db.countStartHere(mapId),
+    db.pageTopics(mapId),
+    listRepoDocs(mapId).then((l) => l.docs, () => null),
+  ]);
+  if (!docs) return { topics: topics.length, startHere, pages: null, waits: false };
+  const missing = { topics: topics.length === 0, startHere: startHere === 0 };
+  const waiting = missing.topics || missing.startHere ? await openSuggestion(mapId, docs.map((d) => ({ ...d, topicId: byPath.get(d.path)?.topicId ?? undefined }))) : null;
+  const pages = wikiSidebarPages(buildWiki(docs.filter((d) => canHaveWikiTopic(d.path)).map((d) => ({ path: d.path, text: null })))).length;
+  return { topics: topics.length, startHere, pages, waits: proposesMissing(waiting, missing) };
 }
 
 // ── The topic list ────────────────────────────────────────────────
@@ -189,18 +231,24 @@ export async function proposeDocWithTopic(mapId: string, input: ProposeDocEditIn
 
 const AI_TIMEOUT_MS = 120_000;
 const READS_AT_ONCE = 6;
+/** Room in the answer for the "Start here" pages and their reasons. */
+const START_HERE_TOKENS = 600;
 
 /** `interactive`: a person waits for the answer. */
-export async function askForTopics(provider: ChatProvider, topics: readonly string[], pages: readonly WikiSuggestPage[], interactive: boolean): Promise<string> {
+export function askForTopics(provider: ChatProvider, topics: readonly string[], pages: readonly WikiSuggestPage[], interactive: boolean): Promise<string> {
+  return ask(provider, WIKI_TOPICS_SYSTEM_PROMPT, wikiTopicsMessage(topics, pages), wikiTopicsMaxTokens(pages.length), interactive);
+}
+
+async function ask(provider: ChatProvider, systemPrompt: string, text: string, maxTokens: number, interactive: boolean): Promise<string> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), AI_TIMEOUT_MS);
   try {
     return await provider.complete({
-      systemPrompt: WIKI_TOPICS_SYSTEM_PROMPT,
-      parts: [{ text: wikiTopicsMessage(topics, pages) }],
+      systemPrompt,
+      parts: [{ text }],
       format: 'json',
       temperature: 0,
-      maxTokens: wikiTopicsMaxTokens(pages.length),
+      maxTokens,
       signal: abort.signal,
       ...(interactive ? { interactive } : {}),
     });
@@ -209,18 +257,18 @@ export async function askForTopics(provider: ChatProvider, topics: readonly stri
   }
 }
 
-/** Ask the map's AI and store what it proposes, in place of an earlier suggestion. Changes no topic. */
-export async function suggestWikiTopics(mapId: string, userId: string):Promise<WikiTopicSuggestion | null> {
-  let provider: ChatProvider;
+async function providerOf(mapId: string): Promise<ChatProvider> {
   try {
-    // First, so that no page is read on a map whose policy forbids AI.
-    provider = await resolveProviderForMap(mapId);
+    return await resolveProviderForMap(mapId);
   } catch (err) {
     if (err instanceof AiPolicyError) throw err;
     throw new WikiTopicError(503, 'AI_UNAVAILABLE', 'No AI is set up on this server. You can still sort the pages by hand.');
   }
-  const list = await listDocsWithTopics(mapId, userId);
-  const readable = list.docs.filter((d) => canHaveWikiTopic(d.path));
+}
+
+/** The pages of the sidebar in its order, with the same titles, except those in `skip`. */
+async function pagesToAsk(mapId: string, userId: string, docs: RepoDocsList['docs'], skip: ReadonlySet<string>): Promise<WikiSuggestPage[]> {
+  const readable = docs.filter((d) => canHaveWikiTopic(d.path));
   const texts = new Map<string, string | null>();
   for (let i = 0; i < readable.length; i += READS_AT_ONCE) {
     await Promise.all(
@@ -229,25 +277,65 @@ export async function suggestWikiTopics(mapId: string, userId: string):Promise<W
       }),
     );
   }
-  const sorted = new Set(list.docs.filter((d) => d.topicId).map((d) => d.path));
-  // What the sidebar would list as "Not sorted yet", with the same titles.
-  const pages = wikiSidebarPages(buildWiki(readable.map((d) => ({ path: d.path, text: texts.get(d.path) ?? null }))))
-    .filter((p) => !sorted.has(p.path))
+  return wikiSidebarPages(buildWiki(readable.map((d) => ({ path: d.path, text: texts.get(d.path) ?? null }))))
+    .filter((p) => !skip.has(p.path))
     .slice(0, WIKI_SUGGEST_PAGES_MAX)
     .map((p) => ({ ...p, text: texts.get(p.path) ?? null }));
+}
+
+const noAnswer = (mapId: string, err: unknown) => {
+  console.warn(`[wiki] topic suggestion for map ${mapId} failed:`, err instanceof Error ? err.message : err);
+  return new WikiTopicError(502, 'AI_FAILED', 'The AI did not answer. Try again later, or sort the pages by hand.');
+};
+const unusable = () => new WikiTopicError(502, 'AI_FAILED', 'The AI gave no usable answer. Try again, or sort the pages by hand.');
+
+/** Ask the map's AI for a topic per unsorted page and store it, in place of topics suggested earlier. Changes no topic. */
+export async function suggestWikiTopics(mapId: string, userId: string): Promise<WikiTopicSuggestion | null> {
+  // First, so that no page is read on a map whose policy forbids AI.
+  const provider = await providerOf(mapId);
+  const list = await listDocsWithTopics(mapId, userId);
+  const pages = await pagesToAsk(mapId, userId, list.docs, new Set(list.docs.filter((d) => d.topicId).map((d) => d.path)));
   if (pages.length === 0) throw new WikiTopicError(409, 'NOTHING_TO_SORT', 'Every page already has a topic.');
 
   const topics = (list.topics ?? []).map((t) => t.name);
-  let raw: string;
-  try {
-    raw = await askForTopics(provider, topics, pages, true);
-  } catch (err) {
-    console.warn(`[wiki] topic suggestion for map ${mapId} failed:`, err instanceof Error ? err.message : err);
-    throw new WikiTopicError(502, 'AI_FAILED', 'The AI did not answer. Try again later, or sort the pages by hand.');
-  }
+  const raw = await askForTopics(provider, topics, pages, true).catch((err) => {
+    throw noAnswer(mapId, err);
+  });
   const reply = parseWikiTopicsReply(raw, topics, pages.map((p) => p.path));
-  if (!reply) throw new WikiTopicError(502, 'AI_FAILED', 'The AI gave no usable answer. Try again, or sort the pages by hand.');
-  await db.saveSuggestion(mapId, reply);
+  if (!reply) throw unusable();
+  // "Start here" pages that wait were not asked about: they still wait.
+  await db.saveSuggestion(mapId, { ...reply, startHere: (await getWikiTopicSuggestion(mapId, userId))?.startHere ?? [] });
+  changed(mapId);
+  return getWikiTopicSuggestion(mapId, userId);
+}
+
+/**
+ * "Propose a structure": ask the map's AI for what the map has none of —
+ * topics with their pages, "Start here" pages, or both — and store it for
+ * a person to approve. A proposal that already waits comes back as it is.
+ */
+export async function suggestWikiStructure(mapId: string, userId: string): Promise<WikiTopicSuggestion | null> {
+  const [map] = await pg.select({ name: maps.name, description: maps.description, archivedAt: maps.archivedAt }).from(maps).where(eq(maps.id, mapId));
+  if (!map) throw new WikiTopicError(404, 'NOT_FOUND', `Map ${mapId} not found`);
+  if (map.archivedAt) throw new WikiTopicError(409, 'ARCHIVED', 'This map is archived.');
+  const provider = await providerOf(mapId);
+  const [topics, pinned] = await Promise.all([db.listTopics(mapId), db.countStartHere(mapId)]);
+  const missing = { topics: topics.length === 0, startHere: pinned === 0 };
+  if (!missing.topics && !missing.startHere) throw new WikiTopicError(409, 'NOTHING_TO_SORT', 'The wiki already has topics and "Start here" pages.');
+  const { docs } = await listDocsWithTopics(mapId, userId);
+  const waiting = await openSuggestion(mapId, docs);
+  if (proposesMissing(waiting, missing)) return waiting;
+
+  const pages = await pagesToAsk(mapId, userId, docs, new Set());
+  if (pages.length === 0) throw new WikiTopicError(409, 'NOTHING_TO_SORT', 'The wiki has no pages yet.');
+  const raw = await ask(provider, wikiStructurePrompt(missing), wikiStructureMessage(map, pages), wikiTopicsMaxTokens(pages.length) + START_HERE_TOKENS, true).catch((err) => {
+    throw noAnswer(mapId, err);
+  });
+  const reply = parseWikiStructureReply(raw, missing, pages.map((p) => p.path));
+  if (!reply) throw unusable();
+  // New topics that wait on a map with topics were not asked about: they still wait.
+  const before = missing.topics ? null : await getWikiTopicSuggestion(mapId, userId);
+  await db.saveSuggestion(mapId, before ? { ...reply, topics: before.topics, pages: before.pages } : reply);
   changed(mapId);
   return getWikiTopicSuggestion(mapId, userId);
 }
@@ -258,8 +346,8 @@ export async function getWikiTopicSuggestion(mapId: string, userId: string): Pro
 
 const decided = () => new WikiTopicError(404, 'NOT_FOUND', 'This suggestion no longer waits: someone approved or dropped it, or asked for a new one.');
 
-/** Apply what the person reviewed: their topic names, and the pages they gave a topic (`topic: null` = leave it unsorted). */
-export async function approveWikiTopicSuggestion(mapId: string, userId: string, id: string, input: { topics?: unknown; pages?: unknown }): Promise<WikiTopic[]> {
+/** Apply what the person reviewed: their topic names, the pages they gave a topic (`topic: null` = leave it unsorted), and the paths to pin under "Start here" (none when absent). */
+export async function approveWikiTopicSuggestion(mapId: string, userId: string, id: string, input: { topics?: unknown; pages?: unknown; startHere?: unknown }): Promise<WikiTopic[]> {
   if (!Array.isArray(input.topics) || !Array.isArray(input.pages)) throw invalid('topics (names) and pages ({ path, topic }) are required lists');
   const topics = input.topics.map(topicName);
   const names = new Set(topics.map(wikiTopicKey));
@@ -270,10 +358,19 @@ export async function approveWikiTopicSuggestion(mapId: string, userId: string, 
     if (topic !== null && !names.has(wikiTopicKey(topic))) throw invalid(`"${topic}" is not one of the topics sent along`);
     pages.push({ path: p.path, topic });
   }
+  const pins = input.startHere ?? [];
+  if (!Array.isArray(pins) || pins.some((p) => typeof p !== 'string')) throw invalid('startHere must be a list of page paths');
+  const pinPaths = [...new Set(pins as string[])];
+  if (pinPaths.length > WIKI_START_HERE_MAX) throw invalid(`At most ${WIKI_START_HERE_MAX} pages can be pinned under "Start here" at once`);
   if (!UUID.test(id)) throw decided();
   const { docs } = await listRepoDocs(mapId, userId);
   const there = new Set(docs.map((d) => d.path).filter(canHaveWikiTopic));
-  const ok = await db.applySuggestion(mapId, id, { topics, pages: pages.filter((p) => there.has(p.path)) }, (current, added) => checkNew(added, current));
+  const startHere = await Promise.all(
+    pinPaths
+      .filter((path) => there.has(path))
+      .map(async (docPath) => ({ docPath, label: defaultLabel(await readRepoDoc(mapId, docPath, userId).then((d) => d.text, () => ''), docPath, null).slice(0, LABEL_MAX) })),
+  );
+  const ok = await db.applySuggestion(mapId, id, { topics, pages: pages.filter((p) => there.has(p.path)), startHere, by: userId }, (current, added) => checkNew(added, current));
   if (!ok) throw decided();
   changed(mapId);
   return db.listTopics(mapId);

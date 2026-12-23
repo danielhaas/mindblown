@@ -192,7 +192,7 @@ describe('GET /api/maps/:id/wiki-setup', () => {
     connectGitea();
     const mapId = await makeMap({ githubRepoOwner: 'dan', githubRepoName: 'sonarpipe', fleetId: ids.fleet, setupCompletedAt: new Date('2026-01-01') });
     const s = await status(await buildApp(), mapId);
-    expect(s.steps).toHaveLength(8);
+    expect(s.steps).toHaveLength(9);
     expect(s.ready).toBe(false);
     expect(step(s, 'repo').state).toBe('done');
   });
@@ -282,7 +282,7 @@ describe('dismissed steps', () => {
     const app = await buildApp();
     const bad = await app.inject({ method: 'PUT', url: `/api/maps/${mapId}/wiki-setup/dismissed`, headers: { 'x-user': ids.owner }, payload: { dismissed: ['nope'] } });
     expect(bad.statusCode).toBe(400);
-    const all = ['repo', 'ai', 'docs', 'tourDraft', 'tourPublished', 'docCheck', 'readers'];
+    const all = ['repo', 'ai', 'docs', 'structure', 'tourDraft', 'tourPublished', 'docCheck', 'readers'];
     const ok = await app.inject({ method: 'PUT', url: `/api/maps/${mapId}/wiki-setup/dismissed`, headers: { 'x-user': ids.owner }, payload: { dismissed: all } });
     expect(ok.json()).toEqual({ dismissed: all });
     const s = await status(app, mapId);
