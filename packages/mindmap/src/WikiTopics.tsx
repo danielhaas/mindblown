@@ -11,7 +11,7 @@
  * reads that list again.
  */
 import { useEffect, useRef, useState } from 'react';
-import { cleanWikiTopicName, wikiTopicKey, WIKI_START_TOPICS, WIKI_TOPIC_NAME_MAX, WIKI_UNSORTED, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
+import { cleanWikiTopicName, wikiTopicKey, wikiTopicSharingText, WIKI_START_TOPICS, WIKI_TOPIC_NAME_MAX, WIKI_UNSORTED, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
 import * as api from './api.js';
 
 const INK = '#1e293b';
@@ -71,7 +71,7 @@ const reviewOf = (s: WikiTopicSuggestion): Review => ({
 /** Where the pane reads and writes. */
 export interface TopicStore {
   add(names: string[]): Promise<unknown>;
-  update(topicId: string, patch: { name?: string; position?: number }): Promise<unknown>;
+  update(topicId: string, patch: api.WikiTopicPatch): Promise<unknown>;
   remove(topicId: string): Promise<unknown>;
   suggest(): Promise<WikiTopicSuggestion | null>;
   suggestion(): Promise<WikiTopicSuggestion | null>;
@@ -338,14 +338,19 @@ export function WikiTopicsPane({
       {shared && (
         <p role="note" style={{ fontSize: 13, color: INK, margin: '0 0 12px' }}>
           All maps of {shared.productName} share this list; the page counts are this map's.{' '}
-          {shared.canEdit ? 'A change here shows on every one of them.' : "Only the product's owner can change it. You can sort this map's pages into it."}
+          {shared.canEdit ? 'A change here shows on every one of them.' : "Only the product's owner can change it. You see the topics that are for the whole product or have a page you may see, and can sort this map's pages into them."}
+        </p>
+      )}
+      {topics.some((t) => t.sharing && !t.sharing.forProduct) && (
+        <p style={{ fontSize: 13, color: INK, margin: '0 0 12px' }}>
+          A topic that came from a map is not for the whole product until you tick it. Before that, others see its name only when they may see a page in it, and an AI gets it only when every map it came from allows that AI.
         </p>
       )}
 
       {topics.length > 0 && (
         <ul aria-label="Topics" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {topics.map((t, i) => (
-            <li key={t.id} style={rowStyle}>
+            <li key={t.id} style={{ ...rowStyle, flexWrap: 'wrap' }}>
               <TopicName key={t.name} name={t.name} disabled={busy || !canEditList} onRename={(name) => void run(() => store.update(t.id, { name }))} />
               <span style={{ fontSize: 12, color: MUTED, minWidth: 60 }}>
                 {pageCount(t.id)} {pageCount(t.id) === 1 ? 'page' : 'pages'}
@@ -378,6 +383,24 @@ export function WikiTopicsPane({
                     Delete
                   </button>
                 </>
+              )}
+              {canEditList && t.sharing && (
+                <div style={{ flexBasis: '100%', fontSize: 12, color: MUTED }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: INK, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`${t.name} is for the whole product`}
+                      checked={t.sharing.forProduct}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const forProduct = e.target.checked;
+                        void run(() => store.update(t.id, { forProduct }));
+                      }}
+                    />
+                    For the whole product
+                  </label>
+                  {!t.sharing.forProduct && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>{wikiTopicSharingText(t.sharing)}</span>}
+                </div>
               )}
             </li>
           ))}

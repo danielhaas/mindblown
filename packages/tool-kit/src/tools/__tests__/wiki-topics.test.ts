@@ -106,8 +106,10 @@ describe('wiki topic tools', () => {
     await editWikiTopicsTool.handler(backend, { ...p, action: 'add', name: 'Install' });
     await editWikiTopicsTool.handler(backend, { ...p, action: 'move', topicId: 't1', position: 2 });
     await editWikiTopicsTool.handler(backend, { ...p, action: 'delete', topicId: 't1' });
+    await editWikiTopicsTool.handler(backend, { ...p, action: 'mark', topicId: 't1', forProduct: true });
+    await expect(editWikiTopicsTool.handler(backend, { ...p, action: 'mark', topicId: 't1' })).rejects.toThrow(/needs forProduct/);
     expect(await shareWikiTopicsTool.handler(backend, { productId, on: true })).toContain('1. Install');
-    expect(calls).toEqual([['add', productId, ['Install']], ['update', productId, 't1', { position: 2 }], ['delete', productId, 't1'], ['share', productId, true]]);
+    expect(calls).toEqual([['add', productId, ['Install']], ['update', productId, 't1', { position: 2 }], ['delete', productId, 't1'], ['update', productId, 't1', { forProduct: true }], ['share', productId, true]]);
     await expect(listWikiTopicsTool.handler(backend, {})).rejects.toThrow(/mapId is required/);
   });
 

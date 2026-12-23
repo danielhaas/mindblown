@@ -227,7 +227,7 @@ describe('GET /api/maps/:id/docs', () => {
     const res = await (await buildApp()).inject({ method: 'GET', url: '/api/maps/m1/docs' });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual(list);
-    expect(mocks.listRepoDocs).toHaveBeenCalledWith('m1', 'user-1');
+    expect(mocks.listRepoDocs).toHaveBeenCalledWith('m1', 'user-1', null);
   });
 
   it('refuses a user without view on the map, before any forge read', async () => {

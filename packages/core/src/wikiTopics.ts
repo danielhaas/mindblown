@@ -14,6 +14,35 @@ import { wikiReadsText } from './wiki.js';
 export interface WikiTopic {
   id: string;
   name: string;
+  /** On a product's shared list, for the product's owner only: who gets the name. */
+  sharing?: WikiTopicSharing;
+}
+
+/**
+ * Who gets the name of a topic of a product's shared list. Marked "for the
+ * whole product": everyone who can edit one of its maps, and their AI. Not
+ * marked: the owner, people with a page in it that they may see, and the AI
+ * that every map the name came from allows.
+ */
+export interface WikiTopicSharing {
+  forProduct: boolean;
+  /** The maps the name came from, by name, as far as the owner can open them. */
+  from: string[];
+  /** How many more it came from: the owner can't open them, or they are gone. */
+  fromOthers: number;
+  /** Which AI gets the name now. */
+  ai: 'any' | 'local' | 'none';
+}
+
+/** `sharing` in one line, for the owner. */
+export function wikiTopicSharingText(s: WikiTopicSharing): string {
+  if (s.forProduct) return 'For the whole product: everyone who can edit one of its maps sees the name, and their AI gets it.';
+  const hidden = "you can't open or that no longer exist";
+  const others = s.fromOthers === 0 ? [] : [s.fromOthers === 1 ? `a map ${hidden}s` : `${s.fromOthers} maps ${hidden}`];
+  const from = [...s.from, ...others];
+  const origin = from.length > 0 ? `Came from ${from.join(', ')}` : 'No map is known that it came from';
+  const ai = { any: 'An AI may get the name.', local: 'Only a local AI gets the name.', none: 'No AI gets the name.' }[s.ai];
+  return `${origin}. Others see it only when they may see a page in it. ${ai}`;
 }
 
 /** What waits for a person: topics by name, because a new one has no id yet. */

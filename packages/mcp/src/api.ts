@@ -662,7 +662,7 @@ export async function addProductWikiTopics(productId: string, names: string[]): 
   return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/topics`, { method: 'POST', body: JSON.stringify({ names }) })).topics;
 }
 
-export async function updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]> {
+export async function updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]> {
   return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(input) })).topics;
 }
 
@@ -858,7 +858,7 @@ export async function addWikiTopics(mapId: string, names: string[]): Promise<Wik
   return (await request<{ topics: WikiTopic[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/topics`, { method: 'POST', body: JSON.stringify({ names }) })).topics;
 }
 
-export async function updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]> {
+export async function updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]> {
   return (
     await request<{ topics: WikiTopic[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(input) })
   ).topics;

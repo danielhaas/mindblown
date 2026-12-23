@@ -19,7 +19,7 @@
  */
 
 import { embeddingsUsable, localChatUsable } from './health.js';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import type { AiPolicy } from '@mindblown/core';
 import { isAiPolicy } from '@mindblown/core';
 import { db } from '../db/connection.js';
@@ -147,4 +147,20 @@ export async function assertMapContentMayReach(mapId: string, consumer: AiConsum
   if (policy === 'local' && consumer !== 'local') {
     throw new AiPolicyError('local', "This map's AI policy allows only the local model — its repo code cannot go to this AI.");
   }
+}
+
+/** Of these maps, those whose content may reach the consumer (`assertMapContentMayReach`). A map that is gone allows nothing. */
+export async function mapsThatMayReach(mapIds: Iterable<string>, consumer: AiConsumer): Promise<Set<string>> {
+  const allowed: string[] = [];
+  for (const id of new Set(mapIds)) {
+    try {
+      await assertMapContentMayReach(id, consumer);
+      allowed.push(id);
+    } catch (err) {
+      if (!(err instanceof AiPolicyError)) throw err;
+    }
+  }
+  if (allowed.length === 0) return new Set();
+  const there = await db.select({ id: maps.id }).from(maps).where(inArray(maps.id, allowed));
+  return new Set(there.map((m) => m.id));
 }

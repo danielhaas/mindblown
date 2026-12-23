@@ -1006,8 +1006,9 @@ export {
   wikiStructurePrompt,
   wikiStructureMessage,
   parseWikiStructureReply,
+  wikiTopicSharingText,
 } from './wikiTopics.js';
-export type { WikiTopic, WikiTopicSuggestion, WikiStartHereProposal, WikiStructureMissing, WikiSuggestPage } from './wikiTopics.js';
+export type { WikiTopic, WikiTopicSharing,WikiTopicSuggestion, WikiStartHereProposal, WikiStructureMissing, WikiSuggestPage } from './wikiTopics.js';
 export { indexWiki, searchWiki } from './wikiSearch.js';
 export type { WikiSearchHit, WikiSearchIndex } from './wikiSearch.js';
 // The product wiki: the wikis of all maps of a product as one

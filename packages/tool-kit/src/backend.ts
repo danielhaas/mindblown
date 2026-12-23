@@ -627,7 +627,7 @@ export interface ToolBackend {
   setProductSharedTopics(productId: string, on: boolean): Promise<WikiTopic[]>;
   /** The product's topic list (owner); like the map ones below — `POST/PATCH/DELETE /api/products/:id/wiki/topics`. */
   addProductWikiTopics(productId: string, names: string[]): Promise<WikiTopic[]>;
-  updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]>;
+  updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]>;
   deleteProductWikiTopic(productId: string, topicId: string): Promise<WikiTopic[]>;
   /** Freeze the current projected schedule as a named baseline (#113). */
   freezeBaseline(mapId: string, name?: string): Promise<FrozenBaseline>;
@@ -724,8 +724,8 @@ export interface ToolBackend {
   // ── Wiki topics (edit on the map; read them with listRepoDocs). Each change answers the whole list, in order. ──
   /** Add topics at the end — `POST /api/maps/:id/wiki/topics`. Throws when a name is there already. */
   addWikiTopics(mapId: string, names: string[]): Promise<WikiTopic[]>;
-  /** Rename and/or move (position 1 = first) — `PATCH …/wiki/topics/:topicId`. */
-  updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number }): Promise<WikiTopic[]>;
+  /** Rename, move (position 1 = first) and/or, on a list a product's maps share, mark "for the whole product" — `PATCH …/wiki/topics/:topicId`. */
+  updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]>;
   /** Its pages lose their topic; no page is deleted — `DELETE …/wiki/topics/:topicId`. */
   deleteWikiTopic(mapId: string, topicId: string): Promise<WikiTopic[]>;
   /** One page's topic, null = none — `PUT …/wiki/page-topic`. */
@@ -1073,9 +1073,10 @@ export interface RepoDocsList {
    * `title`: a wiki page's first heading, else its file name; absent for
    * other files, and when it could not be read just now.
    * `topicId`: the page's wiki topic, one of `topics`; absent = not sorted.
+   * Not in `topics`: its name may not go to the AI that asked.
    */
   docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true }[];
-  /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. */
+  /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. Of a list a product's maps share, only the owner gets all. */
   topics?: WikiTopic[];
   /** Set when `topics` is the list all maps of the product share; `canEdit`: the caller owns the product and may change it. */
   sharedTopics?: { productId: string; productName: string; canEdit: boolean };

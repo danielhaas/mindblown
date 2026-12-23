@@ -1478,6 +1478,11 @@ export const wikiTopics = pgTable(
     productId: uuid('product_id').references(() => products.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
     position: integer('position').notNull(),
+    // A product's list only (services/wikiTopicSharing.ts): the owner marked
+    // the topic "for the whole product", and the maps its name came from
+    // (map ids; one that is deleted stays in it).
+    forProduct: boolean('for_product').notNull().default(false),
+    fromMaps: jsonb('from_maps').$type<string[]>().default([]),
   },
   (t) => [index('wiki_topics_map_idx').on(t.mapId, t.position), index('wiki_topics_product_idx').on(t.productId, t.position)],
 );

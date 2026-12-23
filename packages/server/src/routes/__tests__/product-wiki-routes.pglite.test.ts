@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 vi.mock('../../db/connection.js', async () => (await import('../../test/pgliteDb.js')).pgliteConnection());
-const state = vi.hoisted(() => ({ repos: new Map<string, unknown>(), broadcast: vi.fn(), complete: vi.fn() }));
+const state = vi.hoisted(() => ({ repos: new Map<string, unknown>(), broadcast: vi.fn(), complete: vi.fn(), local: vi.fn() }));
 vi.mock('../../ws.js', () => ({ broadcast: state.broadcast }));
 vi.mock('../../lib/githubContext.js', () => {
   const ctx = async (mapId: string) => state.repos.get(mapId) ?? null;
@@ -20,12 +20,14 @@ vi.mock('@mindblown/integrations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@mindblown/integrations')>()),
   getRepoDefaultBranch: async () => 'main',
 }));
+vi.mock('../../ai/client.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../ai/client.js')>()), aiEnabled: true }));
+vi.mock('../../ai/providers/ollama.js', () => ({ ollamaProvider: { name: 'ollama', model: 'stub', complete: state.local } }));
 vi.mock('../../ai/providers/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../ai/providers/index.js')>()),
   resolveProvider: async () => ({ name: 'anthropic', model: 'stub', complete: state.complete }),
 }));
 
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, sql } from 'drizzle-orm';
 import { ForgeApiError } from '@mindblown/integrations';
 import type { ProductWiki, ProductWikiSearch, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
 import { db } from '../../db/connection.js';
@@ -132,6 +134,7 @@ beforeEach(async () => {
   _resetProductWikiForTests();
   state.broadcast.mockReset();
   state.complete.mockReset();
+  state.local.mockReset();
   const mk = async (name: string) => (await db.insert(users).values({ email: `${name}@test.invalid`, name }).returning())[0].id;
   Object.assign(ids, { owner: await mk('owner'), editor: await mk('editor'), reader: await mk('reader'), stranger: await mk('stranger') });
   workspaceId = (await db.insert(workspaces).values({ name: 'W', slug: 'w', ownerId: ids.owner }).returning())[0].id;
@@ -156,6 +159,7 @@ beforeEach(async () => {
   app = Fastify({ logger: false });
   app.addHook('preHandler', async (req) => {
     req.userId = req.headers['x-user'] as string | undefined;
+    if (req.headers['x-agent']) req.actor = 'agent';
   });
   await app.register(repoDocsRoutes);
   await app.register(wikiTopicRoutes);
@@ -396,10 +400,263 @@ describe('one topic list, on and off', () => {
     const [install] = (await wikiOf(ids.owner)).topics;
     expect(await run('edit_wiki_topics', { productId, action: 'rename', topicId: install.id, name: 'Setup' })).toContain('1. Setup');
     const listed = await run('list_wiki_topics', { productId });
-    expect(listed).toContain(`1. Setup [id: ${install.id}]\n   - Set up Alpha — docs/same.md · map Alpha (mapId: ${alpha})\n   - Set up Beta — docs/same.md · map Beta (mapId: ${beta})`);
+    // The owner is told who gets each name, and why.
+    expect(listed).toContain(`1. Setup [id: ${install.id}] (Came from Alpha, Beta. Others see it only when they may see a page in it. An AI may get the name.)\n   - Set up Alpha — docs/same.md · map Alpha (mapId: ${alpha})\n   - Set up Beta — docs/same.md · map Beta (mapId: ${beta})`);
     expect(listed).toContain('Not sorted yet\n   - Hosting');
     expect(await run('list_wiki_topics', {})).toContain('share these topics');
     expect(await run('share_wiki_topics', { productId, on: false })).toContain('its own topic list again');
+  });
+});
+
+/** The stand-in model: a page goes to the topic its title names; `topics` are the new ones it proposes. */
+const answers = (model: typeof state.complete, topics: string[], byTitle: Record<string, string>) =>
+  model.mockImplementation(async (opts: { parts: Array<{ text: string }> }) => {
+    const pages: Record<string, string> = {};
+    for (const [, ref, title] of opts.parts[0].text.matchAll(/^(P\d+) \| [^|]+ \| (.+)$/gm)) if (byTitle[title]) pages[ref] = byTitle[title];
+    return JSON.stringify({ topics, pages });
+  });
+/** Everything a model was sent. */
+const sent = (model: typeof state.complete) => JSON.stringify(model.mock.calls);
+const topicOf = async (name: string) => (await wikiOf(ids.owner)).topics.find((t) => t.name === name)!;
+const mark = (id: string, forProduct = true) => product(ids.owner, 'PATCH', `/topics/${id}`, { forProduct });
+
+describe('the name of a shared topic: people', () => {
+  const X = '00000000-0000-4000-8000-000000000000';
+  /** Edit on Alpha, nothing on Beta. */
+  let solo: string;
+
+  beforeEach(async () => {
+    solo = (await db.insert(users).values({ email: 'solo@test.invalid', name: 'solo' }).returning())[0].id;
+    await db.insert(mapPermissions).values({ mapId: alpha, userId: solo, permission: 'edit' });
+    await ownTopics(alpha, { Install: ['docs/same.md'] });
+    await ownTopics(beta, { 'Secret airship': ['docs/zeppelin.md'], install: ['docs/same.md'] });
+    await share();
+  });
+
+  it('an editor of one map gets no name from the other map in any answer, errors and events included', async () => {
+    const secret = await topicOf('Secret airship');
+    answers(state.complete, ['Secret airship'], { Checks: 'Secret airship', Hosting: 'Install' });
+    const bodies: string[] = [];
+    const as = async (...args: [Parameters<typeof send>[1], string, unknown?]) => {
+      const res = await send(solo, ...args);
+      bodies.push(res.body);
+      return res;
+    };
+    const m = `/api/maps/${alpha}`;
+    const p = `/api/products/${productId}/wiki`;
+    expect((await as('GET', `${m}/docs`)).json().topics.map((t: WikiTopic) => t.name)).toEqual(['Install']);
+    const wiki = (await as('GET', p)).json() as ProductWiki;
+    expect([wiki.topics.map((t) => Object.keys(t)), wiki.maps[0].canEdit]).toEqual([[['id', 'name']], true]);
+    for (const q of ['airship', 'secret', 'install']) await as('GET', `${p}/search?q=${q}`);
+
+    // By id: the same 404 as for one that is not there.
+    for (const [method, path, body] of [
+      ['PUT', `${m}/wiki/page-topic`, { path: 'docs/checks.md' }],
+      ['POST', `${m}/docs/propose`, { path: 'docs/new.md', text: '# New', baseSha: null }],
+    ] as const) {
+      const [real, none] = [await as(method, path, { ...body, topicId: secret.id }), await as(method, path, { ...body, topicId: X })];
+      expect([path, real.statusCode, real.body.replace(secret.id, X)]).toEqual([path, 404, none.body]);
+    }
+    expect(alphaRepo.commits).toEqual([]);
+    // Every change of the list, whatever the name.
+    for (const [method, path, body] of [
+      ['PATCH', `${m}/wiki/topics/${secret.id}`, { forProduct: true }],
+      ['DELETE', `${m}/wiki/topics/${secret.id}`, undefined],
+      ['PATCH', `${p}/topics/${secret.id}`, { forProduct: true }],
+      ['GET', `${p}/topic-suggestion`, undefined],
+    ] as const) {
+      expect([path, (await as(method, path, body)).statusCode]).toEqual([path, 403]);
+    }
+
+    // The AI thought of the same name by itself: it is dropped like any new one.
+    const s = (await as('POST', `${m}/wiki/topic-suggestion`)).json().suggestion as WikiTopicSuggestion;
+    expect([s.topics, s.pages.find((x) => x.path === 'docs/checks.md')!.topic]).toEqual([['Install'], null]);
+    await as('GET', `${m}/wiki/topic-suggestion`);
+    for (const tool of ['list_wiki_topics', 'list_docs']) bodies.push(await executeTool(tool, {}, { userId: solo, mapId: alpha }));
+    bodies.push(await executeTool('list_wiki_topics', { productId }, { userId: solo, mapId: alpha }));
+    bodies.push(await executeTool('set_page_topic', { path: 'docs/checks.md', topicId: secret.id }, { userId: solo, mapId: alpha }));
+    bodies.push(await executeTool('propose_wiki_structure', {}, { userId: solo, mapId: alpha }));
+
+    for (const body of [...bodies, JSON.stringify(state.broadcast.mock.calls)]) expect(body).not.toMatch(/airship/i);
+  });
+
+  it('typing a hidden name gets the same refusal as a new one, so it confirms nothing', async () => {
+    answers(state.complete, [], { Checks: 'Install' });
+    const s = (await map(solo, alpha, 'POST', '/wiki/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+    const tries = [
+      (name: string) => map(solo, alpha, 'POST', '/wiki/topics', { names: [name] }),
+      (name: string) => map(solo, alpha, 'POST', `/wiki/topic-suggestion/${s.id}/approve`, { topics: ['Install', name], pages: [{ path: 'docs/checks.md', topic: name }] }),
+      (name: string) => map(solo, alpha, 'POST', `/wiki/topic-suggestion/${s.id}/approve`, { topics: ['Install', name], pages: [] }),
+    ];
+    for (const typed of tries) {
+      const [hidden, fresh] = [await typed('secret AIRSHIP'), await typed('Nothing like it')];
+      expect([hidden.statusCode, hidden.body]).toEqual([403, fresh.body]);
+    }
+    expect(await sorted(ids.owner)).toMatchObject({ 'Alpha:docs/checks.md': null });
+    // What they do get can be approved as before.
+    const ok = await map(solo, alpha, 'POST', `/wiki/topic-suggestion/${s.id}/approve`, { topics: s.topics, pages: [{ path: 'docs/checks.md', topic: 'Install' }] });
+    expect([ok.statusCode, ok.json().topics.map((t: WikiTopic) => t.name)]).toEqual([200, ['Install']]);
+  });
+
+  it("a suggestion of the owner's that names a hidden topic is not shown to the map's editors", async () => {
+    answers(state.complete, [], { Checks: 'Secret airship', Hosting: 'Install' });
+    const mine = (await map(ids.owner, alpha, 'POST', '/wiki/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+    expect(mine.pages.map((p) => p.topic)).toContain('Secret airship');
+    expect((await map(solo, alpha, 'GET', '/wiki/topic-suggestion')).json()).toEqual({ suggestion: null });
+    expect((await map(solo, alpha, 'GET', '/docs')).body).not.toMatch(/topicSuggestionWaits|airship/i);
+    // Used by no page of it, the name is only left out.
+    answers(state.complete, [], { Hosting: 'Install' });
+    await map(ids.owner, alpha, 'POST', '/wiki/topic-suggestion');
+    expect((await map(solo, alpha, 'GET', '/wiki/topic-suggestion')).json().suggestion.topics).toEqual(['Install']);
+  });
+
+  it('with view on the other map they get a topic as long as they may see a page in it', async () => {
+    const secret = await topicOf('Secret airship');
+    expect((await mapTab(ids.editor, alpha)).topics).toEqual(['Install', 'Secret airship']);
+    expect((await wikiOf(ids.editor)).topics.map((t) => t.name)).toEqual(['Install', 'Secret airship']);
+    expect((await map(ids.editor, alpha, 'PUT', '/wiki/page-topic', { path: 'docs/checks.md', topicId: secret.id })).statusCode).toBe(200);
+    // Now it has a page on Alpha: whoever sees that page sees its topic.
+    expect((await mapTab(solo, alpha)).pages).toMatchObject({ 'docs/checks.md': 'Secret airship' });
+    await map(ids.editor, alpha, 'PUT', '/wiki/page-topic', { path: 'docs/checks.md', topicId: null });
+
+    // Its only page is one Beta hides from readers.
+    betaRepo.files = { ...betaRepo.files, 'docs/zeppelin.md': '# Zeppelin manual\n\nRuns on api.beta.internal.' };
+    _resetRepoDocsCacheForTests();
+    expect((await mapTab(ids.editor, alpha)).topics).toEqual(['Install']);
+    expect((await wikiOf(ids.editor)).topics.map((t) => t.name)).toEqual(['Install']);
+  });
+
+  it('the owner sees what is unmarked and why; marked, every editor of a map can sort into it; readers get it with a page', async () => {
+    const secret = await topicOf('Secret airship');
+    expect(secret.sharing).toEqual({ forProduct: false, from: ['Beta'], fromOthers: 0, ai: 'any' });
+    expect((await topicOf('Install')).sharing).toMatchObject({ forProduct: false, from: ['Alpha', 'Beta'] });
+    const added = (await product(ids.owner, 'POST', '/topics', { names: ['Releases'] })).json().topics as WikiTopic[];
+    expect(added.at(-1)!.sharing).toEqual({ forProduct: true, from: [], fromOthers: 0, ai: 'any' });
+    expect((await mapTab(solo, alpha)).topics).toEqual(['Install', 'Releases']);
+
+    expect((await mark(secret.id)).json().topics.find((t: WikiTopic) => t.id === secret.id).sharing.forProduct).toBe(true);
+    expect((await mapTab(solo, alpha)).topics).toEqual(['Install', 'Secret airship', 'Releases']);
+    expect((await wikiOf(solo)).topics.map((t) => t.name)).toEqual(['Install', 'Secret airship', 'Releases']);
+    expect((await wikiOf(ids.reader)).topics.map((t) => t.name)).toEqual(['Install']);
+    expect((await map(solo, alpha, 'PUT', '/wiki/page-topic', { path: 'docs/checks.md', topicId: secret.id })).json().topic).toEqual({ id: secret.id, name: 'Secret airship' });
+    await map(solo, alpha, 'PUT', '/wiki/page-topic', { path: 'docs/checks.md', topicId: null });
+    expect(await executeTool('edit_wiki_topics', { productId, action: 'mark', topicId: secret.id, forProduct: false }, { userId: ids.owner, mapId: alpha })).toContain('Came from Beta.');
+    expect((await mapTab(solo, alpha)).topics).toEqual(['Install', 'Releases']);
+
+    expect((await product(ids.owner, 'PATCH', `/topics/${secret.id}`, { forProduct: 'yes' })).statusCode).toBe(400);
+    await share(false);
+    const [own] = (await map(ids.owner, alpha, 'GET', '/docs')).json().topics as WikiTopic[];
+    expect(own).toEqual({ id: own.id, name: 'Install' });
+    expect((await map(ids.owner, alpha, 'PATCH', `/wiki/topics/${own.id}`, { forProduct: true })).statusCode).toBe(400);
+  });
+
+  it('a list from before the update: nothing is marked, and where the names came from is found again', async () => {
+    await product(ids.owner, 'POST', '/topics', { names: ['Old plan'] });
+    await db.execute(sql`ALTER TABLE wiki_topics DROP COLUMN for_product, DROP COLUMN from_maps`);
+    await runDdl(db);
+    expect((await mapTab(solo, alpha)).topics).toEqual(['Install']);
+    const sharing = async () => (await wikiOf(ids.owner)).topics.map((t) => [t.name, t.sharing!.forProduct, [...t.sharing!.from].sort(), t.sharing!.ai]);
+    const before = [['Install', false, ['Alpha', 'Beta'], 'any'], ['Secret airship', false, ['Beta'], 'any'], ['Old plan', false, [], 'none']];
+    expect(await sharing()).toEqual(before);
+    await mark((await topicOf('Old plan')).id);
+    await runDdl(db);
+    expect(await sharing()).toEqual([...before.slice(0, 2), ['Old plan', true, [], 'any']]);
+  });
+});
+
+describe('the name of a shared topic: AI', () => {
+  beforeEach(async () => {
+    await ownTopics(alpha, { 'Quiet antenna': ['docs/same.md'] });
+    await ownTopics(beta, { Install: ['docs/same.md'] });
+    await db.update(maps).set({ aiPolicy: 'local' }).where(eq(maps.id, alpha));
+    await share();
+    answers(state.local, ['Hush'], { Checks: 'Hush', Hosting: 'Hush' });
+    answers(state.complete, [], { 'Zeppelin manual': 'Install' });
+  });
+
+  it("suggesting for a cloud map sends no unmarked name that comes from a local one; the owner still has it to choose from", async () => {
+    const s = (await map(ids.owner, beta, 'POST', '/wiki/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+    expect(sent(state.complete)).toContain('Install');
+    expect(sent(state.complete)).not.toMatch(/Quiet antenna/i);
+    expect(s.topics).toEqual(['Quiet antenna', 'Install']);
+
+    await mark((await topicOf('Quiet antenna')).id);
+    state.complete.mockClear();
+    await map(ids.owner, beta, 'POST', '/wiki/topic-suggestion');
+    expect(sent(state.complete)).toContain('Quiet antenna');
+  });
+
+  it('the product suggestion: neither that name nor one just proposed for the local map; approved, the new one is not marked either', async () => {
+    const s = (await product(ids.owner, 'POST', '/topic-suggestion')).json().suggestion as WikiTopicSuggestion;
+    expect(sent(state.local)).toContain('Quiet antenna');
+    expect(state.complete).toHaveBeenCalledTimes(1);
+    expect(sent(state.complete)).not.toMatch(/Quiet antenna|Hush/i);
+    expect(s.topics).toEqual(['Quiet antenna', 'Install', 'Hush']);
+
+    const pages = s.pages.map((p) => (p.topic === 'Hush' ? { ...p, topic: 'Silence' } : p));
+    expect((await product(ids.owner, 'POST', `/topic-suggestion/${s.id}/approve`, { topics: ['Quiet antenna', 'Install', 'Silence'], pages })).statusCode).toBe(200);
+    expect((await topicOf('Silence')).sharing).toMatchObject({ forProduct: false, ai: 'local' });
+    expect((await topicOf('Silence')).sharing!.from).toContain('Alpha');
+  });
+
+  it('automatic sorting: the same, also after the local map left or is gone', async () => {
+    const late = async (n: number) => {
+      betaRepo.files = { ...betaRepo.files, [`docs/late${n}.md`]: `# Late ${n}` };
+      _resetRepoDocsCacheForTests();
+      state.complete.mockClear();
+      await sortNewWikiPages(beta);
+      expect(state.complete).toHaveBeenCalledTimes(1);
+    };
+    await late(1);
+    expect(sent(state.complete)).toContain('Install');
+    expect(sent(state.complete)).not.toMatch(/Quiet antenna/i);
+    // The local map's own AI gets it.
+    await sortNewWikiPages(alpha);
+    expect(sent(state.local)).toContain('Quiet antenna');
+
+    // A page of the cloud map in that topic does not give its name to the cloud either.
+    const quiet = await topicOf('Quiet antenna');
+    await map(ids.owner, beta, 'PUT', '/wiki/page-topic', { path: 'docs/late1.md', topicId: quiet.id });
+    await late(2);
+    expect(sent(state.complete)).not.toMatch(/Quiet antenna/i);
+    await updateMap(alpha, { productId: null }, ids.owner);
+    await late(3);
+    expect(sent(state.complete)).not.toMatch(/Quiet antenna/i);
+    await db.delete(maps).where(eq(maps.id, alpha));
+    await late(4);
+    expect(sent(state.complete)).not.toMatch(/Quiet antenna/i);
+    expect((await topicOf('Quiet antenna')).sharing).toEqual({ forProduct: false, from: [], fromOthers: 1, ai: 'none' });
+    await mark(quiet.id);
+    await late(5);
+    expect(sent(state.complete)).toContain('Quiet antenna');
+  });
+
+  it('automatic sorting puts no page under a name from another map that nobody marked, whatever the policies', async () => {
+    await db.update(maps).set({ aiPolicy: 'any' }).where(eq(maps.id, alpha));
+    answers(state.complete, [], { 'Zeppelin manual': 'Quiet antenna' });
+    await sortNewWikiPages(beta);
+    expect(sent(state.complete)).not.toMatch(/Quiet antenna/i);
+    expect(await sorted(ids.owner)).toMatchObject({ 'Beta:docs/zeppelin.md': null });
+    await mark((await topicOf('Quiet antenna')).id);
+    await sortNewWikiPages(beta);
+    expect(await sorted(ids.owner)).toMatchObject({ 'Beta:docs/zeppelin.md': 'Quiet antenna' });
+  });
+
+  it("an AI that asks for the owner, over MCP, the API or the chat, gets it only when it may; the owner in the browser always", async () => {
+    const quiet = await topicOf('Quiet antenna');
+    expect(quiet.sharing!.ai).toBe('local');
+    const agent = (url: string) => app.inject({ method: 'GET', url, headers: { 'x-user': ids.owner, 'x-agent': '1' } });
+    const answersToAi = [(await agent(`/api/products/${productId}/wiki`)).body, (await agent(`/api/maps/${alpha}/docs`)).body];
+    const run = (tool: string, args: Record<string, unknown> = {}) => executeTool(tool, args, { userId: ids.owner, mapId: alpha });
+    const listed = [await run('list_wiki_topics', { productId }), await run('list_wiki_topics')];
+    // Sorted, not "Not sorted yet": the agent is not to sort it again.
+    for (const text of listed) expect(text).toMatch(/Sorted, but the AI policy[^\n]*\n[^\n]*docs\/same\.md/);
+    answersToAi.push(...listed, await run('list_docs'), await run('edit_wiki_topics', { productId, action: 'add', name: 'More' }), await run('set_page_topic', { path: 'docs/checks.md', topicId: quiet.id }));
+    for (const text of answersToAi) expect(text).not.toMatch(/Quiet antenna/i);
+
+    const local = createChatBackend(ids.owner, { aiConsumer: 'local' });
+    expect((await local.getProductWiki(productId)).topics.map((t) => t.name)).toContain('Quiet antenna');
+    expect((await mapTab(ids.owner, alpha)).topics).toContain('Quiet antenna');
   });
 });
 
