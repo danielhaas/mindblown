@@ -148,7 +148,7 @@ export interface VersionMembershipNode {
  */
 export function effectiveVersionId<T extends VersionMembershipNode>(
   nodeId: string,
-  nodeById: Map<string, T>,
+  nodeById: ReadonlyMap<string, T>,
 ): string | null {
   const seen = new Set<string>();
   let cur: T | undefined = nodeById.get(nodeId);

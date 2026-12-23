@@ -19,7 +19,7 @@ import { buildFleetJournal, JOURNAL_EVENT_TYPES, redactTick } from '@mindblown/c
 import type { ExternalLink, FleetJournal, FleetTickPayload, JournalEventRow, JournalNodeRow } from '@mindblown/core';
 import { db } from '../db/connection.js';
 import * as fleetEntityDb from '../db/fleets.js';
-import { changeEvents, fleets, fleetTicks, nodes, users, versions } from '../db/schema.js';
+import { changeEvents, fleets, fleetTicks, nodes, nodeColumns, type NodeRow, users, versions } from '../db/schema.js';
 import { getFleetForUser } from './fleets.js';
 
 /** Longest window a single read serves — a month of a busy fleet is ~1500 ticks and thousands of events. */
@@ -51,7 +51,7 @@ function toEventRow(r: typeof changeEvents.$inferSelect, tag: boolean): JournalE
   };
 }
 
-function toNodeRow(r: typeof nodes.$inferSelect, tag: boolean): JournalNodeRow {
+function toNodeRow(r: NodeRow, tag: boolean): JournalNodeRow {
   return {
     ...(tag ? { mapId: r.mapId } : {}),
     id: r.id,
@@ -133,7 +133,7 @@ export async function loadFleetJournal(scope: JournalScope, from: Date, to: Date
           .limit(TICK_LIMIT)
       : Promise.resolve([] as (typeof fleetTicks.$inferSelect)[]),
     db
-      .select()
+      .select(nodeColumns)
       .from(nodes)
       .where(
         and(
@@ -156,8 +156,8 @@ export async function loadFleetJournal(scope: JournalScope, from: Date, to: Date
 
   const [extraNodes, trailEvents] = await Promise.all([
     eventNodeIds.length > 0
-      ? db.select().from(nodes).where(and(onMaps(nodes.mapId), isNull(nodes.deletedAt), inArray(nodes.id, eventNodeIds)))
-      : Promise.resolve([] as (typeof nodes.$inferSelect)[]),
+      ? db.select(nodeColumns).from(nodes).where(and(onMaps(nodes.mapId), isNull(nodes.deletedAt), inArray(nodes.id, eventNodeIds)))
+      : Promise.resolve([] as NodeRow[]),
     deliveredIds.length > 0
       ? db
           .select()

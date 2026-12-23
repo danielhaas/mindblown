@@ -14,7 +14,7 @@
 
 import { eq, and, asc, inArray, isNull, isNotNull, sql } from 'drizzle-orm';
 import { db } from '../db/connection.js';
-import { nodes, maps, cycles, fleets, users, versions } from '../db/schema.js';
+import { nodes, nodeColumns, maps, cycles, fleets, users, versions } from '../db/schema.js';
 import { dbNodeToCore } from '../db/helpers.js';
 import { notDeleted } from '../db/nodes.js';
 import { loadForeignPredecessors, foreignDoneOf } from '../db/foreignDeps.js';
@@ -64,7 +64,7 @@ import {
   advanceFleetPull,
 } from '@mindblown/core';
 import { isForgeLink, withApproverRole } from '@mindblown/core';
-import type { Node as CoreNode, ForeignDone, StatusDef, NodeMap, ProfilePolicy, EffortUnit, DispatchHold, SameFilesHold, FleetPullDeficits, GatedOutReady, MilestoneRef, PhaseDef } from '@mindblown/core';
+import type { Node as CoreNode, DispatchNode, ForeignDone, StatusDef, ProfilePolicy, EffortUnit, DispatchHold, SameFilesHold, FleetPullDeficits, GatedOutReady, MilestoneRef, PhaseDef } from '@mindblown/core';
 import type {
   ReadyNodesResult,
   ClaimNodeResult,
@@ -148,7 +148,7 @@ export async function readyNodes(
   const gate = (mapRow.dispatchGate as string[] | null) ?? [];
 
   const allRows = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.mapId, mapId), notDeleted));
   const allNodes: CoreNode[] = allRows.map((r) =>
@@ -327,7 +327,7 @@ export async function claimNode(
   // first writer's claim and reports `warned: true`.
   const { previousClaim, previousClaimedAt, updatedNode } = await db.transaction(async (tx) => {
     const [row] = await tx
-      .select()
+      .select(nodeColumns)
       .from(nodes)
       .where(and(eq(nodes.id, nodeId), notDeleted))
       .for('update');
@@ -340,7 +340,7 @@ export async function claimNode(
       .update(nodes)
       .set({ claimedBySession: sessionId, claimedAt: now, updatedAt: now })
       .where(and(eq(nodes.id, nodeId), notDeleted))
-      .returning();
+      .returning(nodeColumns);
     if (!updatedRow) throw new OrchestrationNotFoundError(`Node ${nodeId} not found`);
 
     return {
@@ -402,7 +402,7 @@ export async function releaseNode(
   opts: { reason?: string | null } = {},
 ): Promise<ReleaseNodeResult> {
   const [row] = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.id, nodeId), notDeleted));
   if (!row) throw new OrchestrationNotFoundError(`Node ${nodeId} not found`);
@@ -434,7 +434,7 @@ export async function releaseNode(
     .update(nodes)
     .set({ claimedBySession: null, claimedAt: null, updatedAt: now })
     .where(and(eq(nodes.id, nodeId), notDeleted))
-    .returning();
+    .returning(nodeColumns);
   if (!updated) throw new OrchestrationNotFoundError(`Node ${nodeId} not found`);
 
   const updatedNode = dbNodeToCore(updated as unknown as Record<string, unknown>);
@@ -503,12 +503,12 @@ const PRIORITY_ORDER: Record<string, number> = { P0: 0, P1: 1, P2: 2, P3: 3 };
  * until the features drain (spec inversion). Default 0 keeps batch
  * consumers (tests, previews) on the pattern's natural start.
  */
-export function sortByDispatchPolicy(
-  candidates: CoreNode[],
+export function sortByDispatchPolicy<N extends PullNode>(
+  candidates: N[],
   policy: string[],
   startAcc = 0,
   milestoneOf: (nodeId: string) => MilestoneRef | null = () => null,
-): CoreNode[] {
+): N[] {
   const mix = parseMixBugs(policy);
   // The mix entry is a weave instruction, not a comparator — strip every
   // valid mix-shaped entry before the per-class sort. (Only the FIRST one
@@ -516,7 +516,7 @@ export function sortByDispatchPolicy(
   // from reaching the comparator, where it would be inert anyway.)
   const classPolicy = mix === null ? policy : policy.filter((k) => !MIX_BUGS_REGEX.test(k));
 
-  const compareBy = (key: string, a: CoreNode, b: CoreNode): number => {
+  const compareBy = (key: string, a: N, b: N): number => {
     switch (key) {
       case 'bugs':
         return Number(isBugNode(b)) - Number(isBugNode(a));
@@ -552,7 +552,7 @@ export function sortByDispatchPolicy(
         return 0; // unknown keys are inert — validated at the tool layer
     }
   };
-  const byPolicy = (list: CoreNode[]): CoreNode[] =>
+  const byPolicy = (list: N[]): N[] =>
     [...list].sort((a, b) => {
       for (const key of classPolicy) {
         const cmp = compareBy(key, a, b);
@@ -573,7 +573,7 @@ export function sortByDispatchPolicy(
   // Bresenham weave: each slot adds N to the accumulator; crossing 100
   // emits a bug and pays 100 back. N=40 → over any 10 slots a stable
   // 4:6 pattern (slots 3,5,8,10 are bugs); N=100 → a bug every slot.
-  const out: CoreNode[] = [];
+  const out: N[] = [];
   let acc = clampMixAcc(startAcc);
   let i = 0;
   let j = 0;
@@ -660,7 +660,7 @@ export function resolveProfile(profile: string | undefined): PullProfile {
  * - light pullers → additionally need ≤ lightMaxHours AND P2/P3
  */
 export function isProfileEligible(
-  node: CoreNode,
+  node: Pick<CoreNode, 'effortEstimate' | 'priority'>,
   profile: PullProfile,
   policy: ProfilePolicy,
   effortUnit: EffortUnit,
@@ -685,21 +685,39 @@ export function isProfileEligible(
   return hours !== null && hours <= lightMax && (node.priority === 'P2' || node.priority === 'P3');
 }
 
-interface PullDecision {
+/** What a pull decision reads of a node — the columns `loadPullNodes` selects, no more. */
+export type PullNode = DispatchNode & Pick<CoreNode, 'effortEstimate' | 'priorityRank'>;
+
+interface PullDecision<N extends PullNode = PullNode> {
   active: number;
   cap: number;
   reason?: 'hold' | 'cap' | 'fleet_cap';
   /** Ranked, gated, dispatchable candidates in claim-attempt order. */
-  ranked: CoreNode[];
+  ranked: N[];
   /** Ready-but-empty-brief nodes to tag `needs-brief` and report. */
   /** Refused for having no brief — get_next_ticket tags these needs-brief. */
-  skipped: CoreNode[];
+  skipped: N[];
   /** Refused because a human must act (#266 skip tag or a manual blocker) — reported, never tagged. */
-  humanOnly: Array<{ node: CoreNode } & DispatchHold>;
+  humanOnly: Array<{ node: N } & DispatchHold>;
   /** `milestone:current` (#675): grantable tickets in a later milestone, waiting for `current`. */
-  milestoneWait?: { current: MilestoneRef; nodes: CoreNode[] };
+  milestoneWait?: { current: MilestoneRef; nodes: N[] };
   /** Briefed tickets that wait for a ticket in flight on the same files (core sameFilesHolds). */
-  sameFiles?: Array<{ node: CoreNode } & SameFilesHold>;
+  sameFiles?: Array<{ node: N } & SameFilesHold>;
+}
+
+/**
+ * The cap gate, first in every pull: hold → the map's cap → the fleet's.
+ * No `reason` = there is room. Counts only claims, so the claimed nodes are
+ * enough: evaluateMapPull asks it before it loads the map.
+ */
+function capRefusal(
+  claimed: Pick<CoreNode, 'claimedBySession' | 'blockedReason' | 'tags'>[],
+  opts: { cap: number; fleetFull?: boolean },
+): PullDecision<never> {
+  const active = claimed.filter(holdsCapSlot).length;
+  const cap = Math.max(0, Math.floor(opts.cap));
+  const reason = cap === 0 ? 'hold' : active >= cap ? 'cap' : opts.fleetFull ? 'fleet_cap' : undefined;
+  return { active, cap, ...(reason ? { reason } : {}), ranked: [], skipped: [], humanOnly: [] };
 }
 
 /**
@@ -708,8 +726,8 @@ interface PullDecision {
  * the transactional shell applies the claim. Exported for direct unit
  * testing.
  */
-export function selectPullCandidates(
-  allNodes: CoreNode[],
+export function selectPullCandidates<N extends PullNode>(
+  allNodes: N[],
   opts: {
     workflow: StatusDef[];
     cap: number;
@@ -735,12 +753,10 @@ export function selectPullCandidates(
     /** The map's `holdSameFiles` (core sameFilesHolds). Default off here; the map's own default is on. */
     holdSameFiles?: boolean;
   },
-): PullDecision {
-  const active = allNodes.filter(holdsCapSlot).length;
-  const cap = Math.max(0, Math.floor(opts.cap));
-  if (cap === 0) return { active, cap, reason: 'hold', ranked: [], skipped: [], humanOnly: [] };
-  if (active >= cap) return { active, cap, reason: 'cap', ranked: [], skipped: [], humanOnly: [] };
-  if (opts.fleetFull) return { active, cap, reason: 'fleet_cap', ranked: [], skipped: [], humanOnly: [] };
+): PullDecision<N> {
+  const refused = capRefusal(allNodes, opts);
+  if (refused.reason !== undefined) return refused;
+  const { active, cap } = refused;
 
   // Same pullable set the cockpit's Dispatch card renders (core/dispatch.ts):
   // non-root, todo-or-null status, unclaimed, predecessors done, not just filed.
@@ -1038,7 +1054,7 @@ interface MapPullEval {
   decision: PullDecision;
   /** Ready leaves the map's gate keeps out (core gatedOutReady). */
   gatedOut: GatedOutReady;
-  nodeMap: NodeMap;
+  nodeMap: Map<string, PullNode>;
   skipped: SkippedTicket[];
   tagged: CoreNode[];
 }
@@ -1087,6 +1103,71 @@ async function countFleetClaims(tx: PullTx, fleetId: string): Promise<number> {
 }
 
 /**
+ * A map's live nodes with only what the pull decision reads. Most pulls
+ * find nothing to hand out, and the descriptions are most of a map's bytes:
+ * they stay in the database, except where one decides — see `briefless`.
+ * On every other node `description` is null, whatever is stored. The
+ * worker's brief comes from the claimed row (claimFromMap).
+ */
+async function loadPullNodes(
+  tx: PullTx,
+  mapId: string,
+  opts: { workflow: StatusDef[]; gate: string[]; now: Date },
+): Promise<{ allNodes: PullNode[]; nodeMap: Map<string, PullNode>; foreignDone: ForeignDone }> {
+  const columns = {
+    id: nodes.id,
+    parentId: nodes.parentId,
+    childrenOrder: nodes.childrenOrder,
+    text: nodes.text,
+    externalLinks: nodes.externalLinks,
+    status: nodes.status,
+    priority: nodes.priority,
+    priorityRank: nodes.priorityRank,
+    effortEstimate: nodes.effortEstimate,
+    tags: nodes.tags,
+    parked: nodes.parked,
+    approval: nodes.approval,
+    blockedReason: nodes.blockedReason,
+    blockedAt: nodes.blockedAt,
+    dependencies: nodes.dependencies,
+    versionId: nodes.versionId,
+    phaseId: nodes.phaseId,
+    scopes: nodes.scopes,
+    linkedPr: nodes.linkedPr,
+    claimedBySession: nodes.claimedBySession,
+    claimedAt: nodes.claimedAt,
+    startedAt: nodes.startedAt,
+    createdAt: nodes.createdAt,
+  } satisfies Record<Exclude<keyof PullNode, 'childrenIds' | 'description'> | 'childrenOrder', unknown>;
+  const rows = await tx
+    .select(columns)
+    .from(nodes)
+    .where(and(eq(nodes.mapId, mapId), notDeleted));
+  const allNodes: PullNode[] = rows.map((r) => ({ ...dbNodeToCore(r), description: null }));
+  const foreignDone = foreignDoneOf(await loadForeignPredecessors(allNodes, tx));
+
+  // hasBrief decides only for a pullable ticket inside the gate that no hold
+  // keeps back (selectPullCandidates, milestoneFence); of those, only one
+  // without a brief in its title or a linked issue depends on its description.
+  const { pullable, nodeMap } = pullableNodes(allNodes, opts.workflow, opts.now, foreignDone);
+  const ancestors = { nodeMap, isDone: buildIsDonePredicate(opts.workflow) };
+  const briefless = pullable.filter(
+    (n) => !hasBrief(n) && matchesDispatchGate(n, opts.gate, nodeMap) && dispatchHold(n, ancestors) === null,
+  );
+  if (briefless.length > 0) {
+    const described = await tx
+      .select({ id: nodes.id, description: nodes.description })
+      .from(nodes)
+      .where(inArray(nodes.id, briefless.map((n) => n.id)));
+    for (const r of described) {
+      const n = nodeMap.get(r.id);
+      if (n) n.description = (r.description as string | null) ?? null;
+    }
+  }
+  return { allNodes, nodeMap, foreignDone };
+}
+
+/**
  * One map's pull decision — its cap, gate, profile, policy and brief guards
  * — plus the needs-brief tagging that makes the queue starve loudly (only
  * written when the tag is new, so repeat pulls stay read-only).
@@ -1098,18 +1179,26 @@ async function evaluateMapPull(
   now: Date,
   fleetFull: boolean,
 ): Promise<MapPullEval> {
-  const allRows = await tx
-    .select()
+  const workflow = (mapRow.statusWorkflow as StatusDef[]) ?? [];
+  const gate = (mapRow.dispatchGate as string[]) ?? [];
+  const cap = (mapRow.maxActiveClaims as number) ?? 0;
+
+  // On hold or at a cap the answer needs no ticket: the claims are enough.
+  const claimed = await tx
+    .select({ claimedBySession: nodes.claimedBySession, blockedReason: nodes.blockedReason, tags: nodes.tags })
     .from(nodes)
-    .where(and(eq(nodes.mapId, mapRow.id), notDeleted));
-  const allNodes = allRows.map((r) => dbNodeToCore(r as unknown as Record<string, unknown>));
-  const nodeMap: NodeMap = new Map(allNodes.map((n) => [n.id, n]));
-  const foreignDone = foreignDoneOf(await loadForeignPredecessors(allNodes, tx));
+    .where(and(eq(nodes.mapId, mapRow.id), notDeleted, isNotNull(nodes.claimedBySession)));
+  const refused = capRefusal(claimed.map((r) => ({ ...r, tags: (r.tags as string[]) ?? [] })), { cap, fleetFull });
+  if (refused.reason !== undefined) {
+    return { mapRow, decision: refused, gatedOut: { ids: [], unversioned: 0, byVersion: {} }, nodeMap: new Map(), skipped: [], tagged: [] };
+  }
+
+  const { allNodes, nodeMap, foreignDone } = await loadPullNodes(tx, mapRow.id, { workflow, gate, now });
 
   const decision = selectPullCandidates(allNodes, {
-    workflow: ((mapRow.statusWorkflow as StatusDef[]) ?? []),
-    cap: (mapRow.maxActiveClaims as number) ?? 0,
-    gate: ((mapRow.dispatchGate as string[]) ?? []),
+    workflow,
+    cap,
+    gate,
     policy: ((mapRow.dispatchPolicy as string[]) ?? []),
     profilePolicy: (mapRow.profilePolicy as ProfilePolicy | null) ?? null,
     profile,
@@ -1132,7 +1221,7 @@ async function evaluateMapPull(
       .update(nodes)
       .set({ tags: [...n.tags, NEEDS_BRIEF_TAG], updatedAt: now })
       .where(and(eq(nodes.id, n.id), notDeleted))
-      .returning();
+      .returning(nodeColumns);
     if (row) tagged.push(dbNodeToCore(row as unknown as Record<string, unknown>));
   }
 
@@ -1164,8 +1253,8 @@ async function evaluateMapPull(
   ];
 
   const gatedOut = gatedOutReady(allNodes, {
-    workflow: (mapRow.statusWorkflow as StatusDef[]) ?? [],
-    gate: (mapRow.dispatchGate as string[]) ?? [],
+    workflow,
+    gate,
     foreignDone,
   });
 
@@ -1205,7 +1294,7 @@ async function claimFromMap(
         ...(check ? { blockedReason: null, tags: candidate.tags.filter((t) => t !== FLEET_CHECK_TAG && t !== BLOCKED_TAG) } : {}),
       })
       .where(and(eq(nodes.id, candidate.id), notDeleted, isNull(nodes.claimedBySession)))
-      .returning();
+      .returning(nodeColumns);
     if (!row) continue; // claimed out from under us via claim_node — next
 
     const winner = dbNodeToCore(row as unknown as Record<string, unknown>);
@@ -1324,7 +1413,7 @@ export async function conflictScan(
   candidateNodeId?: string,
 ): Promise<ConflictScanResult> {
   const allRows = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.mapId, mapId), notDeleted));
   const all = allRows.map((r) => dbNodeToCore(r as unknown as Record<string, unknown>));

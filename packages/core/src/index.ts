@@ -204,7 +204,7 @@ export {
   holdsItsFiles,
   sameFilesHolds,
 } from './dispatch.js';
-export type { DispatchPolicyKey, GateEntry, GateTerm, DispatchState, DispatchQueueSnapshot, DispatchHold, ParentHold, UnblockPlan, GatedOutReady, MilestoneRef, MilestoneFence, SameFilesHold } from './dispatch.js';
+export type { DispatchNode, DispatchPolicyKey, GateEntry, GateTerm, DispatchState, DispatchQueueSnapshot, DispatchHold, ParentHold, UnblockPlan, GatedOutReady, MilestoneRef, MilestoneFence, SameFilesHold } from './dispatch.js';
 export { COMMON_FILE_GLOBS, NARROW_AREA_SEGMENTS, isNarrowArea, isCommonFile, fileOverlap } from './fileScopes.js';
 
 // Wrong-map guard — a ticket that names another map's repo

@@ -1151,8 +1151,8 @@ export function latestAskDates(
  *   such a predecessor is skipped, as before cross-map dependencies.
  */
 export function isReady(
-  node: Node,
-  nodeMap: NodeMap,
+  node: Pick<Node, 'claimedBySession' | 'dependencies'>,
+  nodeMap: ReadonlyMap<NodeId, Pick<Node, 'status'>>,
   isDone: (status: string | null) => boolean,
   foreignDone?: ForeignDone,
 ): boolean {

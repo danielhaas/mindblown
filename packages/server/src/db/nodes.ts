@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { linksAnyExternalId } from './externalLinkFilter.js';
 import { db } from './connection.js';
-import { nodes, maps, versions, changeEvents, mediaOwners, reporterChecks } from './schema.js';
+import { nodes, nodeColumns, type NodeRow, maps, versions, changeEvents, mediaOwners, reporterChecks } from './schema.js';
 import { dbNodeToCore } from './helpers.js';
 import { recordClaimTransition, recordFieldChanges } from './events.js';
 import { defaultVersionForNewLeaf, hasCycle, resolveStatusDef, isForgeLink, isPrematureCloseLink, BLOCKED_TAG, WORKER_WAIT_NOTE } from '@mindblown/core';
@@ -259,9 +259,9 @@ export async function assertParentInMap(
   handle: DbHandle,
   mapId: string,
   parentId: string,
-): Promise<typeof nodes.$inferSelect> {
+): Promise<NodeRow> {
   const [parent] = UUID.test(parentId)
-    ? await handle.select().from(nodes).where(eq(nodes.id, parentId))
+    ? await handle.select(nodeColumns).from(nodes).where(eq(nodes.id, parentId))
     : [];
   if (!parent) {
     throw new ParentValidationError('PARENT_NOT_FOUND', `Parent ${parentId} not found — no node has that id`);
@@ -565,7 +565,7 @@ export async function createNode(
       createdBy: input.createdBy,
       reportedBy: input.reportedBy ?? null,
       approval,
-    }).returning();
+    }).returning(nodeColumns);
   } catch (err) {
     if (isRequirementIdUniqueViolation(err)) {
       throw new RequirementIdConflictError(input.requirementId as string);
@@ -575,7 +575,7 @@ export async function createNode(
 
   // Add to parent's children_order
   const [parent] = await handle
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.id, input.parentId), notDeleted));
   if (parent) {
@@ -644,7 +644,7 @@ export function releasedParentOf(node: CoreNode): CoreNode | null {
  */
 async function releaseNewContainer(
   handle: DbHandle,
-  parentRow: typeof nodes.$inferSelect,
+  parentRow: NodeRow,
   childId: string,
 ): Promise<CoreNode | null> {
   const [sibling] = await handle
@@ -670,7 +670,7 @@ async function releaseNewContainer(
 
 export async function getNode(nodeId: string): Promise<CoreNode | null> {
   const [row] = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.id, nodeId), notDeleted));
   if (!row) return null;
@@ -1151,7 +1151,7 @@ export async function updateNode(
 
   let row;
   try {
-    [row] = await handle.update(nodes).set(updates).where(where).returning();
+    [row] = await handle.update(nodes).set(updates).where(where).returning(nodeColumns);
   } catch (err) {
     if (isRequirementIdUniqueViolation(err)) {
       throw new RequirementIdConflictError(input.requirementId as string);
@@ -1193,7 +1193,7 @@ export async function setApproval(nodeId: string, approval: NodeApproval, fromSt
         fromState === null ? sql`${nodes.approval} IS NULL` : sql`${nodes.approval}->>'state' = ${fromState}`,
       ),
     )
-    .returning();
+    .returning(nodeColumns);
   return row ? dbNodeToCore(row as unknown as Record<string, unknown>) : null;
 }
 
@@ -1209,7 +1209,7 @@ export async function setReportedBy(nodeId: string, reporter: NodeReporter): Pro
     .update(nodes)
     .set({ reportedBy: reporter, updatedAt: new Date() })
     .where(and(eq(nodes.id, nodeId), notDeleted))
-    .returning();
+    .returning(nodeColumns);
   return row ? dbNodeToCore(row as unknown as Record<string, unknown>) : null;
 }
 
@@ -1223,7 +1223,7 @@ export async function setReportedBy(nodeId: string, reporter: NodeReporter): Pro
 export async function listProposedNodes(mapIds: string[]): Promise<CoreNode[]> {
   if (mapIds.length === 0) return [];
   const rows = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(inArray(nodes.mapId, mapIds), notDeleted, sql`${nodes.approval}->>'state' = 'proposed'`))
     .orderBy(nodes.createdAt);
@@ -1248,7 +1248,7 @@ export async function listTicketsByTag(mapId: string, tag: string): Promise<Tagg
  */
 export async function listReporterCheckCandidates(since: Date): Promise<CoreNode[]> {
   const rows = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(
       and(
@@ -1467,7 +1467,7 @@ export async function addAttachment(
         sql`jsonb_array_length(${nodes.attachments}) < ${MAX_ATTACHMENTS_PER_NODE}`,
       ),
     )
-    .returning();
+    .returning(nodeColumns);
 
   if (!updated) {
     const [row] = await handle
@@ -1542,7 +1542,7 @@ export async function removeAttachment(
         sql`${nodes.attachments} @> ${JSON.stringify([{ id: attachmentId }])}::jsonb`,
       ),
     )
-    .returning();
+    .returning(nodeColumns);
 
   return updated ? dbNodeToCore(updated) : null;
 }
@@ -1856,7 +1856,7 @@ export interface DeleteResult {
 export async function deleteNode(nodeId: string): Promise<DeleteResult> {
   // Get the node — read the row whether or not it's already soft-deleted.
   // Idempotent re-deletes are a no-op (return empty).
-  const [node] = await db.select().from(nodes).where(eq(nodes.id, nodeId));
+  const [node] = await db.select(nodeColumns).from(nodes).where(eq(nodes.id, nodeId));
   if (!node) return { deletedIds: [], parentChildIndex: null };
   if (node.deletedAt) return { deletedIds: [], parentChildIndex: null };
 
@@ -1885,7 +1885,7 @@ export async function deleteNode(nodeId: string): Promise<DeleteResult> {
   let parentChildIndex: number | null = null;
   if (node.parentId) {
     const [parent] = await db
-      .select()
+      .select(nodeColumns)
       .from(nodes)
       .where(and(eq(nodes.id, node.parentId), notDeleted));
     if (parent) {
@@ -1904,7 +1904,7 @@ export async function deleteNode(nodeId: string): Promise<DeleteResult> {
   // automatically reinstate other nodes' dependency edges to it. Users who
   // need that re-link it manually.
   const allMapNodes = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.mapId, node.mapId as string), notDeleted));
   const deleteSet = new Set(toDelete);
@@ -1965,7 +1965,7 @@ export async function restoreNode(
   nodeId: string,
   opts: { recursive?: boolean } = {},
 ): Promise<RestoreResult> {
-  const [node] = await db.select().from(nodes).where(eq(nodes.id, nodeId));
+  const [node] = await db.select(nodeColumns).from(nodes).where(eq(nodes.id, nodeId));
   if (!node) {
     throw new RestoreError('NOT_FOUND', `Node ${nodeId} not found`);
   }
@@ -1981,7 +1981,7 @@ export async function restoreNode(
   const ancestorChainToRestore: string[] = [];
   let p = node.parentId;
   while (p) {
-    const [parentRow] = await db.select().from(nodes).where(eq(nodes.id, p));
+    const [parentRow] = await db.select(nodeColumns).from(nodes).where(eq(nodes.id, p));
     if (!parentRow) break;
     if (!parentRow.deletedAt) break;
     if (!opts.recursive) {
@@ -2014,7 +2014,7 @@ export async function restoreNode(
 
   const affectedParentIds: string[] = [];
   for (const rootId of rootsToRestore) {
-    const [rootRow] = await db.select().from(nodes).where(eq(nodes.id, rootId));
+    const [rootRow] = await db.select(nodeColumns).from(nodes).where(eq(nodes.id, rootId));
     if (!rootRow?.parentId) continue;
 
     // Look up the most-recent delete event for this root to find the
@@ -2040,7 +2040,7 @@ export async function restoreNode(
         ? stored.parentChildIndex
         : null;
 
-    const [parent] = await db.select().from(nodes).where(eq(nodes.id, rootRow.parentId));
+    const [parent] = await db.select(nodeColumns).from(nodes).where(eq(nodes.id, rootRow.parentId));
     if (!parent) continue;
     const order = ((parent.childrenOrder as string[]) ?? []).filter(
       (id) => id !== rootId,
@@ -2100,7 +2100,7 @@ export async function listDeleted(
   }
 
   const rows = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(...conditions))
     .orderBy(desc(nodes.deletedAt))
@@ -2167,7 +2167,7 @@ export async function moveNode(
   position?: number,
 ): Promise<CoreNode | null> {
   const [node] = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.id, nodeId), notDeleted));
   if (!node) return null;
@@ -2180,7 +2180,7 @@ export async function moveNode(
   // Remove from old parent's children_order
   if (node.parentId) {
     const [oldParent] = await db
-      .select()
+      .select(nodeColumns)
       .from(nodes)
       .where(and(eq(nodes.id, node.parentId), notDeleted));
     if (oldParent) {
@@ -2193,7 +2193,7 @@ export async function moveNode(
 
   // Add to new parent's children_order
   const [newParent] = await db
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.id, newParentId), notDeleted));
   if (!newParent) return null;
@@ -2214,7 +2214,7 @@ export async function moveNode(
   const [updated] = await db.update(nodes)
     .set({ parentId: newParentId, updatedAt: now })
     .where(eq(nodes.id, nodeId))
-    .returning();
+    .returning(nodeColumns);
 
   // Triage cache invalidation (#92, #93). A move can change whether a
   // node is depth-1 (epic-level) — either by promoting a child to be a
@@ -2271,7 +2271,7 @@ export async function moveSubtreeToMap(w: MoveToMapWrite): Promise<CoreNode[]> {
       .set({ childrenOrder: [...((newParent?.childrenOrder as string[]) ?? []).filter((id) => id !== w.rootId), w.rootId], updatedAt: now })
       .where(eq(nodes.id, w.toParentId));
 
-    const out: Array<typeof nodes.$inferSelect> = [];
+    const out: Array<NodeRow> = [];
     for (const m of w.moved) {
       const [row] = await tx
         .update(nodes)
@@ -2291,7 +2291,7 @@ export async function moveSubtreeToMap(w: MoveToMapWrite): Promise<CoreNode[]> {
           revision: sql`${nodes.revision} + 1`,
         })
         .where(and(eq(nodes.id, m.id), eq(nodes.mapId, w.fromMapId), notDeleted))
-        .returning();
+        .returning(nodeColumns);
       if (row) out.push(row);
     }
     for (const l of w.leftBehind) {
@@ -2354,14 +2354,14 @@ async function buildNodeMapForNode(
   handle: DbHandle = db,
 ): Promise<{ mapId: string; nodeMap: NodeMap }> {
   const [node] = await handle
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.id, nodeId), notDeleted));
   if (!node) throw new DependencyValidationError(`Node ${nodeId} not found`);
 
   const mapId = node.mapId as string;
   const allNodes = await handle
-    .select()
+    .select(nodeColumns)
     .from(nodes)
     .where(and(eq(nodes.mapId, mapId), notDeleted));
   const nodeMap: NodeMap = new Map();
@@ -2408,7 +2408,7 @@ async function dependencyGraphFor(
   const otherMapIds = productMaps.map((m) => m.id).filter((id) => id !== graph.mapId);
   if (otherMapIds.length > 0) {
     const rows = await handle
-      .select()
+      .select(nodeColumns)
       .from(nodes)
       .where(and(inArray(nodes.mapId, otherMapIds), notDeleted));
     for (const r of rows) {
@@ -2522,7 +2522,7 @@ export async function addDependency(
   const [row] = await db.update(nodes)
     .set({ dependencies: newDeps, updatedAt: new Date() })
     .where(eq(nodes.id, nodeId))
-    .returning();
+    .returning(nodeColumns);
 
   if (!row) {
     throw new DependencyValidationError(`Failed to update node ${nodeId}`);
