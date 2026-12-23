@@ -14,7 +14,7 @@
  * Unknown entries match NOTHING (fail-closed): a typo in the gate empties
  * the queue loudly instead of silently opening the fence.
  */
-import type { ApprovalState, Node, NodeMap, PhaseDef, StatusDef } from './types.js';
+import type { ApprovalState, Node, PhaseDef, StatusDef } from './types.js';
 import { isForgeLink } from './types.js';
 import { effectiveVersionId } from './versions.js';
 import { isReady, type ForeignDone } from './dependencies.js';
@@ -22,6 +22,38 @@ import { MISFILED_TAG } from './misfiled.js';
 import { buildIsDonePredicate, buildInProgressIds, buildTodoIds } from './statusWorkflow.js';
 import { proseMirrorToPlainText } from './richtext.js';
 import { fileOverlap } from './fileScopes.js';
+
+/**
+ * What the pull's predicates read of a node. The server's pull loads only
+ * these columns: a predicate that needs another field adds it here, and the
+ * server's column list stops compiling until it loads it.
+ */
+export type DispatchNode = Pick<
+  Node,
+  | 'id'
+  | 'parentId'
+  | 'childrenIds'
+  | 'text'
+  | 'description'
+  | 'externalLinks'
+  | 'status'
+  | 'priority'
+  | 'tags'
+  | 'parked'
+  | 'approval'
+  | 'blockedReason'
+  | 'blockedAt'
+  | 'dependencies'
+  | 'versionId'
+  | 'phaseId'
+  | 'scopes'
+  | 'linkedPr'
+  | 'claimedBySession'
+  | 'claimedAt'
+  | 'startedAt'
+  | 'createdAt'
+>;
+type DispatchNodeMap = ReadonlyMap<string, DispatchNode>;
 
 /** Default ranking when `dispatchPolicy` is empty. */
 export const DEFAULT_DISPATCH_POLICY = ['bugs', 'priority', 'age'];
@@ -309,7 +341,7 @@ export function gateVersionIds(gate: string[]): string[] {
  * which milestone is current depends on the whole map, so `milestoneFence`
  * applies it on top.
  */
-export function matchesDispatchGate(node: Node, gate: string[], nodeMap: NodeMap): boolean {
+export function matchesDispatchGate(node: DispatchNode, gate: string[], nodeMap: DispatchNodeMap): boolean {
   return missedGateEntries(node, gate, nodeMap).length === 0;
 }
 
@@ -317,7 +349,7 @@ export function matchesDispatchGate(node: Node, gate: string[], nodeMap: NodeMap
  * The gate entries a node fails, in gate order — the reason it is outside
  * the gate (ready_nodes' "Outside the dispatch gate"). Empty = inside.
  */
-export function missedGateEntries(node: Node, gate: string[], nodeMap: NodeMap): string[] {
+export function missedGateEntries(node: DispatchNode, gate: string[], nodeMap: DispatchNodeMap): string[] {
   const term = (t: GateTerm): boolean =>
     t.kind === 'bugs' ? isBugNode(node) : effectiveVersionId(node.id, nodeMap) === t.versionId;
   return gate.filter((entry) => {
@@ -349,15 +381,15 @@ export function missedGateEntries(node: Node, gate: string[], nodeMap: NodeMap):
  * `foreignDone`: predecessors in another map of the product (the server
  * reads them) — see `isReady`.
  */
-export function pullableNodes(
-  nodes: Node[],
+export function pullableNodes<N extends DispatchNode>(
+  nodes: N[],
   workflow: StatusDef[],
   now: Date = new Date(),
   foreignDone?: ForeignDone,
-): { pullable: Node[]; nodeMap: NodeMap; justFiled: Node[] } {
+): { pullable: N[]; nodeMap: Map<string, N>; justFiled: N[] } {
   const isDone = buildIsDonePredicate(workflow);
   const todoIds = buildTodoIds(workflow);
-  const nodeMap: NodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const hasChild = new Set(nodes.map((n) => n.parentId).filter((p): p is string => p !== null));
   const open = nodes.filter(
     (n) =>
@@ -509,7 +541,7 @@ function ownHold(node: HoldFields, self: boolean): Omit<DispatchHold, 'heldBy'> 
  */
 export function dispatchHold(
   node: HoldFields & { parentId?: string | null; text?: string },
-  ancestors?: { nodeMap: NodeMap; isDone: (status: string | null) => boolean },
+  ancestors?: { nodeMap: DispatchNodeMap; isDone: (status: string | null) => boolean },
 ): DispatchHold | null {
   const own =
     ownHold(node, true) ??
@@ -538,7 +570,7 @@ export function dispatchHold(
  */
 export function approvalHold(
   node: Pick<Node, 'approval'> & { parentId?: string | null },
-  ancestors: { nodeMap: NodeMap; isDone: (status: string | null) => boolean },
+  ancestors: { nodeMap: DispatchNodeMap; isDone: (status: string | null) => boolean },
 ): DispatchHold['approval'] {
   const own = node.approval?.state ?? 'proposed';
   if (own !== 'approved') return own;
@@ -575,7 +607,7 @@ export interface ParentHold {
  */
 export function parentHolds(
   tickets: Array<Pick<Node, 'tags' | 'blockedReason' | 'approval' | 'parentId' | 'text'>>,
-  ancestors: { nodeMap: NodeMap; isDone: (status: string | null) => boolean },
+  ancestors: { nodeMap: DispatchNodeMap; isDone: (status: string | null) => boolean },
 ): ParentHold[] {
   const byParent = new Map<string, ParentHold>();
   for (const t of tickets) {
@@ -608,7 +640,7 @@ export interface MilestoneRef {
  * come from the scheduler, which this order would then feed back into.
  * The root itself has no milestone.
  */
-export function milestoneOrder(nodes: Node[], phases: readonly PhaseDef[] | null | undefined): (nodeId: string) => MilestoneRef | null {
+export function milestoneOrder(nodes: DispatchNode[], phases: readonly PhaseDef[] | null | undefined): (nodeId: string) => MilestoneRef | null {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const memo = new Map<string, MilestoneRef | null>();
   const sorted = [...(phases ?? [])].sort((a, b) => a.position - b.position);
@@ -675,7 +707,7 @@ export interface MilestoneFence {
  * Without the gate entry nothing waits.
  */
 export function milestoneFence(
-  nodes: Node[],
+  nodes: DispatchNode[],
   opts: { workflow: StatusDef[]; gate: string[]; phases?: readonly PhaseDef[] | null; now?: Date; foreignDone?: ForeignDone },
   milestoneOf: (nodeId: string) => MilestoneRef | null = milestoneOrder(nodes, opts.phases),
 ): MilestoneFence {
@@ -750,7 +782,7 @@ export function inFlightFiles(node: Pick<Node, 'scopes' | 'linkedPr'>): string[]
  * a todo status = not in flight.
  */
 export function holdsItsFiles(
-  node: Node,
+  node: DispatchNode,
   ctx: { isDone: (status: string | null) => boolean; inProgressIds: Set<string>; now: Date },
 ): boolean {
   if (ctx.isDone(node.status)) return false;
@@ -779,13 +811,13 @@ export function holdsItsFiles(
  * The ticket it waits for is the earliest-started one it overlaps with.
  */
 export function sameFilesHolds(
-  nodes: Node[],
+  nodes: DispatchNode[],
   opts: { workflow: StatusDef[]; enabled: boolean; now?: Date },
-): (node: Node) => SameFilesHold | null {
+): (node: DispatchNode) => SameFilesHold | null {
   if (!opts.enabled) return () => null;
   const ctx = { isDone: buildIsDonePredicate(opts.workflow), inProgressIds: buildInProgressIds(opts.workflow), now: opts.now ?? new Date() };
   const hasChild = new Set(nodes.map((n) => n.parentId).filter((p): p is string => p !== null));
-  const startedAt = (n: Node) => n.claimedAt ?? n.startedAt ?? n.createdAt ?? '';
+  const startedAt = (n: DispatchNode) => n.claimedAt ?? n.startedAt ?? n.createdAt ?? '';
   const inFlight = nodes
     .filter((n) => n.parentId !== null && !hasChild.has(n.id) && holdsItsFiles(n, ctx))
     .map((n) => ({ node: n, files: inFlightFiles(n) }))
@@ -936,7 +968,7 @@ export interface GatedOutReady {
   byVersion: Record<string, number>;
 }
 
-export function gatedOutReady(nodes: Node[], opts: { workflow: StatusDef[]; gate: string[]; foreignDone?: ForeignDone }): GatedOutReady {
+export function gatedOutReady(nodes: DispatchNode[], opts: { workflow: StatusDef[]; gate: string[]; foreignDone?: ForeignDone }): GatedOutReady {
   const out: GatedOutReady = { ids: [], unversioned: 0, byVersion: {} };
   if (opts.gate.length === 0) return out;
   const { pullable, nodeMap } = pullableNodes(nodes, opts.workflow, undefined, opts.foreignDone);
