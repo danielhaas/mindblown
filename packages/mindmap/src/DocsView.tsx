@@ -224,8 +224,8 @@ function writeDraft(mapId: string, edit: EditState | null) {
   }
 }
 
-/** What changes in a list without a commit: the topics, which page has which, and a title the server could not read before. */
-const topicsKey = (list: api.RepoDocsList) => JSON.stringify([list.topics ?? [], list.docs.map((d) => [d.topicId ?? null, d.title ?? null])]);
+/** What changes in a list without a commit: the topics, which page has which and who chose it, and a title the server could not read before. */
+const topicsKey = (list: api.RepoDocsList) => JSON.stringify([list.topics ?? [], list.docs.map((d) => [d.topicId ?? null, d.topicByAi ?? null, d.title ?? null]), list.topicSuggestionWaits ?? null]);
 
 const MARKDOWN_PLUGINS = [remarkGfm, remarkHeadingIds];
 
@@ -779,7 +779,9 @@ export function DocsView() {
   );
   const topics = list?.topics ?? NO_TOPICS;
   const topicOf = useMemo(() => (wiki ? topicNames(wiki) : new Map<string, string>()), [wiki]);
-  /** The topic a new page starts with: the one of the page on screen, or the one open on the start page. */
+  /** Pages whose topic the AI chose and nobody confirmed; the server tells editors only. */
+  const sortedByAi = useMemo(() => new Set(list?.docs.filter((d) => d.topicByAi).map((d) => d.path)), [list]);
+  /** The topic a new page starts with:the one of the page on screen, or the one open on the start page. */
   const viewedTopic = selected ? list?.docs.find((d) => d.path === selected)?.topicId ?? null : startTopic === START_UNSORTED ? null : startTopic;
   // Deferred: the letter shows in the box before the list is worked out.
   const query = useDeferredValue(filter);
@@ -960,6 +962,12 @@ export function DocsView() {
 
   // "This is wrong" (Wiki 4/5): the open tickets on wiki paragraphs, for the badges.
   const noAi = useMindmapStore((s) => s.currentMap?.aiPolicy === 'none');
+
+  // "Sort new pages with AI" (map admins); on unless switched off.
+  const aiSorts = useMindmapStore((s) => s.currentMap?.aiSortWikiPages !== false) && !noAi;
+  const changeAiSorts = async (on: boolean) => {
+    if (!(await updateMapSettings({ aiSortWikiPages: on }))) showToast('The setting could not be saved', undefined, { warn: true });
+  };
   const [changeRequests, setChangeRequests] = useState<ShowcaseChangeRequest[]>([]);
   const loadChangeRequests = useCallback(async () => {
     if (!mapId) return;
@@ -1292,6 +1300,7 @@ export function DocsView() {
         style={{ background: showTopics ? ACCENT_SOFT : 'transparent', color: showTopics ? ACCENT : INK, fontWeight: 600 }}
       >
         Edit topics
+        {list?.topicSuggestionWaits && <span style={{ marginLeft: 6, fontSize: 11, color: WARN, fontWeight: 400 }}>suggestion to review</span>}
       </button>
     </nav>
   );
@@ -1299,7 +1308,7 @@ export function DocsView() {
   const changeTopic = (path: string, topicId: string | null) => {
     if (!mapId) return;
     // Shown at once; the list read after it is the truth, also after a refusal.
-    setList((prev) => prev && { ...prev, docs: prev.docs.map((d) => (d.path === path ? { ...d, topicId: topicId ?? undefined } : d)) });
+    setList((prev) => prev && { ...prev, docs: prev.docs.map((d) => (d.path === path ? { ...d, topicId: topicId ?? undefined, topicByAi: undefined } : d)) });
     api
       .setWikiPageTopic(mapId, path, topicId)
       .catch((err) => showToast(err instanceof Error ? err.message : String(err), undefined, { warn: true }))
@@ -1534,6 +1543,11 @@ export function DocsView() {
       {readerHidden.has(p.path) && (
         <span role="img" aria-label="Readers don't see this" title={`Readers don't see this: ${readerHidden.get(p.path)}`} style={{ marginLeft: 6, color: FAINT, fontSize: 11 }}>
           editors only
+        </span>
+      )}
+      {sortedByAi.has(p.path) && (
+        <span role="img" aria-label="sorted by AI" title="Sorted by AI: open the page to confirm or change its topic" style={{ marginLeft: 6, color: FAINT, fontSize: 11 }}>
+          AI
         </span>
       )}
       {extra}
@@ -1849,6 +1863,19 @@ export function DocsView() {
                     </span>
                   </span>
                 </label>
+                <label style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 8, fontSize: 12, color: INK, cursor: noAi ? 'default' : 'pointer' }}>
+                  <input type="checkbox" checked={aiSorts} disabled={noAi} onChange={(e) => void changeAiSorts(e.target.checked)} />
+                  <span>
+                    Sort new pages with AI
+                    <span style={{ display: 'block', fontSize: 11, color: MUTED }}>
+                      {noAi
+                        ? 'This map uses no AI.'
+                        : aiSorts
+                          ? 'A page without a topic gets one of the map’s topics. A new topic waits for your approval.'
+                          : `Off: a new page stays under "${WIKI_UNSORTED}".`}
+                    </span>
+                  </span>
+                </label>
               </div>
             )}
           </WikiMore>
@@ -2042,6 +2069,14 @@ export function DocsView() {
                 <span style={{ fontFamily: 'Menlo, Monaco, monospace', fontSize: 12, color: MUTED }}>{doc.path}</span>
                 <span style={{ fontSize: 11, color: FAINT }}>{formatSize(doc.size)}</span>
                 {canEdit && topics.length > 0 && canHaveWikiTopic(doc.path) && <TopicSelect topics={topics} value={viewedTopic} onChange={(topicId) => changeTopic(doc.path, topicId)} />}
+                {canEdit && viewedTopic && sortedByAi.has(doc.path) && (
+                  <span style={{ fontSize: 11, color: MUTED, whiteSpace: 'nowrap' }} title="The map's AI chose this topic. Confirm it, or choose another one; after that the AI leaves the page alone.">
+                    sorted by AI{' '}
+                    <button type="button" aria-label="Confirm the topic" onClick={() => changeTopic(doc.path, viewedTopic)} style={{ ...linkButtonStyle, fontSize: 11 }}>
+                      Confirm
+                    </button>
+                  </span>
+                )}
                 <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, alignItems: 'baseline' }}>
                   {mapId && !edit && <SuggestIdeaButton mapId={mapId} noAi={noAi} onOpenDoc={(path) => void openFromAsk(path, null)} />}
                   {canEdit && !edit && doc.utf8 !== false && (
@@ -2341,6 +2376,7 @@ const docFooterStyle: React.CSSProperties = {
 
 const docHeaderStyle: React.CSSProperties = {
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'baseline',
   gap: 10,
   padding: '0 0 12px',

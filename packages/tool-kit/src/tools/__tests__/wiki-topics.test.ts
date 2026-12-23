@@ -75,6 +75,17 @@ describe('wiki topic tools', () => {
     expect(await setPageTopicTool.handler(backend, { ...m, path: 'docs/a.md', topicId: null })).toContain('no topic now');
   });
 
+  it('both lists mark a page the AI sorted', async () => {
+    const { backend } = memoryBackend();
+    const m = { mapId: 'm1' };
+    await editWikiTopicsTool.handler(backend, { ...m, action: 'add', name: 'Testing' });
+    await setPageTopicTool.handler(backend, { ...m, path: 'docs/a.md', topicId: 't1' });
+    const list = await backend.listRepoDocs('m1');
+    const marked = { ...backend, listRepoDocs: async () => ({ ...list, docs: list.docs.map((d) => (d.topicId ? { ...d, topicByAi: true as const } : d)) }) };
+    expect(await listWikiTopicsTool.handler(marked, m)).toContain('1. Testing [id: t1]\n   - docs/a.md (sorted by AI)\n');
+    expect(await listDocsTool.handler(marked, m)).toContain('- docs/a.md (10 bytes) — topic: Testing (sorted by AI)\n');
+  });
+
   it('says what an action is missing', async () => {
     const { backend } = memoryBackend();
     await expect(editWikiTopicsTool.handler(backend, { mapId: 'm1', action: 'add' })).rejects.toThrow(/name/);

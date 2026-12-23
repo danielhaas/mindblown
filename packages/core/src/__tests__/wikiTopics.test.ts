@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildWiki, wikiSidebarPages, type WikiDocInput } from '../wiki.js';
-import { parseWikiTopicsReply, wikiTopicNameProblem, wikiTopicsMessage, WIKI_START_TOPICS, type WikiTopic } from '../wikiTopics.js';
+import { parseWikiTopicsReply, splitWikiSortReply,wikiTopicNameProblem, wikiTopicsMessage, WIKI_START_TOPICS, type WikiTopic } from '../wikiTopics.js';
 
 const HOW: WikiTopic = { id: 't-how', name: 'How it works' };
 const OPS: WikiTopic = { id: 't-ops', name: 'Infrastructure' };
@@ -105,5 +105,32 @@ describe('Suggest topics', () => {
     for (const raw of ['', 'no json', '{"topics":[]}', '{"topics":["A"],"pages":{}}', '{"topics":["A"],"pages":{"P1":7}}', 'null']) {
       expect(parseWikiTopicsReply(raw, [], ['a.md'])).toBeNull();
     }
+  });
+});
+
+describe('splitWikiSortReply', () => {
+  const split = (reply: object) => splitWikiSortReply(JSON.stringify(reply), ['Boats', 'Crew'], ['a.md', 'b.md', 'c.md', 'd.md']);
+
+  it('sorts into own topics only; a new topic is a suggestion once two pages need it', () => {
+    expect(split({ topics: ['Prices', 'Alone'], pages: { P1: 'boats', P2: 'Prices', P3: 'prices', P4: 'Alone' } })).toEqual({
+      sorted: [
+        { path: 'a.md', topic: 'Boats' },
+        { path: 'b.md', topic: null },
+        { path: 'c.md', topic: null },
+        { path: 'd.md', topic: null },
+      ],
+      suggestion: {
+        topics: ['Boats', 'Crew', 'Prices'],
+        pages: [
+          { path: 'b.md', topic: 'Prices' },
+          { path: 'c.md', topic: 'Prices' },
+        ],
+      },
+    });
+  });
+
+  it('"none fits" is an answer, no JSON is not', () => {
+    expect(split({ topics: [], pages: {} })).toMatchObject({ sorted: [{ topic: null }, { topic: null }, { topic: null }, { topic: null }], suggestion: null });
+    expect(splitWikiSortReply('Sorry, no.', ['Boats'], ['a.md'])).toBeNull();
   });
 });

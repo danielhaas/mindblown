@@ -41,6 +41,8 @@ const BROADCAST_MAP_SETTINGS = [
   'deployProbe',
   // "Wiki edits need approval first" — the switch in the Wiki tab.
   'wikiEditsNeedApproval',
+  // "Sort new pages with AI" — beside it.
+  'aiSortWikiPages',
   // Archive flips in another tab must land here: the banner and the
   // agent-refusal state follow the server, never an optimistic edit.
   'archivedAt',
@@ -238,7 +240,7 @@ export interface MindmapState {
    * write moves the fleet within ~2 min, so callers apply explicitly, never
    * on-change.
    */
-  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'wikiEditsNeedApproval' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
+  updateMapSettings: (fields: Partial<Pick<MindMap, 'name' | 'description' | 'maxActiveClaims' | 'dispatchGate' | 'dispatchPolicy' | 'aiPolicy' | 'aiEstimateDrafts' | 'aiBriefDrafts' | 'docDriftSweep' | 'docsFill' | 'wikiEditsNeedApproval' | 'aiSortWikiPages' | 'fleetId' | 'fleetShare' | 'fleetCanEditCi' | 'productId' | 'githubInstallationId' | 'githubRepoOwner' | 'githubRepoName' | 'autoImportNewIssues' | 'deployProbe'>> & { archived?: boolean; setupCompleted?: boolean }) => Promise<boolean>;
   /**
    * Append a new phase (PhaseDef) to the current map's phases list and
    * persist via PUT /api/maps/:id. Returns the new phase's id (so callers

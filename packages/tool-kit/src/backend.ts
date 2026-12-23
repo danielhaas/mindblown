@@ -593,6 +593,8 @@ export interface ToolBackend {
       docsFill?: boolean;
       /** Admin only: wiki edits by people wait for approval instead of going live at once. */
       wikiEditsNeedApproval?: boolean;
+      /** Admin only: the AI sorts new wiki pages into the map's topics. */
+      aiSortWikiPages?: boolean;
       lintAutoFix?: Partial<Record<string, boolean>>;
       holidayJurisdiction?: string | null;
       holidayOverrides?: { add: string[]; remove: string[] };
@@ -1057,9 +1059,11 @@ export interface RepoDocsList {
    * other files, and when it could not be read just now.
    * `topicId`: the page's wiki topic, one of `topics`; absent = not sorted.
    */
-  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true }[];
   /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. */
   topics?: WikiTopic[];
+  /** Edit only: suggested topics wait for a person in the Wiki tab's "Edit topics". */
+  topicSuggestionWaits?: true;
   /** The forge cut a very large tree short; `docs` is incomplete. */
   truncated: boolean;
 }
