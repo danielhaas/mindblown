@@ -157,6 +157,16 @@ async function openReview() {
   await screen.findByText(/Suggestions \(2\)/);
 }
 
+/**
+ * Click a button once it is there and enabled. A write leaves the review busy
+ * until its reload lands; a click on a still-disabled button is dropped
+ * (flaked on a slow CI runner).
+ */
+async function clickWhenReady(card: HTMLElement, name: string) {
+  await waitFor(() => expect((within(card).getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(within(card).getByRole('button', { name }));
+}
+
 describe('Showcase review', () => {
   it('only admins get the Review switch; it carries the waiting count', async () => {
     setMap({ admin: false });
@@ -181,7 +191,7 @@ describe('Showcase review', () => {
     // Reloads the showcase, so readers' text is what the server holds.
     await waitFor(() => expect(m.getShowcase.mock.calls.length).toBeGreaterThan(1));
 
-    fireEvent.click(within(card).getByRole('button', { name: 'Edit and approve' }));
+    await clickWhenReady(card, 'Edit and approve');
     fireEvent.change(within(card).getByLabelText('Text to approve'), { target: { value: 'Second, edited.' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Approve edited' }));
     await waitFor(() =>
@@ -190,13 +200,13 @@ describe('Showcase review', () => {
 
     const keep = screen.getByRole('article', { name: 'Keep the dive “Dive dk” in “Chapter 0”' });
     expect(keep.textContent).toContain('opened 4×');
-    fireEvent.click(within(keep).getByRole('button', { name: 'Edit and approve' }));
+    await clickWhenReady(keep, 'Edit and approve');
     fireEvent.change(within(keep).getByLabelText('Dive title'), { target: { value: 'Better title' } });
     fireEvent.click(within(keep).getByRole('button', { name: 'Approve edited' }));
     await waitFor(() =>
       expect(m.decideShowcaseSuggestion).toHaveBeenLastCalledWith('m1', 'x2', { decision: 'approve', title: 'Better title', body: 'Body of dk' }),
     );
-    fireEvent.click(within(keep).getByRole('button', { name: 'Reject' }));
+    await clickWhenReady(keep, 'Reject');
     await waitFor(() => expect(m.decideShowcaseSuggestion).toHaveBeenLastCalledWith('m1', 'x2', { decision: 'reject' }));
   });
 
