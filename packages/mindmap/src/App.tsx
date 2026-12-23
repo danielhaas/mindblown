@@ -1594,7 +1594,8 @@ export function App() {
   const [triagePanelOpen, setTriagePanelOpen] = useState(false);
   const [planHealthPanelOpen, setPlanHealthPanelOpen] = useState(false);
   const [triagePendingCount, setTriagePendingCount] = useState(0);
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const commandPaletteOpen = useMindmapStore((s) => s.mapSearchOpen);
+  const setCommandPaletteOpen = useMindmapStore((s) => s.setMapSearchOpen);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [importExportOpen, setImportExportOpen] = useState(false);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
@@ -1726,7 +1727,7 @@ export function App() {
       // Cmd+K / Ctrl+K -> map-wide search and commands (always, even in inputs)
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
-        setCommandPaletteOpen((v) => !v);
+        setCommandPaletteOpen(!useMindmapStore.getState().mapSearchOpen);
         setQuickAddOpen(false);
         return;
       }

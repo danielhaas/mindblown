@@ -265,6 +265,12 @@ A node tagged into V1, assigned to Sprint 3, and living under `Compliance > Repo
 
 When the map belongs to a product, the Kanban toolbar has a **This map / Whole product** toggle. Whole product puts the cards of every map of the product you can view on one board. Because maps can have different status workflows, the columns are the status categories: To do, In progress, Done, plus No status. Each card carries a chip naming its map, and the chip row above the board narrows it to one map. Click a card to open it in its own map. Drop a card on a column to give it the first status of that category in its own map's workflow. A card dropped into the category it is already in keeps its status. The sprint, version and phase filters only narrow the open map's cards. Desktop only.
 
+### The Wiki's start page
+
+The **Wiki** view opens on a start page: the map's name and the first sentence of its description, a large search box (the same search as in the header), the topics as cards, the team's **Start here** pages, and **New page** if you can edit. Click a card to list the pages of that topic. A map without topics shows its pages by folder instead.
+
+The page is generated, so there is nothing to maintain. **Home** at the top of the sidebar leads back to it. A link to a page or a section still opens that page directly. The overview document is a normal page, first in the sidebar.
+
 ### Grouping wiki pages by topic
 
 The Wiki sidebar can group its pages by topic instead of by folder. Each map has its own topics, in its own order; no file in the repository is moved or changed. With edit permission, open **More > Edit topics** to add, rename, reorder or delete them. Deleting a topic never deletes a page: its pages move to **Not sorted yet** at the end of the sidebar.

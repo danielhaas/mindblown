@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+/**
+ * The Wiki's start page: what the tab opens on without a link to a page —
+ * the map's name and one sentence, the map-wide search, the topics as cards
+ * (or the pages as the sidebar groups them), "Start here" and, for editors,
+ * "New page". A link to a page or section still opens that. Stub data only.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+const m = vi.hoisted(() => ({ listRepoDocs: vi.fn(), listWikiBookmarks: vi.fn(), aiConfig: vi.fn(), getWikiSetup: vi.fn() }));
+vi.mock('../api.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api.js')>()),
+  ...m,
+  readRepoDoc: vi.fn(async (_m: string, path: string) => ({ path, sha: `sha-${path}`, size: 10, text: TEXT[path], utf8: true, webUrl: `https://f/${path}` })),
+  getShowcase: vi.fn(async () => ({ showcase: null, chapters: [] })),
+  listDocDriftRuns: vi.fn(async () => ({ runs: [], running: false })),
+  listDecisions: vi.fn(async () => ({ items: [] })),
+  listMapProposals: vi.fn(async () => ({ items: [] })),
+  fetchAsksForMe: vi.fn(async () => ({ items: [] })),
+  listWikiChangeRequests: vi.fn(async () => []),
+  listWaitingDocChanges: vi.fn(async () => []),
+}));
+
+import { DocsView } from '../DocsView.js';
+import { firstSentence } from '../WikiStart.js';
+import { useMindmapStore } from '../store.js';
+
+vi.setConfig({ testTimeout: 15000 });
+
+const TEXT: Record<string, string> = {
+  'README.md': '# Readme\n\nWelcome aboard.\n\n## Set up\n\nSteps.',
+  'docs/backups.md': '# Backups',
+  'docs/deploys.md': '# Deploys\n\n## Roll back\n\nHow.',
+  'docs/incidents.md': '# Incidents',
+  'docs/secrets.md': '# Secrets',
+  'docs/guide/guests.md': '# Guests',
+};
+const HIDDEN = 'docs/secrets.md';
+const OPS = { id: 't-ops', name: 'Operations' };
+const HOW = { id: 't-how', name: 'How it works' };
+const TOPIC_OF: Record<string, string> = { 'README.md': 't-how', 'docs/backups.md': 't-ops', 'docs/deploys.md': 't-ops', 'docs/incidents.md': 't-ops', [HIDDEN]: 't-ops' };
+
+/** As the server answers this person: a reader's list lacks the hidden page. */
+function setRepo(paths: string[], topics: Array<{ id: string; name: string }> = [], reader = false) {
+  m.listRepoDocs.mockResolvedValue({
+    repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/r', fileWebUrlBase: 'https://f/r/' },
+    treeSha: 't',
+    topics,
+    docs: paths
+      .filter((path) => !reader || path !== HIDDEN)
+      .map((path) => ({ path, sha: `sha-${path}`, size: 10, ...(topics.length ? { topicId: TOPIC_OF[path] } : {}), ...(path === HIDDEN ? { readerHidden: 'by path' } : {}) })),
+    truncated: false,
+  });
+}
+function signInAs(permission: 'view' | 'edit' | 'admin', over: object = {}) {
+  useMindmapStore.setState({
+    currentMapId: 'm1',
+    currentMap: { id: 'm1', name: 'Harbour', description: '# About\n\nHarbour books **berths**, e.g. for boats. It also bills them.', createdBy: 'owner', rootNodeId: 'root', statusWorkflow: [] } as never,
+    user: { id: 'u1' } as never,
+    members: [{ userId: 'u1', name: 'Ann', email: 'a@x', permission }],
+    membersMapId: 'm1',
+    membersError: null,
+    loadMembers: vi.fn(async () => {}) as never,
+    activeView: 'wiki',
+    wikiPage: null,
+    wikiAt: null,
+    wikiTour: null,
+    wikiProposal: null,
+    searchRequest: null,
+    mapSearchOpen: false,
+    nodes: {},
+    ...over,
+  });
+}
+
+beforeEach(() => {
+  globalThis.CSS ??= { escape: (s: string) => s } as never;
+  Element.prototype.scrollTo ??= () => {};
+  Element.prototype.scrollIntoView = vi.fn();
+  localStorage.clear();
+  sessionStorage.clear();
+  setRepo(Object.keys(TEXT));
+  m.listWikiBookmarks.mockReset().mockResolvedValue([]);
+  m.aiConfig.mockReset().mockResolvedValue({ capabilities: { chat: false } });
+  m.getWikiSetup.mockReset().mockRejectedValue(new Error('not in this test'));
+  signInAs('view');
+});
+afterEach(() => cleanup());
+
+const store = () => useMindmapStore.getState();
+const start = () => within(screen.getByTestId('wiki-start'));
+const pages = () => within(screen.getByRole('navigation', { name: 'Wiki pages' }));
+const home = () => screen.getByRole('button', { name: 'Home' });
+const cards = async () => within(await screen.findByRole('region', { name: 'Topics' }, { timeout: 5000 })).getAllByRole('button').map((b) => [...b.children].map((c) => c.textContent));
+
+describe('Wiki start page', () => {
+  it('without a link: name, one sentence, search, pages as the sidebar groups them; nothing else', async () => {
+    render(<DocsView />);
+    const region = within(await screen.findByRole('region', { name: 'Pages' }, { timeout: 5000 }));
+    expect(start().getByRole('heading', { level: 1 }).textContent).toBe('Harbour');
+    expect(start().getByText('Harbour books berths, e.g. for boats.')).toBeTruthy();
+    expect(region.getAllByRole('button').map((b) => b.textContent)).toEqual(pages().getAllByRole('button').map((b) => b.textContent?.replace('editors only', '')));
+    expect(region.getAllByRole('heading').map((h) => h.textContent)).toEqual(['More pages', 'guide']);
+    expect(start().queryByRole('region', { name: 'Start here links' })).toBeNull();
+    expect(store().wikiPage).toBeNull();
+    expect(home().getAttribute('aria-current')).toBe('page');
+    expect(screen.queryByText('Welcome aboard.')).toBeNull();
+    fireEvent.click(region.getByRole('button', { name: 'Guests' }));
+    await screen.findByRole('heading', { name: /Guests/ });
+    expect(store().wikiPage).toBe('docs/guide/guests.md');
+  });
+
+  it('no description: no sentence', async () => {
+    signInAs('view', { currentMap: { id: 'm1', name: 'Harbour', description: null, createdBy: 'owner', statusWorkflow: [] } });
+    render(<DocsView />);
+    await screen.findByTestId('wiki-start');
+    expect(screen.getByTestId('wiki-start').querySelector('header p')).toBeNull();
+  });
+
+  it('the big box opens the map-wide search', async () => {
+    render(<DocsView />);
+    await screen.findByTestId('wiki-start');
+    fireEvent.click(start().getByRole('button', { name: /Search pages, files and tickets/ }));
+    expect(store().mapSearchOpen).toBe(true);
+  });
+
+  it('topics as cards with count and first three titles; a click lists the topic, Home leads back to the cards', async () => {
+    setRepo(Object.keys(TEXT), [OPS, HOW]);
+    signInAs('edit');
+    render(<DocsView />);
+    expect(await cards()).toEqual([
+      ['Operations', '4 pages', 'Backups', 'Deploys', 'Incidents'],
+      ['How it works', '1 page', 'Overview'],
+      ['Not sorted yet', '1 page', 'Guests'],
+    ]);
+    fireEvent.click(start().getByRole('button', { name: /^Operations/ }));
+    const topic = within(start().getByRole('region', { name: 'Operations' }));
+    expect(topic.getAllByRole('button').map((b) => b.textContent)).toEqual(['← All topics', 'Backups', 'Deploys', 'Incidents', 'Secrets']);
+    fireEvent.click(topic.getByRole('button', { name: 'Deploys' }));
+    await screen.findByRole('heading', { name: /Deploys/ });
+    fireEvent.click(home());
+    expect(await cards()).toHaveLength(3);
+    expect(store().wikiPage).toBeNull();
+  });
+
+  it('a page hidden from readers is in no card, count or list of theirs', async () => {
+    setRepo(Object.keys(TEXT), [OPS, HOW], true);
+    render(<DocsView />);
+    expect((await cards())[0]).toEqual(['Operations', '3 pages', 'Backups', 'Deploys', 'Incidents']);
+    fireEvent.click(start().getByRole('button', { name: /^Operations/ }));
+    expect(screen.queryByText('Secrets')).toBeNull();
+    cleanup();
+    setRepo(Object.keys(TEXT), [], true);
+    render(<DocsView />);
+    await screen.findByRole('region', { name: 'Pages' });
+    expect(screen.queryByText('Secrets')).toBeNull();
+  });
+
+  it('"New page" is there with edit permission only', async () => {
+    render(<DocsView />);
+    await screen.findByTestId('wiki-start');
+    expect(screen.queryByRole('button', { name: 'New page' })).toBeNull();
+    cleanup();
+    signInAs('edit');
+    render(<DocsView />);
+    await screen.findByTestId('wiki-start');
+    fireEvent.click(start().getByRole('button', { name: 'New page' }));
+    expect(screen.getByLabelText('Title of the new page')).toBeTruthy();
+  });
+
+  it('an empty wiki explains itself, with "New page" for editors', async () => {
+    setRepo([]);
+    render(<DocsView />);
+    await screen.findByText(/This wiki has no pages yet/);
+    expect(start().queryAllByRole('button')).toHaveLength(0);
+    cleanup();
+    signInAs('edit');
+    render(<DocsView />);
+    await screen.findByText(/This wiki has no pages yet/);
+    expect(start().getAllByRole('button').map((b) => b.textContent)).toEqual(['New page']);
+  });
+
+  it('the setup card is below the content, for admins', async () => {
+    m.getWikiSetup.mockResolvedValue({ mapId: 'm1', mapName: 'Harbour', steps: [], ready: false, done: 1, wanted: 3, next: null, aiModel: null, weekly: { enabled: false, weekday: 1 }, gap: null, readers: null });
+    signInAs('admin');
+    render(<DocsView />);
+    const card = await screen.findByTestId('wiki-setup-card');
+    expect(screen.getByTestId('wiki-start').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('the Ask box shows only once the search asked for it', async () => {
+    m.aiConfig.mockResolvedValue({ capabilities: { chat: true } });
+    render(<DocsView />);
+    const box = await screen.findByLabelText('Your question');
+    expect(box.closest('[hidden]')).toBeTruthy();
+    act(() => store().requestFromSearch({ view: 'wiki', action: 'ask', text: 'who moors?' }));
+    expect(box.closest('[hidden]')).toBeNull();
+    fireEvent.click(home());
+    expect(box.closest('[hidden]')).toBeTruthy();
+  });
+});
+
+describe('links', () => {
+  it('a link to a page opens the page; Back leads to the start page', async () => {
+    signInAs('view', { wikiPage: 'docs/deploys.md' });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: /Deploys/ });
+    expect(screen.queryByTestId('wiki-start')).toBeNull();
+    expect(home().getAttribute('aria-current')).toBeNull();
+    act(() => useMindmapStore.setState({ wikiPage: null }));
+    await screen.findByTestId('wiki-start');
+    expect(screen.queryByRole('heading', { name: /Deploys/ })).toBeNull();
+  });
+
+  it('a section opened again from the start page is scrolled to again', async () => {
+    m.listWikiBookmarks.mockResolvedValue([{ id: 'b', mapId: 'm1', scope: 'team', docPath: 'docs/deploys.md', headingId: 'roll-back', label: 'Roll back', position: 1, createdBy: 'u1', createdAt: '2026-12-01T00:00:00Z' }]);
+    render(<DocsView />);
+    for (const times of [1, 2]) {
+      const links = within(await screen.findByRole('region', { name: 'Start here links' }));
+      fireEvent.click(links.getByRole('button', { name: 'Roll back' }));
+      await screen.findByRole('heading', { name: /Deploys/ });
+      await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(times));
+      fireEvent.click(home());
+    }
+  });
+
+  it('a section link without a page, from when the wiki opened on the overview, still opens it there', async () => {
+    signInAs('view', { wikiAt: 'set-up' });
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: /Set up/ }, { timeout: 5000 });
+    expect(store()).toMatchObject({ wikiPage: 'README.md', wikiAt: 'set-up' });
+    await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled());
+  });
+
+  it('a link to a page that is not there (any more) lands on the start page', async () => {
+    signInAs('view', { wikiPage: 'docs/gone.md' });
+    render(<DocsView />);
+    await screen.findByTestId('wiki-start');
+    expect(store().wikiPage).toBeNull();
+  });
+});
+
+describe('firstSentence', () => {
+  it.each([
+    [null, ''],
+    ['', ''],
+    ['# Only a heading', ''],
+    ['# Title\nBooks berths. And bills.', 'Books berths.'],
+    ['Books berths, e.g. for boats\nand ships', 'Books berths, e.g. for boats and ships'],
+    ['Runs on v1.2 of [the kit](https://x.y). More', 'Runs on v1.2 of the kit.'],
+  ])('%j → %j', (text, out) => expect(firstSentence(text)).toBe(out));
+  it('cuts a very long one', () => expect(firstSentence('word '.repeat(100))).toHaveLength(240));
+});

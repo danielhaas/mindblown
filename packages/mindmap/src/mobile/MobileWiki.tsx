@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DocsView } from '../DocsView.js';
 import { useMindmapStore, type SearchRequest } from '../store.js';
 
@@ -13,6 +13,7 @@ export function MobileWiki({ mapId, request, onClose, onOpenNode }: { mapId: str
   const error = useMindmapStore((s) => s.error);
   const nodeId = useMindmapStore((s) => s.selectedNodeId);
   const mounted = useRef(false);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     let live = true;
     mounted.current = true;
@@ -20,14 +21,19 @@ export function MobileWiki({ mapId, request, onClose, onOpenNode }: { mapId: str
     void store.loadMap(mapId).then(() => {
       // Closed while it loaded: don't leave the map (and its socket) open behind.
       if (!mounted.current) return store.closeMap();
-      if (live && useMindmapStore.getState().currentMapId === mapId) store.requestFromSearch(request);
+      if (live && useMindmapStore.getState().currentMapId === mapId) setLoaded(true);
     });
     return () => {
       live = false;
       mounted.current = false;
+      setLoaded(false);
       useMindmapStore.getState().closeMap();
     };
-  }, [mapId, request]);
+  }, [mapId]);
+  // Again for every search made from the wiki's start page, without loading the map anew.
+  useEffect(() => {
+    if (loaded) useMindmapStore.getState().requestFromSearch(request);
+  }, [loaded, request]);
   // A ticket opened from a page: the phone shows it in its own sheet.
   useEffect(() => {
     if (ready && nodeId) onOpenNode(nodeId);

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /**
- * The Wiki tab (epic 99c56387): opens on the overview, lists the reference
+ * The Wiki tab (epic 99c56387), opened on the overview (the start page is
+ * wikiStart.test.tsx): lists the reference
  * pages first, then the other docs/ pages by folder, then the markdown
  * outside docs/ collapsed; search runs over the pages' text; `?page=`
  * opens a page; links between pages stay inside; no repo is one line.
@@ -60,7 +61,7 @@ beforeEach(() => {
     membersMapId: 'm1',
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
-    wikiPage: null,
+    wikiPage: 'README.md',
     nodes: {},
   });
 });
@@ -69,7 +70,7 @@ afterEach(() => cleanup());
 const nav = () => screen.getByRole('navigation', { name: 'Wiki pages' });
 
 describe('Wiki tab', () => {
-  it('opens on the overview; reference pages first, then the other docs/ pages by folder, then the rest collapsed', async () => {
+  it('reference pages first, then the other docs/ pages by folder, then the rest collapsed', async () => {
     render(<DocsView />);
     await screen.findByRole('heading', { name: 'Navy' });
     const items = within(nav())
@@ -81,8 +82,6 @@ describe('Wiki tab', () => {
     expect(other.textContent).toContain('NEXT_STEPS.md');
     expect(screen.getByTestId('wiki-more').contains(other)).toBe(true);
     expect(nav().textContent).not.toContain('Draft');
-    // The home page stays a bare ?view=wiki.
-    expect(useMindmapStore.getState().wikiPage).toBeNull();
   });
 
   it('draws the architecture diagram, and keeps links between pages inside the wiki', async () => {
@@ -96,15 +95,15 @@ describe('Wiki tab', () => {
     await screen.findByTestId('diagram');
   });
 
-  it('opens the page a deep link names, and follows Back to the home page', async () => {
+  it('opens the page a deep link names, and follows Back to another page', async () => {
     useMindmapStore.setState({ wikiPage: 'docs/api.md' });
     render(<DocsView />);
     await screen.findByRole('heading', { name: 'API' });
-    useMindmapStore.setState({ wikiPage: null });
+    useMindmapStore.setState({ wikiPage: 'README.md' });
     await screen.findByRole('heading', { name: 'Navy' });
   });
 
-  it('Back to the home page before the page texts are in still lands on the home page', async () => {
+  it('Back to the start page before the page texts are in still lands on the start page', async () => {
     let releaseReadme!: () => void;
     const readmeHeld = new Promise<void>((r) => (releaseReadme = r));
     const read = readRepoDoc.getMockImplementation()!;
@@ -117,7 +116,8 @@ describe('Wiki tab', () => {
     await screen.findByRole('heading', { name: 'API' });
     useMindmapStore.setState({ wikiPage: null });
     releaseReadme();
-    await screen.findByRole('heading', { name: 'Navy' });
+    await screen.findByRole('region', { name: 'Pages' });
+    expect(screen.queryByRole('heading', { name: 'API' })).toBeNull();
     expect(useMindmapStore.getState().wikiPage).toBeNull();
   });
 
@@ -168,6 +168,7 @@ describe('Wiki tab', () => {
       'docs/glossary.md': '# Glossary\n\n- **A** — a\n- **B** — b\n- **C** — c',
     };
     setRepo(Object.keys(full));
+    useMindmapStore.setState({ wikiPage: 'docs/overview.md' });
     readRepoDoc.mockImplementation(async (_m: string, path: string) => ({ path, sha: `sha-${path}`, size: 10, text: full[path], utf8: true, webUrl: `https://f/o/r/blob/main/${path}` }));
     render(<DocsView />);
     await screen.findByRole('heading', { name: 'Overview' });
@@ -248,7 +249,7 @@ describe('Wiki tab — what readers see (Team onboarding 2/6)', () => {
     await screen.findByRole('heading', { name: 'API' });
     expect(within(nav()).getAllByRole('img', { name: "Readers don't see this" })).toHaveLength(1);
     expect(screen.getByRole('note', { name: "Readers don't see this" }).textContent).toContain('private IP address');
-    useMindmapStore.setState({ wikiPage: null });
+    useMindmapStore.setState({ wikiPage: 'README.md' });
     // A loaded CI runner took over the default 1 s here (PR #805); the page does come.
     await screen.findByRole('heading', { name: 'Navy' }, { timeout: 5000 });
     expect(screen.queryByRole('note', { name: "Readers don't see this" })).toBeNull();

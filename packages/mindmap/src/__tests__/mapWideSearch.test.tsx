@@ -313,6 +313,7 @@ describe('what the tabs do with it', () => {
 
   it('Wiki: the search box, the New page form and the Ask box take the typed text; nothing is sent', async () => {
     setAi({ chat: true });
+    useMindmapStore.setState({ wikiPage: 'README.md' });
     render(<DocsView />);
     await screen.findByRole('heading', { name: /Navy/ });
     act(() => store().requestFromSearch({ view: 'wiki', action: 'filter', query: 'backup' }));
@@ -350,6 +351,16 @@ describe('on the phone', () => {
     fireEvent.click(within(dialog).getByRole('option', { name: /Servers/ }));
     const wiki = await screen.findByRole('dialog', { name: 'Wiki' });
     await within(wiki).findByRole('heading', { name: /Backup/ });
+
+    // The wiki's start page has the same search; what it finds opens without loading the map again.
+    const loads = m.fetchMap.mock.calls.length;
+    fireEvent.click(within(wiki).getByRole('button', { name: 'Home' }));
+    fireEvent.click(await within(wiki).findByRole('button', { name: /Search pages, files and tickets/ }));
+    type('gutter');
+    fireEvent.click(await screen.findByRole('option', { name: /Servers/ }));
+    await within(wiki).findByRole('heading', { name: /Backup/ });
+    expect(m.fetchMap).toHaveBeenCalledTimes(loads);
+
     fireEvent.click(within(wiki).getByRole('button', { name: '← Back' }));
     expect(screen.queryByRole('dialog', { name: 'Wiki' })).toBeNull();
     expect(store().currentMapId).toBeNull();

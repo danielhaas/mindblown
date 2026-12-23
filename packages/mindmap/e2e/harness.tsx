@@ -4,7 +4,7 @@
  * or phone (`?shell=phone`: MobileViewer, as the app renders it), or the
  * mindmap canvas (`?shell=mindmap`: MindmapEditor), or the new-project
  * wizard (`?shell=setup`: ProjectSetupWizard from the describe step), or the
- * Wiki tab (`?shell=wiki`: DocsView). Not the whole App shell — no login, map list or routing — so the check needs no
+ * Wiki tab (`?shell=wiki`: DocsView, on its start page or on `&page=`). Not the whole App shell — no login, map list or routing — so the check needs no
  * server: the spec answers /api and the socket with page.route.
  */
 import { useState } from 'react';
@@ -43,6 +43,7 @@ if (shell === 'setup') {
   );
 } else if (shell === 'wiki') {
   await useMindmapStore.getState().loadMap(mapId);
+  useMindmapStore.getState().setWikiPage(new URLSearchParams(window.location.search).get('page'));
   root.render(
     <div style={{ height: '100vh' }}>
       <DocsView />

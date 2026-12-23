@@ -37,13 +37,13 @@ describe('buildWiki', () => {
       ['', ['Multi-team isolation', 'Overview']],
       ['feature-tour', ['Feature tour', 'cockpit', 'Kanban board']],
     ]);
-    expect(w.home).toBe('README.md');
+    expect(w.overview).toBe('README.md');
     expect(w.other.map((o) => o.path)).toEqual(['NEXT_STEPS.md', 'packages/app/README.md']);
   });
 
-  it('opens on the page the docs fill treats as the overview', () => {
+  it('the overview is the page the docs fill treats as one', () => {
     const w = buildWiki(repo.filter((d) => d.path !== 'README.md'));
-    expect(w.home).toBe('docs/overview.md');
+    expect(w.overview).toBe('docs/overview.md');
     expect(w.reference[0]).toEqual({ kind: 'overview', path: 'docs/overview.md', title: 'Overview' });
   });
 
@@ -57,23 +57,21 @@ describe('buildWiki', () => {
     const w = buildWiki([doc('docs/architecture.md', '# Arch'), doc('docs/notes.md', '# Notes')]);
     expect(w.reference.map((r) => r.kind)).toEqual(['architecture']);
     expect(w.missing).toEqual(expect.arrayContaining(['overview', 'api', 'data-model', 'setup', 'glossary']));
-    // No overview: it still opens on a page, without calling it the Overview.
-    expect(w.home).toBe('docs/architecture.md');
+    expect(w.overview).toBeNull();
   });
 
-  it('falls back to docs/README.md, docs/index.md, then README.md for home', () => {
-    expect(buildWiki([doc('docs/README.md', '# Docs'), doc('docs/index.md', '# Idx'), doc('docs/tests/x.md', '# T')]).home).toBe('docs/README.md');
-    expect(buildWiki([doc('docs/a.md', '# A'), doc('docs/index.md', '# Idx')]).home).toBe('docs/index.md');
-    // A README about running the tests is no overview for the docs fill — still the fallback home.
+  it('falls back to docs/README.md, docs/index.md, then README.md for the overview', () => {
+    expect(buildWiki([doc('docs/README.md', '# Docs'), doc('docs/index.md', '# Idx'), doc('docs/tests/x.md', '# T')]).overview).toBe('docs/README.md');
+    expect(buildWiki([doc('docs/a.md', '# A'), doc('docs/index.md', '# Idx')]).overview).toBe('docs/index.md');
+    // A README about running the tests is no overview for the docs fill — still the fallback.
     const w = buildWiki([doc('README.md', '# Running the tests'), doc('docs/a.md', '# A')]);
-    expect(w.home).toBe('README.md');
+    expect(w.overview).toBe('README.md');
     expect(w.reference[0]).toEqual({ kind: 'overview', path: 'README.md', title: 'Overview' });
   });
 
-  it('opens on some page whenever the repo has markdown', () => {
-    expect(buildWiki([doc('docs/a/b.md', '# B')]).home).toBe('docs/a/b.md');
-    expect(buildWiki([doc('src/NOTES.md')]).home).toBe('src/NOTES.md');
-    expect(buildWiki([]).home).toBeNull();
+  it('calls no other page the overview', () => {
+    expect(buildWiki([doc('docs/a/b.md', '# B')]).overview).toBeNull();
+    expect(buildWiki([]).overview).toBeNull();
   });
 });
 

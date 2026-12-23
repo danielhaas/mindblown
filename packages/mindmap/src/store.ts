@@ -246,6 +246,9 @@ export interface MindmapState {
   /** Open the request's tab and leave it the request. */
   requestFromSearch: (request: SearchRequest) => void;
   clearSearchRequest: () => void;
+  /** The map-wide search is open: from the header, a key, or the wiki's start page. */
+  mapSearchOpen: boolean;
+  setMapSearchOpen: (open: boolean) => void;
   /** The Wiki tab's open page (mirrored to `?page=`); null = its home page. */
   wikiPage: string | null;
   /**
@@ -942,6 +945,8 @@ export const useMindmapStore = create<MindmapState>((set, get) => ({
   searchRequest: null,
   requestFromSearch: (request) => set({ activeView: request.view, searchRequest: request }),
   clearSearchRequest: () => set({ searchRequest: null }),
+  mapSearchOpen: false,
+  setMapSearchOpen: (open) => set({ mapSearchOpen: open }),
   wikiPage: null,
   // Another page: its section link no longer applies.
   setWikiPage: (path) => {

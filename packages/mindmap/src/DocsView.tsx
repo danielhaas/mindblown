@@ -3,8 +3,9 @@
  * read as a wiki, its other markdown one click further.
  *
  * The plan lives in the map, but its specs, ADRs and READMEs live in the
- * repo; reading one meant leaving for the forge. The tab opens on the
- * overview page. The sidebar, top to bottom: search and "New page"; "Start
+ * repo; reading one meant leaving for the forge. The tab opens on a
+ * generated start page (WikiStart.tsx) unless a page is named. The sidebar,
+ * top to bottom: "Home", back to the start page; search and "New page"; "Start
  * here" and "My bookmarks"; the pages — by the map's topics (WikiTopics.tsx),
  * or on a map without topics the reference pages in the docs fill's order,
  * then the other `docs/` pages by subfolder (core wiki.ts holds those
@@ -13,7 +14,8 @@
  * runs over the titles and text of the pages, read once per blob sha
  * (core wikiSearch.ts).
  * Links between docs stay inside the view, images come through the server
- * (an <img src> carries no token). The open page is `?page=` in the URL.
+ * (an <img src> carries no token). The open page is `?page=` in the URL;
+ * without it the start page shows.
  *
  * In sync without a copy: the server re-reads the branch tree at most
  * every 15 s; this view re-lists on a `docs:updated` push broadcast and,
@@ -22,7 +24,7 @@
  *
  * Ask (Wiki 2/5): "Ask about this project" — the Showcase tab's Ask panel,
  * the same component — sits at the top of every page when the map's AI
- * policy lets the chat run. The open page goes along as context; sources
+ * policy lets the chat run (on the start page only once the search asked). The open page goes along as context; sources
  * that are wiki pages open here, code files on the forge. An "Add this to
  * the docs" that merges lands in the sidebar through the `docs:updated`
  * push (and a re-list right away for the asker). The map's admins reach
@@ -126,7 +128,7 @@ import { isOpenTour, pickAudience, readStoredAudience, tourEntries } from './sho
 import { TOUR_DEFAULT, serializeUrlState } from './urlState.js';
 import { readStoreUrlState } from './useUrlState.js';
 import { showToast } from './toast.js';
-import { BookmarkStar, MyBookmarks, PinButton, StartHere, StartHereLinks, useWikiBookmarks, WikiBookmarksContext, WIKI_BOOKMARKS_CSS } from './WikiBookmarks.js';
+import { BookmarkStar, MyBookmarks, PinButton, StartHere, useWikiBookmarks, WikiBookmarksContext, WIKI_BOOKMARKS_CSS } from './WikiBookmarks.js';
 import { DocsFillButton } from './DocsFillButton.js';
 import { NewPageForm, NewPagePath, NewPagePathProblem } from './WikiNewPage.js';
 import { WikiSetupCard } from './WikiSetupCard.js';
@@ -142,6 +144,7 @@ import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecision
 import { PeoplePane } from './WikiPeople.js';
 import { TopicSelect, WikiTopicsPane } from './WikiTopics.js';
 import { WikiMore, WIKI_MORE_CSS } from './WikiMore.js';
+import { START_UNSORTED, WikiStart, WIKI_START_CSS } from './WikiStart.js';
 import { landsOnTour } from './InviteWelcome.js';
 
 // ── Palette (same slate + indigo every view carries) ────────────────
@@ -317,7 +320,12 @@ export function DocsView() {
   const inFlight = useRef(false);
   const [list, setList] = useState<api.RepoDocsList | null>(null);
   const [listError, setListError] = useState<{ code?: string; message: string } | null>(null);
+  /** The page open or being opened; null = the start page. */
   const [selected, setSelected] = useState<string | null>(null);
+  /** The topic whose pages the start page lists. */
+  const [startTopic, setStartTopic] = useState<string | null>(null);
+  /** The link names a section but no page: one copied when the wiki opened on the overview. Opened once that is known. */
+  const [overviewSection, setOverviewSection] = useState<string | null>(null);
   // Wiki bookmarks: the reader's own "My bookmarks" (2/3) and the team's "Start here" (3/3).
   const bookmarks = useWikiBookmarks(mapId);
   const [doc, setDoc] = useState<api.RepoDocText | null>(null);
@@ -328,18 +336,21 @@ export function DocsView() {
   const nodes = useMindmapStore((s) => s.nodes);
   const selectNode = useMindmapStore((s) => s.selectNode);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
-  /** Texts of the wiki pages (titles, home, search), by blob sha. */
+  /** Texts of the wiki pages (titles, search), by blob sha. */
   const [texts, setTexts] = useState<PageTexts>(new Map());
-  /** The first full read of the texts is in — the home page can be picked. */
+  /** The first full read of the texts is in — the titles are known. */
   const [textsLoaded, setTextsLoaded] = useState(false);
   const textsRef = useRef(texts);
   textsRef.current = texts;
   const storePage = useMindmapStore((s) => s.wikiPage);
   const setWikiPage = useMindmapStore((s) => s.setWikiPage);
+  const setWikiAt = useMindmapStore((s) => s.setWikiAt);
   /** The open tour (`?tour=`); null = a page shows. */
   const tour = useMindmapStore((s) => s.wikiTour);
   const setWikiTour = useMindmapStore((s) => s.setWikiTour);
   const mapName = useMindmapStore((s) => s.currentMap?.name ?? '');
+  const mapDescription = useMindmapStore((s) => s.currentMap?.description);
+  const setMapSearchOpen = useMindmapStore((s) => s.setMapSearchOpen);
   const showcasePending = useMindmapStore((s) => s.showcasePending);
   const access = useMindmapStore((s) => s.mapAccess);
   /** The Wiki was opened on a named page, doc or tour (a link): the first visit doesn't redirect to the tour. */
@@ -354,6 +365,12 @@ export function DocsView() {
   const [retry, setRetry] = useState(0);
   const pendingHash = useRef<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  /** On a phone the start page scrolls together with the sidebar below it. */
+  const gridRef = useRef<HTMLDivElement>(null);
+  const scrollStartToTop = () => {
+    bodyRef.current?.scrollTo({ top: 0 });
+    gridRef.current?.scrollTo({ top: 0 });
+  };
   const mapRef = useRef(mapId);
   mapRef.current = mapId;
   const listRef = useRef(list);
@@ -400,8 +417,9 @@ export function DocsView() {
   const leaveRef = useRef(leaveEdit);
   leaveRef.current = leaveEdit;
 
-  const select = (path: string) => {
-    if (edit && !leaveEdit()) return;
+  /** Opens a page, or the start page (null). False when the reader stayed with an unsaved edit. */
+  const select = (path: string | null): boolean => {
+    if (edit && !leaveEdit()) return false;
     setWikiTour(null);
     setShowChanges(false);
     setShowVisibility(false);
@@ -411,8 +429,15 @@ export function DocsView() {
     setDocError(null);
     if (path === selected) setRetry((n) => n + 1);
     else setSelected(path);
+    return true;
   };
 
+  const goHome = () => {
+    if (!select(null)) return;
+    setStartTopic(null);
+    setAskPrefill(null);
+    scrollStartToTop();
+  };
 
   // A closed tab or a reload loses even the stored draft's context — ask.
   useEffect(() => {
@@ -538,9 +563,12 @@ export function DocsView() {
     // A deep link (`?page=`) names the page too, and maybe its section (`?at=`).
     const linked = useMindmapStore.getState().wikiPage;
     pendingHash.current = queued ? queued.hash : useMindmapStore.getState().wikiAt;
-    deepLinked.current = !!(queued || linked || useMindmapStore.getState().searchRequest?.view === 'wiki' || useMindmapStore.getState().wikiTour !== null);
+    deepLinked.current = !!(queued || linked || useMindmapStore.getState().searchRequest?.view === 'wiki' || useMindmapStore.getState().wikiTour !== null || useMindmapStore.getState().wikiAt);
     wrotePage.current = linked;
-    setSelected(queued?.path ?? linked ?? saved?.path ?? done?.path ?? null);
+    const start = queued?.path ?? linked ?? saved?.path ?? done?.path ?? null;
+    setSelected(start);
+    setOverviewSection(start || useMindmapStore.getState().wikiTour !== null ? null : useMindmapStore.getState().wikiAt);
+    setStartTopic(null);
     setTexts(new Map());
     textsRef.current = new Map();
     setTextsLoaded(false);
@@ -659,8 +687,8 @@ export function DocsView() {
   );
   const topics = list?.topics ?? NO_TOPICS;
   const topicOf = useMemo(() => (wiki ? topicNames(wiki) : new Map<string, string>()), [wiki]);
-  /** The topic a new page starts with: the one of the page on screen. */
-  const viewedTopic = list?.docs.find((d) => d.path === selected)?.topicId ?? null;
+  /** The topic a new page starts with: the one of the page on screen, or the one open on the start page. */
+  const viewedTopic = selected ? list?.docs.find((d) => d.path === selected)?.topicId ?? null : startTopic === START_UNSORTED ? null : startTopic;
   // Deferred: the letter shows in the box before the list is worked out.
   const query = useDeferredValue(filter);
   // Converted once per set of texts, and only while somebody searches; each keystroke then only compares.
@@ -671,29 +699,39 @@ export function DocsView() {
     [searching, wiki, texts],
   );
   const hits = useMemo(() => (searchIndex ? searchWiki(searchIndex, query) : null), [searchIndex, query]);
-  const home = textsLoaded ? wiki?.home ?? null : null;
   const freshness = useMemo(
     () => (list && driftRuns.length > 0 ? wikiFreshness(driftRuns, list.docs, (id) => nodes[id]?.text) : new Map<string, WikiFreshness>()),
     [driftRuns, list, nodes],
   );
 
-  // First list, or the open doc deleted upstream → the home page. Not
+  // A page that isn't there, or was deleted upstream → the start page. Not
   // while a draft is open: it stays on screen (see `editGone`).
   useEffect(() => {
-    if (!list || edit || !textsLoaded) return;
-    if (!selected || !list.docs.some((d) => d.path === selected)) setSelected(home);
-  }, [list, selected, edit, textsLoaded, home]);
+    if (!list || edit || !selected) return;
+    if (!list.docs.some((d) => d.path === selected)) setSelected(null);
+  }, [list, selected, edit]);
 
-  // The open page goes to the URL (`?page=`); the home page is the bare `?view=wiki`.
   useEffect(() => {
-    if (!textsLoaded || !selected || !list?.docs.some((d) => d.path === selected)) return;
+    if (!overviewSection || (!selected && !textsLoaded)) return;
+    setOverviewSection(null);
+    if (selected || !wiki?.overview) return;
+    pendingHash.current = overviewSection;
+    wrotePage.current = wiki.overview;
+    setWikiPage(wiki.overview);
+    // A page change clears the section.
+    setWikiAt(overviewSection);
+    setSelected(wiki.overview);
+  }, [overviewSection, selected, textsLoaded, wiki, setWikiPage, setWikiAt]);
+
+  // The open page goes to the URL (`?page=`); the start page is the bare `?view=wiki`.
+  useEffect(() => {
+    if (!list || (selected && !list.docs.some((d) => d.path === selected))) return;
     const live = useMindmapStore.getState().wikiPage;
     // Back or a link came in since the last render: don't write over it, the effect below follows it.
     if (live !== wrotePage.current) return;
-    const page = selected === home ? null : selected;
-    wrotePage.current = page;
-    if (live !== page) setWikiPage(page);
-  }, [selected, home, textsLoaded, list, setWikiPage]);
+    wrotePage.current = selected;
+    if (live !== selected) setWikiPage(selected);
+  }, [selected, list, setWikiPage]);
 
   // …and back: Back / Forward, or a link, changed the page.
   useEffect(() => {
@@ -703,13 +741,10 @@ export function DocsView() {
     const live = useMindmapStore.getState().wikiPage;
     if (live === wrotePage.current) return;
     wrotePage.current = live;
-    // Home before the texts are in: `home` is not known yet — clear the
-    // selection and the first-list effect picks the home page once it is.
-    const target = live ?? home;
-    if (target !== selected && leaveRef.current()) {
+    if (live !== selected && leaveRef.current()) {
       setDocError(null);
       pendingHash.current = useMindmapStore.getState().wikiAt;
-      setSelected(target);
+      setSelected(live);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storePage]);
@@ -721,6 +756,12 @@ export function DocsView() {
 
   // Load when the pick changes or its content does (sha moved).
   useEffect(() => {
+    if (!selected) {
+      // Opened again from the start page, a doc counts as new: it scrolls to its section.
+      setDoc(null);
+      setDocError(null);
+      scrollStartToTop();
+    }
     if (!mapId || !selected || !selectedSha) return;
     if (doc?.path === selected && doc.sha === selectedSha) return;
     let cancelled = false;
@@ -1206,7 +1247,7 @@ export function DocsView() {
           setWikiTour(null);
           setProposalPane({ nodeId: null, paragraph: null });
         }}
-        onHome={() => (home ? select(home) : setWikiTour(null))}
+        onHome={goHome}
       />
     </div>
   );
@@ -1325,7 +1366,7 @@ export function DocsView() {
     );
   }
 
-  const structure = wiki ?? { home: null, topics: [], reference: [], groups: [], other: [], missing: [] };
+  const structure = wiki ?? { overview: null, topics: [], reference: [], groups: [], other: [], missing: [] };
   const exactHits = hits?.filter((h) => !h.close) ?? [];
   const closeHits = hits?.filter((h) => h.close) ?? [];
   const otherOpen = structure.other.some((p) => p.path === selected);
@@ -1340,6 +1381,8 @@ export function DocsView() {
       : [];
   /** The page on screen — none while a new one is written. */
   const current = creating ? null : selected;
+  /** With topics the overview sits in one of them; the sidebar lists it first instead. */
+  const overview = structure.topics.flatMap((t) => t.pages).find((p) => p.path === structure.overview);
   /** What is on screen, when its sidebar entry sits inside "More". */
   const insideMore =
     tour !== null ? `tour:${tour}`
@@ -1351,6 +1394,7 @@ export function DocsView() {
     : showChanges ? 'changes'
     : !creating && otherOpen ? `page:${selected}`
     : null;
+  const atStart = insideMore === null && !edit && !selected;
   /** The badges inside "More", added up. */
   const waitingInMore = helpCount + openCount + freshDecided.size + (isAdmin && tours.length > 0 ? showcasePending : 0);
   const pageButton = (p: WikiPageLink, indent: number, extra?: React.ReactNode) => (
@@ -1496,8 +1540,17 @@ export function DocsView() {
     <WikiBookmarksContext.Provider value={bookmarksCtx}>
     <div style={containerStyle}>
       <style>{docsCss}</style>
-      <div className="mb-docs-grid">
+      <div ref={gridRef} className={atStart ? 'mb-docs-grid mb-docs-at-start' : 'mb-docs-grid'}>
         <aside className="mb-docs-rail">
+          <button
+            type="button"
+            className="mb-docs-item"
+            onClick={goHome}
+            aria-current={atStart ? 'page' : undefined}
+            style={{ flexShrink: 0, padding: '10px 14px 6px', background: atStart ? ACCENT_SOFT : 'transparent', color: atStart ? ACCENT : INK, fontWeight: 600 }}
+          >
+            Home
+          </button>
           <div style={{ padding: '12px 14px 8px', borderBottom: `1px solid ${HAIRLINE}` }}>
             <div style={{ display: 'flex', gap: 8 }}>
               <input
@@ -1586,12 +1639,16 @@ export function DocsView() {
               </>
             ) : (
               <>
-                {structure.topics.map(({ topic, pages }) => (
-                  <div key={topic?.id ?? 'unsorted'} role="group" aria-label={topic?.name ?? WIKI_UNSORTED}>
-                    <div style={dirStyle}>{topic?.name ?? WIKI_UNSORTED}</div>
-                    {pages.map((p) => pageButton(p, 24))}
-                  </div>
-                ))}
+                {overview && pageButton(overview, 14)}
+                {structure.topics
+                  .map(({ topic, pages }) => ({ topic, pages: pages.filter((p) => p !== overview) }))
+                  .filter(({ pages }) => pages.length > 0)
+                  .map(({ topic, pages }) => (
+                    <div key={topic?.id ?? 'unsorted'} role="group" aria-label={topic?.name ?? WIKI_UNSORTED}>
+                      <div style={dirStyle}>{topic?.name ?? WIKI_UNSORTED}</div>
+                      {pages.map((p) => pageButton(p, 24))}
+                    </div>
+                  ))}
                 {structure.reference.map((p) => pageButton(p, 14))}
                 {structure.groups.map((g) => (
                   <div key={g.dir} role="group" aria-label={g.dir || 'docs'}>
@@ -1669,10 +1726,14 @@ export function DocsView() {
         {tourPane || (
         <main className="mb-docs-body" ref={bodyRef}>
           {/* The Wiki setup card (admins): what is still open before the wiki is ready for readers. */}
-          <div style={{ maxWidth: 860 }}>
-            <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
-          </div>
+          {!atStart && (
+            <div style={{ maxWidth: 860 }}>
+              <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+            </div>
+          )}
+          {/* Hidden, not unmounted, on the start page: the conversation is still there on the next page. */}
           {askOn && mapId && (
+            <div hidden={atStart && !askPrefill}>
             <ShowcaseAskPanel
               key={mapId}
               placement="top"
@@ -1687,6 +1748,7 @@ export function DocsView() {
               onDocsChanged={() => void loadList()}
               prefill={askPrefill}
             />
+            </div>
           )}
           {/* A proposed new page has no page of its own to say it on; gone once the page is there. */}
           {proposed && proposed.baseSha === null && !docPaths.has(proposed.path) && (
@@ -1868,7 +1930,6 @@ export function DocsView() {
                 editor
               ) : (
                 <>
-                  {doc.path === home && <StartHereLinks bookmarks={bookmarks.bookmarks} docExists={(path) => docPaths.has(path)} onOpen={openBookmark} />}
                   <article className="mb-md">
                     <Markdown remarkPlugins={MARKDOWN_PLUGINS} components={readComponents}>
                       {doc.text}
@@ -1881,18 +1942,27 @@ export function DocsView() {
             </>
           ) : docError ? (
             <Placeholder title="Could not open this doc" body={docError} />
-          ) : selected || (list.docs.length > 0 && !textsLoaded) ? (
+          ) : selected || overviewSection ? (
             <Placeholder title="Loading…" body="" />
           ) : (
             <>
-              <Placeholder title="No docs" body="This branch has no markdown files yet." />
-              {canEdit && !askTitle && (
-                <div style={{ textAlign: 'center' }}>
-                  <button type="button" onClick={() => setAskTitle(true)} style={primaryButtonStyle}>
-                    New page
-                  </button>
-                </div>
-              )}
+              <WikiStart
+                name={mapName}
+                description={mapDescription}
+                wiki={structure}
+                ready={textsLoaded}
+                openTopic={startTopic}
+                onOpenTopic={setStartTopic}
+                bookmarks={bookmarks.bookmarks}
+                docExists={(path) => docPaths.has(path)}
+                onSearch={() => setMapSearchOpen(true)}
+                onOpenPage={select}
+                onOpenBookmark={openBookmark}
+                onNewPage={canEdit && !askTitle ? () => setAskTitle(true) : undefined}
+              />
+              <div style={{ maxWidth: 860 }}>
+                <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} />
+              </div>
             </>
           )}
         </main>
@@ -2161,6 +2231,7 @@ const docsCss = `
   ${WIKI_PROPOSALS_CSS}
   ${WIKI_BOOKMARKS_CSS}
   ${WIKI_MORE_CSS}
+  ${WIKI_START_CSS}
   .mb-docs-section-link { margin-left: 6px; padding: 2px; border: none; background: none; color: ${FAINT}; cursor: pointer; vertical-align: middle; line-height: 0; border-radius: 4px; opacity: 0; user-select: none; -webkit-user-select: none; }
   .mb-md :is(h1, h2, h3, h4):hover .mb-docs-section-link, .mb-docs-section-link:focus-visible { opacity: 1; }
   .mb-docs-section-link:hover { color: ${ACCENT}; }
@@ -2172,5 +2243,12 @@ const docsCss = `
     .mb-docs-grid { grid-template-columns: 1fr; grid-template-rows: minmax(0, 45vh) minmax(0, 1fr); }
     .mb-docs-rail { border-right: none; border-bottom: 1px solid ${HAIRLINE}; }
     .mb-docs-body { padding: 16px; }
+    /* The start page first, at its full height; the sidebar follows below it. */
+    .mb-docs-at-start { display: flex; flex-direction: column; overflow: auto; }
+    .mb-docs-at-start > * { flex: none; }
+    .mb-docs-at-start .mb-docs-body { order: -1; overflow: visible; }
+    .mb-docs-at-start .mb-docs-rail-pages { flex: none; }
+    .mb-docs-at-start .mb-docs-more { max-height: none; }
+    .mb-docs-at-start .mb-docs-rail { border-top: 1px solid ${HAIRLINE}; }
   }
 `;

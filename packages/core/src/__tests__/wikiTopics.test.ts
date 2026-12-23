@@ -29,7 +29,7 @@ describe('buildWiki with topics', () => {
     expect(w.reference).toEqual([]);
     expect(w.groups).toEqual([]);
     expect(w.other.map((p) => p.path)).toEqual(['NOTES.md']);
-    expect(w.home).toBe('README.md');
+    expect(w.overview).toBe('README.md');
     // The map's order, not the alphabet.
     expect(shape(REPO, [HOW, OPS]).map(([name]) => name)).toEqual(['How it works', 'Infrastructure', null]);
   });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The Wiki sidebar's order: search and "New page", "Start here", "My
+ * The Wiki sidebar's order: "Home", search and "New page", "Start here", "My
  * bookmarks", the pages, and one closed "More" for the rest. "More" carries
  * the total of what waits inside, opens by itself while the open page or
  * pane sits in it, and remembers the person's own choice.
@@ -77,7 +77,7 @@ function signInAs(permission: 'view' | 'edit' | 'admin', userId = 'u1') {
     membersError: null,
     loadMembers: vi.fn(async () => {}) as never,
     activeView: 'wiki',
-    wikiPage: null,
+    wikiPage: 'README.md',
     wikiAt: null,
     wikiTour: null,
     wikiProposal: null,
@@ -120,10 +120,10 @@ function expectOrder(els: Element[]) {
 }
 
 describe('Wiki sidebar', () => {
-  it('order for an admin: search, New page, Start here, My bookmarks, pages, More with all the rest, Manage last', async () => {
+  it('order for an admin: Home, search, New page, Start here, My bookmarks, pages, More with all the rest, Manage last', async () => {
     await open();
     const nav = (name: string) => screen.findByRole('navigation', { name });
-    const outside = [screen.getByLabelText('Search the wiki'), screen.getByRole('button', { name: 'New page' }), await nav('Start here'), await nav('My bookmarks'), await nav('Wiki pages')];
+    const outside = [screen.getByRole('button', { name: 'Home' }), screen.getByLabelText('Search the wiki'), screen.getByRole('button', { name: 'New page' }), await nav('Start here'), await nav('My bookmarks'), await nav('Wiki pages')];
     const inside = [
       await nav('Tours'),
       await nav('Can you help?'),
@@ -211,7 +211,7 @@ describe('Wiki sidebar', () => {
     expect(other.open).toBe(true);
     expect(within(other).getByRole('button', { name: 'NOTES.md' }).getAttribute('aria-current')).toBe('page');
     act(() => useMindmapStore.setState({ wikiPage: null }));
-    await screen.findByRole('heading', { name: /Navy/ });
+    await screen.findByTestId('wiki-start');
     await waitFor(() => expect(more().open).toBe(false));
     act(() => useMindmapStore.setState({ wikiTour: 'n' }));
     expect(more().open).toBe(true);
@@ -266,9 +266,11 @@ describe('Wiki sidebar', () => {
 
   it('a repo with nothing under docs/ says where its files are', async () => {
     setRepo(['NOTES.md']);
-    await open();
+    useMindmapStore.setState({ wikiPage: null });
+    render(<DocsView />);
+    await screen.findByText(/This wiki has no pages yet/);
     expect(within(screen.getByRole('navigation', { name: 'Wiki pages' })).getByText(/other files are under More/)).toBeTruthy();
-    await waitFor(() => expect(more().open).toBe(true));
+    expect(inMore().getByText('Other files in the repo (1)')).toBeTruthy();
   });
 });
 
@@ -288,7 +290,7 @@ async function onTextsIn(then: () => void) {
 const pages = () => within(screen.getByRole('navigation', { name: 'Wiki pages' }));
 
 describe('the open page and the address stay in step', () => {
-  it('a page picked while the home page is being written to the address opens', async () => {
+  it('a page picked while the texts come in opens', async () => {
     useMindmapStore.setState({ wikiPage: 'README.md' });
     await onTextsIn(() => pages().getByRole('button', { name: 'Servers' }).click());
     await screen.findByRole('heading', { name: /Servers/ });
@@ -298,7 +300,8 @@ describe('the open page and the address stay in step', () => {
   it('Back while the page texts come in is followed, not written over', async () => {
     useMindmapStore.setState({ wikiPage: 'docs/servers.md' });
     await onTextsIn(() => useMindmapStore.setState({ wikiPage: null }));
-    await screen.findByRole('heading', { name: /Navy/ });
+    await screen.findByRole('region', { name: 'Pages' });
+    expect(screen.queryByRole('heading', { name: /Servers/ })).toBeNull();
     expect(useMindmapStore.getState().wikiPage).toBeNull();
   });
 });

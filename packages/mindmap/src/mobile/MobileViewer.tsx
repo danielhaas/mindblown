@@ -15,7 +15,7 @@ import { loadAiCapabilities } from '../aiCapabilities.js';
 import { parseUrlState, serializeUrlState } from '../urlState.js';
 import { MapSearch } from '../MapSearch.js';
 import { openAttachment } from '../mediaDownload.js';
-import type { SearchRequest } from '../store.js';
+import { useMindmapStore, type SearchRequest } from '../store.js';
 
 // Only when a search leads there: the wiki brings the Markdown renderer along.
 const MobileWiki = lazy(() => import('./MobileWiki.js').then((m) => ({ default: m.MobileWiki })));
@@ -100,7 +100,8 @@ export function MobileViewer({ map }: Props) {
     };
   }, [map.id]);
   // The map-wide search, and what it opened in the wiki.
-  const [searching, setSearching] = useState(false);
+  const searching = useMindmapStore((s) => s.mapSearchOpen);
+  const setSearching = useMindmapStore((s) => s.setMapSearchOpen);
   const [wiki, setWiki] = useState<SearchRequest | null>(null);
   const openFromWiki = useCallback((nodeId: string) => {
     setWiki(null);
@@ -377,7 +378,7 @@ export function MobileViewer({ map }: Props) {
         rootNodeId={detail?.map.rootNodeId ?? null}
         onOpenPage={(path, hash) => setWiki({ view: 'wiki', action: 'page', path, hash })}
         onOpenFile={(row) => openAttachment(row.attachment.url)}
-        onOpenTicket={setSelectedId}
+        onOpenTicket={openFromWiki}
         onCreatePage={canEdit ? (title) => setWiki({ view: 'wiki', action: 'new-page', title }) : undefined}
         onAsk={aiChat ? (text) => setWiki({ view: 'wiki', action: 'ask', text }) : undefined}
       />

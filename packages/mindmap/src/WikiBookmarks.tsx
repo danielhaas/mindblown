@@ -348,13 +348,13 @@ export function StartHere({
   );
 }
 
-/** The team's "Start here" links on the Wiki home page; nothing when there are none. */
+/** The team's "Start here" links on the Wiki's start page (WikiStart.tsx); nothing when there are none. */
 export function StartHereLinks({ bookmarks, docExists, onOpen }: { bookmarks: WikiBookmark[] | null; docExists: (path: string) => boolean; onOpen: (b: WikiBookmark) => void }) {
   const team = (bookmarks ?? []).filter((b) => b.scope === 'team' && docExists(b.docPath)).sort(byPosition);
   if (team.length === 0) return null;
   return (
     <section aria-label="Start here links" style={{ margin: '0 0 16px', padding: '10px 14px', border: `1px solid ${HAIRLINE}`, borderRadius: 8, background: '#f8fafc' }}>
-      <div style={{ fontSize: 12, fontWeight: 600, color: MUTED, marginBottom: 4 }}>New here? Start with</div>
+      <div style={{ fontSize: 12, fontWeight: 600, color: MUTED, marginBottom: 4 }}>Start here</div>
       <ol style={{ margin: 0, paddingLeft: 20 }}>
         {team.map((b) => (
           <li key={b.id} style={{ margin: '2px 0' }}>
