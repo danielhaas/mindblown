@@ -1723,7 +1723,7 @@ export function App() {
       const target = e.target as HTMLElement;
       const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
 
-      // Cmd+K / Ctrl+K -> command palette (always, even in inputs)
+      // Cmd+K / Ctrl+K -> map-wide search and commands (always, even in inputs)
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
@@ -1744,7 +1744,7 @@ export function App() {
         return;
       }
 
-      // / -> search nodes (open command palette)
+      // / -> the map-wide search (command palette)
       if (e.key === '/') {
         const editingNodeId = useMindmapStore.getState().editingNodeId;
         if (editingNodeId) return;
@@ -2088,7 +2088,7 @@ export function App() {
               e.currentTarget.style.borderColor = '#e2e8f0';
               e.currentTarget.style.color = '#64748b';
             }}
-            title="Search nodes  ( /  or  Ctrl+K )"
+            title="Search wiki pages, files and tickets  ( /  or  Ctrl+K )"
           >
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
               <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />

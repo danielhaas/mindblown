@@ -52,7 +52,7 @@ MindBlown is an open-source project management tool built around the mindmap. Yo
 ### Editor
 
 - **Keyboard-first** -- `Tab` create child, `Enter` create sibling, `Space` collapse/expand, `Delete` remove.
-- **Command palette** -- `Cmd/Ctrl+K` to jump to any node or run any action.
+- **One search for the whole map** -- `Cmd/Ctrl+K` finds wiki pages, files and tickets, and runs any action.
 - **Quick add** -- `Q` opens quick-add from anywhere with natural language parsing.
 - **Drag and drop** -- move nodes between parents, reorder siblings.
 - **4 layout algorithms** -- radial, tree left-to-right, tree top-down, org chart.

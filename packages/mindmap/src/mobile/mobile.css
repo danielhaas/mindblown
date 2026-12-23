@@ -324,6 +324,17 @@ body.mobile {
   font-weight: 600;
 }
 
+.mb-wiki {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  background: #f8fafc;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
 .mb-view-refresh {
   background: none;
   border: none;
@@ -331,6 +342,16 @@ body.mobile {
   font-size: 18px;
   padding: 0 14px;
   min-height: 44px;
+}
+
+/* Always in sight, however many tabs the strip scrolls. */
+.mb-view-search {
+  position: sticky;
+  right: 0;
+  margin-left: auto;
+  background: #fff;
+  display: flex;
+  align-items: center;
 }
 
 /* ── Filter chips ──────────────────────────────────────────── */

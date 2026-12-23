@@ -1,9 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+/**
+ * Ctrl/Cmd+K, `/` and the header's Search button: the map-wide search
+ * (MapSearch.tsx) with the palette's commands below the results.
+ */
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useMindmapStore } from './store.js';
 import type { ActiveView } from './store.js';
 import type { LayoutType } from './layout.js';
 import * as api from './api.js';
 import { useAiCapabilities } from './aiCapabilities.js';
+import { MapSearch, type SearchRow } from './MapSearch.js';
+import { openAttachment } from './mediaDownload.js';
+import { useCanEditMap } from './useCanEditMap.js';
 
 // ── Fuzzy match ──────────────────────────────────────────────
 
@@ -69,33 +76,30 @@ interface CommandPaletteProps {
 
 export function CommandPalette({ open, onClose, onFitToScreen, onZoomIn, onZoomOut, onNewTicket }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
 
   const nodes = useMindmapStore((s) => s.nodes);
   const currentMapId = useMindmapStore((s) => s.currentMapId);
   const selectedNodeId = useMindmapStore((s) => s.selectedNodeId);
 
-  // Semantic search enrichment: for queries ≥ 3 chars, fire a debounced
-  // call to /api/ai/search and remember which node IDs should be promoted
-  // to the top of the goto- list. Falls back to fuzzy-only if the AI layer
-  // isn't available or the query is too short.
-  const [semanticRank, setSemanticRank] = useState<Map<string, number>>(new Map());
-  const semanticAvailable = useAiCapabilities(currentMapId).embeddings;
+  const canEdit = useCanEditMap();
+  const requestFromSearch = useMindmapStore((s) => s.requestFromSearch);
+  const ai = useAiCapabilities(currentMapId);
   useEffect(() => {
-    if (!semanticAvailable || !currentMapId || query.trim().length < 3) {
-      setSemanticRank((prev) => (prev.size === 0 ? prev : new Map()));
-      return;
-    }
+    if (!open) setQuery('');
+  }, [open]);
+
+  // Semantic search: for queries ≥ 3 chars, a debounced call to
+  // /api/ai/search names tickets that mean the same in other words. They get
+  // their own group below the results, and never count as "found".
+  const [related, setRelated] = useState<string[]>([]);
+  useEffect(() => {
+    setRelated((prev) => (prev.length === 0 ? prev : []));
+    if (!open || !ai.embeddings || !currentMapId || query.trim().length < 3) return;
     let cancelled = false;
     const handle = setTimeout(async () => {
       try {
         const res = await api.aiSearch(currentMapId, query, 8);
-        if (cancelled) return;
-        const ranked = new Map<string, number>();
-        res.matches.forEach((m, i) => ranked.set(m.nodeId, i));
-        setSemanticRank(ranked);
+        if (!cancelled) setRelated(res.matches.map((m) => m.nodeId));
       } catch {
         // Silent — semantic search is best-effort enrichment
       }
@@ -104,7 +108,7 @@ export function CommandPalette({ open, onClose, onFitToScreen, onZoomIn, onZoomO
       cancelled = true;
       clearTimeout(handle);
     };
-  }, [query, currentMapId, semanticAvailable]);
+  }, [open, query, currentMapId, ai.embeddings]);
 
   const addNode = useMindmapStore((s) => s.addNode);
   const deleteNode = useMindmapStore((s) => s.deleteNode);
@@ -258,280 +262,72 @@ export function CommandPalette({ open, onClose, onFitToScreen, onZoomIn, onZoomO
       action: () => onZoomOut(),
     });
 
-    // Go to node
-    const allNodes = Object.values(nodes);
-    for (const n of allNodes) {
-      cmds.push({
-        id: `goto-${n.id}`,
-        label: `Go to: ${n.text}`,
-        section: 'Go to node',
-        action: () => {
-          selectNode(n.id);
-          // Drill so the node is in the visible subtree even if hidden by
-          // depth / collapse. Skip if already focused on the right parent.
-          if (n.id !== rootNodeId) {
-            const targetFocus = n.parentId && n.parentId !== rootNodeId ? n.parentId : null;
-            setFocusNode(targetFocus);
-          } else {
-            setFocusNode(null);
-          }
-          (window as any).__mindmapPanToNode?.(n.id);
-        },
-      });
-    }
-
     return cmds;
   }, [
-    selectedNodeId, nodes, rootNodeId, setFocusNode, addNode, deleteNode, updateNode, toggleCollapse,
-    expandAll, collapseAll, selectNode, setActiveView, setLayoutType,
+    selectedNodeId, addNode, deleteNode, updateNode, toggleCollapse,
+    expandAll, collapseAll, setActiveView, setLayoutType,
     onFitToScreen, onZoomIn, onZoomOut, onNewTicket,
   ]);
 
-  // Filter commands
-  const filtered = useMemo(() => {
-    let list = commands;
-    const q = query.trim().toLowerCase();
+  // A command shows when the typed letters are in it, in that order.
+  const q = query.trim();
+  const commandRows = useMemo(
+    (): SearchRow[] =>
+      commands
+        // Without a selection these do nothing; typed for, they still show.
+        .filter((c) => (q ? fuzzyMatch(q, c.label) : selectedNodeId || !c.requiresSelection))
+        .map((c) => ({ key: c.id, section: c.section, label: highlightMatch(c.label, q), shortcut: c.shortcut, run: c.action, strong: q !== '' && c.label.toLowerCase().includes(q.toLowerCase()) })),
+    [commands, q, selectedNodeId],
+  );
 
-    // Score goto items so substring matches outrank semantic-only matches.
-    // Lower score = better. null = no match.
-    const scoreGoto = (label: string, nodeId: string): number | null => {
-      const t = label.toLowerCase();
-      // Strip the "Go to: " prefix so substring matching looks at the node text
-      const text = t.startsWith('go to: ') ? t.slice(7) : t;
-      const idx = text.indexOf(q);
-      if (idx === 0) return 0;                          // prefix hit
-      if (idx > 0) return 1 + idx / 1000;               // earlier substring hit wins
-      const semIdx = semanticRank.get(nodeId);
-      if (semIdx !== undefined) return 100 + semIdx;    // semantic-only — far below substring
-      return null;
-    };
+  /** A ticket on the mindmap: selected, drilled to its parent, and no scope filter hides it. */
+  const openTicket = (nodeId: string) => {
+    const node = nodes[nodeId];
+    if (!node) return;
+    showInScope([nodeId]);
+    setActiveView('mindmap');
+    selectNode(nodeId);
+    setFocusNode(node.parentId && node.parentId !== rootNodeId ? node.parentId : null);
+    // After the render: from another tab the canvas is not there yet.
+    requestAnimationFrame(() => (window as unknown as { __mindmapPanToNode?: (id: string) => void }).__mindmapPanToNode?.(nodeId));
+  };
 
-    if (q) {
-      list = list.filter((c) => {
-        if (c.id.startsWith('goto-')) {
-          const nodeId = c.id.slice('goto-'.length);
-          return scoreGoto(c.label, nodeId) !== null;
-        }
-        return fuzzyMatch(q, c.label);
-      });
-    }
-    // Hide selection-required commands when nothing selected (unless searching)
-    if (!selectedNodeId && !q) {
-      list = list.filter((c) => !c.requiresSelection);
-    }
-    // Limit goto results to avoid huge list
-    const gotos = list.filter((c) => c.id.startsWith('goto-'));
-    const nonGotos = list.filter((c) => !c.id.startsWith('goto-'));
-    if (gotos.length > 10 && !q) {
-      return nonGotos;
-    }
-    // Sort goto by computed score
-    if (q) {
-      gotos.sort((a, b) => {
-        const sa = scoreGoto(a.label, a.id.slice('goto-'.length)) ?? Infinity;
-        const sb = scoreGoto(b.label, b.id.slice('goto-'.length)) ?? Infinity;
-        return sa - sb;
-      });
-    }
-    if (gotos.length > 20) {
-      return [...nonGotos, ...gotos.slice(0, 20)];
-    }
-    return [...nonGotos, ...gotos];
-  }, [commands, query, selectedNodeId, semanticRank]);
-
-  // Reset on open
-  useEffect(() => {
-    if (open) {
-      setQuery('');
-      setActiveIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }, [open]);
-
-  // Keep active index in bounds
-  useEffect(() => {
-    if (activeIndex >= filtered.length) {
-      setActiveIndex(Math.max(0, filtered.length - 1));
-    }
-  }, [filtered.length, activeIndex]);
-
-  // Scroll active item into view
-  useEffect(() => {
-    if (!listRef.current) return;
-    const items = listRef.current.querySelectorAll('[data-cmd-item]');
-    const item = items[activeIndex] as HTMLElement | undefined;
-    item?.scrollIntoView({ block: 'nearest' });
-  }, [activeIndex]);
-
-  const execute = useCallback((cmd: Command) => {
-    cmd.action();
-    onClose();
-  }, [onClose]);
-
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    switch (e.key) {
-      case 'ArrowDown':
-        e.preventDefault();
-        setActiveIndex((i) => Math.min(filtered.length - 1, i + 1));
-        break;
-      case 'ArrowUp':
-        e.preventDefault();
-        setActiveIndex((i) => Math.max(0, i - 1));
-        break;
-      case 'Enter':
-        e.preventDefault();
-        if (filtered[activeIndex]) execute(filtered[activeIndex]);
-        break;
-      case 'Escape':
-        e.preventDefault();
-        onClose();
-        break;
-    }
-  }, [filtered, activeIndex, execute, onClose]);
-
-  if (!open) return null;
-
-  // Group by section
-  let lastSection = '';
+  const relatedRows = related.flatMap((id): SearchRow[] =>
+    nodes[id] ? [{ key: `ticket-${id}`, section: 'Related tickets', label: nodes[id].text, run: () => openTicket(id) }] : [],
+  );
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 1000,
-        display: 'flex',
-        alignItems: 'flex-start',
-        justifyContent: 'center',
-        paddingTop: 80,
-        background: 'rgba(0,0,0,0.3)',
-        backdropFilter: 'blur(2px)',
+    <MapSearch
+      open={open}
+      onClose={onClose}
+      mapId={currentMapId}
+      nodes={nodes}
+      rootNodeId={rootNodeId}
+      onQueryChange={setQuery}
+      onOpenPage={(path, hash) => requestFromSearch({ view: 'wiki', action: 'page', path, hash })}
+      onOpenFile={(row) => openAttachment(row.attachment.url)}
+      onOpenTicket={openTicket}
+      onShowAll={(kind, text, ids) => {
+        if (kind === 'pages') return requestFromSearch({ view: 'wiki', action: 'filter', query: text });
+        if (kind === 'files') return requestFromSearch({ view: 'files', action: 'filter', query: text, ids });
+        showInScope(ids);
+        setFocusNode(null);
+        requestFromSearch({ view: 'list', action: 'filter', query: text, ids });
       }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        style={{
-          width: 520,
-          maxWidth: '90vw',
-          maxHeight: 440,
-          background: '#fff',
-          borderRadius: 12,
-          boxShadow: '0 16px 48px rgba(0,0,0,0.15)',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-        }}
-        onKeyDown={handleKeyDown}
-      >
-        {/* Search input */}
-        <div style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); }}
-            placeholder="Type a command..."
-            style={{
-              width: '100%',
-              border: 'none',
-              outline: 'none',
-              fontSize: 15,
-              fontFamily: 'inherit',
-              color: '#1e293b',
-              background: 'transparent',
-            }}
-          />
-        </div>
-
-        {/* Command list */}
-        <div
-          ref={listRef}
-          style={{ flex: 1, overflowY: 'auto', padding: '4px 0' }}
-        >
-          {filtered.length === 0 && (
-            <div style={{ padding: '20px 16px', color: '#94a3b8', fontSize: 13, textAlign: 'center' }}>
-              No matching commands
-            </div>
-          )}
-          {filtered.map((cmd, i) => {
-            const showSection = cmd.section !== lastSection;
-            lastSection = cmd.section;
-            const isActive = i === activeIndex;
-
-            return (
-              <div key={cmd.id}>
-                {showSection && (
-                  <div
-                    style={{
-                      padding: '8px 16px 4px',
-                      fontSize: 10,
-                      fontWeight: 600,
-                      color: '#94a3b8',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.05em',
-                    }}
-                  >
-                    {cmd.section}
-                  </div>
-                )}
-                <div
-                  data-cmd-item
-                  onClick={() => execute(cmd)}
-                  onMouseEnter={() => setActiveIndex(i)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '8px 16px',
-                    margin: '0 4px',
-                    borderRadius: 6,
-                    cursor: 'pointer',
-                    background: isActive ? '#f1f5f9' : 'transparent',
-                    transition: 'background 0.1s',
-                  }}
-                >
-                  <span style={{ fontSize: 13, color: '#1e293b', fontWeight: 500 }}>
-                    {highlightMatch(cmd.label, query)}
-                  </span>
-                  {cmd.shortcut && (
-                    <span
-                      style={{
-                        fontSize: 11,
-                        color: '#94a3b8',
-                        background: '#f1f5f9',
-                        padding: '2px 6px',
-                        borderRadius: 4,
-                        fontFamily: 'monospace',
-                        border: '1px solid #e2e8f0',
-                      }}
-                    >
-                      {cmd.shortcut}
-                    </span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Footer hint */}
-        <div
-          style={{
-            padding: '8px 16px',
-            borderTop: '1px solid #e2e8f0',
-            display: 'flex',
-            gap: 12,
-            fontSize: 11,
-            color: '#94a3b8',
-          }}
-        >
-          <span><kbd style={{ fontFamily: 'monospace' }}>↑↓</kbd> navigate</span>
-          <span><kbd style={{ fontFamily: 'monospace' }}>↵</kbd> execute</span>
-          <span><kbd style={{ fontFamily: 'monospace' }}>Esc</kbd> close</span>
-        </div>
-      </div>
-    </div>
+      onCreatePage={canEdit ? (title) => requestFromSearch({ view: 'wiki', action: 'new-page', title }) : undefined}
+      onAsk={ai.chat ? (text) => requestFromSearch({ view: 'wiki', action: 'ask', text }) : undefined}
+      moreRows={[...relatedRows, ...commandRows]}
+    />
   );
+}
+
+/** Clear the version, sprint and phase filters when they would hide one of these nodes. */
+function showInScope(nodeIds: string[]) {
+  const s = useMindmapStore.getState();
+  if (!s.activeVersionFilter && !s.activeCycleFilter && !s.activePhaseFilter) return;
+  const visible = new Set(s.getVisibleNodes({ respectFocus: false, respectCollapsed: false }).map((v) => v.node.id));
+  if (nodeIds.every((id) => visible.has(id))) return;
+  s.setActiveVersionFilter(null);
+  s.setActiveCycleFilter(null);
+  s.setActivePhaseFilter(null);
 }

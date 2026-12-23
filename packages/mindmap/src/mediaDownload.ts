@@ -44,11 +44,21 @@ export async function downloadWithSession(url: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(href), 60_000);
 }
 
+/** Open an attachment as its link does: documents download with the session, anything else in a new tab. */
+export function openAttachment(url: string): void {
+  if (needsSessionDownload(url)) {
+    downloadWithSession(url).catch((err: unknown) => alert(err instanceof Error ? err.message : String(err)));
+    return;
+  }
+  // Same schemes a link may have; never `javascript:`.
+  if (/^https?:$/.test(new URL(url, window.location.origin).protocol)) window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 /** onClick for an attachment link: session download for documents, normal navigation otherwise. */
 export function attachmentClick(url: string) {
   return (e: { preventDefault: () => void }) => {
     if (!needsSessionDownload(url)) return;
     e.preventDefault();
-    downloadWithSession(url).catch((err: unknown) => alert(err instanceof Error ? err.message : String(err)));
+    openAttachment(url);
   };
 }

@@ -78,7 +78,6 @@ import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import {
-  buildWiki,
   findDocPath,
   newDocPathProblem,
   suggestDocPath,
@@ -86,7 +85,6 @@ import {
   searchWiki,
   wikiFreshness,
   wikiCheckedLine,
-  wikiReadsText,
   paragraphProposals,
   isWaitingProposal,
   pageDecisions,
@@ -112,6 +110,8 @@ import {
   siblingWebUrl,
 } from './docs.js';
 import { MARKDOWN_CSS, Markdown, MarkdownPre } from './Markdown.js';
+import { Marked } from './Marked.js';
+import { readPageTexts, searchablePages, wikiOf, type PageTexts } from './wikiTexts.js';
 import { formatSize } from './AttachmentsSection.js';
 import { useCanEditMap } from './useCanEditMap.js';
 import { ShowcaseView } from './ShowcaseView.js';
@@ -151,12 +151,6 @@ const WARN = '#b45309';
 const POLL_MS = 60_000;
 /** The wiki's Ask panel names no showcase chapters (an open tour's does). */
 const NO_CHAPTERS: [] = [];
-/** Pages read for titles and search: larger ones are listed by file name and found by path only. */
-const TEXT_MAX_BYTES = 512 * 1024;
-const TEXT_MAX_FILES = 300;
-const TEXT_READS_AT_ONCE = 6;
-
-type PageTexts = Map<string, { sha: string; text: string | null }>;
 
 interface EditState {
   mapId: string;
@@ -293,6 +287,12 @@ export function DocsView() {
   const creating = edit?.baseSha === null;
   /** "New page" was pressed: the sidebar asks for the title. */
   const [askTitle, setAskTitle] = useState(false);
+  /** What the map-wide search asked for (store.ts SearchRequest); taken once the list is in (below). */
+  const searchRequest = useMindmapStore((s) => s.searchRequest);
+  const clearSearchRequest = useMindmapStore((s) => s.clearSearchRequest);
+  /** The text typed there, for the New page form and the Ask box. */
+  const [newTitle, setNewTitle] = useState('');
+  const [askPrefill, setAskPrefill] = useState<{ id: number; text: string } | null>(null);
   /** Set synchronously: two submits before a re-render (Ctrl+Enter repeat) must not open two PRs. */
   const inFlight = useRef(false);
   const [list, setList] = useState<api.RepoDocsList | null>(null);
@@ -442,6 +442,7 @@ export function DocsView() {
     setShowPeople(false);
     setProposalPane(null);
     setAskTitle(false);
+    setNewTitle('');
     setFilter('');
     const text = `# ${title.trim().replace(/\s+/g, ' ')}\n\n`;
     setEdit({ mapId, path, baseSha: null, original: text, draft: text, message: '', preview: false });
@@ -513,7 +514,7 @@ export function DocsView() {
     // A deep link (`?page=`) names the page too, and maybe its section (`?at=`).
     const linked = useMindmapStore.getState().wikiPage;
     pendingHash.current = queued ? queued.hash : useMindmapStore.getState().wikiAt;
-    deepLinked.current = !!(queued || linked || useMindmapStore.getState().wikiTour !== null);
+    deepLinked.current = !!(queued || linked || useMindmapStore.getState().searchRequest?.view === 'wiki' || useMindmapStore.getState().wikiTour !== null);
     wrotePage.current = linked;
     setSelected(queued?.path ?? linked ?? saved?.path ?? done?.path ?? null);
     setTexts(new Map());
@@ -523,6 +524,8 @@ export function DocsView() {
     setDocError(null);
     setEdit(saved);
     setAskTitle(false);
+    setNewTitle('');
+    setAskPrefill(null);
     setRestored(!!saved && !pending);
     setEditError(null);
     setProposed(done ?? null);
@@ -613,25 +616,8 @@ export function DocsView() {
   useEffect(() => {
     if (!mapId || !list) return;
     let cancelled = false;
-    const prev = textsRef.current;
-    const next: PageTexts = new Map();
-    const todo: api.RepoDocsList['docs'] = [];
-    for (const d of list.docs.filter((x) => wikiReadsText(x.path)).slice(0, TEXT_MAX_FILES)) {
-      const hit = prev.get(d.path);
-      if (hit && hit.sha === d.sha) next.set(d.path, hit);
-      else if (d.size > TEXT_MAX_BYTES) next.set(d.path, { sha: d.sha, text: null });
-      else todo.push(d);
-    }
-    let at = 0;
-    const worker = async () => {
-      while (at < todo.length && !cancelled) {
-        const d = todo[at++];
-        const read = await api.readRepoDoc(mapId, d.path).catch(() => null);
-        next.set(d.path, { sha: d.sha, text: read?.text ?? null });
-      }
-    };
-    void Promise.all(Array.from({ length: Math.min(TEXT_READS_AT_ONCE, todo.length) }, worker)).then(() => {
-      if (cancelled || mapRef.current !== mapId) return;
+    void readPageTexts(mapId, list.docs, textsRef.current, () => cancelled || mapRef.current !== mapId).then((next) => {
+      if (!next) return;
       setTexts(next);
       setTextsLoaded(true);
     });
@@ -641,7 +627,7 @@ export function DocsView() {
   }, [mapId, list]);
 
   const wiki = useMemo(
-    () => (list ? buildWiki(list.docs.map((d) => ({ path: d.path, text: texts.get(d.path)?.text ?? null }))) : null),
+    () => (list ? wikiOf(list.docs, texts) : null),
     [list, texts],
   );
   // Deferred: the letter shows in the box before the list is worked out.
@@ -650,9 +636,7 @@ export function DocsView() {
   const searching = query.trim() !== '';
   const searchIndex = useMemo(
     () =>
-      searching && wiki
-        ? indexWiki([...wiki.reference, ...wiki.groups.flatMap((g) => g.pages), ...wiki.other].map((p) => ({ ...p, text: texts.get(p.path)?.text ?? null })))
-        : null,
+      searching && wiki ? indexWiki(searchablePages(wiki, texts)) : null,
     [searching, wiki, texts],
   );
   const hits = useMemo(() => (searchIndex ? searchWiki(searchIndex, query) : null), [searchIndex, query]);
@@ -751,7 +735,9 @@ export function DocsView() {
       setShowPeople(false);
       setProposalPane(null);
       // After the render: coming from a tour, the page is not mounted yet.
-      if (hash) requestAnimationFrame(() => scrollToAnchor(bodyRef.current, hash));
+      // Not read yet: the doc scrolls there itself once it is in.
+      if (hash && doc?.path !== path) pendingHash.current = hash;
+      else if (hash) requestAnimationFrame(() => scrollToAnchor(bodyRef.current, hash));
       return;
     }
     if (edit && !creating && !leaveEdit()) return;
@@ -764,6 +750,31 @@ export function DocsView() {
     pendingHash.current = hash;
     setSelected(path);
   };
+
+  // The map-wide search (MapSearch.tsx) sent the reader here.
+  useEffect(() => {
+    if (!list || searchRequest?.view !== 'wiki') return;
+    clearSearchRequest();
+    switch (searchRequest.action) {
+      case 'page':
+        if (!searchRequest.hash) bodyRef.current?.scrollTo({ top: 0 });
+        void openFromAsk(searchRequest.path, searchRequest.hash);
+        break;
+      case 'filter':
+        setFilter(searchRequest.query);
+        break;
+      case 'new-page':
+        setNewTitle(searchRequest.title);
+        setAskTitle(true);
+        break;
+      case 'ask':
+        // A tour has the page's place, and its own Ask box.
+        setWikiTour(null);
+        setAskPrefill({ id: Date.now(), text: searchRequest.text });
+        break;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchRequest, list]);
 
   // "This is wrong" (Wiki 4/5): the open tickets on wiki paragraphs, for the badges.
   const noAi = useMindmapStore((s) => s.currentMap?.aiPolicy === 'none');
@@ -974,6 +985,7 @@ export function DocsView() {
   const readingAudience = mapId && showcase?.showcase ? pickAudience(showcase.showcase.audiences, readStoredAudience(mapId))?.id ?? null : null;
   const openTour = (id: string) => {
     if (edit && !leaveEdit()) return;
+    setAskPrefill(null);
     setShowChanges(false);
     setShowVisibility(false);
     setShowDecisions(false);
@@ -1416,14 +1428,19 @@ export function DocsView() {
             {canEdit &&
               (askTitle ? (
                 <NewPageForm
-                  key={mapId}
+                  key={`${mapId}:${newTitle}`}
                   docPaths={docPaths}
+                  initialTitle={newTitle}
                   onCreate={startNewPage}
                   onOpen={(path) => {
                     setAskTitle(false);
+                    setNewTitle('');
                     select(path);
                   }}
-                  onCancel={() => setAskTitle(false)}
+                  onCancel={() => {
+                    setAskTitle(false);
+                    setNewTitle('');
+                  }}
                 />
               ) : (
                 <button type="button" onClick={() => setAskTitle(true)} style={{ ...secondaryButtonStyle, display: 'block', marginTop: 8 }}>
@@ -1562,6 +1579,7 @@ export function DocsView() {
               onOpenChapter={() => {}}
               onOpenDoc={(path, hash) => void openFromAsk(path, hash)}
               onDocsChanged={() => void loadList()}
+              prefill={askPrefill}
             />
           )}
           {/* A proposed new page has no page of its own to say it on; gone once the page is there. */}
@@ -1885,21 +1903,6 @@ const containerStyle: React.CSSProperties = {
   background: PAPER,
   overflow: 'hidden',
 };
-
-/** A search snippet with the matched words highlighted. */
-function Marked({ text, marks }: { text: string; marks: WikiSearchHit['marks'] }) {
-  return (
-    <>
-      {marks.map(([start, end], i) => (
-        <Fragment key={start}>
-          {text.slice(i === 0 ? 0 : marks[i - 1][1], start)}
-          <mark style={{ background: '#fef3c7', color: INK, borderRadius: 2 }}>{text.slice(start, end)}</mark>
-        </Fragment>
-      ))}
-      {text.slice(marks.length > 0 ? marks[marks.length - 1][1] : 0)}
-    </>
-  );
-}
 
 const searchStyle: React.CSSProperties = {
   display: 'block',

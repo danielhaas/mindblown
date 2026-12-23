@@ -1,7 +1,9 @@
 /**
- * The Wiki tab's search. `indexWiki` does the slow part once per set of
- * page texts (Markdown to plain text, folding, the word list);
- * `searchWiki` runs on every keystroke and only compares strings.
+ * The Wiki tab's search, and the matching rules of the map-wide one (files
+ * and tickets are indexed as pages too: see `matchPath`). `indexWiki` does
+ * the slow part once per set of page texts (Markdown to plain text, folding,
+ * the word list); `searchWiki` runs on every keystroke and only compares
+ * strings.
  *
  *   - The query is split into words, each matched on its own, ignoring case
  *     and accents. Text in "double quotes" is one exact phrase, and a page
@@ -107,19 +109,28 @@ const TYPO_MIN = 5;
 const TYPO_TWO_MIN = 9;
 
 /** The slow half of the search: once per set of pages, not per keystroke. */
-export function indexWiki(pages: ReadonlyArray<WikiPageLink & { text: string | null }>): WikiSearchIndex {
+export function indexWiki(
+  pages: ReadonlyArray<
+    WikiPageLink & {
+      text: string | null;
+      /** What to match as the path, when `path` is only an id (a file's name, or '' for none). Default: `path`. */
+      matchPath?: string;
+    }
+  >,
+): WikiSearchIndex {
   const words: WikiSearchIndex['words'] = new Map();
   const indexed = pages.map((p, i): IndexedPage => {
     // Searched and quoted as the reader sees the page: words, not `**` or backticks.
     const text = p.text ? markdownToPlain(p.text).normalize('NFC').replace(/\s+/g, ' ').trim() : '';
-    const slash = p.path.lastIndexOf('/');
+    const path = p.matchPath ?? p.path;
+    const slash = path.lastIndexOf('/');
     const page: IndexedPage = {
       path: p.path,
       title: p.title,
       foldedTitle: fold(p.title),
-      foldedPath: fold(p.path),
-      fileName: fold(p.path.slice(slash + 1).replace(/\.[^.]+$/, '')),
-      folder: fold(p.path.slice(0, slash + 1).replace(/^docs\//, '')),
+      foldedPath: fold(path),
+      fileName: fold(path.slice(slash + 1).replace(/\.[^.]+$/, '')),
+      folder: fold(path.slice(0, slash + 1).replace(/^docs\//, '')),
       headings: p.text ? fold(headingsOf(p.text)) : '',
       text,
       body: foldWithShifts(text),
