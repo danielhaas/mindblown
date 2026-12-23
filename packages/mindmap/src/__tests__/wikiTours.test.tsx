@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Tours in the wiki (Wiki 3/5): the map's showcase is listed under "Tours"
- * above the pages (one tour, or one per audience), opens in the wiki with
+ * in the sidebar's "More" (one tour, or one per audience), opens in the wiki with
  * its chapters, and a chapter's docs/ sources open the wiki page. No
  * showcase: an admin's "Draft a tour"; no repo either: only that and the
  * connect line.
@@ -123,13 +123,13 @@ afterEach(() => cleanup());
 const tours = () => screen.findByRole('navigation', { name: 'Tours' });
 
 describe('Tours in the wiki', () => {
-  it('lists the showcase as a tour above the pages; opening it shows the chapters; a chapter opens its docs/ page in the wiki', async () => {
+  it('lists the showcase as a tour under "More"; opening it shows the chapters; a chapter opens its docs/ page in the wiki', async () => {
     setMap({ admin: false });
     render(<DocsView />);
     await screen.findByRole('heading', { name: 'Navy' });
     const list = await tours();
-    // Above the pages.
-    expect(list.compareDocumentPosition(screen.getByRole('navigation', { name: 'Wiki pages' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Under "More", below the pages.
+    expect(screen.getByTestId('wiki-more').contains(list)).toBe(true);
     fireEvent.click(within(list).getByRole('button', { name: 'Navy tour' }));
     expect(useMindmapStore.getState().wikiTour).toBe(TOUR_DEFAULT);
 

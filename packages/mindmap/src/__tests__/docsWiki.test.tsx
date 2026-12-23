@@ -75,10 +75,11 @@ describe('Wiki tab', () => {
     const items = within(nav())
       .getAllByRole('button')
       .map((b) => b.textContent);
-    expect(items).toEqual(['Overview', 'Architecture', 'API', 'Multi-team isolation', 'Feature tour', 'NEXT_STEPS.md']);
-    const other = nav().querySelector('details')!;
+    expect(items).toEqual(['Overview', 'Architecture', 'API', 'Multi-team isolation', 'Feature tour']);
+    const other = screen.getByText('Other files in the repo (1)').closest('details')!;
     expect(other.open).toBe(false);
-    expect(other.textContent).toContain('Other files in the repo (1)');
+    expect(other.textContent).toContain('NEXT_STEPS.md');
+    expect(screen.getByTestId('wiki-more').contains(other)).toBe(true);
     expect(nav().textContent).not.toContain('Draft');
     // The home page stays a bare ?view=wiki.
     expect(useMindmapStore.getState().wikiPage).toBeNull();
