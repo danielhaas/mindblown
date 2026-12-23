@@ -2415,5 +2415,17 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
   // On = what a person saves in the Wiki tab waits for approval first.
   await db.execute(sql`ALTER TABLE maps ADD COLUMN IF NOT EXISTS wiki_edits_need_approval BOOLEAN NOT NULL DEFAULT FALSE`);
 
+  // ── "View as" log ───────────────────────────────────────────────
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS view_as_sessions (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      admin_id UUID NOT NULL,
+      admin_email TEXT NOT NULL,
+      target_id UUID NOT NULL,
+      target_email TEXT NOT NULL,
+      started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
   console.log('[db] Migrations complete.');
 }

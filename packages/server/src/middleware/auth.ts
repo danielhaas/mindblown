@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { isTokenRevoked, verifyToken, type JwtPayload } from '../auth.js';
 import { API_KEY_PREFIX, validateApiKey } from '../lib/apiKeys.js';
 import { isMediaPlaybackPath, isPublicMediaPath } from '../lib/media.js';
+import { resolveViewAs, viewAsRefusal } from '../lib/viewAs.js';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -53,9 +54,19 @@ async function authPreHandler(req: FastifyRequest, reply: FastifyReply): Promise
   try {
     payload = verifyToken(token) as JwtPayload & { iat?: number; exp?: number };
   } catch {
-    return reply.status(401).send({
-      error: { code: 'UNAUTHORIZED', message: 'Invalid or expired token' },
-    });
+    const viewAs = await resolveViewAs(token);
+    if (!viewAs) {
+      return reply.status(401).send({
+        error: { code: 'UNAUTHORIZED', message: 'Invalid or expired token' },
+      });
+    }
+    const refusal = viewAsRefusal({ method: req.method, routePattern: req.routeOptions.url ?? '', query: req.query });
+    if (refusal) return reply.status(403).send({ error: refusal });
+    // 'person': the admin should see what the person sees, not the agent's cut.
+    req.userId = viewAs.userId;
+    req.authSource = 'jwt';
+    req.actor = 'person';
+    return;
   }
   // Issued before the user's last password change or admin reset (#315).
   if (await isTokenRevoked(payload.userId, payload.iat)) {

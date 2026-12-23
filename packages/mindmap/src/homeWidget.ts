@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import * as api from './api.js';
+import { getViewAs } from './viewAs.js';
 
 /**
  * Sign-in hand-over to the Android home-screen widget (#589).
@@ -48,7 +49,7 @@ export async function syncHomeWidget(
 export function useHomeWidgetSync(userId: string | null): void {
   useEffect(() => {
     const widget = nativeWidget();
-    if (!widget) return;
+    if (!widget || getViewAs()) return; // the widget stays the admin's own
     syncHomeWidget(widget, userId, api.getToken() !== null, {
       mintToken: api.createLongLivedToken,
       origin: window.location.origin,

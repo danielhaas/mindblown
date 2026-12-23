@@ -3,6 +3,7 @@ import { isTokenRevoked, verifyToken } from './auth.js';
 import { db } from './db/connection.js';
 import { users } from './db/schema.js';
 import { eq } from 'drizzle-orm';
+import { resolveViewAs } from './lib/viewAs.js';
 
 /** Minimal WebSocket interface matching what we need. */
 interface WS {
@@ -105,8 +106,11 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
       // Authenticate if token provided
       let userId: string | null = null;
       let userName: string | null = null;
+      // An admin viewing as someone: hears the map's updates as an anonymous
+      // listener — the person must not appear present — and sends nothing.
+      const viewAs = token ? (await resolveViewAs(token)) !== null : false;
 
-      if (token) {
+      if (token && !viewAs) {
         try {
           const payload = verifyToken(token) as ReturnType<typeof verifyToken> & { iat?: number };
           // A session ended by a password change stays anonymous here (#315).
@@ -151,6 +155,7 @@ export async function registerWebSocket(app: FastifyInstance): Promise<void> {
 
       // Handle incoming messages
       ws.on('message', (data: unknown) => {
+        if (viewAs) return;
         const clients = rooms.get(mapId);
         if (!clients) return;
 

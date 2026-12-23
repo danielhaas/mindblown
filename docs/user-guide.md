@@ -360,6 +360,7 @@ MindBlown is real-time. Multiple users can edit the same map at the same time, a
 - **Sharing** -- open the **Share dialog** from the toolbar. Invite people by email with one of three permission levels: **view**, **edit**, or **admin**. You can also generate a **public read-only link** for sharing with non-members -- handy for showing a plan to a client without setting up accounts.
 - **Presence** -- cursors and selections from other users are visible as long as they are on the same map.
 - **Offline (read-only)** -- when the server can't be reached, MindBlown keeps showing the maps and views you last opened, with a notice at the bottom: **Offline — read-only**. Nothing can be saved until the connection is back; **Reload** then fetches the latest data. Only what you opened while online is available, and signing out clears it. Needs an https address (or localhost).
+- **View as (server admins)** -- Settings → **View as another person** shows MindBlown in the current tab the way that person sees it, for 30 minutes. It is read-only: nothing can be changed or sent in their name, they don't appear as present, and their API keys and connected accounts stay hidden. Other admins can't be viewed. Each start is logged on the server (table `view_as_sessions`). **Exit** in the notice at the bottom brings you back to your own account.
 
 ### Fleets: workers on your map
 

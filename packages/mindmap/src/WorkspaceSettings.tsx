@@ -22,6 +22,7 @@ import { MapWeeklyPanel } from './MapWeeklyPanel.js';
 import { SlackPanel } from './SlackPanel.js';
 import { LeavePanel } from './LeavePanel.js';
 import { AdminPasswordResetPanel } from './AdminPasswordResetPanel.js';
+import { ViewAsPanel } from './ViewAsPanel.js';
 import { ClaudeConnectPanel } from './ClaudeConnectPanel.js';
 import { SettingsApiKeys } from './SettingsApiKeys.js';
 import { AiProviderPanel } from './AiProviderPanel.js';
@@ -599,6 +600,9 @@ export function WorkspaceSettings({
 
           {/* Admin password reset — shown only in workspace-wide view */}
           {!mapId && <AdminPasswordResetPanel />}
+
+          {/* View as another person — shown only in workspace-wide view */}
+          {!mapId && <ViewAsPanel />}
 
           {/* AI chat provider — shown only in workspace-wide view */}
           {!mapId && <AiProviderPanel />}
