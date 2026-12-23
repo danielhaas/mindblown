@@ -117,6 +117,15 @@ function TopicListSwitch({ wiki, onChanged, onEdit }: { wiki: ProductWiki; onCha
           ? "All maps of this product share one topic list. You keep it; whoever can edit a map sorts that map's pages into it."
           : 'Each map has its own topics, so the pages are listed by map. With one list for the product, the pages of all maps are grouped by the same topics. It starts with the topics the maps have now, and topics with the same name become one.'}
       </p>
+      <ul aria-label="What sharing means" style={{ margin: '0 0 10px', paddingLeft: 18, lineHeight: 1.5 }}>
+        <li>
+          <strong>Who sees the names:</strong> you see all of them. Others see a topic only when they may see a page in it. A topic you mark "For the whole product" is seen by everyone who can edit one of the maps.
+        </li>
+        <li>
+          <strong>Which AI gets them:</strong> each map's pages are sorted by that map's own AI. It gets a topic's name only when every map the name came from allows that AI, or when you marked the topic.
+        </li>
+        <li>Topics that come from a map start without the mark, topics you add start with it. Change it under "Edit topics".</li>
+      </ul>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {wiki.sharedTopics ? (
           <>

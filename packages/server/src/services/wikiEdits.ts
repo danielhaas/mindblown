@@ -41,7 +41,7 @@ async function mergeNow(mapId: string, prNumber: number, headSha: string): Promi
  */
 export async function saveWikiEdit(mapId: string, input: ProposeDocEditInput, by: { userId: string; webSession: boolean }): Promise<ProposeDocEditResult> {
   const byPerson = by.webSession && !(await isFleetUser(by.userId));
-  const res = await proposeDocWithTopic(mapId, input, await proposerName(by.userId));
+  const res = await proposeDocWithTopic(mapId, input, by.userId, await proposerName(by.userId));
   const [map] = await db.select({ needsApproval: maps.wikiEditsNeedApproval }).from(maps).where(eq(maps.id, mapId));
 
   let status: DocChangeStatus = 'waiting';

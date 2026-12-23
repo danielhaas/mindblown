@@ -3652,7 +3652,7 @@ export interface RepoDocsList {
    * `topicByAi` (editors only): the map's AI chose the topic and no person has confirmed it.
    */
   docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; topicId?: string; topicByAi?: true }[];
-  /** The map's wiki topics, in order; a reader gets only those with a page they may see. */
+  /** The map's wiki topics, in order; a reader gets only those with a page they may see. Of a product's shared list only its owner gets all. */
   topics?: WikiTopic[];
   /** The topics are the product's, one list for all its maps. `canEdit`: this person may change that list. */
   sharedTopics?: { productId: string; productName: string; canEdit: boolean };
@@ -3734,8 +3734,15 @@ export function addWikiTopics(mapId: string, names: string[]): Promise<unknown> 
   return request(`/api/maps/${mapId}/wiki/topics`, { method: 'POST', body: JSON.stringify({ names }) });
 }
 
-/** Rename and/or move (position 1 = first). */
-export function updateWikiTopic(mapId: string, topicId: string, patch: { name?: string; position?: number }): Promise<unknown> {
+/** `forProduct`: the mark "for the whole product", on a list the maps of a product share. */
+export interface WikiTopicPatch {
+  name?: string;
+  position?: number;
+  forProduct?: boolean;
+}
+
+/** Rename, move (position 1 = first) and/or mark. */
+export function updateWikiTopic(mapId: string, topicId: string, patch: WikiTopicPatch): Promise<unknown> {
   return request(`/api/maps/${mapId}/wiki/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(patch) });
 }
 
@@ -3791,7 +3798,7 @@ export function addProductWikiTopics(productId: string, names: string[]): Promis
   return request(`${productWikiUrl(productId)}/topics`, { method: 'POST', body: JSON.stringify({ names }) });
 }
 
-export function updateProductWikiTopic(productId: string, topicId: string, patch: { name?: string; position?: number }): Promise<unknown> {
+export function updateProductWikiTopic(productId: string, topicId: string, patch: WikiTopicPatch): Promise<unknown> {
   return request(`${productWikiUrl(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(patch) });
 }
 

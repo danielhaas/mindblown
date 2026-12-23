@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { buildWiki, wikiSidebarPages, type WikiDocInput } from '../wiki.js';
-import { parseWikiStructureReply, parseWikiTopicsReply, splitWikiSortReply, wikiStructureMessage, wikiStructurePrompt, wikiTopicNameProblem, wikiTopicsMessage, WIKI_START_TOPICS, type WikiTopic } from '../wikiTopics.js';
+import { parseWikiStructureReply, parseWikiTopicsReply, splitWikiSortReply, wikiStructureMessage, wikiStructurePrompt, wikiTopicNameProblem, wikiTopicsMessage, wikiTopicSharingText, WIKI_START_TOPICS, type WikiTopic } from '../wikiTopics.js';
+
+describe('wikiTopicSharingText', () => {
+  it('says who gets the name and where it came from', () => {
+    expect(wikiTopicSharingText({ forProduct: true, from: ['Beta'], fromOthers: 0, ai: 'any' })).toMatch(/^For the whole product: everyone who can edit/);
+    expect(wikiTopicSharingText({ forProduct: false, from: ['Beta'], fromOthers: 1, ai: 'local' })).toBe(
+      "Came from Beta, a map you can't open or that no longer exists. Others see it only when they may see a page in it. Only a local AI gets the name.",
+    );
+    expect(wikiTopicSharingText({ forProduct: false, from: [], fromOthers: 0, ai: 'none' })).toMatch(/^No map is known that it came from\..*No AI gets the name\.$/);
+  });
+});
 
 const HOW: WikiTopic = { id: 't-how', name: 'How it works' };
 const OPS: WikiTopic = { id: 't-ops', name: 'Infrastructure' };

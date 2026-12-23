@@ -29,6 +29,7 @@ import { readerVisibilityView, readRepoDoc, readRepoImage, RepoDocsError } from 
 import { ReaderVisibilityError, saveReaderVisibility } from '../services/readerVisibility.js';
 import { saveWikiEdit } from '../services/wikiEdits.js';
 import { listDocsWithTopics, WikiTopicError } from '../services/wikiTopics.js';
+import { aiOfRequest } from '../services/wikiTopicSharing.js';
 
 const ADMIN = { config: { mapAccess: 'admin' as const } };
 
@@ -61,7 +62,7 @@ export async function repoDocsRoutes(app: FastifyInstance): Promise<void> {
 
   app.get<{ Params: { id: string } }>('/api/maps/:id/docs', async (req, reply) => {
     try {
-      return reply.send(await listDocsWithTopics(req.params.id, req.userId ?? null));
+      return reply.send(await listDocsWithTopics(req.params.id, req.userId ?? null, aiOfRequest(req)));
     } catch (err) {
       return sendError(reply, err);
     }
