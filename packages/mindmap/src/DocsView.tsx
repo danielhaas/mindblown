@@ -25,8 +25,8 @@
  * the page is visible. The open doc reloads only when its blob sha moved.
  *
  * Ask (Wiki 2/5): "Ask about this project" — the Showcase tab's Ask panel,
- * the same component — sits at the top of every page when the map's AI
- * policy lets the chat run (on the start page only once the search asked). The open page goes along as context; sources
+ * the same component — sits at the top of every page, the start page too,
+ * when the map's AI policy lets the chat run. The open page goes along as context; sources
  * that are wiki pages open here, code files on the forge. An "Add this to
  * the docs" that merges lands in the sidebar through the `docs:updated`
  * push (and a re-list right away for the asker). The map's admins reach
@@ -2059,9 +2059,7 @@ export function DocsView() {
               <WikiSetupCard onOpenTour={() => openTour(TOUR_DEFAULT)} onReviewStructure={openTopics} />
             </div>
           )}
-          {/* Hidden, not unmounted, on the start page: the conversation is still there on the next page. */}
           {askOn && mapId && (
-            <div hidden={atStart && !askPrefill}>
             <ShowcaseAskPanel
               key={mapId}
               placement="top"
@@ -2076,7 +2074,6 @@ export function DocsView() {
               onDocsChanged={() => void loadList()}
               prefill={askPrefill}
             />
-            </div>
           )}
           {/* A new page that is not listed (yet) has no page of its own to say it on. */}
           {proposed && proposed.baseSha === null && !docPaths.has(proposed.path) && savedBanner(proposed)}
