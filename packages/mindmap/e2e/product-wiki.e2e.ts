@@ -111,6 +111,16 @@ test('from the product to a page of each map and out again', async ({ page }) =>
   expect(label!.x + label!.width).toBeLessThanOrEqual(line!.x + line!.width);
   await shot(page, 'start');
 
+  // One search box: the large one, and the search key leads to it.
+  const box = page.getByRole('searchbox');
+  await expect(box).toHaveCount(1);
+  await page.keyboard.press('Control+k');
+  await expect(box).toBeFocused();
+  await page.keyboard.type('tonnes');
+  await expect(page.getByRole('main').getByRole('region', { name: 'Search results' }).getByRole('link', { name: /The crane/ })).toBeInViewport({ ratio: 1 });
+  await shot(page, 'start-search');
+  await box.fill('');
+
   await sidebar.getByRole('link', { name: 'Install Boat yard' }).click();
   await expect(page.getByRole('heading', { name: 'Install of Boat yard' })).toBeVisible();
   await expect(sidebar.getByRole('link')).toHaveCount(PAGES.length + WIKI.mainPages.length);

@@ -49,6 +49,8 @@ export interface MapSearchProps {
   onOpenTicket: (nodeId: string) => void;
   /** The matching tab with the search filled in; without it "Show all" lists the rest here. */
   onShowAll?: (kind: SearchKind, query: string, ids: string[]) => void;
+  /** The rest of the wiki pages is listed here all the same: the Wiki tab would open on its start page, which has no list to fill. */
+  allPagesHere?: boolean;
   /** Absent: no edit permission. */
   onCreatePage?: (title: string) => void;
   /** A new wiki page that is saved but not live yet, by its waiting change (the server lists those to editors only). */
@@ -80,6 +82,7 @@ function OpenMapSearch({
   onOpenFile,
   onOpenTicket,
   onShowAll,
+  allPagesHere = false,
   onCreatePage,
   onOpenWaitingPage,
   onAsk,
@@ -159,14 +162,15 @@ function OpenMapSearch({
       };
     });
     if (!g.more) return own;
+    const here = !onShowAll || (allPagesHere && g.kind === 'pages');
     return [
       ...own,
       {
         key: `all-${g.kind}`,
         section,
         label: <span style={{ color: ACCENT }}>Show all {GROUP_LABEL[g.kind].toLowerCase()}</span>,
-        run: () => (onShowAll ? onShowAll(g.kind, query, search.allIds(g.kind)) : setExpanded(new Set([...expanded, g.kind]))),
-        stay: !onShowAll,
+        run: () => (here ? setExpanded(new Set([...expanded, g.kind])) : onShowAll(g.kind, query, search.allIds(g.kind))),
+        stay: here,
       },
     ];
   };

@@ -130,6 +130,37 @@ describe('Wiki start page', () => {
     expect(store().mapSearchOpen).toBe(true);
   });
 
+  it('one search box: the large one here, the sidebar\'s with a page or a tour open; the row it sits in stays', async () => {
+    signInAs('edit');
+    render(<DocsView />);
+    await screen.findByTestId('wiki-start');
+    const sideBox = () => screen.queryByRole('searchbox', { name: 'Search the wiki' }) as HTMLInputElement | null;
+    const row = () => screen.getAllByRole('button', { name: 'New page' }).find((b) => !screen.queryByTestId('wiki-start')?.contains(b))!.parentElement!;
+    expect(sideBox()).toBeNull();
+    const height = row().style.height;
+    expect(height).toMatch(/px$/);
+
+    fireEvent.click(pages().getByRole('button', { name: 'Deploys' }));
+    await screen.findByRole('heading', { name: /Deploys/ });
+    expect(row().contains(sideBox())).toBe(true);
+    expect(row().style.height).toBe(height);
+    fireEvent.change(sideBox()!, { target: { value: 'incidents' } });
+    await waitFor(() => expect(pages().queryByRole('button', { name: 'Guests' })).toBeNull());
+
+    // Home takes the search along: nothing would show why pages are missing.
+    fireEvent.click(home());
+    expect(sideBox()).toBeNull();
+    await waitFor(() => expect(pages().getByRole('button', { name: 'Guests' })).toBeTruthy());
+
+    act(() => store().setWikiTour('newcomer'));
+    await waitFor(() => expect(sideBox()?.value).toBe(''));
+    act(() => store().setWikiTour(null));
+    await waitFor(() => expect(sideBox()).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Decisions', hidden: true }));
+    expect(sideBox()).toBeTruthy();
+  });
+
   it('topics as cards with count and first three titles; a click lists the topic, Home leads back to the cards', async () => {
     setRepo(Object.keys(TEXT), [OPS, HOW]);
     signInAs('edit');
@@ -177,6 +208,7 @@ describe('Wiki start page', () => {
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.filter((t) => /p\d+/.test(t))).toEqual([]);
 
+    fireEvent.click(pages().getByRole('button', { name: 'Title 0' }));
     fireEvent.change(screen.getByPlaceholderText('Search the wiki…'), { target: { value: 'bollards' } });
     await waitFor(() => expect(m.readRepoDoc).toHaveBeenCalled());
     expect(pages().queryByRole('button', { name: /Title 7/ })).toBeNull();

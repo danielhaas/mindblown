@@ -6,7 +6,11 @@
  * block with nothing to show is left out. It is given only the pages the
  * server listed for this person, so a page hidden from readers is in no
  * card and no count of theirs.
+ *
+ * Its search box is the only one on the screen: the sidebar shows its own
+ * once a page is open. The product wiki searches in the box itself (`search`).
  */
+import type { ReactNode, Ref } from 'react';
 import { markdownToPlain, wikiSidebarPages, WIKI_UNSORTED, type WikiBookmark, type WikiPageLink, type WikiStructure } from '@mindblown/core';
 import { StartHereLinks } from './WikiBookmarks.js';
 import { MapLabel, TitleWithMap } from './WikiPageList.js';
@@ -15,6 +19,18 @@ import { MapLabel, TitleWithMap } from './WikiPageList.js';
 export const START_UNSORTED = 'unsorted';
 const CARD_PAGES = 3;
 const SENTENCE_MAX = 240;
+
+/** A search the large box does itself. */
+export interface StartSearch {
+  placeholder: string;
+  /** For screen readers. */
+  label: string;
+  query: string;
+  onQuery: (query: string) => void;
+  inputRef: Ref<HTMLInputElement>;
+  /** In the place of the topics while something is typed. */
+  results: ReactNode;
+}
 
 /** The first sentence of a description's first paragraph; '' when it has none. */
 export function firstSentence(description: string | null | undefined): string {
@@ -38,7 +54,7 @@ export function WikiStart({
   bookmarks,
   bookmarkMap,
   docExists,
-  searchLabel = 'Search pages, files and tickets…',
+  search,
   onSearch,
   onOpenPage,
   onOpenBookmark,
@@ -54,8 +70,9 @@ export function WikiStart({
   /** The product wiki: the name of the map a bookmark belongs to. */
   bookmarkMap?: (b: WikiBookmark) => string;
   docExists: (path: string) => boolean;
-  searchLabel?: string;
-  onSearch: () => void;
+  search?: StartSearch;
+  /** Without `search`, the large box is a button: it opens the map-wide search. */
+  onSearch?: () => void;
   onOpenPage: (path: string) => void;
   onOpenBookmark: (b: WikiBookmark) => void;
   /** Absent: no edit permission, or the form is open already. */
@@ -104,14 +121,22 @@ export function WikiStart({
   return (
     <div className="mb-start" data-testid="wiki-start">
       {head}
-      <button type="button" className="mb-start-search" aria-haspopup={bookmarkMap ? undefined : 'dialog'} onClick={onSearch}>
-        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden>
-          <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M10.5 10.5l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-        {searchLabel}
-      </button>
-      {open ? (
+      {search ? (
+        <label className="mb-start-search">
+          {magnifier}
+          <input ref={search.inputRef} type="search" value={search.query} onChange={(e) => search.onQuery(e.target.value)} placeholder={search.placeholder} aria-label={search.label} />
+        </label>
+      ) : (
+        <button type="button" className="mb-start-search" aria-haspopup="dialog" onClick={onSearch}>
+          {magnifier}
+          Search pages, files and tickets…
+        </button>
+      )}
+      {search?.query.trim() ? (
+        <section aria-label="Search results" className="mb-start-found">
+          {search.results}
+        </section>
+      ) : open ? (
         <section aria-label={open.name}>
           <button type="button" className="mb-start-back" onClick={() => onOpenTopic(null)}>
             ← All topics
@@ -152,6 +177,13 @@ export function WikiStart({
   );
 }
 
+const magnifier = (
+  <svg width="18" height="18" viewBox="0 0 16 16" fill="none" aria-hidden>
+    <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.5" />
+    <path d="M10.5 10.5l3 3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);
+
 export const WIKI_START_CSS = `
   .mb-start { max-width: 860px; margin-bottom: 40px; color: #1e293b; }
   .mb-start h1 { margin: 0; font-size: 26px; line-height: 1.25; overflow-wrap: anywhere; }
@@ -161,7 +193,9 @@ export const WIKI_START_CSS = `
   .mb-start ol { font-size: 14px; }
   .mb-start button { font-family: inherit; cursor: pointer; }
   .mb-start-search { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; margin: 20px 0 24px; padding: 14px 16px; font-size: 16px; text-align: left; color: #64748b; background: #fff; border: 1px solid #cbd5e1; border-radius: 10px; }
-  .mb-start-search:hover, .mb-start-card:hover { border-color: #4f46e5; }
+  .mb-start-search input { flex: 1; min-width: 0; padding: 0; border: none; outline: none; background: none; font: inherit; color: #1e293b; }
+  .mb-start-found .mb-docs-item { padding-top: 8px; padding-bottom: 8px; font-size: 14px; }
+  .mb-start-search:hover, .mb-start-search:focus-within, .mb-start-card:hover { border-color: #4f46e5; }
   .mb-start-search svg { flex-shrink: 0; }
   .mb-start-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-bottom: 24px; }
   .mb-start-card { display: flex; flex-direction: column; justify-content: flex-start; min-width: 0; padding: 14px 16px; text-align: left; color: #1e293b; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; }
