@@ -269,7 +269,7 @@ When the map belongs to a product, the Kanban toolbar has a **This map / Whole p
 
 ### The Wiki's start page
 
-The **Wiki** view opens on a start page: the map's name and the first sentence of its description, a large search box (the same search as in the header), the topics as cards, the team's **Start here** pages, and **New page** if you can edit. Click a card to list the pages of that topic. A map without topics shows its pages by folder instead.
+The **Wiki** view opens on a start page: the map's name and the first sentence of its description, a large search box (the same search as in the header), the team's **Start here** pages, the topics as cards, and **New page** if you can edit. Click a card to list the pages of that topic; **Start here** is then below them. A map without topics shows its pages by folder instead.
 
 The page is generated, so there is nothing to maintain. **Home** at the top of the sidebar leads back to it. A link to a page or a section still opens that page directly. The overview is a normal page, first in the sidebar: `docs/overview.md`, else the README or index in `docs/`, else the README of the repository.
 

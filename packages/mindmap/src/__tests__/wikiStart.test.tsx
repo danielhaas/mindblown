@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * The Wiki's start page: what the tab opens on without a link to a page —
- * the map's name and one sentence, the map-wide search, the topics as cards
- * (or the pages as the sidebar groups them), "Start here" and, for editors,
+ * the map's name and one sentence, the map-wide search, "Start here", the
+ * topics as cards (or the pages as the sidebar groups them) and, for editors,
  * "New page". A link to a page or section still opens that. Stub data only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,10 +21,10 @@ vi.mock('../api.js', async (importOriginal) => ({
   listWaitingDocChanges: vi.fn(async () => []),
 }));
 
-import { wikiTitle } from '@mindblown/core';
+import { wikiTitle, type WikiBookmark, type WikiStructure } from '@mindblown/core';
 import { resetAiCapabilities } from '../aiCapabilities.js';
 import { DocsView } from '../DocsView.js';
-import { firstSentence } from '../WikiStart.js';
+import { firstSentence, WikiStart } from '../WikiStart.js';
 import { useMindmapStore } from '../store.js';
 
 vi.setConfig({ testTimeout: 15000 });
@@ -238,6 +238,68 @@ describe('Wiki start page', () => {
     expect(box.closest('[hidden]')).toBeNull();
     fireEvent.click(home());
     expect(box.closest('[hidden]')).toBeTruthy();
+  });
+});
+
+describe('order of the blocks', () => {
+  const PINNED = [{ id: 'b', mapId: 'm1', scope: 'team', docPath: 'docs/deploys.md', headingId: null, label: 'Deploys first', position: 1, createdBy: 'u1', createdAt: '2026-12-01T00:00:00Z' }] as WikiBookmark[];
+  /** The start page's blocks from top to bottom. */
+  const blocks = () =>
+    [...screen.getByTestId('wiki-start').children].map((el) => el.getAttribute('aria-label') ?? (el.tagName === 'HEADER' ? 'title' : el.className === 'mb-start-search' ? 'search' : el.textContent));
+  const openOperations = () => fireEvent.click(start().getByRole('button', { name: /^Operations/ }));
+
+  beforeEach(() => {
+    setRepo(Object.keys(TEXT), [OPS, HOW]);
+    signInAs('edit');
+  });
+
+  it('with bookmarks: "Start here" right under the search; under the pages while a topic is open', async () => {
+    m.listWikiBookmarks.mockResolvedValue(PINNED);
+    render(<DocsView />);
+    await cards();
+    expect(blocks()).toEqual(['title', 'search', 'Start here links', 'Topics', 'New page']);
+    openOperations();
+    expect(blocks()).toEqual(['title', 'search', 'Operations', 'Start here links', 'New page']);
+  });
+
+  it('without bookmarks: the block is left out', async () => {
+    render(<DocsView />);
+    await cards();
+    expect(blocks()).toEqual(['title', 'search', 'Topics', 'New page']);
+    openOperations();
+    expect(blocks()).toEqual(['title', 'search', 'Operations', 'New page']);
+  });
+
+  it('a map without topics: "Start here" above the pages', async () => {
+    setRepo(Object.keys(TEXT));
+    m.listWikiBookmarks.mockResolvedValue(PINNED);
+    render(<DocsView />);
+    await screen.findByRole('region', { name: 'Pages' });
+    expect(blocks()).toEqual(['title', 'search', 'Start here links', 'Pages', 'New page']);
+  });
+
+  it('bookmarks after the topics: the cards wait for them, so nothing on screen moves down', async () => {
+    let arrive = (_: WikiBookmark[]) => {};
+    m.listWikiBookmarks.mockReturnValue(new Promise<WikiBookmark[]>((r) => (arrive = r)));
+    render(<DocsView />);
+    await screen.findByTestId('wiki-start');
+    expect(blocks()).toEqual(['title', 'search', 'Loading…']);
+    await act(async () => arrive(PINNED));
+    expect(blocks()).toEqual(['title', 'search', 'Start here links', 'Topics', 'New page']);
+  });
+
+  it('bookmarks that fail to load do not keep the cards away', async () => {
+    m.listWikiBookmarks.mockRejectedValue(new Error('down'));
+    render(<DocsView />);
+    await cards();
+    expect(blocks()).toEqual(['title', 'search', 'Topics', 'New page']);
+  });
+
+  it('the product wiki (links that name their map): the same order', () => {
+    const wiki: WikiStructure = { topics: [{ topic: OPS, pages: [{ path: 'docs/deploys.md', title: 'Deploys', label: 'Harbour' }] }], reference: [], groups: [] } as never;
+    const noop = () => {};
+    render(<WikiStart name="Port" description={null} wiki={wiki} openTopic={null} onOpenTopic={noop} bookmarks={PINNED} bookmarkMap={() => 'Harbour'} docExists={() => true} onSearch={noop} onOpenPage={noop} onOpenBookmark={noop} onNewPage={noop} />);
+    expect(blocks()).toEqual(['title', 'search', 'Start here links', 'Topics', 'New page']);
   });
 });
 
