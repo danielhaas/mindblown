@@ -7,7 +7,7 @@
  * each map its own (the server asks for the owner too).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { parseProductPageKey, productPageKey, productWikiStructure, type ProductWiki, type WikiBookmark } from '@mindblown/core';
+import { parseProductPageKey, productPageKey, productWikiStructure, type ProductWiki, type WikiBookmark, type WikiStructure } from '@mindblown/core';
 import * as api from './api.js';
 import { docsCss } from './DocsView.js';
 import { productPageHref } from './mapOrder.js';
@@ -87,7 +87,7 @@ export function ProductWikiPage({ productId }: { productId: string }) {
           {!wiki || !structure ? (
             <p style={{ fontSize: 14, color: error ? DANGER : MUTED }}>{error ? `The wiki could not be read: ${error}` : 'Loading the wiki…'}</p>
           ) : topicsOpen ? (
-            <ProductTopics wiki={wiki} onChanged={state.reload} onBack={() => showTopics(false)} />
+            <ProductTopics wiki={wiki} structure={structure} onChanged={state.reload} onBack={() => showTopics(false)} />
           ) : (
             <>
               {wantedMain && !wantedPage && (
@@ -192,7 +192,7 @@ function TopicListSwitch({ wiki, onChanged, onEdit }: { wiki: ProductWiki; onCha
   );
 }
 
-function ProductTopics({ wiki, onChanged, onBack }: { wiki: ProductWiki; onChanged: () => Promise<void>; onBack: () => void }) {
+function ProductTopics({ wiki, structure, onChanged, onBack }: { wiki: ProductWiki; structure: WikiStructure; onChanged: () => Promise<void>; onBack: () => void }) {
   // Whether this server has a model at all; what each map allows, the server asks per map.
   const [canSuggest, setCanSuggest] = useState(false);
   useEffect(() => {
@@ -207,13 +207,23 @@ function ProductTopics({ wiki, onChanged, onBack }: { wiki: ProductWiki; onChang
   }, []);
   const store = useMemo(() => productTopicStore(wiki.product.id), [wiki.product.id]);
   const names = new Map(wiki.maps.map((m) => [m.id, m.name]));
+  const editable = new Set(wiki.maps.filter((m) => m.canEdit).map((m) => m.id));
   const titles = new Map(wiki.pages.map((p) => [productPageKey(p.mapId, p.path), `${p.title} (${names.get(p.mapId)})`]));
   return (
     <div style={{ maxWidth: 860 }}>
       <button type="button" onClick={onBack} style={{ padding: 0, marginBottom: 12, border: 'none', background: 'none', fontSize: 12, fontWeight: 600, color: ACCENT, cursor: 'pointer', fontFamily: 'inherit' }}>
         ← Back to the start page
       </button>
-      <WikiTopicsPane store={store} topics={wiki.topics} pageCount={(id) => wiki.pages.filter((p) => p.topicId === id).length} pageTitle={(key) => titles.get(key) ?? key} canSuggest={canSuggest} onChanged={onChanged} />
+      <WikiTopicsPane
+        store={store}
+        topics={wiki.topics}
+        pageCount={(id) => wiki.pages.filter((p) => p.topicId === id).length}
+        pagesOf={(id) => structure.topics.find((t) => t.topic?.id === id)?.pages ?? []}
+        canPick={(key) => editable.has(parseProductPageKey(key)?.mapId ?? '')}
+        pageTitle={(key) => titles.get(key) ?? key}
+        canSuggest={canSuggest}
+        onChanged={onChanged}
+      />
     </div>
   );
 }

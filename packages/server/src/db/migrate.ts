@@ -2592,5 +2592,9 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── The first pages of a wiki topic ─────────────────────────────
+  await db.execute(sql`ALTER TABLE wiki_page_topics ADD COLUMN IF NOT EXISTS first_rank INTEGER`);
+  await db.execute(sql`ALTER TABLE wiki_product_page_topics ADD COLUMN IF NOT EXISTS first_rank INTEGER`);
+
   console.log('[db] Migrations complete.');
 }

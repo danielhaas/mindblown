@@ -357,6 +357,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     setProductSharedTopics: (productId, on) => wikiTopics.setProductSharedTopics(productId, userId, on, aiConsumer),
     addProductWikiTopics: (productId, names) => wikiTopics.addProductWikiTopics(productId, userId, names, aiConsumer),
     updateProductWikiTopic: (productId, topicId, input) => wikiTopics.updateProductWikiTopic(productId, userId, topicId, input, aiConsumer),
+    setProductFirstPages: (productId, topicId, pages) => wikiTopics.setProductFirstPages(productId, userId, topicId, pages, aiConsumer),
     deleteProductWikiTopic: (productId, topicId) => wikiTopics.deleteProductWikiTopic(productId, userId, topicId, aiConsumer),
     async pullFleetTicket(fleetId, sessionId, opts) {
       const scope = await fleetService.fleetPullScope(userId, fleetId);
@@ -471,6 +472,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
     addWikiTopics: (mapId, names) => wikiTopics.addWikiTopics(mapId, userId, names, aiConsumer),
     updateWikiTopic: (mapId, topicId, input) => wikiTopics.updateWikiTopic(mapId, userId, topicId, input, aiConsumer),
     deleteWikiTopic: (mapId, topicId) => wikiTopics.deleteWikiTopic(mapId, userId, topicId, aiConsumer),
+    setWikiFirstPages: (mapId, topicId, paths) => wikiTopics.setWikiFirstPages(mapId, userId, topicId, paths, aiConsumer),
     setWikiPageTopic: (mapId, path, topicId) => wikiTopics.setWikiPageTopic(mapId, userId, { path, topicId }, aiConsumer),
     proposeWikiStructure: (mapId) => wikiTopics.suggestWikiStructure(mapId, userId, aiConsumer),
     // A read, but it names pages readers may not see: edit, as in REST.
@@ -1156,6 +1158,8 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   'addProductWikiTopics',
   'updateProductWikiTopic',
   'deleteProductWikiTopic',
+  // Edit on the maps of the pages: services/wikiTopics asks per map.
+  'setProductFirstPages',
   // Fleet pull (#478): takes only from maps the user may edit (fleetPullScope).
   'pullFleetTicket',
   // Fleet telemetry reads (#479): the fleet read rule, claims redacted.

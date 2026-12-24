@@ -59,3 +59,13 @@ describe('productWikiStructure', () => {
     expect(s.topics[0].pages.map((p) => p.label)).toEqual(['Beta', 'Alpha']);
   });
 });
+
+describe('the first pages of a shared topic', () => {
+  it('lead it over all maps, also before a main page; without a shared list they mean nothing', () => {
+    const pages = [page('m1', 'docs/a.md', 'A', OPS.id), { ...page('m1', 'docs/b.md', 'B', OPS.id), topicFirst: 2 }, { ...page('m2', 'docs/c.md', 'C', OPS.id), topicFirst: 1 }];
+    const mainPages = [{ id: 'g', mapId: 'm2', path: 'docs/c.md', main: { mapId: 'm1', path: 'docs/a.md', title: 'A' } }];
+    const s = productWikiStructure({ sharedTopics: true, topics: [OPS], maps, pages, mainPages });
+    expect(s.topics[0].pages.map((p) => p.title)).toEqual(['C', 'B', 'A']);
+    expect(productWikiStructure({ sharedTopics: false, topics: [], maps, pages, mainPages: [] }).groups.map((g) => g.pages.map((p) => p.title))).toEqual([['A', 'B'], ['C']]);
+  });
+});

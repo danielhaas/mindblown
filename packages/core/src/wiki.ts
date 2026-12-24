@@ -15,6 +15,7 @@
  *   - A map with topics (wikiTopics.ts): the same pages, reference pages
  *     included, by their own titles under their topic in the map's order,
  *     then the ones without a topic. Root-level markdown with a topic is a page too.
+ *     The pages an editor picked as a topic's first ones lead it (`topicPagesFirst`).
  *   - docs/showcase-draft.md is the showcase import format, not a page.
  */
 import { DOCS_FILL_DIR, DOCS_FILL_PAGES, docsGapCheck, isDocsPagePath, type DocsGap, type DocsPageKind, type DocsPageSpec } from './docsFill.js';
@@ -28,6 +29,8 @@ export interface WikiDocInput {
   /** The page's title (wikiTitle), when it is known without the text: the server's page list has it. */
   title?: string;
   topicId?: string | null;
+  /** Its place among the first pages of its topic, 1 = first; absent = not picked. */
+  topicFirst?: number;
 }
 
 export interface WikiPageLink {
@@ -35,6 +38,8 @@ export interface WikiPageLink {
   title: string;
   /** Shown beside the title: the page's map, in a product's wiki. */
   label?: string;
+  /** Its place among the picked first pages of the topic it is listed under. */
+  topicFirst?: number;
 }
 
 export interface WikiReferencePage extends WikiPageLink {
@@ -172,6 +177,11 @@ const depth = (path: string) => path.split('/').length;
 export const byTitle = (a: WikiPageLink, b: WikiPageLink) =>
   Number(README.test(b.path)) - Number(README.test(a.path)) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.path.localeCompare(b.path);
 
+/** The picked first pages in their order, then the others as they are. */
+export function topicPagesFirst<T extends { topicFirst?: number }>(pages: readonly T[]): T[] {
+  return [...pages.filter((p) => p.topicFirst !== undefined).sort((a, b) => a.topicFirst! - b.topicFirst!), ...pages.filter((p) => p.topicFirst === undefined)];
+}
+
 /** Every page the sidebar lists above "Other files", in its order. */
 export function wikiSidebarPages(wiki: WikiStructure): WikiPageLink[] {
   return [...wiki.topics.flatMap((t) => t.pages), ...wiki.reference, ...wiki.groups.flatMap((g) => g.pages)];
@@ -215,9 +225,9 @@ export function buildWiki(docs: readonly WikiDocInput[], topics: readonly WikiTo
       const topicId = d.topicId != null && groups.has(d.topicId) ? d.topicId : null;
       if (!isWikiPagePath(d.path) && d.path !== overview && !(topicId && wikiReadsText(d.path))) continue;
       shown.add(d.path);
-      groups.get(topicId)!.pages.push({ path: d.path, title: titles.get(d.path)! });
+      groups.get(topicId)!.pages.push({ path: d.path, title: titles.get(d.path)!, ...(topicId && d.topicFirst !== undefined ? { topicFirst: d.topicFirst } : {}) });
     }
-    for (const g of groups.values()) g.pages.sort(byTitle);
+    for (const g of groups.values()) g.pages = topicPagesFirst(g.pages.sort(byTitle));
     return { overview, topics: [...groups.values()].filter((g) => g.pages.length > 0), reference: [], groups: [], other: otherThan((p) => shown.has(p)), missing };
   }
 

@@ -3709,8 +3709,9 @@ export interface RepoDocsList {
    * `title`: a wiki page's own title; absent for other files.
    * `topicByAi` (editors only): the map's AI chose the topic and no person has confirmed it. `topicWeakFit`: and the page only half fits it.
    * `mainPage`: the page that explains this one's subject in full; `mapName` when it is on another map.
+   * `topicFirst`: its place among the picked first pages of its topic, 1 = first.
    */
-  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; topicByAi?: true; topicWeakFit?: true }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; topicByAi?: true; topicWeakFit?: true; topicFirst?: number }[];
   /** The map's wiki topics, in order; a reader gets only those with a page they may see. Of a product's shared list only its owner gets all. */
   topics?: WikiTopic[];
   /** The topics are the product's, one list for all its maps. `canEdit`: this person may change that list. */
@@ -3842,6 +3843,11 @@ export function setWikiPageTopic(mapId: string, path: string, topicId: string | 
   return request(`/api/maps/${mapId}/wiki/page-topic`, { method: 'PUT', body: JSON.stringify({ path, topicId }) });
 }
 
+/** The up to 3 pages that come first in a topic, in order; [] = none. */
+export function setWikiFirstPages(mapId: string, topicId: string, pages: string[]): Promise<unknown> {
+  return request(`/api/maps/${mapId}/wiki/topics/${encodeURIComponent(topicId)}/first-pages`, { method: 'PUT', body: JSON.stringify({ pages }) });
+}
+
 /** The map's AI proposes; nothing changes until approved. */
 export async function suggestWikiTopics(mapId: string): Promise<WikiTopicSuggestion | null> {
   return (await request<{ suggestion: WikiTopicSuggestion | null }>(`/api/maps/${mapId}/wiki/topic-suggestion`, { method: 'POST', body: '{}' })).suggestion;
@@ -3937,6 +3943,11 @@ export function updateProductWikiTopic(productId: string, topicId: string, patch
 
 export function deleteProductWikiTopic(productId: string, topicId: string): Promise<unknown> {
   return request(`${productWikiUrl(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'DELETE' });
+}
+
+/** Over all maps of the product; edit on the maps of the pages. */
+export function setProductFirstPages(productId: string, topicId: string, pages: WikiPageRef[]): Promise<unknown> {
+  return request(`${productWikiUrl(productId)}/topics/${encodeURIComponent(topicId)}/first-pages`, { method: 'PUT', body: JSON.stringify({ pages }) });
 }
 
 /** In a product's suggestion a page's `path` is its key (core productPageKey). */

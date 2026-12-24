@@ -86,6 +86,8 @@ function makeRecordingBackend(): {
     decideWikiOverlap: async () => { throw new Error('not implemented'); },
     removeWikiMainPage: async () => { throw new Error('not implemented'); },
     setProductSharedTopics: async () => { throw new Error('not implemented'); },
+    setProductFirstPages: async () => { throw new Error('not implemented'); },
+    setWikiFirstPages: async () => { throw new Error('not implemented'); },
     addProductWikiTopics: async () => { throw new Error('not implemented'); },
     updateProductWikiTopic: async () => { throw new Error('not implemented'); },
     deleteProductWikiTopic: async () => { throw new Error('not implemented'); },

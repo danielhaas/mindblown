@@ -15,6 +15,8 @@ import {
   productWikiStructure,
   parseProductPageKey,
   productPageKey,
+  topicPagesFirst,
+  WIKI_FIRST_PAGES_MAX,
   WIKI_TOPIC_NAME_MAX,
   WIKI_UNSORTED,
   wikiTopicSharingText,
@@ -31,6 +33,9 @@ const topicLine = (t: WikiTopic, i: number) => `${i + 1}. ${t.name} [id: ${t.id}
 
 const listText = (topics: WikiTopic[], none = 'The map has no topics now.') => (topics.length > 0 ? `The topics now:\n${topics.map(topicLine).join('\n')}` : none);
 
+/** On a page an editor picked as one of its topic's first pages. */
+const firstText = (p: { topicFirst?: number }) => (p.topicFirst === undefined ? '' : ` (first page ${p.topicFirst})`);
+
 /** Pages whose topic the server left unnamed: sorted, only not for this AI to know. */
 const UNNAMED = 'Sorted, but the AI policy of a map keeps the topic\'s name from you (leave these as they are)';
 
@@ -46,7 +51,7 @@ export function renderProductWiki(w: ProductWiki): string {
   const pageLine = (p: WikiPageLink) => {
     const { mapId, path } = parseProductPageKey(p.path)!;
     const main = mainOf.get(p.path);
-    return `   - ${p.title} — ${path} · map ${p.label} (mapId: ${mapId})${main ? mainPageText(main) : ''}`;
+    return `   - ${p.title} — ${path} · map ${p.label} (mapId: ${mapId})${firstText(p)}${main ? mainPageText(main) : ''}`;
   };
   const s = productWikiStructure(w);
   const section = (head: string, pages: WikiPageLink[]) => `${head}\n${pages.length > 0 ? pages.map(pageLine).join('\n') : '   (no pages)'}`;
@@ -72,7 +77,7 @@ export function renderProductWiki(w: ProductWiki): string {
 
 export const listWikiTopicsTool = defineTool({
   name: 'list_wiki_topics',
-  description: `The map's wiki topics in their order, with id and pages, as the Wiki sidebar groups them; pages without a topic come last under "${WIKI_UNSORTED}". "(sorted by AI)", shown to callers with edit: the map's AI chose the topic and nobody has confirmed it; "only half fits": it found no better one. A last line says when a suggestion waits (get_wiki_topic_suggestion). Change a page's topic with set_page_topic, the list with edit_wiki_topics. With productId (instead of mapId): the wiki of the whole product, i.e. the pages of all its maps you can view, each with its map, by the product's topics, without the AI mark. Of a list the maps of a product share you get the topics with a page you may see and, with edit on a map, those marked "for the whole product"; the product's owner gets all, each with who gets its name. A name from a map whose AI policy forbids your model is left out until the owner marks the topic.`,
+  description: `The map's wiki topics in their order, with id and pages, as the Wiki sidebar groups them; pages without a topic come last under "${WIKI_UNSORTED}". "(sorted by AI)", shown to callers with edit: the map's AI chose the topic and nobody has confirmed it; "only half fits": it found no better one. A last line says when a suggestion waits (get_wiki_topic_suggestion). "(first page 1)": an editor picked it to come first in its topic. Change a page's topic with set_page_topic, a topic's first pages with set_topic_first_pages, the list with edit_wiki_topics. With productId (instead of mapId): the wiki of the whole product, i.e. the pages of all its maps you can view, each with its map, by the product's topics, without the AI mark. Of a list the maps of a product share you get the topics with a page you may see and, with edit on a map, those marked "for the whole product"; the product's owner gets all, each with who gets its name. A name from a map whose AI policy forbids your model is left out until the owner marks the topic.`,
   schema: {
     mapId: z.string().optional().describe('The map ID'),
     productId: PRODUCT_ID.describe('A product ID (list_products): the wiki of all its maps; mapId is then not used'),
@@ -85,12 +90,12 @@ export const listWikiTopicsTool = defineTool({
     const has = new Set(topics.map((t) => t.id));
     const unnamed = sortable.filter((d) => d.topicId && !has.has(d.topicId));
     if (topics.length === 0 && unnamed.length === 0) return 'This map has no wiki topics: its pages are grouped by folder. Add topics with edit_wiki_topics.';
-    const pages = (list: typeof docs) => (list.length > 0 ? list.map((d) => `   - ${d.path}${d.topicByAi ? ` (sorted by AI${d.topicWeakFit ? ', only half fits' : ''})` : ''}`).join('\n') : '   (no pages)');
+    const pages = (list: typeof docs) => (list.length > 0 ? list.map((d) => `   - ${d.path}${firstText(d)}${d.topicByAi ? ` (sorted by AI${d.topicWeakFit ? ', only half fits' : ''})` : ''}`).join('\n') : '   (no pages)');
     // Root-level Markdown without a topic is not a page of the wiki, except the README.
     const unsorted = sortable.filter((d) => !d.topicId && (isWikiPagePath(d.path) || /^readme\./i.test(d.path)));
     return [
       ...(sharedTopics ? [`All maps of the product "${sharedTopics.productName}" (productId: ${sharedTopics.productId}) share these topics; its owner changes the list.`] : []),
-      ...topics.map((t, i) => `${topicLine(t, i)}\n${pages(sortable.filter((d) => d.topicId === t.id))}`),
+      ...topics.map((t, i) => `${topicLine(t, i)}\n${pages(topicPagesFirst(sortable.filter((d) => d.topicId === t.id)))}`),
       ...(unnamed.length > 0 ? [`${UNNAMED}\n${pages(unnamed)}`] : []),
       ...(unsorted.length > 0 ? [`${WIKI_UNSORTED}\n${pages(unsorted)}`] : []),
       ...(topicSuggestionWaits ? ['A suggestion for these topics waits for a person: read it with get_wiki_topic_suggestion.'] : []),
@@ -110,6 +115,37 @@ export const setPageTopicTool = defineTool({
   handler: async (backend, { mapId, path, topicId }) => {
     const res = await backend.setWikiPageTopic(mapId, path, topicId);
     return res.topic ? `${res.path} is now under "${res.topic.name}".` : `${res.path} has no topic now ("${WIKI_UNSORTED}").`;
+  },
+});
+
+export const setTopicFirstPagesTool = defineTool({
+  name: 'set_topic_first_pages',
+  description: `Pick the pages of a wiki topic that come first: on its card on the start page, in the opened topic and in the sidebar. Up to ${WIKI_FIRST_PAGES_MAX}, in order; they replace the picks there are, and the other pages follow by title. An empty list takes all picks away. A page that is moved to another topic, renamed or deleted drops out. Needs edit permission on the map. On a list the maps of a product share, mapId sets the picks of that map's pages and leaves the other maps' alone; productId sets the order over all its maps. There you can change only pages of maps you can edit, and must name the other picks too, in the order they have.`,
+  schema: {
+    mapId: z.string().optional().describe('The map ID'),
+    productId: PRODUCT_ID.describe('A product ID (list_products) whose maps share one topic list; mapId is then not used'),
+    topicId: z.string().min(1).describe('The topic (from list_wiki_topics)'),
+    pages: z
+      .array(z.object({ path: z.string().min(1).describe('Repo-relative path of the page, as list_wiki_topics prints it'), mapId: z.string().optional().describe("With productId: the page's map") }))
+      .max(WIKI_FIRST_PAGES_MAX)
+      .describe('The first pages, in order; [] = none'),
+  },
+  handler: async (backend, { mapId, productId, topicId, pages }) => {
+    const text = (topic: WikiTopic, paths: string[]) =>
+      paths.length > 0 ? `"${topic.name}" now starts with:\n${paths.map((p, i) => `${i + 1}. ${p}`).join('\n')}` : `"${topic.name}" has no first pages now: its pages are listed by title.`;
+    if (productId) {
+      const refs = pages.map((p) => {
+        if (!p.mapId) throw new Error(`With productId each page needs its mapId (from list_wiki_topics): ${p.path}`);
+        return { mapId: p.mapId, path: p.path };
+      });
+      const res = await backend.setProductFirstPages(productId, topicId, refs);
+      return text(res.topic, res.pages.map((p) => `${p.path} (mapId: ${p.mapId})`));
+    }
+    if (!mapId) throw needsMap();
+    const other = pages.find((p) => p.mapId && p.mapId !== mapId);
+    if (other) throw new Error(`${other.path} is a page of another map: use productId to order pages of several maps`);
+    const res = await backend.setWikiFirstPages(mapId, topicId, pages.map((p) => p.path));
+    return text(res.topic, res.pages);
   },
 });
 
@@ -245,4 +281,4 @@ export const getWikiTopicSuggestionTool = defineTool({
   },
 });
 
-export const wikiTopicTools = [listWikiTopicsTool, setPageTopicTool, editWikiTopicsTool, proposeWikiStructureTool, getWikiTopicSuggestionTool, shareWikiTopicsTool, searchProductWikiTool];
+export const wikiTopicTools = [listWikiTopicsTool, setPageTopicTool, setTopicFirstPagesTool, editWikiTopicsTool, proposeWikiStructureTool, getWikiTopicSuggestionTool, shareWikiTopicsTool, searchProductWikiTool];

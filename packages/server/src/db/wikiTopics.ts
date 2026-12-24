@@ -93,12 +93,14 @@ export interface PageTopicRow {
   askedFor: string | null;
   /** The AI chose the topic, and it only half fits. */
   weakFit: boolean;
+  /** Its place among the picked first pages of the topic, as stored: never sent to anyone (core wikiFirstPlaces). */
+  firstRank: number | null;
 }
 
 /** One map's pages: path → what is stored for it — also paths that are not in the repo. No entry = nobody has looked at the page yet. */
 export async function pageTopics(list: TopicList, mapId: string): Promise<Map<string, PageTopicRow>> {
   const t = pageRows(list);
-  const rows = await db.select({ path: t.docPath, topicId: t.topicId, setBy: t.setBy, askedFor: t.askedFor, weakFit: t.weakFit }).from(t).where(eq(t.mapId, mapId));
+  const rows = await db.select({ path: t.docPath, topicId: t.topicId, setBy: t.setBy, askedFor: t.askedFor, weakFit: t.weakFit, firstRank: t.firstRank }).from(t).where(eq(t.mapId, mapId));
   return new Map(rows.map(({ path, ...row }) => [path, row]));
 }
 
@@ -138,14 +140,34 @@ export async function deleteTopic(list: TopicList, topicId: string): Promise<boo
   return gone.length > 0;
 }
 
-/** A person's decision, "no topic" (null) included: the AI never changes it. */
+/** A person's decision, "no topic" (null) included: the AI never changes it. A page that leaves its topic is none of its first pages any more. */
 export async function setPageTopic(list: TopicList, mapId: string, docPath: string, topicId: string | null, q: Tx | typeof db = db): Promise<void> {
   const t = pageRows(list);
   const set = { topicId, setBy: 'person' as const, askedFor: null, weakFit: false };
   await q
     .insert(t)
     .values({ mapId, docPath, ...set })
-    .onConflictDoUpdate({ target: [t.mapId, t.docPath], set });
+    .onConflictDoUpdate({ target: [t.mapId, t.docPath], set: { ...set, firstRank: sql`CASE WHEN ${t.topicId} = ${topicId}::uuid THEN ${t.firstRank} END` } });
+}
+
+export interface FirstPage {
+  mapId: string;
+  path: string;
+}
+
+/** The picked first pages of a topic, in order. `next` sees them as they are under the lock and answers the new ones. */
+export function updateFirstPages(list: TopicList, topicId: string, next: (stored: FirstPage[]) => FirstPage[]): Promise<void> {
+  const t = pageRows(list);
+  return locked(list, async (tx) => {
+    const picked = and(eq(t.topicId, topicId), isNotNull(t.firstRank));
+    const stored = await tx.select({ mapId: t.mapId, path: t.docPath }).from(t).where(picked).orderBy(asc(t.firstRank), asc(t.mapId), asc(t.docPath));
+    const pages = next(stored);
+    await tx.update(t).set({ firstRank: null }).where(picked);
+    for (const [i, p] of pages.entries()) {
+      // Moved to another topic a moment ago: then it is no page of this one.
+      await tx.update(t).set({ firstRank: i + 1 }).where(and(eq(t.mapId, p.mapId), eq(t.docPath, p.path), eq(t.topicId, topicId)));
+    }
+  });
 }
 
 /** Nothing is known about the page any more: it is new, and the AI may sort it. */
@@ -209,7 +231,8 @@ export const countStartHere = (mapId: string, q: Tx | typeof db = db): Promise<n
  * A map's own topics go into its product's list: a name that is there
  * already (whatever its case) is the same topic, others go to the end; its
  * pages keep the topic they have on the map, and who set it. A page a person
- * left without a topic stays so. Reads the map's own rows only. The names
+ * left without a topic stays so. A topic's first pages come along when the
+ * product's topic has none yet. Reads the map's own rows only. The names
  * stay noted as this map's; none is marked for the whole product by it.
  */
 async function mergeMap(tx: Tx, productId: string, mapId: string): Promise<void> {
@@ -225,8 +248,10 @@ async function mergeMap(tx: Tx, productId: string, mapId: string): Promise<void>
     const id = shared.get(wikiTopicKey(t.name))!;
     await tx.execute(sql`UPDATE wiki_topics SET from_maps = COALESCE(from_maps, '[]'::jsonb) || to_jsonb(${mapId}::text) WHERE id = ${id} AND NOT COALESCE(from_maps, '[]'::jsonb) ? ${mapId}`);
     await tx.execute(sql`
-      INSERT INTO wiki_product_page_topics (map_id, doc_path, topic_id, set_by, asked_for, weak_fit)
-      SELECT map_id, doc_path, ${id}::uuid, set_by, asked_for, weak_fit FROM wiki_page_topics WHERE map_id = ${mapId} AND topic_id = ${t.id}
+      INSERT INTO wiki_product_page_topics (map_id, doc_path, topic_id, set_by, asked_for, weak_fit, first_rank)
+      SELECT map_id, doc_path, ${id}::uuid, set_by, asked_for, weak_fit,
+        CASE WHEN NOT EXISTS (SELECT 1 FROM wiki_product_page_topics p WHERE p.topic_id = ${id} AND p.first_rank IS NOT NULL) THEN first_rank END
+      FROM wiki_page_topics WHERE map_id = ${mapId} AND topic_id = ${t.id}
     `);
   }
   await tx.execute(sql`

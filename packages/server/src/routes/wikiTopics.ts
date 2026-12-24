@@ -11,6 +11,8 @@
  *   PATCH  /api/maps/:id/wiki/topics/:topicId   { name?, position?, forProduct? } → { topics } — position 1 = first; forProduct: on a product's list only
  *   DELETE /api/maps/:id/wiki/topics/:topicId   → { topics } — its pages are "Not sorted yet" again
  *   PUT    /api/maps/:id/wiki/page-topic        { path, topicId | null } → { path, topic }
+ *   PUT    /api/maps/:id/wiki/topics/:topicId/first-pages  { pages: path[] } → { topic, pages } — up to 3 of the topic's pages that come first, in order; [] = none.
+ *          GET …/docs has them as `topicFirst` on the page, 1 = first. On a product's list the picks of its other maps stay (routes/productWiki.ts sets all)
  *
  *   POST   /api/maps/:id/wiki/topic-suggestion                         → 201 { suggestion } — the map's AI proposes; nothing changes yet (503 AI_POLICY, 502 AI_FAILED)
  *          { structure: true }: what the map has none of, topics and/or "Start here" pages; one that waits comes back as it is (409 when nothing is missing)
@@ -28,6 +30,7 @@ import {
   deleteWikiTopic,
   dropWikiTopicSuggestion,
   getWikiTopicSuggestion,
+  setWikiFirstPages,
   setWikiPageTopic,
   suggestWikiStructure,
   suggestWikiTopics,
@@ -76,6 +79,14 @@ export async function wikiTopicRoutes(app: FastifyInstance): Promise<void> {
   app.put<{ Params: MapParams; Body: { path?: unknown; topicId?: unknown } | null }>('/api/maps/:id/wiki/page-topic', async (req, reply) => {
     try {
       return reply.send(await setWikiPageTopic(req.params.id, req.userId!, req.body ?? {}, aiOfRequest(req)));
+    } catch (err) {
+      return sendError(reply, err);
+    }
+  });
+
+  app.put<{ Params: MapParams & { topicId: string }; Body: { pages?: unknown } | null }>('/api/maps/:id/wiki/topics/:topicId/first-pages', async (req, reply) => {
+    try {
+      return reply.send(await setWikiFirstPages(req.params.id, req.userId!, req.params.topicId, req.body?.pages, aiOfRequest(req)));
     } catch (err) {
       return sendError(reply, err);
     }

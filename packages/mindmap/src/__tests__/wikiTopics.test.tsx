@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   updateWikiTopic: vi.fn(),
   deleteWikiTopic: vi.fn(),
   setWikiPageTopic: vi.fn(),
+  setWikiFirstPages: vi.fn(),
   suggestWikiTopics: vi.fn(),
   getWikiTopicSuggestion: vi.fn(),
   approveWikiTopicSuggestion: vi.fn(),
@@ -51,6 +52,7 @@ const TESTS = { id: 't-tests', name: 'Testing' };
 /** What the stubbed server holds; the writes below change it. */
 let topics: Array<{ id: string; name: string }>;
 let pages: Record<string, string>;
+let first: string[];
 
 function signInAs(permission: 'view' | 'edit') {
   useMindmapStore.setState({
@@ -75,11 +77,12 @@ beforeEach(() => {
   sessionStorage.clear();
   for (const f of Object.values(m)) f.mockReset();
   topics = [TESTS, OPS];
+  first = [];
   pages = { 'docs/servers.md': 't-ops', 'docs/checks.md': 't-tests' };
   m.listRepoDocs.mockImplementation(async () => ({
     repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'https://f/o/r', fileWebUrlBase: 'https://f/o/r/blob/main/' },
     treeSha: 'same',
-    docs: Object.keys(TEXT).map((path) => ({ path, sha: `sha-${path}`, size: 10, title: wikiTitle(path, TEXT[path]), ...(pages[path] ? { topicId: pages[path] } : {}) })),
+    docs: Object.keys(TEXT).map((path) => ({ path, sha: `sha-${path}`, size: 10, title: wikiTitle(path, TEXT[path]), ...(pages[path] ? { topicId: pages[path] } : {}), ...(first.includes(path) ? { topicFirst: first.indexOf(path) + 1 } : {}) })),
     topics: [...topics],
     truncated: false,
   }));
@@ -410,5 +413,53 @@ describe('New page and search', () => {
     render(<CommandPalette open onClose={() => {}} onFitToScreen={() => {}} onZoomIn={() => {}} onZoomOut={() => {}} />);
     fireEvent.change(screen.getByRole('combobox', { name: 'Search this map' }), { target: { value: 'gutter' } });
     expect((await screen.findByRole('option', { name: /Servers/ })).textContent).toContain('Servers Infrastructure');
+  });
+});
+
+describe('the first pages of a topic', () => {
+  beforeEach(() => {
+    pages = { 'docs/servers.md': 't-ops', 'docs/checks.md': 't-ops', 'docs/ops/loose.md': 't-ops' };
+    m.setWikiFirstPages.mockImplementation(async (_m: string, _t: string, paths: string[]) => void (first = paths));
+  });
+
+  it('are picked, ordered and taken away in "Edit topics", and lead the topic in the sidebar', async () => {
+    const p = await openPane();
+    const settled = (...titles: string[]) => waitFor(() => expect(groups()).toEqual([['Infrastructure', titles]]));
+    await settled('Checks', 'Loose', 'Servers');
+    const add = () => p.findByRole('combobox', { name: 'Add a first page to Infrastructure', hidden: true });
+    fireEvent.change(await add(), { target: { value: 'docs/servers.md' } });
+    await settled('Servers', 'Checks', 'Loose');
+    await waitFor(async () => expect(((await add()) as HTMLSelectElement).disabled).toBe(false));
+    fireEvent.change(await add(), { target: { value: 'docs/ops/loose.md' } });
+    await settled('Servers', 'Loose', 'Checks');
+    expect(m.setWikiFirstPages).toHaveBeenLastCalledWith('m1', 't-ops', ['docs/servers.md', 'docs/ops/loose.md']);
+    const press = async (name: string) => {
+      const button = () => p.getByRole('button', { name, hidden: true }) as HTMLButtonElement;
+      await waitFor(() => expect(button().disabled).toBe(false));
+      fireEvent.click(button());
+    };
+    await press('Move Loose up in Infrastructure');
+    await settled('Loose', 'Servers', 'Checks');
+    await press('Loose is no first page of Infrastructure');
+    await settled('Servers', 'Checks', 'Loose');
+    expect(p.queryByText(/First pages: Servers/)).toBeTruthy();
+  });
+
+  it('three are the most', async () => {
+    first = ['docs/servers.md', 'docs/ops/loose.md', 'docs/checks.md'];
+    const p = await openPane();
+    await p.findByText('First pages: Servers, Loose, Checks');
+    expect(p.queryByRole('combobox', { name: /Add a first page/, hidden: true })).toBeNull();
+  });
+
+  it('a page moved to another topic is none of them there', async () => {
+    first = ['docs/servers.md'];
+    pages['docs/checks.md'] = 't-tests';
+    await open();
+    fireEvent.click(within(sidebar()).getByRole('button', { name: 'Servers' }));
+    await screen.findByRole('heading', { name: /Servers/ });
+    m.setWikiPageTopic.mockImplementation(() => new Promise(() => {}));
+    fireEvent.change(screen.getByLabelText('Topic'), { target: { value: 't-tests' } });
+    await waitFor(() => expect(groups()[0]).toEqual(['Testing', ['Checks', 'Servers']]));
   });
 });

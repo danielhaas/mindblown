@@ -30,6 +30,11 @@
  * into it still needs edit on the page's map, nothing else. The `…Product…`
  * functions are the same for the list as a whole; they check the owner here.
  *
+ * The first pages of a topic: up to three an editor picked, in their order.
+ * On a shared list each map's editors set those of their map, and
+ * `setProductFirstPages` the order over all maps; a pick someone may not see
+ * or change stays where it is, and nothing tells them of it.
+ *
  * Such a list can hold names from maps a person can't open, or that an AI
  * must not get: services/wikiTopicSharing decides who gets which, and every
  * answer here goes through it. A topic someone does not get is, to them, one
@@ -40,10 +45,12 @@ import {
   buildWiki,
   canHaveWikiTopic,
   cleanWikiTopicName,
+  mergeFirstPages,
   parseProductPageKey,
   parseWikiStructureReply,
   parseWikiTopicsReply,
   productPageKey,
+  wikiFirstPlaces,
   wikiSidebarPages,
   wikiStructureMessage,
   wikiStructurePrompt,
@@ -52,6 +59,7 @@ import {
   wikiTopicNameProblem,
   wikiTopicsMaxTokens,
   wikiTopicsMessage,
+  WIKI_FIRST_PAGES_MAX,
   WIKI_START_HERE_MAX,
   WIKI_SUGGEST_PAGES_MAX,
   WIKI_TOPIC_LARGE,
@@ -77,7 +85,7 @@ import { isReader } from './readerVisibility.js';
 import { listRepoDocs, proposeRepoDocEdit, readListedDocTexts, readRepoDoc, RepoDocsError, type WikiEditInput } from './repoDocs.js';
 import { defaultLabel, LABEL_MAX } from './wikiBookmarks.js';
 import { mainPagesFor } from './wikiMainPages.js';
-import { sharedTopicsForOwner, sharedTopicsOnMap, topicsForAi } from './wikiTopicSharing.js';
+import { sharedTopicsForOwner, sharedTopicsOnMap, sharedTopicsOnProduct, topicsForAi } from './wikiTopicSharing.js';
 
 export class WikiTopicError extends Error {
   constructor(
@@ -111,7 +119,7 @@ async function listChanged(list: db.TopicList): Promise<void> {
   for (const mapId of list.of === 'map' ? [list.id] : await listProductMapIds(list.id)) changed(mapId);
 }
 
-/** The docs this person may see, each with its topic's id. The product's wiki asks this too: it finds the topics' names and main pages itself. */
+/** The docs this person may see, each with its topic's id; `picks`: those of them picked as first pages. The product's wiki asks this too: it finds the topics' names and main pages itself. */
 export async function docsWithTopicIds(mapId: string, viewer: string | null) {
   const { list: topicList, product } = await db.topicListOf(mapId);
   const [list, byPath] = await Promise.all([listRepoDocs(mapId, viewer, { titles: true }), db.pageTopics(topicList, mapId)]);
@@ -121,18 +129,24 @@ export async function docsWithTopicIds(mapId: string, viewer: string | null) {
     if (!row?.topicId) return d;
     return { ...d, topicId: row.topicId, ...(row.setBy === 'ai' && !reader ? { topicByAi: true as const, ...(row.weakFit ? { topicWeakFit: true as const } : {}) } : {}) };
   });
-  return { list, docs, topicList, product, reader };
+  const picks = docs.flatMap(({ path, topicId }) => {
+    const rank = byPath.get(path)?.firstRank ?? null;
+    return topicId && rank !== null ? [{ key: path, topicId, rank }] : [];
+  });
+  return { list, docs, picks, topicList, product, reader };
 }
 
 const listDocsWithTopicIds = async (mapId: string, viewer: string): Promise<RepoDocsList['docs']> => (await docsWithTopicIds(mapId, viewer)).docs;
 
 /** `listRepoDocs` for a person (null = not signed in), with the pages' titles, their main pages and the topics they may see. */
 export async function listDocsWithTopics(mapId: string, viewer: string | null, ai: AiConsumer | null = null): Promise<RepoDocsList> {
-  const { list, docs: sorted, topicList, product, reader } = await docsWithTopicIds(mapId, viewer);
+  const { list, docs: sorted, picks, topicList, product, reader } = await docsWithTopicIds(mapId, viewer);
   const mainPages = await mainPagesFor(mapId, viewer, list.docs);
+  const places = wikiFirstPlaces(picks);
   const docs = sorted.map((d) => {
     const mainPage = mainPages.get(d.path);
-    return mainPage ? { ...d, mainPage } : d;
+    const topicFirst = places.get(d.path);
+    return { ...d, ...(mainPage ? { mainPage } : {}), ...(topicFirst ? { topicFirst } : {}) };
   });
   const seen = new Set(docs.map((d) => d.topicId));
   const res: RepoDocsList = {
@@ -245,9 +259,11 @@ async function ownedProduct(productId: string, userId: string): Promise<{ list: 
   return { list: { of: 'product', id: productId }, maps: r.visible.filter((m) => m.productId === productId) };
 }
 
+const notShared = () => new WikiTopicError(409, 'NOT_SHARED', 'Each map of this product has its own topics. Switch on one topic list for the product first.');
+
 async function ownedList(productId: string, userId: string): Promise<{ list: db.TopicList; maps: MindMap[] }> {
   const owned = await ownedProduct(productId, userId);
-  if (!(await db.hasSharedTopics(productId))) throw new WikiTopicError(409, 'NOT_SHARED', 'Each map of this product has its own topics. Switch on one topic list for the product first.');
+  if (!(await db.hasSharedTopics(productId))) throw notShared();
   return owned;
 }
 
@@ -378,6 +394,91 @@ export async function setWikiPageTopic(mapId: string, userId: string, input: { p
   return { path, topic };
 }
 
+// ── The first pages of a topic ────────────────────────────────────
+
+/** The chosen pages, each once, as keys. `known`: the pages of the topic this person may see. */
+function chosenPages(pages: unknown, known: ReadonlySet<string>, keyOf: (page: unknown) => string | null, nameOf: (key: string) => string): string[] {
+  if (!Array.isArray(pages)) throw invalid('pages must be a list of pages, in order; an empty one takes all picks away');
+  const keys = pages.map((p) => {
+    const key = keyOf(p);
+    if (key === null) throw invalid('Each page needs its path, and in a product its mapId');
+    return key;
+  });
+  if (new Set(keys).size !== keys.length) throw invalid('Each page can be named once');
+  if (keys.length > WIKI_FIRST_PAGES_MAX) throw invalid(`A topic has at most ${WIKI_FIRST_PAGES_MAX} first pages`);
+  const other = keys.find((k) => !known.has(k));
+  if (other !== undefined) throw new WikiTopicError(404, 'NOT_FOUND', `'${nameOf(other)}' is no page of this topic`);
+  return keys;
+}
+
+/** Stores the picks; those in `kept` stay where they are. */
+async function saveFirstPages(list: db.TopicList, topicId: string, chosen: readonly string[], isKept: (page: db.FirstPage) => boolean): Promise<void> {
+  await db.updateFirstPages(list, topicId, (stored) => {
+    const keyOf = (p: db.FirstPage) => productPageKey(p.mapId, p.path);
+    return mergeFirstPages(stored.map(keyOf), new Set(stored.filter(isKept).map(keyOf)), chosen).map((key) => parseProductPageKey(key)!);
+  });
+  await listChanged(list);
+}
+
+/** The first pages of a topic on this map, in order; [] = none. On a shared list the picks of other maps stay. */
+export async function setWikiFirstPages(mapId: string, userId: string, topicId: string, paths: unknown, ai: AiConsumer | null = null): Promise<{ topic: WikiTopic; pages: string[] }> {
+  const topic = await topicFor(mapId, userId, topicId, ai);
+  const { docs, topicList } = await docsWithTopicIds(mapId, userId);
+  const known = new Set(docs.filter((d) => d.topicId === topicId).map((d) => d.path));
+  const pages = chosenPages(paths, known, (p) => (typeof p === 'string' && p ? p : null), (path) => path);
+  await saveFirstPages(topicList, topicId, pages.map((path) => productPageKey(mapId, path)), (p) => p.mapId !== mapId);
+  return { topic, pages };
+}
+
+/**
+ * The first pages of a topic of a product's list, over all its maps. For
+ * whoever can edit one of the maps, not only the owner: they pick, move and
+ * drop pages of the maps they can edit. The picks they see of other maps
+ * must all be named, in the order they have.
+ */
+export async function setProductFirstPages(productId: string, userId: string, topicId: string, pages: unknown, ai: AiConsumer | null = null): Promise<{ topic: WikiTopic; pages: db.FirstPage[] }> {
+  const r = await readable(userId, productId);
+  if ('status' in r) throw new WikiTopicError(404, 'PRODUCT_NOT_FOUND', r.message);
+  if (!(await db.hasSharedTopics(productId))) throw notShared();
+  // A map that can't be read right now: its picks stay.
+  const read = (
+    await Promise.all(
+      r.visible.filter((m) => m.productId === productId).map(async (m) => {
+        try {
+          return { mapId: m.id, ...(await docsWithTopicIds(m.id, userId)) };
+        } catch (err) {
+          if (err instanceof RepoDocsError) return null;
+          throw err;
+        }
+      }),
+    )
+  ).filter((m) => m !== null);
+  const editable = new Set(read.filter((m) => !m.reader).map((m) => m.mapId));
+  const used = new Set(read.flatMap((m) => m.docs.map((d) => d.topicId ?? null)));
+  const topic = (await sharedTopicsOnProduct(r.product, { userId, canEdit: editable.size > 0, ai }, used)).find((t) => t.id === topicId);
+  if (!topic) throw noTopic(topicId);
+  if (editable.size === 0) throw new WikiTopicError(403, 'FORBIDDEN', 'You need edit permission on a map of the product to pick the first pages of a topic');
+
+  const known = new Set(read.flatMap((m) => m.docs.filter((d) => d.topicId === topicId).map((d) => productPageKey(m.mapId, d.path))));
+  const chosen = chosenPages(
+    pages,
+    known,
+    (p) => {
+      const { mapId, path } = (p ?? {}) as { mapId?: unknown; path?: unknown };
+      return typeof mapId === 'string' && mapId && typeof path === 'string' && path ? productPageKey(mapId, path) : null;
+    },
+    (key) => parseProductPageKey(key)?.path ?? key,
+  );
+  const places = wikiFirstPlaces(read.flatMap((m) => m.picks.filter((p) => p.topicId === topicId).map((p) => ({ ...p, key: productPageKey(m.mapId, p.key) }))));
+  const mine = (key: string) => editable.has(parseProductPageKey(key)!.mapId);
+  const fixed = [...places.keys()].filter((key) => !mine(key));
+  if (JSON.stringify(chosen.filter((key) => !mine(key))) !== JSON.stringify(fixed)) {
+    throw new WikiTopicError(403, 'FORBIDDEN', 'You can pick, move and drop only pages of maps you can edit. Name the first pages of the other maps too, in the order they have.');
+  }
+  await saveFirstPages({ of: 'product', id: productId }, topicId, chosen, (p) => !editable.has(p.mapId) && !places.has(productPageKey(p.mapId, p.path)));
+  return { topic: { id: topic.id, name: topic.name }, pages: chosen.map((key) => parseProductPageKey(key)!) };
+}
+
 /** `proposeRepoDocEdit`; a new page's topic is checked before, as `userId` gets it, and stored after its pull request is open. */
 export async function proposeDocWithTopic(mapId: string, input: WikiEditInput, userId: string, proposedBy: string): Promise<ProposeDocEditResult> {
   const { topicId, ...edit } = input;
@@ -392,9 +493,9 @@ export async function proposeDocWithTopic(mapId: string, input: WikiEditInput, u
   }
   const res = await proposeRepoDocEdit(mapId, edit, proposedBy);
   try {
-    if (topicId) await db.setPageTopic(list, mapId, res.path, topicId);
     // A page deleted at this path earlier may have left something. Without a topic the page is the AI's to sort.
-    else await db.forgetPageTopic(list, mapId, res.path);
+    await db.forgetPageTopic(list, mapId, res.path);
+    if (topicId) await db.setPageTopic(list, mapId, res.path, topicId);
   } catch (err) {
     // The pull request is open: that is the answer. The page comes in unsorted.
     console.warn(`[wiki] topic of the new page ${res.path} on map ${mapId} was not stored:`, err instanceof Error ? err.message : err);

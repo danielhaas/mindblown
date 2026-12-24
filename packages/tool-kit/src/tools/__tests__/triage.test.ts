@@ -102,6 +102,8 @@ function makeRecorder(): Recorder {
     decideWikiOverlap: async () => { throw new Error('not used'); },
     removeWikiMainPage: async () => { throw new Error('not used'); },
     setProductSharedTopics: async () => { throw new Error('not used'); },
+    setProductFirstPages: async () => { throw new Error('not used'); },
+    setWikiFirstPages: async () => { throw new Error('not used'); },
     addProductWikiTopics: async () => { throw new Error('not used'); },
     updateProductWikiTopic: async () => { throw new Error('not used'); },
     deleteProductWikiTopic: async () => { throw new Error('not used'); },

@@ -19,6 +19,7 @@ import {
   productPageKey,
   productWikiPages,
   searchWiki,
+  wikiFirstPlaces,
   type MindMap,
   type Product,
   type ProductWiki,
@@ -72,13 +73,15 @@ export function _resetProductWikiForTests(): void {
 interface ReadMap extends MapPages {
   /** The files behind the pages, as this reader's doc list has them. */
   docs: Map<string, RepoDocsList['docs'][number]>;
+  /** Of these, the picked first pages of their topics; `key` is the path. */
+  picks: Array<{ key: string; topicId: string; rank: number }>;
   repoUrl: string;
   canEdit: boolean;
   startHere: ProductWikiStartLink[];
 }
 
 async function readMap(m: MindMap, userId: string): Promise<ReadMap> {
-  const [{ list, docs: all, topicList, reader }, bookmarks] = await Promise.all([docsWithTopicIds(m.id, userId), listWikiBookmarks(m.id, userId)]);
+  const [{ list, docs: all, picks, topicList, reader }, bookmarks] = await Promise.all([docsWithTopicIds(m.id, userId), listWikiBookmarks(m.id, userId)]);
   const docs = all.filter((d) => canHaveWikiTopic(d.path));
   // Order the pages; the names go no further than the key.
   const topics = await listTopics(topicList);
@@ -96,6 +99,7 @@ async function readMap(m: MindMap, userId: string): Promise<ReadMap> {
   return {
     ...read,
     docs: new Map(docs.map((d) => [d.path, d])),
+    picks,
     repoUrl: list.repo.webUrl,
     canEdit: !reader,
     startHere: bookmarks
@@ -148,7 +152,13 @@ export async function getProductWiki(userId: string, productId: string, ai: AiCo
   const sharedTopics = await hasSharedTopics(l.product.id);
   const known = new Set(sharedTopics ? (await listTopics({ of: 'product', id: l.product.id })).map((t) => t.id) : []);
   // Off: a page's topic is its own map's, which means nothing here.
-  const pages = l.read.flatMap(({ data }) => data.pages.map((p) => (p.topicId !== null && !known.has(p.topicId) ? { ...p, topicId: null } : p)));
+  const places = wikiFirstPlaces(l.read.flatMap(({ map, data }) => data.picks.filter((p) => known.has(p.topicId)).map((p) => ({ ...p, key: productPageKey(map.id, p.key) }))));
+  const pages = l.read.flatMap(({ data }) =>
+    data.pages.map((p): ProductWikiPage => {
+      const topicFirst = places.get(productPageKey(p.mapId, p.path));
+      return { ...p, topicId: p.topicId !== null && known.has(p.topicId) ? p.topicId : null, ...(topicFirst ? { topicFirst } : {}) };
+    }),
+  );
   const used = new Set(pages.map((p) => p.topicId));
   return {
     product: { id: l.product.id, name: l.product.name, isOwner },

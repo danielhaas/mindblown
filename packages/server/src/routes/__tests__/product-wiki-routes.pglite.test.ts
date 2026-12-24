@@ -823,3 +823,102 @@ describe('Suggest topics for the product', () => {
     });
   });
 });
+
+describe('the first pages of a shared topic', () => {
+  let install: WikiTopic;
+  const A = (path = 'docs/same.md') => ({ mapId: alpha, path });
+  const Z = (path = 'docs/same.md') => ({ mapId: beta, path });
+  const pick = (user: string, pages: unknown) => product(user, 'PUT', `/topics/${install.id}/first-pages`, { pages });
+  const pickOnMap = (user: string, mapId: string, pages: string[]) => map(user, mapId, 'PUT', `/wiki/topics/${install.id}/first-pages`, { pages });
+  /** The picks in their order, as the product's wiki shows them to this person. */
+  const firsts = async (user: string) => {
+    const w = await wikiOf(user);
+    return w.pages.filter((p) => p.topicFirst).sort((a, b) => a.topicFirst! - b.topicFirst!).map((p) => [p.topicFirst, w.maps.find((m) => m.id === p.mapId)!.name, p.path]);
+  };
+  const onMap = async (user: string, mapId: string) => {
+    const { docs } = (await map(user, mapId, 'GET', '/docs')).json() as { docs: Array<{ path: string; topicFirst?: number }> };
+    return Object.fromEntries(docs.filter((d) => d.topicFirst).map((d) => [d.path, d.topicFirst]));
+  };
+  beforeEach(async () => {
+    await share();
+    [install] = (await product(ids.owner, 'POST', '/topics', { names: ['Install'] })).json().topics;
+    for (const path of ['docs/same.md', 'docs/checks.md', 'docs/hosting.md']) await map(ids.owner, alpha, 'PUT', '/wiki/page-topic', { path, topicId: install.id });
+    for (const path of ['docs/same.md', 'docs/zeppelin.md']) await map(ids.owner, beta, 'PUT', '/wiki/page-topic', { path, topicId: install.id });
+  });
+
+  it('are map and path, in one order over the maps; each map shows its own, counted anew', async () => {
+    expect((await pick(ids.owner, [Z(), A('docs/checks.md'), A()])).json().pages).toEqual([Z(), A('docs/checks.md'), A()]);
+    expect(await firsts(ids.owner)).toEqual([[1, 'Beta', 'docs/same.md'], [2, 'Alpha', 'docs/checks.md'], [3, 'Alpha', 'docs/same.md']]);
+    expect(await onMap(ids.owner, alpha)).toEqual({ 'docs/checks.md': 1, 'docs/same.md': 2 });
+    expect(await onMap(ids.owner, beta)).toEqual({ 'docs/same.md': 1 });
+    // Only Alpha is open to this reader, and nothing tells of the other.
+    expect(await firsts(ids.reader)).toEqual([[1, 'Alpha', 'docs/checks.md'], [2, 'Alpha', 'docs/same.md']]);
+  });
+
+  it('through a map only its own picks change; a page that leaves the topic drops out', async () => {
+    await pick(ids.owner, [Z(), A()]);
+    expect((await pickOnMap(ids.editor, alpha, ['docs/checks.md', 'docs/same.md'])).statusCode).toBe(200);
+    expect(await firsts(ids.owner)).toEqual([[1, 'Beta', 'docs/same.md'], [2, 'Alpha', 'docs/checks.md'], [3, 'Alpha', 'docs/same.md']]);
+    await map(ids.owner, beta, 'PUT', '/wiki/page-topic', { path: 'docs/same.md', topicId: null });
+    expect(await firsts(ids.owner)).toEqual([[1, 'Alpha', 'docs/checks.md'], [2, 'Alpha', 'docs/same.md']]);
+  });
+
+  it('an editor of one map moves its pages, not those of a map they only view', async () => {
+    await pick(ids.owner, [Z(), Z('docs/zeppelin.md')]);
+    for (const pages of [[A()], [Z('docs/zeppelin.md'), Z(), A()], []]) expect((await pick(ids.editor, pages)).statusCode).toBe(403);
+    expect((await pick(ids.editor, [A(), Z(), Z('docs/zeppelin.md')])).statusCode).toBe(200);
+    expect((await firsts(ids.owner)).map(([, name]) => name)).toEqual(['Alpha', 'Beta', 'Beta']);
+    expect((await pickOnMap(ids.editor, beta, [])).statusCode).toBe(403);
+    expect((await pick(ids.reader, [A()])).statusCode).toBe(403);
+    expect((await pick(ids.stranger, [A()])).statusCode).toBe(404);
+    expect((await pick(ids.owner, [{ path: 'docs/same.md' }])).statusCode).toBe(400);
+  });
+
+  it('picks of a map someone can’t open, or that can’t be read now, stay and are not mentioned', async () => {
+    await db.delete(mapPermissions).where(sql`${mapPermissions.mapId} = ${beta} AND ${mapPermissions.userId} = ${ids.editor}`);
+    await pick(ids.owner, [Z(), Z('docs/zeppelin.md'), A()]);
+    expect(await firsts(ids.editor)).toEqual([[1, 'Alpha', 'docs/same.md']]);
+    const res = await pick(ids.editor, [A('docs/checks.md'), A(), A('docs/hosting.md')]);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).not.toMatch(/zeppelin/);
+    expect(res.body).not.toContain(beta);
+    expect((await firsts(ids.owner)).map(([, , path]) => path)).toEqual(['docs/same.md', 'docs/zeppelin.md', 'docs/checks.md']);
+    const named = await pick(ids.editor, [Z()]);
+    expect([named.statusCode, named.json().error.message]).toEqual([404, "'docs/same.md' is no page of this topic"]);
+
+    betaRepo.down = true;
+    _resetRepoDocsCacheForTests();
+    expect((await pick(ids.owner, [A()])).statusCode).toBe(200);
+    betaRepo.down = false;
+    _resetRepoDocsCacheForTests();
+    expect(await firsts(ids.owner)).toEqual([[1, 'Beta', 'docs/same.md'], [2, 'Beta', 'docs/zeppelin.md'], [3, 'Alpha', 'docs/same.md']]);
+  });
+
+  it('switching the shared list on takes the first map’s picks of a topic along; off, each map has its own back', async () => {
+    await share(false);
+    expect((await pick(ids.owner, [A()])).json().error.code).toBe('NOT_SHARED');
+    await ownTopics(alpha, { Setup: ['docs/same.md', 'docs/checks.md'] });
+    await ownTopics(beta, { setup: ['docs/same.md'] });
+    for (const mapId of [alpha, beta]) {
+      const [own] = (await map(ids.owner, mapId, 'GET', '/docs')).json().topics as WikiTopic[];
+      await map(ids.owner, mapId, 'PUT', `/wiki/topics/${own.id}/first-pages`, { pages: ['docs/same.md'] });
+    }
+    expect(await firsts(ids.owner)).toEqual([]);
+    await share();
+    expect(await firsts(ids.owner)).toEqual([[1, 'Alpha', 'docs/same.md']]);
+    await share(false);
+    expect([await onMap(ids.owner, alpha), await onMap(ids.owner, beta)]).toEqual([{ 'docs/same.md': 1 }, { 'docs/same.md': 1 }]);
+  });
+
+  it('MCP round trip, on the product and on a map', async () => {
+    const run = (tool: string, args: Record<string, unknown>, userId = ids.owner) => executeTool(tool, args, { userId, mapId: alpha });
+    expect(await run('set_topic_first_pages', { productId, topicId: install.id, pages: [Z('docs/zeppelin.md'), A()] })).toBe(
+      `"Install" now starts with:\n1. docs/zeppelin.md (mapId: ${beta})\n2. docs/same.md (mapId: ${alpha})`,
+    );
+    const listed = await run('list_wiki_topics', { productId });
+    expect(listed).toMatch(/docs\/zeppelin\.md · map Beta \(mapId: \S+\) \(first page 1\)\n.*docs\/same\.md · map Alpha \(mapId: \S+\) \(first page 2\)\n.*Checks/);
+    expect(await run('set_topic_first_pages', { topicId: install.id, pages: [{ path: 'docs/hosting.md' }, { path: 'docs/checks.md' }] }, ids.editor)).toContain('1. docs/hosting.md\n2. docs/checks.md');
+    expect(await run('list_wiki_topics', {})).toContain('   - docs/hosting.md (first page 1)\n   - docs/checks.md (first page 2)\n   - docs/same.md');
+    expect(await run('set_topic_first_pages', { topicId: install.id, pages: [] }, ids.reader)).toMatch(/^Error: /);
+  });
+});
