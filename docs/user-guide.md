@@ -269,7 +269,7 @@ When the map belongs to a product, the Kanban toolbar has a **This map / Whole p
 
 ### The Wiki's start page
 
-The **Wiki** view opens on a start page: the map's name and the first sentence of its description, a large search box (the same search as in the header), the team's **Start here** pages, the topics as cards, and **New page** if you can edit. Click a card to list the pages of that topic; **Start here** is then below them. A map without topics shows its pages by folder instead.
+The **Wiki** view opens on a start page: the map's name and the first sentence of its description, a large search box (the same search as in the header: pages, files and tickets), the team's **Start here** pages, the topics as cards, and **New page** if you can edit. Click a card to list the pages of that topic; **Start here** is then below them. A map without topics shows its pages by folder instead. With a page, a tour or a proposal open, the sidebar has a search box of its own, for the wiki's pages.
 
 The page is generated, so there is nothing to maintain. **Home** at the top of the sidebar leads back to it. A link to a page or a section still opens that page directly. The overview is a normal page, first in the sidebar: `docs/overview.md`, else the README or index in `docs/`, else the README of the repository.
 
@@ -338,7 +338,7 @@ These are questions for people: they never block a ticket and never go to the fl
 
 ### One wiki for all maps of a product
 
-A product has a **Wiki** of its own: open the product (its name in the map header, or in the map list) and click **Wiki**, or follow **Wiki of ...** in the sidebar of one of its maps. It shows the pages of every map of the product you can view, in one sidebar, with one search and one start page. A small label on each page names its map. If a map's repository cannot be read, the wiki says which one is missing and shows the rest.
+A product has a **Wiki** of its own: open the product (its name in the map header, or in the map list) and click **Wiki**, or follow **Wiki of ...** in the sidebar of one of its maps. It shows the pages of every map of the product you can view, in one sidebar, with one search and one start page. The large box on the start page searches the pages of all these maps; `Cmd/Ctrl+K` or `/` puts the cursor into it. With a page open, the sidebar's box does the same. A small label on each page names its map. If a map's repository cannot be read, the wiki says which one is missing and shows the rest.
 
 - A page opens in its own map, with the product's sidebar still beside it. Reading, editing and saving follow that map: its repository, its edit rights and its approval setting. **New page** asks which map the page goes to.
 - **One topic list for all maps.** At first the pages are listed by map. The product's owner can click **Use one topic list for all maps** on the start page. The list starts with the topics the maps have, topics with the same name become one, and every page keeps its topic. From then on the maps' own Wiki tabs use this list too. Only the owner changes the list; whoever can edit a map sorts that map's pages into it. A map that joins the product later brings its topics along.
@@ -409,7 +409,7 @@ Covered in section 4. The AI estimate suggestion is multiplied by your historica
 
 ### Search the whole map
 
-Click **Search** in the header, or press `Cmd/Ctrl+K` (or `/`) on any tab, and start typing. One list shows **wiki pages**, **files** and **tickets**, a few of each; **Show all** opens the matching tab with the search filled in. A wiki page opens at the section that matches, a file opens itself, a ticket opens on the mindmap. On the phone the magnifier sits at the end of the tab bar, and **Show all** lists the rest in place.
+Click **Search** in the header, or press `Cmd/Ctrl+K` (or `/`) on any tab, and start typing. One list shows **wiki pages**, **files** and **tickets**, a few of each; **Show all** opens the matching tab with the search filled in. For wiki pages it lists the rest in place when no wiki page is open. A wiki page opens at the section that matches, a file opens itself, a ticket opens on the mindmap. On the phone the magnifier sits at the end of the tab bar, and **Show all** lists the rest in place.
 
 - Any of the words counts, small typos are forgiven, and the best match comes first. Put words in "double quotes" for an exact phrase.
 - Files are found by title, file name and the ticket they hang on, not by what is inside them. Tickets are found by title and description (on the phone by title only).

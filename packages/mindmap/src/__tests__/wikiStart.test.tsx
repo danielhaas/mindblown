@@ -130,6 +130,37 @@ describe('Wiki start page', () => {
     expect(store().mapSearchOpen).toBe(true);
   });
 
+  it('one search box: the large one here, the sidebar\'s with a page or a tour open; the row it sits in stays', async () => {
+    signInAs('edit');
+    render(<DocsView />);
+    await screen.findByTestId('wiki-start');
+    const sideBox = () => screen.queryByRole('searchbox', { name: 'Search the wiki' }) as HTMLInputElement | null;
+    const row = () => screen.getAllByRole('button', { name: 'New page' }).find((b) => !screen.queryByTestId('wiki-start')?.contains(b))!.parentElement!;
+    expect(sideBox()).toBeNull();
+    const height = row().style.height;
+    expect(height).toMatch(/px$/);
+
+    fireEvent.click(pages().getByRole('button', { name: 'Deploys' }));
+    await screen.findByRole('heading', { name: /Deploys/ });
+    expect(row().contains(sideBox())).toBe(true);
+    expect(row().style.height).toBe(height);
+    fireEvent.change(sideBox()!, { target: { value: 'incidents' } });
+    await waitFor(() => expect(pages().queryByRole('button', { name: 'Guests' })).toBeNull());
+
+    // Home takes the search along: nothing would show why pages are missing.
+    fireEvent.click(home());
+    expect(sideBox()).toBeNull();
+    await waitFor(() => expect(pages().getByRole('button', { name: 'Guests' })).toBeTruthy());
+
+    act(() => store().setWikiTour('newcomer'));
+    await waitFor(() => expect(sideBox()?.value).toBe(''));
+    act(() => store().setWikiTour(null));
+    await waitFor(() => expect(sideBox()).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Decisions', hidden: true }));
+    expect(sideBox()).toBeTruthy();
+  });
+
   it('topics as cards with count and first three titles; a click lists the topic, Home leads back to the cards', async () => {
     setRepo(Object.keys(TEXT), [OPS, HOW]);
     signInAs('edit');
@@ -177,6 +208,7 @@ describe('Wiki start page', () => {
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.filter((t) => /p\d+/.test(t))).toEqual([]);
 
+    fireEvent.click(pages().getByRole('button', { name: 'Title 0' }));
     fireEvent.change(screen.getByPlaceholderText('Search the wiki…'), { target: { value: 'bollards' } });
     await waitFor(() => expect(m.readRepoDoc).toHaveBeenCalled());
     expect(pages().queryByRole('button', { name: /Title 7/ })).toBeNull();
@@ -300,6 +332,20 @@ describe('order of the blocks', () => {
     const noop = () => {};
     render(<WikiStart name="Port" description={null} wiki={wiki} openTopic={null} onOpenTopic={noop} bookmarks={PINNED} bookmarkMap={() => 'Harbour'} docExists={() => true} onSearch={noop} onOpenPage={noop} onOpenBookmark={noop} onNewPage={noop} />);
     expect(blocks()).toEqual(['title', 'search', 'Start here links', 'Topics', 'New page']);
+  });
+
+  it('the large box searching by itself: what it found right under it, "Start here" below, without waiting for the bookmarks', () => {
+    const wiki: WikiStructure = { topics: [{ topic: OPS, pages: [{ path: 'docs/deploys.md', title: 'Deploys', label: 'Harbour' }] }], reference: [], groups: [] } as never;
+    const noop = () => {};
+    const page = (query: string, bookmarks: WikiBookmark[] | null) => (
+      <WikiStart name="Port" description={null} wiki={wiki} openTopic={null} onOpenTopic={noop} bookmarks={bookmarks} bookmarkMap={() => 'Harbour'} docExists={() => true} search={{ placeholder: 'Search', label: 'Search', query, onQuery: noop, inputRef: null, results: 'found' }} onOpenPage={noop} onOpenBookmark={noop} onNewPage={noop} />
+    );
+    const { rerender } = render(page('', PINNED));
+    expect(blocks()).toEqual(['title', 'search', 'Start here links', 'Topics', 'New page']);
+    rerender(page('dep', PINNED));
+    expect(blocks()).toEqual(['title', 'search', 'Search results', 'Start here links', 'New page']);
+    rerender(page('dep', null));
+    expect(blocks()).toEqual(['title', 'search', 'Search results', 'New page']);
   });
 });
 
