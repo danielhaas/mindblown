@@ -1,11 +1,11 @@
 /**
  * The Wiki's start page: what the tab opens on when no page is named.
  * Generated from what the wiki already knows, so nobody maintains it: the
- * map's name and one sentence, the map-wide search, the topics as cards (or
- * the pages as the sidebar groups them), "Start here" and "New page". A
- * block with nothing to show is left out. It is given only the pages the
- * server listed for this person, so a page hidden from readers is in no
- * card and no count of theirs.
+ * map's name and one sentence, the map-wide search, "Start here", the topics
+ * as cards (or the pages as the sidebar groups them) and "New page". An open
+ * topic's pages come before "Start here". A block with nothing to show is
+ * left out. It is given only the pages the server listed for this person, so
+ * a page hidden from readers is in no card and no count of theirs.
  */
 import { markdownToPlain, wikiSidebarPages, WIKI_UNSORTED, type WikiBookmark, type WikiPageLink, type WikiStructure } from '@mindblown/core';
 import { StartHereLinks } from './WikiBookmarks.js';
@@ -50,6 +50,7 @@ export function WikiStart({
   /** The topic whose pages are listed in place of the cards. */
   openTopic: string | null;
   onOpenTopic: (id: string | null) => void;
+  /** Null while loading: the cards wait for it, so "Start here" can't push them down. */
   bookmarks: WikiBookmark[] | null;
   /** The product wiki: the name of the map a bookmark belongs to. */
   bookmarkMap?: (b: WikiBookmark) => string;
@@ -88,6 +89,10 @@ export function WikiStart({
     </button>
   );
 
+  // The bookmarks are a request of their own; an open topic stands above them and needs no wait.
+  const loading = !open && bookmarks === null;
+  const startHere = <StartHereLinks bookmarks={bookmarks} docExists={docExists} onOpen={onOpenBookmark} mapOf={bookmarkMap} />;
+
   if (wikiSidebarPages(wiki).length === 0) {
     return (
       <div className="mb-start" data-testid="wiki-start">
@@ -111,6 +116,7 @@ export function WikiStart({
         </svg>
         {searchLabel}
       </button>
+      {!open && startHere}
       {open ? (
         <section aria-label={open.name}>
           <button type="button" className="mb-start-back" onClick={() => onOpenTopic(null)}>
@@ -119,6 +125,8 @@ export function WikiStart({
           <h2>{open.name}</h2>
           {pageList(open.pages)}
         </section>
+      ) : loading ? (
+        <p className="mb-start-note">Loading…</p>
       ) : topics.length > 0 ? (
         <section aria-label="Topics" className="mb-start-grid">
           {topics.map((t) => (
@@ -146,8 +154,8 @@ export function WikiStart({
           ))}
         </section>
       )}
-      <StartHereLinks bookmarks={bookmarks} docExists={docExists} onOpen={onOpenBookmark} mapOf={bookmarkMap} />
-      {newPage}
+      {open && startHere}
+      {!loading && newPage}
     </div>
   );
 }
