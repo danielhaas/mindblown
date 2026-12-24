@@ -305,12 +305,12 @@ body.mobile {
 }
 
 .mb-view-tab {
-  /* Grow to fill, but never shrink below the label — with five tabs the
+  /* Grow to fill, but never shrink below the label — with seven tabs the
      row overflow-scrolls instead of squeezing labels illegible. */
   flex: 1 0 auto;
   background: none;
   border: none;
-  padding: 12px 8px;
+  padding: 12px 6px;
   font-size: 13px;
   color: #64748b;
   border-bottom: 2px solid transparent;
@@ -333,6 +333,26 @@ body.mobile {
   background: #f8fafc;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* The Wiki tab: exactly the space below the tab bar; the wiki scrolls inside it. */
+.mb-wiki-tab {
+  flex: 1;
+  position: relative;
+}
+
+.mb-wiki-tab > div {
+  position: absolute;
+  inset: 0;
+}
+
+/* A long path, link or code word breaks; only a wide table scrolls sideways, by itself. */
+.mb-mobile .mb-docs-body {
+  overflow-wrap: anywhere;
+}
+
+.mb-mobile .mb-docs-body table {
+  overflow-wrap: normal;
 }
 
 .mb-view-refresh {

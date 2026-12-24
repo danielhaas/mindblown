@@ -81,11 +81,19 @@ for (const [device, viewport] of [
       await expect(page.getByLabel('Title of the new page')).toBeInViewport({ ratio: 1 });
       await page.getByRole('button', { name: 'Cancel' }).click();
 
+      // One search box. The sidebar's comes with the page, and nothing below it moves.
+      const sideBox = page.getByRole('searchbox', { name: 'Search the wiki' });
+      await expect(sideBox).toHaveCount(0);
+      const pagesTop = async () => (await page.getByRole('navigation', { name: 'Start here', exact: true }).boundingBox())!.y;
+      const before = await pagesTop();
+
       if (topics) {
         await main.getByRole('button', { name: /^Operations/ }).click();
         await main.getByRole('button', { name: 'Monitoring' }).click();
       } else await main.getByRole('button', { name: 'Monitoring' }).click();
       await expect(main.getByRole('heading', { name: /^Monitoring/ })).toBeInViewport();
+      await expect(sideBox).toBeVisible();
+      if (device === 'desktop') expect(await pagesTop()).toBe(before);
       await page.getByRole('button', { name: 'Home' }).click();
       await expect(main.getByRole('button', { name: /Search pages/ })).toBeInViewport({ ratio: 1 });
     });

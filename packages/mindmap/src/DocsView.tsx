@@ -5,7 +5,8 @@
  * The plan lives in the map, but its specs, ADRs and READMEs live in the
  * repo; reading one meant leaving for the forge. The tab opens on a
  * generated start page (WikiStart.tsx) unless a page is named. The sidebar,
- * top to bottom: "Home", back to the start page; search and "New page"; "Start
+ * top to bottom: "Home", back to the start page; search (not beside the start
+ * page, which has its own large box) and "New page"; "Start
  * here" and "My bookmarks"; the pages — by the map's topics (WikiTopics.tsx),
  * or on a map without topics the reference pages in the docs fill's order,
  * then the other `docs/` pages by subfolder (core wiki.ts holds those
@@ -89,7 +90,7 @@
  * page no run checked yet "Never checked against the code".
  */
 
-import { Fragment, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useMindmapStore } from './store.js';
@@ -164,7 +165,7 @@ import { DecisionsPane, PageDecisions, type DecisionLinks } from './WikiDecision
 import { PeoplePane } from './WikiPeople.js';
 import { mapTopicStore, TopicSelect, WikiTopicsPane } from './WikiTopics.js';
 import { MainPageLink, MapLabel, WikiPageGroups } from './WikiPageList.js';
-import { ProductWikiRail, takeNewPage, useProductWiki } from './ProductWiki.js';
+import { ProductWikiRail, searchRowStyle, takeNewPage, useProductWiki } from './ProductWiki.js';
 import { productPageHref, productWikiHref } from './mapOrder.js';
 import { WikiMore, WIKI_MORE_CSS } from './WikiMore.js';
 import { START_UNSORTED, WikiStart, WIKI_START_CSS } from './WikiStart.js';
@@ -362,6 +363,12 @@ export function DocsView() {
   const [doc, setDoc] = useState<api.RepoDocText | null>(null);
   const [docError, setDocError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
+  /** The start page's large box is on screen; set below, where that is known. */
+  const startSearch = useRef(false);
+  // The sidebar has no box then: a search left in it would hide pages for no visible reason.
+  useLayoutEffect(() => {
+    if (startSearch.current && filter) setFilter('');
+  });
   /** The doc-drift sweep's runs on this map — the pages' freshness. Empty when the sweep never ran. */
   const [driftRuns, setDriftRuns] = useState<DocDriftRun[]>([]);
   const nodes = useMindmapStore((s) => s.nodes);
@@ -1634,6 +1641,7 @@ export function DocsView() {
     : !creating && !openPending && otherOpen ?`page:${selected}`
     : null;
   const atStart = insideMore === null && !edit && !selected && !openPending;
+  startSearch.current = atStart && !overviewSection && wikiSidebarPages(structure).length > 0;
   /** The badges inside "More", added up. */
   const waitingInMore = helpCount + questionsToSettle + openCount + freshDecided.size + (isAdmin && tours.length > 0 ? showcasePending : 0);
   const mainPages = new Map(list.docs.flatMap((d) => (d.mainPage ? [[d.path, d.mainPage] as const] : [])));
@@ -1810,7 +1818,7 @@ export function DocsView() {
               state={productWiki}
               current={{ mapId, path: current }}
               query={filter}
-              onQuery={setFilter}
+              onQuery={startSearch.current ? undefined : setFilter}
               asking={askTitle}
               onAsking={(on) => {
                 setAskTitle(on);
@@ -1834,15 +1842,17 @@ export function DocsView() {
             Home
           </button>
           <div style={{ padding: '12px 14px 8px', borderBottom: `1px solid ${HAIRLINE}` }}>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Search the wiki…"
-                aria-label="Search the wiki"
-                type="search"
-                style={searchStyle}
-              />
+            <div style={searchRowStyle}>
+              {!startSearch.current && (
+                <input
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                  placeholder="Search the wiki…"
+                  aria-label="Search the wiki"
+                  type="search"
+                  style={searchStyle}
+                />
+              )}
               {canEdit && !askTitle && (
                 <button type="button" onClick={() => setAskTitle(true)} style={{ ...secondaryButtonStyle, flexShrink: 0 }}>
                   New page

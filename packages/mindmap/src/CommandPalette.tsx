@@ -82,6 +82,7 @@ export function CommandPalette({ open, onClose, onFitToScreen, onZoomIn, onZoomO
   const selectedNodeId = useMindmapStore((s) => s.selectedNodeId);
 
   const canEdit = useCanEditMap();
+  const wikiAtStart = useMindmapStore((s) => s.wikiPage === null && s.wikiTour === null && s.wikiProposal === null);
   const requestFromSearch = useMindmapStore((s) => s.requestFromSearch);
   const ai = useAiCapabilities(currentMapId);
   useEffect(() => {
@@ -314,6 +315,7 @@ export function CommandPalette({ open, onClose, onFitToScreen, onZoomIn, onZoomO
         setFocusNode(null);
         requestFromSearch({ view: 'list', action: 'filter', query: text, ids });
       }}
+      allPagesHere={wikiAtStart}
       onCreatePage={canEdit ? (title) => requestFromSearch({ view: 'wiki', action: 'new-page', title }) : undefined}
       onOpenWaitingPage={(id) => requestFromSearch({ view: 'wiki', action: 'waiting-page', id })}
       onAsk={ai.chat ? (text) => requestFromSearch({ view: 'wiki', action: 'ask', text }) : undefined}

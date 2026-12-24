@@ -1,7 +1,8 @@
 /**
  * The product wiki's sidebar: the pages of all maps of a product, by the
  * product's topics (or by map), each with its map's name; the search over
- * all of them; "New page", which asks for the map.
+ * all of them (on the product's start page the large box there has it
+ * instead); "New page", which asks for the map.
  *
  * It stands on the product's own Wiki page (ProductWikiPage.tsx) and, in the
  * place of the map's page list, in a map's Wiki tab that was opened from the
@@ -126,66 +127,18 @@ export function MissingMaps({ missing }: { missing: ProductWiki['missing'] }) {
   );
 }
 
-// ── The sidebar ───────────────────────────────────────────────────
+// ── Its pages as links, and the search over them ──────────────────
 
-export function ProductWikiRail({
-  productId,
-  state: { wiki, error },
-  current,
-  query,
-  onQuery,
-  asking,
-  onAsking,
-  newTitle,
-  onOpenHere,
-  onCreateHere,
-  searchRef,
-  children,
-}: {
-  productId: string;
-  state: ProductWikiState;
-  /** The map whose Wiki tab this stands in, and the page open there; null = the product's start page. */
-  current: { mapId: string; path: string | null } | null;
-  query: string;
-  onQuery: (query: string) => void;
-  /** "New page" was pressed: the form is open. */
-  asking: boolean;
-  onAsking: (on: boolean) => void;
-  /** Typed already, in the map-wide search. */
-  newTitle?: string;
-  /** Opens a page of the current map without leaving it. */
-  onOpenHere?: (path: string, headingId: string | null) => void;
-  onCreateHere?: (title: string, path: string, topicId: string | null) => void;
-  searchRef?: React.Ref<HTMLInputElement>;
-  /** Above the pages, while nobody searches: the map's pages that are not live yet. */
-  children?: React.ReactNode;
-}) {
-  const wanted = query.trim();
-  const [found, setFound] = useState<{ query: string; result: ProductWikiSearch | null } | null>(null);
-  useEffect(() => {
-    if (!wanted) return setFound(null);
-    let live = true;
-    const t = setTimeout(() => {
-      api.searchProductWiki(productId, wanted).then(
-        (result) => live && setFound({ query: wanted, result }),
-        () => live && setFound({ query: wanted, result: null }),
-      );
-    }, SEARCH_WAIT_MS);
-    return () => {
-      live = false;
-      clearTimeout(t);
-    };
-    // `wiki`: the pages changed, so may the hits.
-  }, [productId, wanted, wiki]);
+/** The map whose Wiki tab this stands in, and the page open there; null = the product's own page. */
+type Current = { mapId: string; path: string | null } | null;
+/** Opens a page of the current map without leaving it. */
+type OpenHere = (path: string, headingId: string | null) => void;
 
-  const structure = useMemo(() => (wiki ? productWikiStructure(wiki) : null), [wiki]);
+const note: React.CSSProperties = { padding: '10px 14px', fontSize: 12, color: MUTED };
+
+function usePageLinks(productId: string, wiki: ProductWiki | null, current: Current, onOpenHere?: OpenHere) {
   const byKey = useMemo(() => new Map((wiki?.pages ?? []).map((p) => [`${p.mapId}/${p.path}`, p])), [wiki]);
   const mainOf = useMemo(() => new Map((wiki?.mainPages ?? []).map((m) => [`${m.mapId}/${m.path}`, m.main])), [wiki]);
-  const topicName = useMemo(() => {
-    const names = new Map((wiki?.topics ?? []).map((t) => [t.id, t.name]));
-    return (mapId: string, path: string) => names.get(byKey.get(`${mapId}/${path}`)?.topicId ?? '') ?? null;
-  }, [wiki, byKey]);
-
   const entry = (p: { mapId: string; mapName: string; path: string; title: string }, indent: number, extra?: React.ReactNode) => {
     const active = current?.mapId === p.mapId && current.path === p.path;
     const main = mainOf.get(`${p.mapId}/${p.path}`);
@@ -219,12 +172,34 @@ export function ProductWikiRail({
       </Fragment>
     );
   };
-  const page = (link: WikiPageLink, indent: number) => {
-    const p = byKey.get(link.path);
-    return p ? entry({ ...p, mapName: link.label ?? '' }, indent) : null;
-  };
+  return { byKey, entry };
+}
 
-  const editable = wiki?.maps.filter((m) => m.canEdit) ?? [];
+/** What the server finds for `query` in the pages of all maps. */
+export function ProductWikiFound({ productId, wiki, query, current, onOpenHere }: { productId: string; wiki: ProductWiki; query: string; current: Current; onOpenHere?: OpenHere }) {
+  const wanted = query.trim();
+  const [found, setFound] = useState<{ query: string; result: ProductWikiSearch | null } | null>(null);
+  useEffect(() => {
+    if (!wanted) return setFound(null);
+    let live = true;
+    const t = setTimeout(() => {
+      api.searchProductWiki(productId, wanted).then(
+        (result) => live && setFound({ query: wanted, result }),
+        () => live && setFound({ query: wanted, result: null }),
+      );
+    }, SEARCH_WAIT_MS);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+    // `wiki`: the pages changed, so may the hits.
+  }, [productId, wanted, wiki]);
+  const { byKey, entry } = usePageLinks(productId, wiki, current, onOpenHere);
+  const topicName = useMemo(() => {
+    const names = new Map((wiki?.topics ?? []).map((t) => [t.id, t.name]));
+    return (mapId: string, path: string) => names.get(byKey.get(`${mapId}/${path}`)?.topicId ?? '') ?? null;
+  }, [wiki, byKey]);
+
   const hits = found?.result?.hits ?? [];
   const hit = (h: (typeof hits)[number]) =>
     entry(
@@ -240,7 +215,67 @@ export function ProductWikiRail({
       </>,
     );
   const close = hits.filter((h) => h.close);
-  const note: React.CSSProperties = { padding: '10px 14px', fontSize: 12, color: MUTED };
+  if (!found) return <div style={note}>Searching…</div>;
+  if (!found.result) return <div style={note}>The search did not answer. Try again.</div>;
+  return (
+    <>
+      {hits.filter((h) => !h.close).map(hit)}
+      {close.length > 0 && (
+        <div role="group" aria-label="Close matches">
+          <div style={{ ...note, padding: '10px 14px 4px', fontSize: 11 }}>Close matches</div>
+          {close.map(hit)}
+        </div>
+      )}
+      {hits.length === 0 && <div style={note}>Nothing matches.</div>}
+      {found.result.more && <div style={note}>Only the best {hits.length} are listed.</div>}
+    </>
+  );
+}
+
+// ── The sidebar ───────────────────────────────────────────────────
+
+/** The search box and "New page". One height, whichever of them is there: the pages below stay where they are. */
+export const searchRowStyle: React.CSSProperties = { display: 'flex', justifyContent: 'flex-end', gap: 8, height: 30 };
+
+export function ProductWikiRail({
+  productId,
+  state: { wiki, error },
+  current,
+  query,
+  onQuery,
+  asking,
+  onAsking,
+  newTitle,
+  onOpenHere,
+  onCreateHere,
+  searchRef,
+  children,
+}: {
+  productId: string;
+  state: ProductWikiState;
+  current: Current;
+  query: string;
+  /** Absent: no search box here, the start page beside it has one. */
+  onQuery?: (query: string) => void;
+  /** "New page" was pressed: the form is open. */
+  asking: boolean;
+  onAsking: (on: boolean) => void;
+  /** Typed already, in the map-wide search. */
+  newTitle?: string;
+  onOpenHere?: OpenHere;
+  onCreateHere?: (title: string, path: string, topicId: string | null) => void;
+  searchRef?: React.Ref<HTMLInputElement>;
+  /** Above the pages, while nobody searches: the map's pages that are not live yet. */
+  children?: React.ReactNode;
+}) {
+  const { byKey, entry } = usePageLinks(productId, wiki, current, onOpenHere);
+  const structure = useMemo(() => (wiki ? productWikiStructure(wiki) : null), [wiki]);
+  const page = (link: WikiPageLink, indent: number) => {
+    const p = byKey.get(link.path);
+    return p ? entry({ ...p, mapName: link.label ?? '' }, indent) : null;
+  };
+
+  const editable = wiki?.maps.filter((m) => m.canEdit) ?? [];
 
   return (
     <>
@@ -258,8 +293,8 @@ export function ProductWikiRail({
         </a>
       )}
       <div style={{ padding: '12px 14px 8px', borderBottom: `1px solid ${HAIRLINE}` }}>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input ref={searchRef} value={query} onChange={(e) => onQuery(e.target.value)} placeholder="Search all maps…" aria-label="Search the product wiki" type="search" style={searchStyle} />
+        <div style={searchRowStyle}>
+          {onQuery && <input ref={searchRef} value={query} onChange={(e) => onQuery(e.target.value)} placeholder="Search all maps…" aria-label="Search the product wiki" type="search" style={searchStyle} />}
           {editable.length > 0 && !asking && (
             <button type="button" onClick={() => onAsking(true)} style={buttonStyle}>
               New page
@@ -292,24 +327,8 @@ export function ProductWikiRail({
         <nav aria-label="Product wiki pages" style={{ padding: '6px 0 12px' }}>
           {!structure ? (
             <div style={note}>{error ?? 'Loading the pages…'}</div>
-          ) : wanted ? (
-            !found ? (
-              <div style={note}>Searching…</div>
-            ) : !found.result ? (
-              <div style={note}>The search did not answer. Try again.</div>
-            ) : (
-              <>
-                {hits.filter((h) => !h.close).map(hit)}
-                {close.length > 0 && (
-                  <div role="group" aria-label="Close matches">
-                    <div style={{ ...note, padding: '10px 14px 4px', fontSize: 11 }}>Close matches</div>
-                    {close.map(hit)}
-                  </div>
-                )}
-                {hits.length === 0 && <div style={note}>Nothing matches.</div>}
-                {found.result.more && <div style={note}>Only the best {hits.length} are listed.</div>}
-              </>
-            )
+          ) : query.trim() ? (
+            <ProductWikiFound productId={productId} wiki={wiki!} query={query} current={current} onOpenHere={onOpenHere} />
           ) : (
             <>
               {children}

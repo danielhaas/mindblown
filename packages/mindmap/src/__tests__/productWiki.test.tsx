@@ -5,7 +5,7 @@
  * owner's topic list, and the same sidebar in a map's Wiki tab.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ProductWiki, WikiOverlapGroup, WikiOverlaps } from '@mindblown/core';
 
 const m = vi.hoisted(() => ({
@@ -133,7 +133,7 @@ describe("the product's Wiki page", () => {
     expect(went).toEqual([href('m2', 'docs/same.md'), `${href('m2', 'docs/other.md')}&at=rules`]);
   });
 
-  it('the search asks the server over all maps and shows its order, with the map and the found text', async () => {
+  it('one search box, the large one: it asks the server over all maps and shows its order, with the map and the found text', async () => {
     m.searchProductWiki.mockResolvedValue({
       hits: [
         { mapId: 'm2', mapName: 'Beta', path: 'docs/other.md', title: 'Berths', snippet: 'a berth is free', marks: [], close: false },
@@ -143,13 +143,47 @@ describe("the product's Wiki page", () => {
       missing: [],
     });
     await openPage(wiki());
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the product wiki' }), { target: { value: 'berth' } });
-    await within(sidebar()).findByText('a berth is free');
+    const box = screen.getByRole('searchbox') as HTMLInputElement;
+    expect(screen.getByRole('main').contains(box)).toBe(true);
+    fireEvent.change(box, { target: { value: 'berth' } });
+    const results = screen.getByRole('region', { name: 'Search results' });
+    await within(results).findByText('a berth is free');
     expect(m.searchProductWiki).toHaveBeenCalledWith('p1', 'berth');
-    expect(links()).toEqual([
+    expect(within(results).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['BerthsBetaa berth is free', href('m2', 'docs/other.md')],
       ['InstallAlphaOperations', href('m1', 'docs/same.md')],
     ]);
+    // The sidebar keeps its pages.
+    expect(links()).toHaveLength(3);
+    fireEvent.change(box, { target: { value: '' } });
+    expect(screen.queryByRole('region', { name: 'Search results' })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Topics' })).toBeTruthy();
+  });
+
+  it('the search keys put the cursor into the box; "/" typed in a field stays a "/"', async () => {
+    await openPage(wiki());
+    const box = screen.getByRole('searchbox');
+    expect(fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true })).toBe(false);
+    expect(document.activeElement).toBe(box);
+    expect(fireEvent.keyDown(box, { key: '/' })).toBe(true);
+    box.blur();
+    expect(fireEvent.keyDown(document.body, { key: '/' })).toBe(false);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('while the owner edits the topics the box is in the sidebar, and it searches there', async () => {
+    m.searchProductWiki.mockResolvedValue({ hits: [], more: false, missing: [] });
+    await openPage(wiki({ product: { id: 'p1', name: 'Harbour', isOwner: true } }));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'berth' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit topics' }));
+    const box = screen.getByRole('searchbox') as HTMLInputElement;
+    expect(screen.getByRole('main').contains(box)).toBe(false);
+    expect(box.value).toBe('');
+    fireEvent.change(box, { target: { value: 'zzz' } });
+    await within(sidebar()).findByText('Nothing matches.');
+    fireEvent.click(screen.getByRole('button', { name: '← Back to the start page' }));
+    expect(screen.getByRole('main').contains(screen.getByRole('searchbox'))).toBe(true);
+    expect(links()).toHaveLength(3);
   });
 
   it('a map that could not be read is named, and the rest shows', async () => {
@@ -309,13 +343,13 @@ describe('pages on the same subject', () => {
     m.searchProductWiki.mockResolvedValue({ hits: [{ mapId: 'm1', mapName: 'Alpha', path: 'docs/same.md', title: 'Install', snippet: '', marks: [], close: false }], more: false, missing: [] });
     m.removeWikiMainPage.mockResolvedValue(undefined);
     await openPage(wiki({ mainPages: [COVERED] }));
-    const link = () => within(sidebar()).getByRole('link', { name: 'Main page: Berths' }).getAttribute('href');
+    const link = (at = sidebar()) => within(at).getByRole('link', { name: 'Main page: Berths' }).getAttribute('href');
     expect(link()).toBe(href('m2', 'docs/other.md'));
     fireEvent.click(await within(section()).findByRole('button', { name: 'Take the main page away from Install', hidden: true }));
     await waitFor(() => expect(m.removeWikiMainPage).toHaveBeenCalledWith('p1', COVERED));
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search the product wiki' }), { target: { value: 'install' } });
     await waitFor(() => expect(m.searchProductWiki).toHaveBeenCalled());
-    await waitFor(() => expect(link()).toBe(href('m2', 'docs/other.md')));
+    await waitFor(() => expect(link(screen.getByRole('region', { name: 'Search results' }))).toBe(href('m2', 'docs/other.md')));
   });
 
   it('the link in a shortened page opens the main page, or says that it cannot be opened, and no more', async () => {
@@ -368,6 +402,22 @@ describe("a map's Wiki tab in a product", () => {
     await screen.findByRole('heading', { name: /Text of docs\/other.md/ });
     expect(went).toEqual([]);
     expect(screen.queryByRole('navigation', { name: 'Wiki pages' })).toBeNull();
+  });
+
+  it("the product's sidebar searches all maps while a page is open, and has no box beside the start page", async () => {
+    m.searchProductWiki.mockResolvedValue({ hits: [{ mapId: 'm1', mapName: 'Alpha', path: 'docs/same.md', title: 'Install', snippet: 'a rope', marks: [], close: false }], more: false, missing: [] });
+    window.history.replaceState({}, '', href('m2', 'docs/same.md'));
+    render(<DocsView />);
+    await screen.findByRole('heading', { name: /Text of docs\/same.md/ });
+    await waitFor(() => expect(links()).toHaveLength(3));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search the product wiki' }), { target: { value: 'rope' } });
+    await within(sidebar()).findByText('a rope');
+    expect(links()).toEqual([['InstallAlphaOperationsa rope', href('m1', 'docs/same.md')]]);
+    act(() => useMindmapStore.setState({ wikiPage: null }));
+    await screen.findByTestId('wiki-start');
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.getByRole('button', { name: /Search pages, files and tickets/ })).toBeTruthy();
+    await waitFor(() => expect(links()).toHaveLength(3));
   });
 
   it('a covered page says which page is its main page, in the sidebar and above its text', async () => {

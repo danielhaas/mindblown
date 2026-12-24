@@ -11,7 +11,7 @@ import { parseProductPageKey, productPageKey, productWikiStructure, type Product
 import * as api from './api.js';
 import { docsCss } from './DocsView.js';
 import { productPageHref } from './mapOrder.js';
-import { go, MissingMaps, ProductWikiRail, useProductWiki } from './ProductWiki.js';
+import { go, MissingMaps, ProductWikiFound, ProductWikiRail, useProductWiki } from './ProductWiki.js';
 import { ProductAskPanel } from './ProductAskPanel.js';
 import { WikiOverlapsSection } from './WikiOverlaps.js';
 import { WikiStart } from './WikiStart.js';
@@ -34,13 +34,34 @@ export function ProductWikiPage({ productId }: { productId: string }) {
   const [query, setQuery] = useState('');
   const [asking, setAsking] = useState(false);
   const [editTopics, setEditTopics] = useState(false);
+  /** The one search box on screen: the start page's, or the sidebar's while the topics are edited. */
   const search = useRef<HTMLInputElement>(null);
+  const topicsOpen = editTopics && !!wiki?.sharedTopics && wiki.product.isOwner;
+  const showTopics = (on: boolean) => {
+    setQuery('');
+    setEditTopics(on);
+  };
   const structure = useMemo(() => (wiki ? productWikiStructure(wiki) : null), [wiki]);
   const mapName = useMemo(() => new Map((wiki?.maps ?? []).map((m) => [m.id, m.name])), [wiki]);
 
   useEffect(() => {
     if (wiki) document.title = `MB: ${wiki.product.name} wiki`;
   }, [wiki]);
+
+  // The keys that open the map-wide search on a map (App.tsx).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement;
+      const typing = at.tagName === 'INPUT' || at.tagName === 'TEXTAREA' || at.isContentEditable;
+      if (!((e.metaKey || e.ctrlKey) && e.key === 'k') && (typing || e.key !== '/')) return;
+      if (!search.current) return;
+      e.preventDefault();
+      search.current.focus();
+      search.current.select();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // The link a shortened page carries names only the decision (`&main=<id>`): its text is also read by people without access to the main page.
   const [wantedMain] = useState(() => new URLSearchParams(window.location.search).get('main'));
@@ -60,13 +81,13 @@ export function ProductWikiPage({ productId }: { productId: string }) {
       <style>{docsCss}</style>
       <div className="mb-docs-grid mb-docs-at-start">
         <aside className="mb-docs-rail">
-          <ProductWikiRail productId={productId} state={state} current={null} query={query} onQuery={setQuery} asking={asking} onAsking={setAsking} searchRef={search} />
+          <ProductWikiRail productId={productId} state={state} current={null} query={topicsOpen ? query : ''} onQuery={topicsOpen ? setQuery : undefined} asking={asking} onAsking={setAsking} searchRef={search} />
         </aside>
         <main className="mb-docs-body">
           {!wiki || !structure ? (
             <p style={{ fontSize: 14, color: error ? DANGER : MUTED }}>{error ? `The wiki could not be read: ${error}` : 'Loading the wiki…'}</p>
-          ) : editTopics && wiki.sharedTopics && wiki.product.isOwner ? (
-            <ProductTopics wiki={wiki} structure={structure} onChanged={state.reload} onBack={() => setEditTopics(false)} />
+          ) : topicsOpen ? (
+            <ProductTopics wiki={wiki} structure={structure} onChanged={state.reload} onBack={() => showTopics(false)} />
           ) : (
             <>
               {wantedMain && !wantedPage && (
@@ -84,10 +105,13 @@ export function ProductWikiPage({ productId }: { productId: string }) {
                 bookmarks={startLinks(wiki)}
                 bookmarkMap={(b) => mapName.get(b.mapId) ?? ''}
                 docExists={() => true}
-                searchLabel="Search the pages of all maps…"
-                onSearch={() => {
-                  search.current?.scrollIntoView?.({ block: 'center' });
-                  search.current?.focus();
+                search={{
+                  placeholder: 'Search the pages of all maps…',
+                  label: 'Search the product wiki',
+                  query,
+                  onQuery: setQuery,
+                  inputRef: search,
+                  results: <ProductWikiFound productId={productId} wiki={wiki} query={query} current={null} />,
                 }}
                 onOpenPage={open}
                 onOpenBookmark={(b) => open(b.docPath, b.headingId)}
@@ -97,7 +121,7 @@ export function ProductWikiPage({ productId }: { productId: string }) {
                 <MissingMaps missing={wiki.missing} />
               </div>
               {(wiki.product.isOwner || wiki.maps.some((m) => m.canEdit)) && <WikiOverlapsSection wiki={wiki} onChanged={state.reload} />}
-              {wiki.product.isOwner && <TopicListSwitch wiki={wiki} onChanged={state.reload} onEdit={() => setEditTopics(true)} />}
+              {wiki.product.isOwner && <TopicListSwitch wiki={wiki} onChanged={state.reload} onEdit={() => showTopics(true)} />}
             </>
           )}
         </main>

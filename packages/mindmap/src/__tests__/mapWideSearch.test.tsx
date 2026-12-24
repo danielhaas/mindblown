@@ -268,6 +268,30 @@ describe('map-wide search', () => {
 });
 
 describe('what the tabs do with it', () => {
+  it('"Show all wiki pages": listed in place from the start page, in the sidebar when a page is open', async () => {
+    setRepo([1, 2, 3, 4, 5, 6, 7].map((i) => `docs/gutter-${i}.md`));
+    m.readRepoDoc.mockImplementation(async (_m: string, path: string) => ({ path, sha: `sha-${path}`, size: 10, text: '# Gutter plan', utf8: true, webUrl: '' }));
+    palette();
+    type('gutter');
+    await searched();
+    const found = () => screen.getAllByRole('option', { name: /^Gutter plan/ });
+    expect(found()).toHaveLength(5);
+    // Tickets and files are found from there too.
+    expect(screen.getByRole('option', { name: /Gutter offer/ })).toBeTruthy();
+    expect(screen.getByRole('option', { name: /Gutter 1/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('option', { name: 'Show all wiki pages' }));
+    expect(found()).toHaveLength(7);
+    expect(onClose).not.toHaveBeenCalled();
+    cleanup();
+
+    useMindmapStore.setState({ wikiPage: 'docs/gutter-1.md' });
+    palette();
+    type('gutter');
+    await searched();
+    fireEvent.click(screen.getByRole('option', { name: 'Show all wiki pages' }));
+    expect(store().searchRequest).toEqual({ view: 'wiki', action: 'filter', query: 'gutter' });
+  });
+
   it('"Show all tickets": the List lists them, out of a folded branch, until its box is changed', async () => {
     palette();
     type('gutterr');
@@ -338,6 +362,8 @@ describe('on the phone', () => {
     m.fetchMap.mockResolvedValue({ map, nodes: NODES.map((n) => ({ ...n, computedEffort: 0, computedProgress: 0, healthSignal: 'on_track' })) });
     m.fetchMyMapAccess.mockResolvedValue({ permission: 'view' });
     useMindmapStore.setState({ currentMapId: null, currentMap: null, nodes: {} });
+    // From a ticket tab; without a view in the URL this reader lands on the Wiki tab (mobileWiki.test.tsx).
+    window.history.replaceState({}, '', '/?map=m1&view=list');
     render(<MobileViewer map={map as never} />);
     const button = screen.getByRole('button', { name: 'Search this map' }) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));

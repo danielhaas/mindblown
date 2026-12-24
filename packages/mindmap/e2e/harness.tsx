@@ -5,14 +5,16 @@
  * mindmap canvas (`?shell=mindmap`: MindmapEditor), or the new-project
  * wizard (`?shell=setup`: ProjectSetupWizard from the describe step), or the
  * Wiki tab (`?shell=wiki`: DocsView, on its start page or on `&page=`). Not the whole App shell — no login, map list or routing —
- * except for `?shell=app`: App, on the link in the address (`&map=map-1&view=wiki`). No check needs a
+ * except for `?shell=app`: App, on the link in the address (`&map=map-1&view=wiki`), and
+ * `?shell=phone-app`: MobileApp, likewise. No check needs a
  * server: the spec answers /api and the socket with page.route.
  */
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useMindmapStore } from '../src/store.js';
 import { KanbanView } from '../src/KanbanView.js';
 import { PropertyPanel } from '../src/PropertyPanel.js';
+import { MobileApp } from '../src/mobile/MobileApp.js';
 import { MobileViewer } from '../src/mobile/MobileViewer.js';
 import { MindmapEditor } from '../src/MindmapEditor.js';
 import { App } from '../src/App.js';
@@ -23,7 +25,7 @@ import '../src/mobile/mobile.css';
 
 const shell = new URLSearchParams(window.location.search).get('shell') ?? 'desktop';
 const mapId = 'map-1';
-if (shell !== 'app') useMindmapStore.setState({ user: { id: 'u1', name: 'Daniel Haas', email: 'dan@example.com' } as never });
+if (shell !== 'app' && shell !== 'phone-app') useMindmapStore.setState({ user: { id: 'u1', name: 'Daniel Haas', email: 'dan@example.com' } as never });
 
 (window as unknown as { __store: typeof useMindmapStore }).__store = useMindmapStore;
 
@@ -38,6 +40,12 @@ if (shell === 'setup') {
   root.render(<SetupShell />);
 } else if (shell === 'app') {
   root.render(<App />);
+} else if (shell === 'phone-app') {
+  root.render(
+    <StrictMode>
+      <MobileApp />
+    </StrictMode>,
+  );
 } else if (shell === 'mindmap') {
   await useMindmapStore.getState().loadMap(mapId);
   root.render(
