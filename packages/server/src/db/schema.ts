@@ -15,7 +15,7 @@ import {
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { getTableColumns } from 'drizzle-orm';
-import type { EarlierWikiAnswer, WikiAnswerChange, WikiQuestionDecline, ProductAskSource, WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
+import type { EarlierWikiAnswer, WikiAnswerChange, WikiAnswerRefusal, WikiQuestionDecline, ProductAskSource, WikiOverlapChange, WikiOverlapDecision, WikiPageRef } from '@mindblown/core';
 
 // ── Users ──────────────────────────────────────────────────────────
 
@@ -1851,6 +1851,8 @@ export interface StoredAnswerChange extends Pick<WikiAnswerChange, 'id' | 'state
   already: string | null;
   elsewhere: string[];
   pr: { number: number; url: string } | null;
+  /** Why the last draft was refused: drafting it again tells the AI. */
+  refused?: WikiAnswerRefusal | null;
 }
 
 // Open questions on wiki pages (services/wikiQuestions.ts): one row per list

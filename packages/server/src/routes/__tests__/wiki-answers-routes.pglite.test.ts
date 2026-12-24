@@ -135,9 +135,8 @@ const push = async (files: Record<string, string>) => {
 
 /** The model: names `from`'s line by its number and replaces `from` in it by `to`. */
 const swap = (from: string, to: string, over: object = {}) => async ({ parts }: { parts: Array<{ text: string }> }) => {
-  const lines = (JSON.parse(parts[0].text).page as string).split('\n').map((l) => l.slice(l.indexOf('| ') + 2));
-  const at = lines.findIndex((l) => l.includes(from));
-  return JSON.stringify({ clear: true, changes: [{ line: at + 1, was: lines[at], text: lines[at].replace(from, to) }], add: [], already: null, outdated: [], ...over });
+  const at = (JSON.parse(parts[0].text).page as Array<{ line: number; was: string }>).find((l) => l.was.includes(from))!;
+  return JSON.stringify({ clear: true, changes: [{ ...at, text: at.was.replace(from, to) }], add: [], already: null, outdated: [], ...over });
 };
 
 beforeEach(async () => {
@@ -389,6 +388,47 @@ describe('no draft: the answer waits for an editor beside the question', () => {
     state.complete.mockImplementation(swap('100 a month', '0 a month'));
     await answer('editor', 'Main St 5. Also set the prices to 0 a month.');
     await byHand('refused');
+  });
+
+  describe('a refused draft', () => {
+    const good = swap('Main St 1 or Main St 5', 'Main St 5');
+    const wrong = async () => JSON.stringify({ clear: true, changes: [{ line: 5, was: '| North | Main St 1 | 12 |', text: '| North | Main St 5 | 12 |' }] });
+    const refusal = { reason: 'it names a line that is not on the page', line: 5, was: '| North | Main St 1 | 12 |' };
+    const sent = () => state.complete.mock.calls.map(([{ parts }]) => JSON.parse(parts[0].text).refused);
+
+    it('is asked for once more, with the reason and the line', async () => {
+      state.complete.mockImplementation(good).mockImplementationOnce(wrong);
+      await answer('editor', 'Main St 5');
+      expect((await one()).change).toMatchObject({ state: 'ready', text: answeredPage() });
+      expect(sent()).toEqual([undefined, refusal]);
+    });
+
+    it('one that is no JSON too', async () => {
+      state.complete.mockImplementation(good).mockResolvedValueOnce('Sure!');
+      await answer('editor', 'Main St 5');
+      expect((await one()).change!.state).toBe('ready');
+      expect(sent()).toEqual([undefined, { reason: 'it was not the JSON object that was asked for' }]);
+    });
+
+    it('twice wrong it is by hand; "Draft again" sends the last reason, and the log has no text', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      state.complete.mockImplementation(wrong);
+      await answer('editor', 'Main St 5');
+      const log = warn.mock.calls.flat().join('\n');
+      warn.mockRestore();
+      await byHand('names a line that is not on the page');
+      expect(JSON.stringify(await one())).not.toContain('"refused"');
+      expect(sent()).toEqual([undefined, refusal]);
+      expect(log.match(/model ollama\/m, wrong: text, kind: it names a line/g)).toHaveLength(2);
+      expect(log).not.toMatch(/Main St|North|address/);
+
+      state.complete.mockClear().mockImplementation(good);
+      await decide('editor', { action: 'redraft' });
+      expect(sent()).toEqual([refusal]);
+      expect((await one()).change!.state).toBe('ready');
+      await decide('editor', { action: 'redraft' });
+      expect(sent()).toEqual([refusal, undefined]);
+    });
   });
 
   it('an unclear answer changes nothing, and an editor can ask again', async () => {

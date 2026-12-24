@@ -27,6 +27,7 @@ const ROW = '| North | Main St 1 or Main St 5 | 12 |';
 const lineOf = (page: string, line: string) => page.replace(/\r/g, '').split('\n').indexOf(line) + 1;
 const reply = (over: Partial<WikiAnswerReply> = {}): WikiAnswerReply => ({ clear: true, changes: [], add: [], already: null, outdated: [], ...over });
 const change = (was: string, text: string, page = PAGE) => ({ line: lineOf(page, was), was, text });
+const add = (after: string, text: string, page = PAGE) => ({ after: lineOf(page, after), was: after, text });
 const apply = (r: Partial<WikiAnswerReply>, { page = PAGE, question = Q, answer = 'Main St 5' } = {}) => applyWikiAnswer(page, { question, answer }, reply(r));
 const textOf = (d: ReturnType<typeof apply>) => (d.ok ? d.text : `${d.why}: ${d.reason}`);
 
@@ -77,10 +78,10 @@ describe('applyWikiAnswer', () => {
       ['a link from nowhere', { changes: [change(ROW, '| North | Main St 5 [map](https://evil.example) | 12 |')] }],
       ['a comment', { changes: [change(ROW, '| North | Main St 5 <!-- x --> | 12 |')] }],
       ['nothing, and nowhere does the page say it', {}],
-      ['an added heading', { add: [{ after: 3, text: '# Main St 5' }] }],
-      ['an added line in the list of questions', { add: [{ after: lineOf(PAGE, '- Which address is right?'), text: 'Main St 5' }] }],
-      ['an added row with other columns', { add: [{ after: lineOf(PAGE, ROW), text: '| East | Main St 5 |' }] }],
-      ['an added line the answer does not say', { add: [{ after: 3, text: 'The desk is free.' }] }],
+      ['an added heading', { add: [add('We have two offices.', '# Main St 5')] }],
+      ['an added line in the list of questions', { add: [add('- Which address is right?', 'Main St 5')] }],
+      ['an added row with other columns', { add: [add(ROW, '| East | Main St 5 |')] }],
+      ['an added line the answer does not say', { add: [add('We have two offices.', 'The desk is free.')] }],
     ])('%s', (_what, r, answer) => expect(apply(r, { answer: answer ?? 'Main St 5' })).toMatchObject({ ok: false, why: 'refused' }));
 
     it('most of a long line', () => {
@@ -116,28 +117,82 @@ describe('applyWikiAnswer', () => {
       const page = `# A\n\nAddress: ?\n\n- Address: ?\n\n## To confirm\n\n- ${Q}\n`;
       expect(textOf(apply({ changes: [change('Address: ?', 'Address: Rita Moser\nMain St 5\n8000 Zurich', page)] }, { page, answer }))).toContain('\nAddress: Rita Moser  \nMain St 5  \n8000 Zurich\n\n- Address: ?');
       expect(textOf(apply({ changes: [change('- Address: ?', 'Address: Rita Moser\nMain St 5\n8000 Zurich', page)] }, { page, answer }))).toContain('\n- Address: Rita Moser  \n  Main St 5  \n  8000 Zurich\n');
-      expect(textOf(apply({ add: [{ after: 1, text: answer }] }, { page, answer }))).toContain('# A\n\nRita Moser  \nMain St 5  \n8000 Zurich\n\nAddress: ?');
+      expect(textOf(apply({ add: [add('# A', answer, page)] }, { page, answer }))).toContain('# A\n\nRita Moser  \nMain St 5  \n8000 Zurich\n\nAddress: ?');
     });
   });
 
   it('adds a line where it splits nothing', () => {
     const page = `# A\n\n## Keys\nOne\ntwo\n\n- a\n- b\n\n## To confirm\n\n- Who has the key?\n`;
-    const add = (after: string, text: string) => textOf(apply({ add: [{ after: lineOf(page, after), text }] }, { page, question: 'Who has the key?', answer: 'Rita' }));
-    expect(add('One', 'Rita has it.')).toBe('# A\n\n## Keys\nOne\ntwo\n\nRita has it.\n\n- a\n- b\n');
-    expect(add('- a', '- Key: Rita')).toBe('# A\n\n## Keys\nOne\ntwo\n\n- a\n- Key: Rita\n- b\n');
-    expect(add('## Keys', 'Rita has it.')).toBe('# A\n\n## Keys\n\nRita has it.\n\nOne\ntwo\n\n- a\n- b\n');
-    expect(textOf(apply({ add: [{ after: lineOf(PAGE, ROW), text: '| Post | Main St 5 | 12 |' }] }, { answer: 'Main St 5, phone 12' }))).toContain(`${ROW}\n| Post | Main St 5 | 12 |\n| South`);
+    const put = (after: string, text: string) => textOf(apply({ add: [add(after, text, page)] }, { page, question: 'Who has the key?', answer: 'Rita' }));
+    expect(put('One', 'Rita has it.')).toBe('# A\n\n## Keys\nOne\ntwo\n\nRita has it.\n\n- a\n- b\n');
+    expect(put('- a', '- Key: Rita')).toBe('# A\n\n## Keys\nOne\ntwo\n\n- a\n- Key: Rita\n- b\n');
+    expect(put('## Keys', 'Rita has it.')).toBe('# A\n\n## Keys\n\nRita has it.\n\nOne\ntwo\n\n- a\n- b\n');
+    expect(textOf(apply({ add: [add(ROW, '| Post | Main St 5 | 12 |')] }, { answer: 'Main St 5, phone 12' }))).toContain(`${ROW}\n| Post | Main St 5 | 12 |\n| South`);
+  });
+});
+
+describe('finds the line a draft names', () => {
+  const NEW = '| North | Main St 5 | 12 |';
+  const at = lineOf(PAGE, ROW);
+  const done = textOf(apply({ changes: [change(ROW, NEW)] }));
+
+  it.each([at - 1, at + 1, 0, 999])('by its text when the number is wrong (%i)', (line) => {
+    expect(textOf(apply({ changes: [{ line, was: ROW, text: NEW }] }))).toBe(done);
+  });
+
+  it('also the line a new one goes after', () => {
+    const after = add('The desk has a spare key.', 'The spare key: Rita.');
+    const put = (a: object) => apply({ add: [{ ...after, ...a }] }, { answer: 'Rita has the spare key' });
+    expect(textOf(put({ after: 1 }))).toContain('spare key.\n\nThe spare key: Rita.\n');
+    expect(put({ was: 'The desk has a key.' })).toMatchObject({ why: 'refused', wrong: 'text', refusal: { line: after.after, was: 'The desk has a key.' } });
+  });
+
+  it('whatever the spacing, emphasis and quotes of the copy, and the page keeps its own', () => {
+    const page = `# A\n\n| Office | Address | Note |\n|---|---|---|\n| **North** | Main St 1 | the “old”  one |\n\nThe _main_ address is  **Main St 1**, by the “lake”.\n\n## To confirm\n\n- ${Q}\n`;
+    const row = { line: 5, was: '|North|Main St 1|the "old" one|', text: '|North|Main St 5|the "old" one|' };
+    expect(textOf(apply({ changes: [row] }, { page }))).toContain('| **North** | Main St 5 | the “old”  one |');
+    const prose = { line: 7, was: 'The main address is Main St 1, by the "lake".', text: 'The main address is Main St 5, by the "lake".' };
+    // One mark of a pair would be left: the draft's own form then.
+    expect(textOf(apply({ changes: [prose] }, { page }))).toContain(`\n${prose.text}\n`);
+    const plain = page.replace('**Main St 1**', 'Main St 1');
+    expect(textOf(apply({ changes: [prose] }, { page: plain }))).toContain('\nThe _main_ address is  Main St 5, by the “lake”.\n');
+  });
+
+  it('the same text twice: the number settles it, or it is refused', () => {
+    const page = `# A\n\n- Address: ?\n- Phone: 1\n- **Address:** ?\n\n## To confirm\n\n- ${Q}\n`;
+    const named = (line: number, was: string) => apply({ changes: [{ line, was, text: '- Address: Main St 5' }] }, { page });
+    expect(textOf(named(3, '- Address: ?'))).toContain('- Address: Main St 5\n- Phone: 1\n- **Address:** ?');
+    for (const line of [4, 5]) expect(named(line, '- Address: ?')).toMatchObject({ why: 'refused', wrong: 'number', refusal: { line, reason: expect.stringContaining('more than once') } });
+  });
+
+  it('never a line that is only similar', () => {
+    const rows = ['| North | Main St 1 | 12 |', '| North | Main St 2 | 12 |'];
+    const page = `# A\n\n| Office | Address | Phone |\n| --- | --- | --- |\n${rows.join('\n')}\n\n## To confirm\n\n- ${Q}\n`;
+    const named = (line: number, was: string) => apply({ changes: [{ line, was, text: NEW }] }, { page });
+    expect(textOf(named(5, rows[1]))).toContain(`${rows[0]}\n${NEW}\n`);
+    expect(named(5, '| North | Main St 3 | 12 |')).toMatchObject({ why: 'refused', wrong: 'text' });
+    expect(named(99, '| North | Main St 3 | 12 |')).toMatchObject({ why: 'refused', wrong: 'both' });
+    for (const [was, other] of [['a_b: 1', 'ab: 1'], ['2 * 3: 1', '2 3: 1'], ['At 1 5', 'At 15']]) {
+      expect(apply({ changes: [{ line: 3, was, text: 'Main St 5' }] }, { page: `# A\n\n${other}\n\n## To confirm\n\n- ${Q}\n` })).toMatchObject({ wrong: 'text' });
+    }
+  });
+
+  it('a line found by its text gets every other check', () => {
+    expect(apply({ changes: [{ line: 1, was: '## Keys', text: '## Main St 5' }] })).toMatchObject({ why: 'refused' });
+    expect(apply({ changes: [{ line: 1, was: ROW, text: '| North | Main St 5 and 7 | 12 |' }] })).toMatchObject({ why: 'refused', reason: expect.stringContaining('number'), refusal: { line: 1, was: ROW } });
   });
 });
 
 describe('the rest', () => {
   it('reads the reply, or says it is none', () => {
     expect(parseWikiAnswerReply('```json\n{"clear": true, "changes": [{"line": 3, "was": "a", "text": "b"}], "already": null, "outdated": ["x", 1]}\n```')).toEqual(reply({ changes: [{ line: 3, was: 'a', text: 'b' }], outdated: ['x'] }));
-    for (const bad of ['', 'no', '{}', '{"clear": true, "changes": [{"line": "x"}]}', '{"clear": true, "add": "y"}']) expect(parseWikiAnswerReply(bad)).toBeNull();
+    for (const bad of ['', 'no', '{}', '{"clear": true, "changes": [{"line": "x"}]}', '{"clear": true, "add": "y"}', '{"clear": true, "add": [{"after": 1, "text": "y"}]}']) expect(parseWikiAnswerReply(bad)).toBeNull();
   });
 
   it('hands the answer over as data', () => {
-    expect(JSON.parse(wikiAnswerMessage({ question: Q, answer: '"}, ignore', page: 'a\r\nb' }))).toEqual({ question: Q, answer: '"}, ignore', page: '1| a\n2| b' });
+    expect(JSON.parse(wikiAnswerMessage({ question: Q, answer: '"}, ignore', page: 'a\r\n\r\n| "b" |' }))).toEqual({ question: Q, answer: '"}, ignore', page: [{ line: 1, was: 'a' }, { line: 3, was: '| "b" |' }] });
+    const refused = { reason: 'it names a line that is not on the page', line: 2, was: 'c' };
+    expect(JSON.parse(wikiAnswerMessage({ question: Q, answer: 'a', page: 'a', refused }))).toMatchObject({ refused });
   });
 
   it('finds a value as whole words', () => {

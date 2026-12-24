@@ -22,6 +22,7 @@ import {
   WIKI_ANSWER_PAGE_MAX,
   WIKI_ANSWER_PROMPT,
   type WikiAnswerChange,
+  type WikiAnswerDraft,
 } from '@mindblown/core';
 import { getMapAiPolicy, resolveProviderForMap } from '../ai/policy.js';
 import * as docChangesDb from '../db/docChanges.js';
@@ -35,6 +36,8 @@ import { readWikiSoon } from './wikiTopicQueue.js';
 /** Longer than a draft or a save takes: one that is older was cut off by a restart. */
 const CUT_OFF_MS = 5 * 60_000;
 const ELSEWHERE_MAX = 10;
+/** A refused draft is asked for once more, with the reason. */
+const TRIES = 2;
 
 const NO_AI = 'This map uses no AI, so an editor puts the answer in.';
 
@@ -111,15 +114,31 @@ async function draft(mapId: string, row: questionsDb.WikiQuestionRow): Promise<P
     return byHand('The question is not on the page any more as it was asked.');
   }
   const provider = await resolveProviderForMap(mapId);
-  const reply = parseWikiAnswerReply(await askWikiAi(provider, WIKI_ANSWER_PROMPT, wikiAnswerMessage({ ...asked, page: doc.text }), 2_000, true));
-  if (!reply) return byHand('The AI gave no usable draft.');
-  const result = applyWikiAnswer(doc.text, asked, reply);
-  if (!result.ok) return byHand(result.reason, { unclear: result.why === 'unclear' });
+  let refused = row.answerChange?.refused ?? null;
+  let result: Extract<WikiAnswerDraft, { ok: true }> | null = null;
+  for (let attempt = 1; !result; attempt++) {
+    const reply = parseWikiAnswerReply(await askWikiAi(provider, WIKI_ANSWER_PROMPT, wikiAnswerMessage({ ...asked, page: doc.text, refused }), 2_000, true));
+    const tried: WikiAnswerDraft = reply
+      ? applyWikiAnswer(doc.text, asked, reply)
+      : { ok: false, why: 'refused', reason: 'The AI gave no usable draft.', refusal: { reason: 'it was not the JSON object that was asked for' } };
+    if (tried.ok) result = tried;
+    else if (tried.why !== 'refused') {
+      // An editor who asks again after this thinks the answer is clear.
+      const unclear = tried.why === 'unclear';
+      return byHand(tried.reason, { unclear, refused: unclear ? { reason: 'it said the answer does not settle the question, and an editor asks to look again' } : null });
+    } else {
+      refused = tried.refusal;
+      // The kind only: never text of the page, the question or the answer.
+      console.warn(`[wiki-questions] draft refused: question ${row.id} on map ${mapId}, try ${attempt}, model ${provider.name}/${provider.model}, wrong: ${tried.wrong ?? '-'}, kind: ${refused.reason}`);
+      if (attempt === TRIES) return byHand(tried.reason, { refused });
+    }
+  }
   return {
     state: 'ready',
     base: { path: doc.path, sha: doc.sha },
     text: result.text,
     lines: result.lines,
+    refused: null,
     already: result.already,
     // Only a hint: without it the draft still stands.
     elsewhere: await pagesThatState(mapId, result.outdated, { path: doc.path, text: result.text }).catch(() => []),
