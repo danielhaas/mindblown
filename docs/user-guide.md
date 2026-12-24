@@ -273,6 +273,8 @@ The **Wiki** view opens on a start page: the map's name and the first sentence o
 
 The page is generated, so there is nothing to maintain. **Home** at the top of the sidebar leads back to it. A link to a page or a section still opens that page directly. The overview is a normal page, first in the sidebar: `docs/overview.md`, else the README or index in `docs/`, else the README of the repository.
 
+On the phone the wiki is the **Wiki** tab. A link to the wiki, a page or a section opens there, and Back leads to the page before it. With view access only, a map opens on this tab, as on the desktop.
+
 ### Editing wiki pages
 
 With edit permission, open a page and click **Edit**, or click **New page**. **Save** puts the text live at once: everyone who can read the page sees it, and a new page is in the sidebar and in the search. The repository keeps a record of every save; **View change** opens it. If someone else changed the page while you were writing, nothing is saved, your text stays in the editor, and you are told so.

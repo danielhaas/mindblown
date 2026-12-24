@@ -7,7 +7,7 @@ import { FleetPage } from '../FleetView.js';
 import { ApprovalsBadge, ApprovalsPage, isApprovalsPage } from '../ApprovalsView.js';
 import * as api from '../api.js';
 import type { MapSummary } from '../api.js';
-import { parseUrlState, serializeUrlState } from '../urlState.js';
+import { EMPTY_URL_STATE, parseUrlState, serializeUrlState } from '../urlState.js';
 import { useHomeWidgetSync } from '../homeWidget.js';
 import { useDocumentTitle } from '../useDocumentTitle.js';
 import './mobile.css';
@@ -16,13 +16,12 @@ import './mobile.css';
  * Mirror the picked map into `?map=`, matching the desktop param vocabulary
  * so a link works on either surface. Mobile keeps its own map selection
  * (a `MapSummary`, not the shared store's `currentMapId`), hence the local
- * wiring instead of `useUrlState`.
+ * wiring instead of `useUrlState`. Another map (or the map list) starts
+ * clean: the tab and the wiki page in the URL belong to the map that was open.
  */
 function writeMapParam(mapId: string | null, replace: boolean): void {
-  const search = serializeUrlState(window.location.search, {
-    ...parseUrlState(window.location.search),
-    map: mapId,
-  });
+  const current = parseUrlState(window.location.search);
+  const search = serializeUrlState(window.location.search, current.map === mapId ? current : { ...EMPTY_URL_STATE, map: mapId });
   if (search === window.location.search) return;
   const href = window.location.pathname + search + window.location.hash;
   if (replace) {
@@ -39,8 +38,7 @@ export function MobileApp() {
 
   const [selectedMap, setSelectedMap] = useState<MapSummary | null>(null);
   const hydrateStarted = useRef(false);
-  /** Blocks the mirror effect while we're applying a URL ourselves. */
-  const suspended = useRef(true);
+  const openMapId = selectedMap?.id ?? null;
   useDocumentTitle(selectedMap?.name);
 
   useEffect(() => {
@@ -76,38 +74,27 @@ export function MobileApp() {
         const found = await resolveMap(map);
         if (found) setSelectedMap(found);
       }
-      suspended.current = false;
       writeMapParam(map ?? null, true);
     })();
   }, [user, resolveMap]);
 
-  // State → URL. Opening/closing a map pushes, so Back returns to the list.
-  useEffect(() => {
-    if (suspended.current) return;
-    writeMapParam(selectedMap?.id ?? null, false);
-  }, [selectedMap]);
+  // Opening/closing a map pushes, so Back returns to the list. The URL first:
+  // the viewer reads its tab from it as it mounts.
+  const pickMap = useCallback((map: MapSummary | null) => {
+    writeMapParam(map?.id ?? null, false);
+    setSelectedMap(map);
+  }, []);
 
-  // Browser Back / Forward.
+  // Browser Back / Forward. Within the open map it is the viewer's (tab, wiki page).
   useEffect(() => {
     const onPopState = () => {
       const { map } = parseUrlState(window.location.search);
-      suspended.current = true;
-      void (async () => {
-        try {
-          if (!map) {
-            setSelectedMap(null);
-            return;
-          }
-          const found = await resolveMap(map);
-          setSelectedMap(found);
-        } finally {
-          suspended.current = false;
-        }
-      })();
+      if (!map) setSelectedMap(null);
+      else if (map !== openMapId) void resolveMap(map).then(setSelectedMap);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [resolveMap]);
+  }, [resolveMap, openMapId]);
 
   if (!user) {
     return (
@@ -142,7 +129,7 @@ export function MobileApp() {
             Sign out
           </button>
         </div>
-        <MobileMapList onPick={setSelectedMap} />
+        <MobileMapList onPick={pickMap} />
       </div>
     );
   }
@@ -152,7 +139,7 @@ export function MobileApp() {
       <div className="mb-topbar">
         <button
           className="mb-topbar-btn"
-          onClick={() => setSelectedMap(null)}
+          onClick={() => pickMap(null)}
         >
           ← Maps
         </button>
@@ -161,7 +148,7 @@ export function MobileApp() {
           <ApprovalsBadge mobile />
         </span>
       </div>
-      <MobileViewer map={selectedMap} />
+      <MobileViewer key={selectedMap.id} map={selectedMap} />
     </div>
   );
 }

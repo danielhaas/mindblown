@@ -338,6 +338,8 @@ describe('on the phone', () => {
     m.fetchMap.mockResolvedValue({ map, nodes: NODES.map((n) => ({ ...n, computedEffort: 0, computedProgress: 0, healthSignal: 'on_track' })) });
     m.fetchMyMapAccess.mockResolvedValue({ permission: 'view' });
     useMindmapStore.setState({ currentMapId: null, currentMap: null, nodes: {} });
+    // From a ticket tab; without a view in the URL this reader lands on the Wiki tab (mobileWiki.test.tsx).
+    window.history.replaceState({}, '', '/?map=m1&view=list');
     render(<MobileViewer map={map as never} />);
     const button = screen.getByRole('button', { name: 'Search this map' }) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(false));
