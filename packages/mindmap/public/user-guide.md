@@ -267,7 +267,7 @@ A node tagged into V1, assigned to Sprint 3, and living under `Compliance > Repo
 
 ### The Wiki's start page
 
-The **Wiki** view opens on a start page: the map's name and the first sentence of its description, a large search box (the same search as in the header: pages, files and tickets), the topics as cards, the team's **Start here** pages, and **New page** if you can edit. Click a card to list the pages of that topic. A map without topics shows its pages by folder instead. With a page, a tour or a proposal open, the sidebar has a search box of its own, for the wiki's pages.
+The **Wiki** view opens on a start page: the map's name and the first sentence of its description, a large search box (the same search as in the header: pages, files and tickets), the team's **Start here** pages, the topics as cards, and **New page** if you can edit. Click a card to list the pages of that topic; **Start here** is then below them. A map without topics shows its pages by folder instead. With a page, a tour or a proposal open, the sidebar has a search box of its own, for the wiki's pages.
 
 The page is generated, so there is nothing to maintain. **Home** at the top of the sidebar leads back to it. A link to a page or a section still opens that page directly. The overview document is a normal page, first in the sidebar.
 
