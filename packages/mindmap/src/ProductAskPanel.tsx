@@ -42,6 +42,8 @@ const errorText = (err: unknown) => (err instanceof Error ? err.message : String
 
 export function ProductAskPanel({ productId, onDocsChanged }: { productId: string; onDocsChanged?: () => void }) {
   const [info, setInfo] = useState<ProductAskInfo | null>(null);
+  /** Whether Ask is available could not be read: said, not left out. */
+  const [infoFailed, setInfoFailed] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState('');
   const abortRef = useRef<AbortController | null>(null);
@@ -49,12 +51,16 @@ export function ProductAskPanel({ productId, onDocsChanged }: { productId: strin
   const live = useRef(true);
   const running = turns.some((t) => t.running);
 
-  useEffect(() => {
-    live.current = true;
+  const loadInfo = () => {
+    setInfoFailed(false);
     api.getProductAskInfo(productId).then(
       (i) => live.current && setInfo(i),
-      () => {},
+      () => live.current && setInfoFailed(true),
     );
+  };
+  useEffect(() => {
+    live.current = true;
+    loadInfo();
     return () => {
       live.current = false;
       abortRef.current?.abort();
@@ -140,6 +146,16 @@ export function ProductAskPanel({ productId, onDocsChanged }: { productId: strin
     }
   };
 
+  if (!info && infoFailed) {
+    return (
+      <p role="alert" style={{ margin: '0 0 18px', fontSize: 13, color: MUTED }}>
+        “Ask about this product” could not be loaded.{' '}
+        <button type="button" onClick={loadInfo} style={linkButtonStyle}>
+          Try again
+        </button>
+      </p>
+    );
+  }
   if (!info || (!info.available && turns.length === 0)) return null;
   return (
     <section className="mb-showcase-ask mb-showcase-ask--top" aria-label="Ask about this product">

@@ -118,6 +118,15 @@ describe('Ask in the product wiki', () => {
     expect(container.innerHTML).toBe('');
   });
 
+  it('says when it could not be loaded, and comes back with "Try again"', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(json({ error: { code: 'INTERNAL', message: 'x' } }, 500));
+    render(<ProductAskPanel productId="p1" />);
+    expect((await screen.findByRole('alert')).textContent).toContain('could not be loaded');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await box();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('asks which map the answer belongs to, and adds it there', async () => {
     answer = { ...ANSWER, docs: { state: 'skipped', note: 'x', mapId: null, options: [{ id: 'm1', name: 'Alpha' }, { id: 'm2', name: 'Beta' }] } };
     const changed = vi.fn();
