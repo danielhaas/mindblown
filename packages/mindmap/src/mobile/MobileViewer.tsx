@@ -12,20 +12,22 @@ import { MobileNodeDetailSheet } from './MobileNodeDetailSheet.js';
 import { MobileAddNodeSheet } from './MobileAddNodeSheet.js';
 import { MobileTicketIntakeSheet } from './MobileTicketIntakeSheet.js';
 import { loadAiCapabilities } from '../aiCapabilities.js';
-import { parseUrlState, serializeUrlState } from '../urlState.js';
+import { landingView, parseUrlState, serializeUrlState } from '../urlState.js';
 import { MapSearch } from '../MapSearch.js';
 import { openAttachment } from '../mediaDownload.js';
 import { useMindmapStore, type SearchRequest } from '../store.js';
 
-// Only when a search leads there: the wiki brings the Markdown renderer along.
+// Only once it is opened: the wiki brings the Markdown renderer along.
 const MobileWiki = lazy(() => import('./MobileWiki.js').then((m) => ({ default: m.MobileWiki })));
 
-type ViewKey = 'list' | 'kanban' | 'gantt' | 'mindmap' | 'requirements' | 'fleet';
+type ViewKey = 'list' | 'kanban' | 'gantt' | 'mindmap' | 'requirements' | 'fleet' | 'wiki';
 
 const VIEW_KEY = 'mb_mobile_view';
 
 const VIEW_LABELS: Record<ViewKey, string> = {
   list: 'List',
+  // Early, so it is in sight without scrolling the strip.
+  wiki: 'Wiki',
   kanban: 'Kanban',
   gantt: 'Gantt',
   mindmap: 'Mindmap',
@@ -38,10 +40,15 @@ const VIEW_LABELS: Record<ViewKey, string> = {
  * opens the tab it names. `view` uses the desktop param vocabulary, of
  * which the mobile tabs are a subset — a desktop-only view (hill, workload)
  * falls through to the remembered tab rather than rendering nothing.
+ * Null: the URL names no view, so the access level has a say first.
  */
-function readDefaultView(): ViewKey {
+function readUrlView(): ViewKey | null {
   const fromUrl = parseUrlState(window.location.search).view;
-  if (fromUrl && fromUrl in VIEW_LABELS) return fromUrl as ViewKey;
+  if (!fromUrl) return null;
+  return fromUrl in VIEW_LABELS ? (fromUrl as ViewKey) : readRememberedView();
+}
+
+function readRememberedView(): ViewKey {
   try {
     const v = localStorage.getItem(VIEW_KEY);
     if (v && v in VIEW_LABELS) return v as ViewKey;
@@ -75,7 +82,7 @@ const OMIT_FIELDS: Array<'description' | 'externalLinks'> = ['description', 'ext
 export function MobileViewer({ map }: Props) {
   const [detail, setDetail] = useState<MapDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<ViewKey>(readDefaultView);
+  const [view, setView] = useState<ViewKey | null>(readUrlView);
   // `?node=` (a home-screen widget row, #589) opens that card's sheet once;
   // the param is dropped so a reload doesn't reopen it.
   const [selectedId, setSelectedId] = useState<string | null>(() => parseUrlState(window.location.search).node);
@@ -99,7 +106,8 @@ export function MobileViewer({ map }: Props) {
       alive = false;
     };
   }, [map.id]);
-  // The map-wide search, and what it opened in the wiki.
+  // The map-wide search, and what it opened in the wiki: over the tab on
+  // screen, or in the Wiki tab when that is the one.
   const searching = useMindmapStore((s) => s.mapSearchOpen);
   const setSearching = useMindmapStore((s) => s.setMapSearchOpen);
   const [wiki, setWiki] = useState<SearchRequest | null>(null);
@@ -113,9 +121,15 @@ export function MobileViewer({ map }: Props) {
     setCanEdit(false);
     api.fetchMyMapAccess(map.id).then(
       (a) => {
-        if (alive) setCanEdit(a.permission === 'edit' || a.permission === 'admin');
+        if (!alive) return;
+        setCanEdit(a.permission === 'edit' || a.permission === 'admin');
+        // Who lands on the wiki on the desktop does so here; everyone else on the remembered tab.
+        const landing = landingView(null, a.permission, useMindmapStore.getState().viewRole, a.ideaGiver === true);
+        setView((v) => v ?? (landing === 'wiki' ? 'wiki' : readRememberedView()));
       },
-      () => {},
+      () => {
+        if (alive) setView((v) => v ?? readRememberedView());
+      },
     );
     return () => {
       alive = false;
@@ -230,6 +244,11 @@ export function MobileViewer({ map }: Props) {
   );
 
   const setViewPersist = (v: ViewKey) => {
+    setWiki(null);
+    // Tapped while it is open: back to its start page.
+    if (v === 'wiki' && view === 'wiki') {
+      useMindmapStore.setState({ wikiPage: null, wikiAt: null, wikiTour: null, wikiProposal: null, wikiChapter: null, wikiDive: null });
+    }
     setView(v);
     writeViewParam(v);
     try {
@@ -237,12 +256,23 @@ export function MobileViewer({ map }: Props) {
     } catch {}
   };
 
-  // Reflect the initial tab (URL or remembered) into the URL, so the link
-  // in the address bar is copy-ready without touching a tab first.
+  // Reflect the initial tab (URL, landing or remembered) into the URL, so the
+  // link in the address bar is copy-ready without touching a tab first.
   useEffect(() => {
-    writeViewParam(view);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (view) writeViewParam(view);
+  }, [view]);
+
+  // Browser Back / Forward: wiki pages are history entries, so it can lead to
+  // the Wiki tab from another one. Which page is up to MobileWiki.
+  useEffect(() => {
+    const onPopState = () => {
+      if (parseUrlState(window.location.search).map !== map.id) return;
+      setWiki(null);
+      setView((v) => readUrlView() ?? v);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [map.id]);
 
   const nodes: NodeWithComputed[] = detail?.nodes ?? [];
   const nodesById = useMemo(() => Object.fromEntries((detail?.nodes ?? []).map((n) => [n.id, n])), [detail]);
@@ -279,19 +309,25 @@ export function MobileViewer({ map }: Props) {
         </button>
       </div>
 
-      {error && (
+      {/* The wiki needs none of the tickets: it doesn't wait for them. */}
+      {view === 'wiki' && (
+        <Suspense fallback={null}>
+          <MobileWiki mapId={map.id} request={wiki} onOpenNode={openFromWiki} />
+        </Suspense>
+      )}
+      {view !== 'wiki' && error && (
         <div className="mb-body">
           <div className="mb-error">{error}</div>
         </div>
       )}
-      {!error && !detail && (
+      {view !== 'wiki' && !error && (!detail || !view) && (
         <div className="mb-body">
           <div style={{ color: '#64748b', textAlign: 'center', padding: 24 }}>
             Loading map…
           </div>
         </div>
       )}
-      {detail && (
+      {detail && view && view !== 'wiki' && (
         <>
           {view === 'list' && (
             <MobileListView
@@ -383,7 +419,7 @@ export function MobileViewer({ map }: Props) {
         onOpenWaitingPage={(id) => setWiki({ view: 'wiki', action: 'waiting-page', id })}
         onAsk={aiChat ? (text) => setWiki({ view: 'wiki', action: 'ask', text }) : undefined}
       />
-      {wiki && (
+      {wiki && view !== 'wiki' && (
         <Suspense fallback={null}>
           <MobileWiki mapId={map.id} request={wiki} onClose={() => setWiki(null)} onOpenNode={openFromWiki} />
         </Suspense>
