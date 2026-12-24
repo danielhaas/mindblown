@@ -13,6 +13,7 @@ const m = vi.hoisted(() => ({
   getProductAskInfo: vi.fn(),
   searchProductWiki: vi.fn(),
   setProductSharedTopics: vi.fn(),
+  setProductFirstPages: vi.fn(),
   addProductWikiTopics: vi.fn(),
   updateProductWikiTopic: vi.fn(),
   getProductWikiTopicSuggestion: vi.fn(),
@@ -195,6 +196,20 @@ describe("the product's Wiki page", () => {
     fireEvent.change(within(pane).getByRole('textbox', { name: 'Name of the new topic' }), { target: { value: 'Testing' } });
     fireEvent.click(within(pane).getByRole('button', { name: 'Add topic' }));
     await waitFor(() => expect(m.addProductWikiTopics).toHaveBeenCalledWith('p1', ['Testing']));
+  });
+
+  it('the owner orders the first pages over the maps, but not those of a map they can only view', async () => {
+    m.setProductFirstPages.mockResolvedValue({});
+    const w = wiki({ product: { id: 'p1', name: 'Harbour', isOwner: true }, maps: [{ id: 'm1', name: 'Alpha', canEdit: true }, { id: 'm2', name: 'Beta', canEdit: false }] });
+    await openPage({ ...w, pages: [...w.pages.map((p) => (p.mapId === 'm2' && p.topicId ? { ...p, topicFirst: 1 } : p)), { mapId: 'm2', path: 'docs/tide.md', title: 'Tide', topicId: 't-ops' }] });
+    expect(links().slice(0, 2).map(([text]) => text)).toEqual(['InstallBeta', 'InstallAlpha']);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit topics' }));
+    const pane = within(screen.getByRole('region', { name: 'Edit topics' }));
+    expect((pane.getByRole('button', { name: 'Install (Beta) is no first page of Operations', hidden: true }) as HTMLButtonElement).disabled).toBe(true);
+    const add = pane.getByRole('combobox', { name: 'Add a first page to Operations', hidden: true });
+    expect(within(add).getAllByRole('option', { hidden: true }).map((o) => o.textContent)).toEqual(['Add a first page…', 'Install (Alpha)']);
+    fireEvent.change(add, { target: { value: 'm1/docs/same.md' } });
+    await waitFor(() => expect(m.setProductFirstPages).toHaveBeenCalledWith('p1', 't-ops', [{ mapId: 'm2', path: 'docs/same.md' }, { mapId: 'm1', path: 'docs/same.md' }]));
   });
 
   it('the owner reads what sharing means, sees why a topic is not marked, and marks it', async () => {

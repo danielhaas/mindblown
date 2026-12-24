@@ -8,18 +8,19 @@ import type { WikiTopic } from '@mindblown/core';
 import type { ToolBackend } from '../../backend.js';
 import { allTools } from '../../index.js';
 import { listDocsTool, proposeDocEditTool } from '../docs.js';
-import { editWikiTopicsTool, getWikiTopicSuggestionTool, listWikiTopicsTool, proposeWikiStructureTool, searchProductWikiTool, setPageTopicTool, shareWikiTopicsTool } from '../wikiTopics.js';
+import { editWikiTopicsTool, getWikiTopicSuggestionTool, listWikiTopicsTool, proposeWikiStructureTool, searchProductWikiTool, setPageTopicTool, setTopicFirstPagesTool, shareWikiTopicsTool } from '../wikiTopics.js';
 
 function memoryBackend() {
   let topics: WikiTopic[] = [];
   const pages = new Map<string, string>();
+  let first: string[] = [];
   const proposed: unknown[] = [];
   let n = 0;
   const backend = {
     listRepoDocs: async () => ({
       repo: { owner: 'o', name: 'r', branch: 'main', webUrl: 'u', fileWebUrlBase: 'u/' },
       treeSha: 't',
-      docs: ['LICENSE.md', 'README.md', 'docs/a.md', 'docs/b.md'].map((path) => ({ path, sha: path, size: 10, ...(pages.has(path) ? { topicId: pages.get(path) } : {}) })),
+      docs: ['LICENSE.md', 'README.md', 'docs/a.md', 'docs/b.md'].map((path) => ({ path, sha: path, size: 10, ...(pages.has(path) ? { topicId: pages.get(path) } : {}), ...(first.includes(path) ? { topicFirst: first.indexOf(path) + 1 } : {}) })),
       topics,
       truncated: false,
     }),
@@ -35,6 +36,7 @@ function memoryBackend() {
       for (const [path, topicId] of pages) if (topicId === id) pages.delete(path);
       return (topics = topics.filter((x) => x.id !== id));
     },
+    setWikiFirstPages: async (_m: string, id: string, paths: string[]) => ({ topic: topics.find((t) => t.id === id)!, pages: (first = paths) }),
     setWikiPageTopic: async (_m: string, path: string, topicId: string | null) => {
       if (topicId) pages.set(path, topicId);
       else pages.delete(path);
@@ -112,6 +114,20 @@ describe('wiki topic tools', () => {
     expect(await shareWikiTopicsTool.handler(backend, { productId, on: true })).toContain('1. Install');
     expect(calls).toEqual([['add', productId, ['Install']], ['update', productId, 't1', { position: 2 }], ['delete', productId, 't1'], ['update', productId, 't1', { forProduct: true }], ['share', productId, true]]);
     await expect(listWikiTopicsTool.handler(backend, {})).rejects.toThrow(/mapId is required/);
+  });
+
+  it('set_topic_first_pages: the picks come first in the list, in their order, until they are taken away', async () => {
+    const { backend } = memoryBackend();
+    const m = { mapId: 'm1' };
+    expect(allTools).toContain(setTopicFirstPagesTool);
+    await editWikiTopicsTool.handler(backend, { ...m, action: 'add', name: 'Testing' });
+    for (const path of ['README.md', 'docs/a.md', 'docs/b.md']) await setPageTopicTool.handler(backend, { ...m, path, topicId: 't1' });
+    expect(await setTopicFirstPagesTool.handler(backend, { ...m, topicId: 't1', pages: [{ path: 'docs/b.md' }, { path: 'docs/a.md', mapId: 'm1' }] })).toBe('"Testing" now starts with:\n1. docs/b.md\n2. docs/a.md');
+    expect(await listWikiTopicsTool.handler(backend, m)).toBe('1. Testing [id: t1]\n   - docs/b.md (first page 1)\n   - docs/a.md (first page 2)\n   - README.md');
+    expect(await setTopicFirstPagesTool.handler(backend, { ...m, topicId: 't1', pages: [] })).toContain('no first pages now');
+    expect(await listWikiTopicsTool.handler(backend, m)).toBe('1. Testing [id: t1]\n   - README.md\n   - docs/a.md\n   - docs/b.md');
+    await expect(setTopicFirstPagesTool.handler(backend, { ...m, topicId: 't1', pages: [{ path: 'docs/a.md', mapId: 'm2' }] })).rejects.toThrow(/use productId/);
+    await expect(setTopicFirstPagesTool.handler(backend, { productId: 'p', topicId: 't1', pages: [{ path: 'docs/a.md' }] })).rejects.toThrow(/needs its mapId/);
   });
 
   it('both lists mark a page the AI sorted', async () => {

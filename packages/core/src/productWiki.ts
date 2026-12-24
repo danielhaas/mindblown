@@ -7,9 +7,10 @@
  *   - Each map's pages and titles follow its own wiki's rules (wiki.ts).
  *   - With one topic list for the whole product, the pages of all maps are
  *     grouped by it; before that is switched on, by map.
- *   - A main page stands before the pages it covers (wikiOverlaps.ts).
+ *   - A main page stands before the pages it covers (wikiOverlaps.ts); the
+ *     picked first pages of a topic stand before all others.
  */
-import { buildWiki, byTitle, wikiSidebarPages, type WikiDocInput, type WikiPageLink, type WikiStructure } from './wiki.js';
+import { buildWiki, byTitle, topicPagesFirst, wikiSidebarPages, type WikiDocInput, type WikiPageLink, type WikiStructure } from './wiki.js';
 import { mainPagesFirst, type WikiMainPageLink } from './wikiOverlaps.js';
 import type { WikiSearchHit } from './wikiSearch.js';
 import type { WikiTopic } from './wikiTopics.js';
@@ -21,6 +22,8 @@ export interface ProductWikiPage {
   title: string;
   /** One of the product's topics; null = not sorted, or the product has no list of its own. Not in `topics`: its name may not go to the AI that asked. */
   topicId: string | null;
+  /** Its place among the first pages of that topic, over all maps; 1 = first. Absent = not picked. */
+  topicFirst?: number;
 }
 
 /** One of the maps' "Start here" bookmarks. */
@@ -104,10 +107,10 @@ export function productWikiStructure(wiki: Pick<ProductWiki, 'sharedTopics' | 't
   const known = new Set(wiki.topics.map((t) => t.id));
   const topics = [...wiki.topics, null].map((topic) => ({
     topic,
-    pages: ordered(wiki.pages
+    pages: topicPagesFirst(ordered(wiki.pages
       .filter((p) => (p.topicId !== null && known.has(p.topicId) ? p.topicId : null) === (topic?.id ?? null))
-      .map(link)
-      .sort((a, b) => byTitle(a, b) || a.label!.localeCompare(b.label!))),
+      .map((p) => ({ ...link(p), ...(topic && p.topicFirst !== undefined ? { topicFirst: p.topicFirst } : {}) }))
+      .sort((a, b) => byTitle(a, b) || a.label!.localeCompare(b.label!)))),
   }));
   return { ...none, topics: topics.filter((t) => t.pages.length > 0) };
 }

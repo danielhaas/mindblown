@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildWiki, wikiSidebarPages, type WikiDocInput } from '../wiki.js';
-import { isDroppedWikiSuggestion, parseWikiSplitReply, parseWikiStructureReply, parseWikiTopicsReply, splitWikiSortReply, wikiSplitMessage, wikiStructureMessage, wikiStructurePrompt, wikiTopicNameProblem, wikiTopicsMessage, wikiTopicSharingText, WIKI_START_TOPICS, type WikiDroppedPage, type WikiTopic } from '../wikiTopics.js';
+import { isDroppedWikiSuggestion, mergeFirstPages, wikiFirstPlaces, parseWikiSplitReply, parseWikiStructureReply, parseWikiTopicsReply, splitWikiSortReply, wikiSplitMessage, wikiStructureMessage, wikiStructurePrompt, wikiTopicNameProblem, wikiTopicsMessage, wikiTopicSharingText, WIKI_START_TOPICS, type WikiDroppedPage, type WikiTopic } from '../wikiTopics.js';
 
 describe('wikiTopicSharingText', () => {
   it('says who gets the name and where it came from', () => {
@@ -236,5 +236,33 @@ describe('Propose a structure', () => {
     expect(parse(full, { topics: true, startHere: false })!.startHere).toEqual([]);
     expect(parse({ topics: [], pages: {}, startHere: 'P1' })).toBeNull();
     expect(parseWikiStructureReply('Sorry, no.', both, paths)).toBeNull();
+  });
+});
+
+describe('the first pages of a topic', () => {
+  const picked = (first: Record<string, number>) => REPO.map((d) => ({ ...d, topicFirst: first[d.path] }));
+
+  it('come first in their order, the others follow by title; no picks: by title', () => {
+    const docs = [...REPO, doc('docs/alarm.md', 'Alarm', 't-ops')];
+    expect(shape(docs, [OPS])[0]).toEqual(['Infrastructure', ['Alarm', 'Backup', 'Zebra']]);
+    const first = docs.map((d) => ({ ...d, topicFirst: { 'docs/zebra.md': 1, 'docs/ops/backup.md': 2 }[d.path] }));
+    expect(shape(first, [OPS])[0]).toEqual(['Infrastructure', ['Zebra', 'Backup', 'Alarm']]);
+  });
+
+  it('a pick means nothing outside its topic', () => {
+    expect(buildWiki(picked({ 'docs/zebra.md': 1 }), [HOW]).topics.at(-1)!.pages.every((p) => p.topicFirst === undefined)).toBe(true);
+    expect(buildWiki(picked({ 'docs/zebra.md': 1 }))).toEqual(buildWiki(REPO));
+  });
+
+  it('places are counted per topic from what the reader may see, three at most', () => {
+    const pick = (key: string, rank: number, topicId = 'a') => ({ key, topicId, rank });
+    expect([...wikiFirstPlaces([pick('z', 5), pick('y', 3), pick('b', 9, 'b')])]).toEqual([['y', 1], ['z', 2], ['b', 1]]);
+    expect([...wikiFirstPlaces([1, 2, 3, 4].map((n) => pick(`p${n}`, n))).keys()]).toEqual(['p1', 'p2', 'p3']);
+  });
+
+  it('a pick that is not theirs to set keeps its place', () => {
+    expect(mergeFirstPages(['a', 'x', 'b'], new Set(['x']), ['b', 'a'])).toEqual(['b', 'x', 'a']);
+    expect(mergeFirstPages(['a', 'x'], new Set(['x']), [])).toEqual(['x']);
+    expect(mergeFirstPages(['x'], new Set(['x']), ['a', 'b'])).toEqual(['x', 'a', 'b']);
   });
 });

@@ -693,6 +693,10 @@ export async function updateProductWikiTopic(productId: string, topicId: string,
   return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'PATCH', body: JSON.stringify(input) })).topics;
 }
 
+export function setProductFirstPages(productId: string, topicId: string, pages: WikiPageRef[]): Promise<{ topic: WikiTopic; pages: WikiPageRef[] }> {
+  return request(`${productWikiPath(productId)}/topics/${encodeURIComponent(topicId)}/first-pages`, { method: 'PUT', body: JSON.stringify({ pages }) });
+}
+
 export async function deleteProductWikiTopic(productId: string, topicId: string): Promise<WikiTopic[]> {
   return (await request<{ topics: WikiTopic[] }>(`${productWikiPath(productId)}/topics/${encodeURIComponent(topicId)}`, { method: 'DELETE' })).topics;
 }
@@ -925,6 +929,10 @@ export async function updateWikiTopic(mapId: string, topicId: string, input: { n
 
 export async function deleteWikiTopic(mapId: string, topicId: string): Promise<WikiTopic[]> {
   return (await request<{ topics: WikiTopic[] }>(`/api/maps/${encodeURIComponent(mapId)}/wiki/topics/${encodeURIComponent(topicId)}`, { method: 'DELETE' })).topics;
+}
+
+export function setWikiFirstPages(mapId: string, topicId: string, pages: string[]): Promise<{ topic: WikiTopic; pages: string[] }> {
+  return request(`/api/maps/${encodeURIComponent(mapId)}/wiki/topics/${encodeURIComponent(topicId)}/first-pages`, { method: 'PUT', body: JSON.stringify({ pages }) });
 }
 
 export function setWikiPageTopic(mapId: string, path: string, topicId: string | null): Promise<{ path: string; topic: WikiTopic | null }> {

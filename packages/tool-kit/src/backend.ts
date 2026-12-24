@@ -658,6 +658,8 @@ export interface ToolBackend {
   addProductWikiTopics(productId: string, names: string[]): Promise<WikiTopic[]>;
   updateProductWikiTopic(productId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]>;
   deleteProductWikiTopic(productId: string, topicId: string): Promise<WikiTopic[]>;
+  /** The first pages of one of its topics, over all maps; edit on the maps of the pages — `PUT …/wiki/topics/:topicId/first-pages`. */
+  setProductFirstPages(productId: string, topicId: string, pages: WikiPageRef[]): Promise<{ topic: WikiTopic; pages: WikiPageRef[] }>;
   /** Freeze the current projected schedule as a named baseline (#113). */
   freezeBaseline(mapId: string, name?: string): Promise<FrozenBaseline>;
   /** The map (or a subtree) as a Markdown timeline for readers outside the project (#637). */
@@ -772,6 +774,8 @@ export interface ToolBackend {
   updateWikiTopic(mapId: string, topicId: string, input: { name?: string; position?: number; forProduct?: boolean }): Promise<WikiTopic[]>;
   /** Its pages lose their topic; no page is deleted — `DELETE …/wiki/topics/:topicId`. */
   deleteWikiTopic(mapId: string, topicId: string): Promise<WikiTopic[]>;
+  /** The up to 3 pages that come first in a topic, in order; [] = none — `PUT …/wiki/topics/:topicId/first-pages`. */
+  setWikiFirstPages(mapId: string, topicId: string, paths: string[]): Promise<{ topic: WikiTopic; pages: string[] }>;
   /** One page's topic, null = none — `PUT …/wiki/page-topic`. */
   setWikiPageTopic(mapId: string, path: string, topicId: string | null): Promise<{ path: string; topic: WikiTopic | null }>;
   /**
@@ -1129,7 +1133,7 @@ export interface RepoDocsList {
    * Not in `topics`: its name may not go to the AI that asked.
    * `mainPage`: the page that explains this one's subject in full; `mapName` when it is on another map. Only when the caller can open it.
    */
-  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true; /** With topicByAi: the page only half fits the topic. */ topicWeakFit?: true }[];
+  docs: { path: string; sha: string; size: number; title?: string; readerHidden?: string; mainPage?: { mapId: string; path: string; title: string; mapName?: string }; topicId?: string; /** Edit only: the map's AI chose the topic and no person has confirmed it. */ topicByAi?: true; /** With topicByAi: the page only half fits the topic. */ topicWeakFit?: true; /** Its place among the picked first pages of its topic, 1 = first. */ topicFirst?: number }[];
   /** The map's wiki topics, in order; a caller below edit gets only those with a page they may see. Of a list a product's maps share, only the owner gets all. */
   topics?: WikiTopic[];
   /** Set when `topics` is the list all maps of the product share; `canEdit`: the caller owns the product and may change it. */

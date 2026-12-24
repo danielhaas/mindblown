@@ -1532,6 +1532,8 @@ export const wikiPageTopics = pgTable(
     askedFor: text('asked_for'),
     // The AI chose the topic, and it only half fits.
     weakFit: boolean('weak_fit').notNull().default(false),
+    // Its place among the picked first pages of the topic; null = not picked.
+    firstRank: integer('first_rank'),
   },
   (t) => [primaryKey({ columns: [t.mapId, t.docPath] })],
 );
@@ -1548,6 +1550,8 @@ export const wikiProductPageTopics = pgTable(
     askedFor: text('asked_for'),
     // The AI chose the topic, and it only half fits.
     weakFit: boolean('weak_fit').notNull().default(false),
+    // Its place among the picked first pages of the topic; null = not picked.
+    firstRank: integer('first_rank'),
   },
   (t) => [primaryKey({ columns: [t.mapId, t.docPath] })],
 );

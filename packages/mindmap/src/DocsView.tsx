@@ -242,9 +242,9 @@ function writeDraft(mapId: string, edit: EditState | null) {
   }
 }
 
-/** What changes in a list without a commit: the topics and whose list they are, which page has which and who chose it, and a title the server could not read before. */
+/** What changes in a list without a commit: the topics and whose list they are, which page has which, who chose it and which come first, and a title the server could not read before. */
 const topicsKey = (list: api.RepoDocsList) =>
-  JSON.stringify([list.topics ?? [], list.sharedTopics ?? null, list.docs.map((d) => [d.topicId ?? null, d.topicByAi ?? null, d.topicWeakFit ?? null, d.title ?? null]), list.topicSuggestionWaits ?? null]);
+  JSON.stringify([list.topics ?? [], list.sharedTopics ?? null, list.docs.map((d) => [d.topicId ?? null, d.topicByAi ?? null, d.topicWeakFit ?? null, d.topicFirst ?? null, d.title ?? null]), list.topicSuggestionWaits ?? null]);
 
 /** The text a save writes (LF endings), and the preview shows: the lines the person typed stay lines. */
 const savedText = (edit: EditState) => withLineBreaks(edit.marked ?? edit.original, edit.draft);
@@ -1405,7 +1405,7 @@ export function DocsView() {
   const changeTopic = (path: string, topicId: string | null) => {
     if (!mapId) return;
     // Shown at once; the list read after it is the truth, also after a refusal.
-    setList((prev) => prev && { ...prev, docs: prev.docs.map((d) => (d.path === path ? { ...d, topicId: topicId ?? undefined, topicByAi: undefined, topicWeakFit: undefined } : d)) });
+    setList((prev) => prev && { ...prev, docs: prev.docs.map((d) => (d.path === path ? { ...d, topicId: topicId ?? undefined, topicByAi: undefined, topicWeakFit: undefined, topicFirst: d.topicId === topicId ? d.topicFirst : undefined } : d)) });
     api
       .setWikiPageTopic(mapId, path, topicId)
       .catch((err) => showToast(err instanceof Error ? err.message : String(err), undefined, { warn: true }))
@@ -2104,6 +2104,7 @@ export function DocsView() {
                 shared={list.sharedTopics}
                 topics={topics}
                 pageCount={(id) => list.docs.filter((d) => d.topicId === id).length}
+                pagesOf={(id) => wiki?.topics.find((t) => t.topic?.id === id)?.pages ?? []}
                 pageTitle={(path) => titles.get(path) ?? path}
                 canSuggest={canSuggestTopics}
                 onChanged={loadList}

@@ -22,6 +22,10 @@
  *   POST   /api/products/:id/wiki/overlaps/:groupId/decide { decision: 'keep' } or { decision, main, changes: [{ mapId, path, baseSha, text }] } → core WikiOverlaps
  *   DELETE /api/products/:id/wiki/main-page?mapId=&path=   → 204: the page has no main page any more
  *
+ * Whoever can edit one of the maps, for its pages:
+ *   PUT    /api/products/:id/wiki/topics/:topicId/first-pages  { pages: [{ mapId, path }] } → { topic, pages } — up to 3 pages of the topic that come first,
+ *          in order (`topicFirst` on the page, 1 = first). Those of maps the caller can't edit must be named too, in the order they have (403)
+ *
  * The product's owner:
  *   PUT    /api/products/:id/wiki/shared-topics    { on } → { topics } — one topic list for all its maps, or each map's own again
  *   POST   /api/products/:id/wiki/topics           { names: string[] } → 201 { topics }; 409 NOT_SHARED while each map has its own
@@ -52,6 +56,7 @@ import {
   deleteProductWikiTopic,
   dropProductTopicSuggestion,
   getProductTopicSuggestion,
+  setProductFirstPages,
   setProductSharedTopics,
   suggestProductTopics,
   updateProductWikiTopic,
@@ -122,6 +127,8 @@ export async function productWikiRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/products/:id/wiki/topics', handle(async (req, userId) => ({ topics: await addProductWikiTopics(req.params.id, userId, req.body?.names, aiOfRequest(req)) }), 201));
   app.patch('/api/products/:id/wiki/topics/:topicId', handle(async (req, userId) => ({ topics: await updateProductWikiTopic(req.params.id, userId, req.params.topicId, req.body ?? {}, aiOfRequest(req)) })));
   app.delete('/api/products/:id/wiki/topics/:topicId', handle(async (req, userId) => ({ topics: await deleteProductWikiTopic(req.params.id, userId, req.params.topicId, aiOfRequest(req)) })));
+
+  app.put('/api/products/:id/wiki/topics/:topicId/first-pages', handle((req, userId) => setProductFirstPages(req.params.id, userId, req.params.topicId, req.body?.pages, aiOfRequest(req))));
 
   app.post('/api/products/:id/wiki/topic-suggestion', handle(async (req, userId) => ({ suggestion: await suggestProductTopics(req.params.id, userId, aiOfRequest(req)) }), 201));
   app.get('/api/products/:id/wiki/topic-suggestion', handle(async (req, userId) => ({ suggestion: await getProductTopicSuggestion(req.params.id, userId, aiOfRequest(req)) })));

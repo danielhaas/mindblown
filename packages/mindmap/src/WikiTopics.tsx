@@ -1,6 +1,7 @@
 /**
  * Wiki topics in the Wiki tab, for people who can edit the map (the server
- * asks too): the "Edit topics" pane — add, rename, reorder, delete — and
+ * asks too): the "Edit topics" pane — add, rename, reorder, delete, and the
+ * first pages of a topic — and
  * "Suggest topics", where the map's AI proposes a topic per page and a
  * person reviews all of it at once. The review also shows the "Start here"
  * pages of "Propose a structure" (WikiSetupCard), and pages that would leave
@@ -12,7 +13,7 @@
  * reads that list again.
  */
 import { useEffect, useRef, useState } from 'react';
-import { cleanWikiTopicName, wikiTopicKey, wikiTopicSharingText, WIKI_START_TOPICS, WIKI_TOPIC_NAME_MAX, WIKI_UNSORTED, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
+import { cleanWikiTopicName, parseProductPageKey, wikiTopicKey, wikiTopicSharingText, WIKI_FIRST_PAGES_MAX, WIKI_START_TOPICS, WIKI_TOPIC_NAME_MAX, WIKI_UNSORTED, type WikiPageLink, type WikiTopic, type WikiTopicSuggestion } from '@mindblown/core';
 import * as api from './api.js';
 
 const INK = '#1e293b';
@@ -75,6 +76,8 @@ export interface TopicStore {
   add(names: string[]): Promise<unknown>;
   update(topicId: string, patch: api.WikiTopicPatch): Promise<unknown>;
   remove(topicId: string): Promise<unknown>;
+  /** The pages that come first in the topic, in order, by `path`. */
+  setFirst(topicId: string, paths: string[]): Promise<unknown>;
   suggest(): Promise<WikiTopicSuggestion | null>;
   suggestion(): Promise<WikiTopicSuggestion | null>;
   /** `startHere`: the paths to pin; a product-wide suggestion has none. */
@@ -87,6 +90,7 @@ export const mapTopicStore = (mapId: string): TopicStore => ({
   add: (names) => api.addWikiTopics(mapId, names),
   update: (id, patch) => api.updateWikiTopic(mapId, id, patch),
   remove: (id) => api.deleteWikiTopic(mapId, id),
+  setFirst: (id, paths) => api.setWikiFirstPages(mapId, id, paths),
   suggest: () => api.suggestWikiTopics(mapId),
   suggestion: () => api.getWikiTopicSuggestion(mapId),
   approve: (id, reviewed) => api.approveWikiTopicSuggestion(mapId, id, reviewed),
@@ -98,6 +102,7 @@ export const productTopicStore = (productId: string): TopicStore => ({
   add: (names) => api.addProductWikiTopics(productId, names),
   update: (id, patch) => api.updateProductWikiTopic(productId, id, patch),
   remove: (id) => api.deleteProductWikiTopic(productId, id),
+  setFirst: (id, paths) => api.setProductFirstPages(productId, id, paths.map((key) => parseProductPageKey(key)!)),
   suggest: () => api.suggestProductWikiTopics(productId),
   suggestion: () => api.getProductWikiTopicSuggestion(productId),
   approve: (id, { topics, pages }) => api.approveProductWikiTopicSuggestion(productId, id, { topics, pages }),
@@ -109,6 +114,8 @@ export function WikiTopicsPane({
   shared,
   topics,
   pageCount,
+  pagesOf,
+  canPick = () => true,
   pageTitle,
   canSuggest,
   onChanged,
@@ -121,6 +128,10 @@ export function WikiTopicsPane({
   topics: readonly WikiTopic[];
   /** How many pages a topic has. */
   pageCount: (topicId: string) => number;
+  /** Its pages as the sidebar lists them. */
+  pagesOf: (topicId: string) => WikiPageLink[];
+  /** Whether this person may make the page a first one: in a product, not those of maps they can only view. */
+  canPick?: (path: string) => boolean;
   pageTitle: (path: string) => string;
   /** The map's AI policy lets a model answer. */
   canSuggest: boolean;
@@ -359,7 +370,7 @@ export function WikiTopicsPane({
 
       <h2 style={{ fontSize: 18, margin: '0 0 4px', color: INK }}>Topics</h2>
       <p style={{ fontSize: 13, color: MUTED, margin: '0 0 12px' }}>
-        The pages in the sidebar are grouped by these topics, in this order. A page has one topic or none: open the page to change it. No file in the repository is moved.
+        The pages in the sidebar are grouped by these topics, in this order. A page has one topic or none: open the page to change it. Up to {WIKI_FIRST_PAGES_MAX} first pages lead a topic, on the start page and in the sidebar; the others follow by title. No file in the repository is moved.
       </p>
       {shared && (
         <p role="note" style={{ fontSize: 13, color: INK, margin: '0 0 12px' }}>
@@ -428,6 +439,7 @@ export function WikiTopicsPane({
                   {!t.sharing.forProduct && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>{wikiTopicSharingText(t.sharing)}</span>}
                 </div>
               )}
+              <FirstPages topic={t.name} pages={pagesOf(t.id)} canPick={canPick} disabled={busy} onChange={(paths) => void run(() => store.setFirst(t.id, paths))} />
             </li>
           ))}
         </ul>
@@ -471,6 +483,60 @@ export function WikiTopicsPane({
       </div>
 
     </section>
+  );
+}
+
+/** The picked first pages of one topic: add, reorder, take away. Each change is saved at once. */
+function FirstPages({ topic, pages, canPick, disabled, onChange }: { topic: string; pages: readonly WikiPageLink[]; canPick: (path: string) => boolean; disabled: boolean; onChange: (paths: string[]) => void }) {
+  const picked = pages.filter((p) => p.topicFirst !== undefined);
+  const free = pages.filter((p) => p.topicFirst === undefined && canPick(p.path));
+  if (!pages.some((p) => canPick(p.path))) return null;
+  const paths = picked.map((p) => p.path);
+  const nameOf = (p: WikiPageLink) => (p.label ? `${p.title} (${p.label})` : p.title);
+  const swapped = (i: number) => paths.map((path, n) => (n === i ? paths[i + 1] : n === i + 1 ? paths[i] : path));
+  /** Two pages of maps this person can't edit keep their order. */
+  const canSwap = (i: number) => i >= 0 && i + 1 < paths.length && (canPick(paths[i]) || canPick(paths[i + 1]));
+  return (
+    <details style={{ flexBasis: '100%', fontSize: 12, color: MUTED }}>
+      <summary style={{ cursor: 'pointer', overflowWrap: 'anywhere' }}>First pages: {picked.length > 0 ? picked.map(nameOf).join(', ') : 'none picked, all by title'}</summary>
+      {picked.length > 0 && (
+        <ol aria-label={`First pages of ${topic}`} style={{ margin: '6px 0', paddingLeft: 20, color: INK }}>
+          {picked.map((p, i) => (
+            <li key={p.path} title={p.path} style={{ padding: '2px 0' }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{nameOf(p)}</span>
+                <button type="button" aria-label={`Move ${nameOf(p)} up in ${topic}`} disabled={disabled || !canSwap(i - 1)} onClick={() => onChange(swapped(i - 1))} style={buttonStyle}>
+                  ↑
+                </button>
+                <button type="button" aria-label={`Move ${nameOf(p)} down in ${topic}`} disabled={disabled || !canSwap(i)} onClick={() => onChange(swapped(i))} style={buttonStyle}>
+                  ↓
+                </button>
+                <button
+                  type="button"
+                  aria-label={`${nameOf(p)} is no first page of ${topic}`}
+                  title="Not a first page any more; it stays in the topic"
+                  disabled={disabled || !canPick(p.path)}
+                  onClick={() => onChange(paths.filter((path) => path !== p.path))}
+                  style={buttonStyle}
+                >
+                  ×
+                </button>
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {picked.length < WIKI_FIRST_PAGES_MAX && free.length > 0 && (
+        <select aria-label={`Add a first page to ${topic}`} value="" disabled={disabled} onChange={(e) => e.target.value && onChange([...paths, e.target.value])} style={{ ...selectStyle, marginTop: 6 }}>
+          <option value="">Add a first page…</option>
+          {free.map((p) => (
+            <option key={p.path} value={p.path}>
+              {nameOf(p)}
+            </option>
+          ))}
+        </select>
+      )}
+    </details>
   );
 }
 

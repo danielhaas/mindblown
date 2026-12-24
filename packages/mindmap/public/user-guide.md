@@ -276,6 +276,7 @@ The page is generated, so there is nothing to maintain. **Home** at the top of t
 The Wiki sidebar can group its pages by topic instead of by folder. Each map has its own topics, in its own order; no file in the repository is moved or changed. With edit permission, open **More > Edit topics** to add, rename, reorder or delete them. Deleting a topic never deletes a page: its pages move to **Not sorted yet** at the end of the sidebar.
 
 - A page has one topic or none. Change it at the top of the page itself. **New page** asks for it too; it applies once the page is merged.
+- **First pages.** The pages of a topic are listed by title. To show the ones people need first, open **First pages** under a topic in **Edit topics**, pick up to three and put them in order. They lead the topic's card on the start page, the opened topic and the sidebar; the others follow by title. A page that is moved to another topic, renamed or deleted drops out, and the next one moves up. People who cannot see a picked page see the next one in its place.
 - **Suggest topics** lets the map's AI read the title and start of every page without a topic and propose one. You see all of it at once, change what you like, then approve or drop it. Nothing changes before you approve. With AI off, everything else works by hand.
 - **New pages sort themselves.** On a map that has topics, the map's AI puts a page without a topic into the topic that fits. This happens soon after the page is on the default branch, and once a day for repositories that send no webhook. Editors see a small **sorted by AI** on the page and **AI** beside it in the sidebar. **Confirm** the topic or choose another one, and the mark goes away.
   - The AI never changes a page whose topic a person chose, or one a person set back to **Not sorted yet**. When you delete a topic, its pages count as new again.
@@ -286,7 +287,7 @@ The Wiki sidebar can group its pages by topic instead of by folder. Each map has
   - When several of the pages it looks at would need the same new topic, the AI suggests that topic, unless a suggestion already waits. No topic is added before you approve.
   - A map admin switches this off with **More > Sort new pages with AI**, or sets `aiSortWikiPages` with the `update_map` MCP tool. A map without topics, an archived map and a map with the AI policy **No AI** are never sorted; with **Local model only**, only the local model reads the pages.
 - A renamed file counts as a new page: it shows under **Not sorted yet**.
-- AI agents use the `list_wiki_topics`, `set_page_topic` and `edit_wiki_topics` MCP tools. `get_wiki_topic_suggestion` reads the suggestion that waits. Suggesting and approving stay in the app.
+- AI agents use the `list_wiki_topics`, `set_page_topic`, `set_topic_first_pages` and `edit_wiki_topics` MCP tools. `get_wiki_topic_suggestion` reads the suggestion that waits. Suggesting and approving stay in the app.
 
 ### Open questions on wiki pages
 
@@ -321,9 +322,10 @@ A product has a **Wiki** of its own: open the product (its name in the map heade
   - **Who sees the names.** The owner sees every topic. Everyone else sees a topic only when they may see a page in it. A topic marked **For the whole product** is also seen by everyone who can edit one of the maps, so they can sort pages into it.
   - **Which AI gets them.** Each map's pages are sorted by that map's own AI. It gets the name of a topic only when every map the name came from allows that AI, or when the topic is marked. Pages are never sorted automatically into a topic that came only from another map and is not marked. The same goes for the chat and for AI agents over MCP.
   - **The mark.** Topics that come from a map start without it, and so do topics the AI proposed. Topics the owner adds start with it. The owner changes it under **Edit topics**, where each unmarked topic says which maps it came from.
+- **First pages of a shared topic.** Whoever can edit a map picks the first pages among that map's pages, under **Edit topics** in its Wiki tab. The product's owner puts the picks of all maps in one order under **Edit topics** of the product's wiki, for pages of maps they can edit. The product's wiki shows the first three; each map's own sidebar shows its own.
 - **Give each map its own topics again** brings back every map's own list as it was before, and deletes the product's list with everything sorted into it since. A map that leaves the product also gets its own list back.
 - **Suggest topics** works for the whole product as well. Each map's pages are read by that map's own AI, as far as its AI policy allows.
-- AI agents pass `productId` to `list_wiki_topics` and `edit_wiki_topics`, search with `search_product_wiki`, and switch the shared list with `share_wiki_topics`. Desktop only.
+- AI agents pass `productId` to `list_wiki_topics`, `set_topic_first_pages` and `edit_wiki_topics`, search with `search_product_wiki`, and switch the shared list with `share_wiki_topics`. Desktop only.
 
 ### Ask about the whole product
 

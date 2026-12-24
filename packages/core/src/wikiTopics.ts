@@ -90,6 +90,8 @@ export const WIKI_START_TOPICS: readonly string[] = ['Overview', 'How it works',
 export const WIKI_UNSORTED = 'Not sorted yet';
 export const WIKI_TOPIC_NAME_MAX = 60;
 export const WIKI_TOPICS_MAX = 30;
+/** Pages of a topic an editor can pick as its first ones. */
+export const WIKI_FIRST_PAGES_MAX = 3;
 /** A topic with more pages is large: the structure check asks whether to split it. */
 export const WIKI_TOPIC_LARGE = 12;
 
@@ -107,6 +109,32 @@ export function wikiTopicNameProblem(name: string): string | null {
   if (name.length > WIKI_TOPIC_NAME_MAX) return `A topic name has at most ${WIKI_TOPIC_NAME_MAX} characters`;
   if (wikiTopicKey(name) === wikiTopicKey(WIKI_UNSORTED)) return `"${WIKI_UNSORTED}" is where pages without a topic go`;
   return null;
+}
+
+// ── The first pages of a topic ────────────────────────────────────
+
+/**
+ * Each picked page's place in its topic, from 1, for one reader: `picks` are
+ * the picks they may see, `rank` is the stored order. The places are counted
+ * anew, so one they may not see leaves no gap that would tell of it.
+ */
+export function wikiFirstPlaces(picks: ReadonlyArray<{ key: string; topicId: string; rank: number }>): Map<string, number> {
+  const count = new Map<string, number>();
+  const places = new Map<string, number>();
+  for (const p of [...picks].sort((a, b) => a.rank - b.rank)) {
+    const place = (count.get(p.topicId) ?? 0) + 1;
+    if (place > WIKI_FIRST_PAGES_MAX) continue;
+    count.set(p.topicId, place);
+    places.set(p.key, place);
+  }
+  return places;
+}
+
+/** The stored order after a person set theirs: a pick that is not theirs to set (`kept`) stays at its place. */
+export function mergeFirstPages(stored: readonly string[], kept: ReadonlySet<string>, chosen: readonly string[]): string[] {
+  const rest = [...chosen];
+  const next = stored.flatMap((key) => (kept.has(key) ? [key] : rest.splice(0, 1)));
+  return [...next, ...rest];
 }
 
 // ── Suggest topics ────────────────────────────────────────────────

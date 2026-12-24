@@ -472,3 +472,74 @@ describe('Propose a structure (the setup card)', () => {
     expect(await waiting()).toBeNull();
   });
 });
+
+describe('the first pages of a topic', () => {
+  const PAGES = ['docs/guide.md', 'docs/tests.md', 'docs/hosting.md', 'README.md'];
+  let ops: WikiTopic;
+  let other: WikiTopic;
+  const sort = async (path: string, topicId: string | null) => expect((await call(ids.editor, 'PUT', '/wiki/page-topic', { path, topicId })).statusCode).toBe(200);
+  const pick = (pages: unknown, user = ids.editor, topicId = ops.id) => call(user, 'PUT', `/wiki/topics/${topicId}/first-pages`, { pages });
+  /** Path → place, as this person's docs list says it. */
+  const firsts = async (user: string) => {
+    const { docs } = (await call(user, 'GET', '/docs')).json() as { docs: Array<{ path: string; topicFirst?: number }> };
+    return Object.fromEntries(docs.filter((d) => 'topicFirst' in d).map((d) => [d.path, d.topicFirst]));
+  };
+  beforeEach(async () => {
+    [ops, other] = await add('Operations', 'Other');
+    for (const path of PAGES) await sort(path, ops.id);
+  });
+
+  it('are stored in order, replaced as a whole, and taken away; without picks the list says nothing', async () => {
+    expect(await firsts(ids.editor)).toEqual({});
+    expect((await pick(['docs/tests.md', 'README.md'])).json()).toEqual({ topic: { id: ops.id, name: 'Operations' }, pages: ['docs/tests.md', 'README.md'] });
+    expect(state.broadcast).toHaveBeenLastCalledWith(mapId, { type: 'docs:updated' });
+    expect(await firsts(ids.viewer)).toEqual({ 'docs/tests.md': 1, 'README.md': 2 });
+    await pick(['README.md', 'docs/guide.md', 'docs/tests.md']);
+    await runDdl(db);
+    expect(await firsts(ids.editor)).toEqual({ 'README.md': 1, 'docs/guide.md': 2, 'docs/tests.md': 3 });
+    await pick([]);
+    expect(await firsts(ids.editor)).toEqual({});
+  });
+
+  it('a page that is moved, deleted or renamed drops out and the next moves up; confirming its topic keeps it', async () => {
+    await pick(['docs/guide.md', 'docs/tests.md', 'README.md']);
+    await sort('docs/guide.md', ops.id);
+    expect(await firsts(ids.editor)).toEqual({ 'docs/guide.md': 1, 'docs/tests.md': 2, 'README.md': 3 });
+    await sort('docs/guide.md', other.id);
+    expect(await firsts(ids.editor)).toEqual({ 'docs/tests.md': 1, 'README.md': 2 });
+    // Back again it is a page like the others.
+    await sort('docs/guide.md', ops.id);
+    expect(await firsts(ids.editor)).toEqual({ 'docs/tests.md': 1, 'README.md': 2 });
+    const { 'docs/tests.md': text, ...rest } = files;
+    setFiles({ ...rest, 'docs/renamed.md': text });
+    expect(await firsts(ids.editor)).toEqual({ 'README.md': 1 });
+    // A new page at the old path is not picked, whatever was there.
+    await call(ids.editor, 'POST', '/docs/propose', { path: 'docs/tests.md', text: '# New', baseSha: null, topicId: ops.id });
+    setFiles({ ...files, 'docs/tests.md': '# New' });
+    expect(await firsts(ids.editor)).toEqual({ 'README.md': 1 });
+    expect((await docsOf(ids.editor)).pages['docs/tests.md']).toBe('Operations');
+  });
+
+  it('a page hidden from a reader is left out for them, without a gap; an editor sees it', async () => {
+    await pick(['docs/hosting.md', 'docs/tests.md', 'docs/guide.md']);
+    expect(await firsts(ids.editor)).toEqual({ 'docs/hosting.md': 1, 'docs/tests.md': 2, 'docs/guide.md': 3 });
+    expect(await firsts(ids.viewer)).toEqual({ 'docs/tests.md': 1, 'docs/guide.md': 2 });
+    expect((await call(ids.viewer, 'GET', '/docs')).body).not.toContain('hosting');
+    const listed = await executeTool('list_wiki_topics', {}, { userId: ids.viewer, mapId, surface: 'showcase' });
+    expect(listed).not.toMatch(/hosting|first page 3/);
+  });
+
+  it('refuses what is no page of the topic, too many, a page twice, and whoever cannot edit', async () => {
+    const code = async (...a: Parameters<typeof pick>) => (await pick(...a)).statusCode;
+    expect(await code(PAGES)).toBe(400);
+    expect(await code(['README.md', 'README.md'])).toBe(400);
+    expect(await code('README.md')).toBe(400);
+    expect(await code([7])).toBe(400);
+    expect(await code(['docs/none.md'])).toBe(404);
+    expect(await code(['README.md'], ids.editor, other.id)).toBe(404);
+    expect(await code([], ids.editor, 'nope')).toBe(404);
+    expect(await code(['README.md'], ids.viewer)).toBe(403);
+    expect(await code(['README.md'], ids.stranger)).toBe(403);
+    expect(await firsts(ids.editor)).toEqual({});
+  });
+});

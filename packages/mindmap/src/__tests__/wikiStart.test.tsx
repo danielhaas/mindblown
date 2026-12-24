@@ -292,3 +292,17 @@ describe('firstSentence', () => {
   ])('%j → %j', (text, out) => expect(firstSentence(text)).toBe(out));
   it('cuts a very long one', () => expect(firstSentence('word '.repeat(100))).toHaveLength(240));
 });
+
+describe('the first pages of a topic', () => {
+  it('lead its card and the opened topic, the others follow by title', async () => {
+    setRepo(Object.keys(TEXT), [OPS, HOW]);
+    const list = await m.listRepoDocs();
+    const first: Record<string, number> = { [HIDDEN]: 1, 'docs/incidents.md': 2 };
+    m.listRepoDocs.mockResolvedValue({ ...list, docs: list.docs.map((d: { path: string }) => ({ ...d, ...(first[d.path] ? { topicFirst: first[d.path] } : {}) })) });
+    render(<DocsView />);
+    expect((await cards())[0]).toEqual(['Operations', '4 pages', 'Secrets', 'Incidents', 'Backups']);
+    fireEvent.click(start().getByRole('button', { name: /^Operations/ }));
+    const opened = within(start().getByRole('region', { name: 'Operations' }));
+    expect(opened.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Secrets', 'Incidents', 'Backups', 'Deploys']);
+  });
+});
