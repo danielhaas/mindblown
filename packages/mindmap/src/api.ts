@@ -1800,7 +1800,7 @@ export function fetchAsks(target: FleetTarget, opts: { status?: AskStatus | 'all
   // Products 3/7: a fleet read cut to one product's maps.
   if (opts.productId && typeof target === 'object' && 'fleetId' in target) params.set('productId', opts.productId);
   const qs = params.toString();
-  return request<AsksResponse>(`${fleetBase(target)}/asks${qs ? `?${qs}` : ''}`);
+  return laterGet<AsksResponse>(`${fleetBase(target)}/asks${qs ? `?${qs}` : ''}`);
 }
 
 /** Record an answer — the server writes ticket comment + node like leidang-asks-apply. */

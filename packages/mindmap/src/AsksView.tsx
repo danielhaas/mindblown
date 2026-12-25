@@ -45,6 +45,7 @@ import type { AsksResponse } from './api.js';
 import { Card, Muted } from './DigestView.js';
 import { answerRoute, projectLabel, scopeTarget, useFleetScope } from './fleetScope.js';
 import type { FleetScope } from './fleetScope.js';
+import { questionsHref } from './questions.js';
 import { projectTag } from './FleetTelemetry.js';
 
 /**
@@ -83,13 +84,13 @@ const STATUS_LABEL: Record<string, string> = {
   delegated: 'delegated',
 };
 
-function ref(a: Ask): string {
+export function ref(a: Ask): string {
   // MindBlown's own rows (stalled-<uuid>, step-<uuid>) have no reference worth printing.
   if (a.ticket == null && !a.requirement && isDerivedAsk(a)) return '';
   return a.ticket != null ? `#${a.ticket}` : (a.requirement ?? a.id);
 }
 
-function title(a: Ask): string {
+export function title(a: Ask): string {
   const t = (a.title ?? '').trim();
   const r = ref(a);
   // The ref is shown in front of the title; don't print it twice.
@@ -327,6 +328,13 @@ export function AsksSection() {
         {data.meta?.tick ? ` · tick ${data.meta.tick}` : ''}
         {readOnly ? ' · read-only (role)' : ''}
       </Muted>
+      {!readOnly && groups.questions.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <a href={questionsHref(typeof target === 'string' ? { mapId: target } : target)} data-testid="questions-one-at-a-time" style={{ fontSize: 13, color: '#4f46e5', fontWeight: 600 }}>
+            Answer one at a time →
+          </a>
+        </div>
+      )}
 
       {/* counters double as filters */}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '12px 0 4px' }}>
@@ -398,7 +406,7 @@ export function AsksSection() {
   );
 }
 
-function Chip({ active, subtle, onClick, children }: { active: boolean; subtle?: boolean; onClick: () => void; children: React.ReactNode }) {
+export function Chip({ active, subtle, onClick, children }: { active: boolean; subtle?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       onClick={onClick}
@@ -959,7 +967,7 @@ const NEEDS_BRIEF = 'Needs a brief: ';
  * The question as lead + numbered sub-questions + tail (core questionParts), not one block.
  * A person's step splits by core stepParts — runs numbered, a finding's points bulleted.
  */
-function QuestionText({ ask: a }: { ask: Ask }) {
+export function QuestionText({ ask: a }: { ask: Ask }) {
   const step = isPersonStepAsk(a);
   const s = step ? stepLabel(a.question) : null;
   const { lead, items, tail, ordered } = s ? stepParts(s.text) : { ...questionParts(a.question), ordered: true };
