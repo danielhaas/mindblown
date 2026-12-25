@@ -82,6 +82,15 @@ describe('list_asks: obsolete questions', () => {
   });
 });
 
+describe('list_asks: a re-check asked from Discuss (Questions 6)', () => {
+  it('shows what the check pass should verify, by whom and when', async () => {
+    const items = [row(ask(), { recheck: { question: 'Is the OAuth login live on support1?', requestedBy: 'Dan Haas', requestedAt: '2026-12-25T10:05:00Z' } })];
+    const backend = { listAsks: async () => listResult(items) } as unknown as ToolBackend;
+    const out = await listAsksTool.handler(backend, { mapId: 'm1' } as never);
+    expect(out).toContain('  RE-CHECK ASKED by Dan Haas 2026-12-25 10:05 UTC: Is the OAuth login live on support1? — verify, then recommend_ask');
+  });
+});
+
 describe('answer_ask', () => {
   it('forwards the answer and reports every write', async () => {
     const calls: unknown[][] = [];

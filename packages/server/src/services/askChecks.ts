@@ -3,8 +3,8 @@
  * the fleet's check pass (db/askChecks.ts, written by services/recommendAsk.ts)
  * and the daily AI check's "Probably obsolete" (services/askObsoleteCheck.ts).
  */
-import { askCheckFingerprint, askCheckStale, currentAskCheck, mootFromHint } from '@mindblown/core';
-import type { AskCheck, AskObsoleteHint, AskRow } from '@mindblown/core';
+import { askCheckFingerprint, askCheckStale, currentAskCheck, mootFromHint, openRecheck } from '@mindblown/core';
+import type { AskCheck, AskObsoleteHint, AskRecheck, AskRow } from '@mindblown/core';
 import * as checksDb from '../db/askChecks.js';
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -24,10 +24,22 @@ export async function attachChecks(fleetId: string, rows: AskRow[], hints: Map<s
     console.warn(`[asks] checks unavailable: ${err instanceof Error ? err.message : err}`);
     return new Map<string, AskCheck>();
   });
+  const rechecks = await recheckRequests(fleetId, open).catch((err) => {
+    console.warn(`[asks] re-check requests unavailable: ${err instanceof Error ? err.message : err}`);
+    return new Map<string, AskRecheck>();
+  });
   for (const r of open) {
     const hint = hints.get(checkKey(r));
     r.check = currentAskCheck(written.get(checkKey(r)) ?? null, hint ? mootFromHint(hint, now) : null);
+    // Open until the check pass writes a newer check (the daily AI check is not the check pass).
+    const recheck = openRecheck(rechecks.get(checkKey(r)) ?? null, written.get(checkKey(r))?.checkedAt);
+    if (recheck) r.recheck = recheck;
   }
+}
+
+async function recheckRequests(fleetId: string, rows: AskRow[]): Promise<Map<string, AskRecheck>> {
+  const stored = await checksDb.listAskRechecks(fleetId, [...new Set(rows.map((r) => r.ask.id))]);
+  return new Map(stored.map((c) => [`${c.mapId ?? ''}|${c.askId}`, { question: c.question, requestedBy: c.requestedBy, requestedAt: c.requestedAt.toISOString() }]));
 }
 
 /** The check of one row with this verdict of the daily AI check (null = it has none). */

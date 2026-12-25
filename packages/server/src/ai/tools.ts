@@ -18,7 +18,7 @@ import type { ToolSpec } from '@mindblown/tool-kit';
 import { allTools as sharedTools, specToOpenAiTool } from '@mindblown/tool-kit';
 import { defineTool } from '@mindblown/tool-kit';
 import type { Node as CoreNode } from '@mindblown/core';
-import { SHOWCASE_CHAT_TOOLS } from '@mindblown/core';
+import { DISCUSS_CHAT_TOOLS, SHOWCASE_CHAT_TOOLS } from '@mindblown/core';
 import { createChatBackend } from './backend.js';
 import { consumerOf } from './policy.js';
 import { semanticSearch } from './embeddings.js';
@@ -203,6 +203,19 @@ export function getShowcaseToolSpecs(audience: ToolAudience): ToolSpec[] {
 
 // ── Public surface ────────────────────────────────────────────
 
+/**
+ * Discuss (Questions 6): talking one ask through reads only — the map, the
+ * ticket's PR, the repo, the docs, earlier decisions (core DISCUSS_CHAT_TOOLS).
+ * Its answer is a proposal the person confirms; the route adds that tool.
+ */
+const discussSharedSpecs = sharedTools.filter((s) => DISCUSS_CHAT_TOOLS.includes(s.name)) as ToolSpec[];
+const discussSpecByName = new Map<string, ToolSpec>(discussSharedSpecs.map((s) => [s.name, s]));
+
+export function getDiscussToolSpecs(audience: ToolAudience): ToolSpec[] {
+  const extras = getChatToolSpecs(audience).filter((s) => extraByName.has(s.name) && DISCUSS_CHAT_TOOLS.includes(s.name));
+  return [...discussSharedSpecs, ...extras];
+}
+
 /** Specs available to a given backend + model, after applying the allowlist + extras. */
 export function getChatToolSpecs(audience: ToolAudience): ToolSpec[] {
   const sharedAllowed = sharedChatSpecs.filter((s) => {
@@ -246,8 +259,8 @@ interface ToolContext {
   injector?: Injector;
   /** The provider the result goes to — the map's AI policy is judged against it (repo code). Absent = remote. */
   provider?: ToolAudience;
-  /** 'showcase': the reader's chat — only the read-only SHOWCASE_CHAT_TOOLS run, whatever the model asks for. */
-  surface?: 'showcase';
+  /** 'showcase': the reader's chat — only the read-only SHOWCASE_CHAT_TOOLS run, whatever the model asks for. 'discuss': DISCUSS_CHAT_TOOLS. */
+  surface?: 'showcase' | 'discuss';
 }
 
 /**
@@ -264,6 +277,9 @@ export async function executeTool(
   if (ctx.surface === 'showcase' && !SHOWCASE_CHAT_TOOLS.includes(name)) {
     return `Error: "${name}" is not available here — this chat only reads (${SHOWCASE_CHAT_TOOLS.join(', ')}).`;
   }
+  if (ctx.surface === 'discuss' && !DISCUSS_CHAT_TOOLS.includes(name)) {
+    return `Error: "${name}" is not available here — this chat only reads (${DISCUSS_CHAT_TOOLS.join(', ')}).`;
+  }
   // Chat extras first — they don't use the shared backend.
   const extra = extraByName.get(name);
   if (extra) {
@@ -274,7 +290,7 @@ export async function executeTool(
     }
   }
 
-  const spec = (ctx.surface === 'showcase' ? showcaseSpecByName : sharedSpecByName).get(name);
+  const spec = (ctx.surface === 'showcase' ? showcaseSpecByName : ctx.surface === 'discuss' ? discussSpecByName : sharedSpecByName).get(name);
   if (!spec) return `Error: Unknown tool "${name}"`;
 
   // The model sometimes omits mapId; inject it from the chat context.

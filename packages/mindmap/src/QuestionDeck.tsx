@@ -7,7 +7,9 @@
  *   Yes      takes the recommendation, as shown on the button
  *   Other…   another option, or free text
  *   Later    defers it
- *   Discuss  opens the question's ticket; the question stays open
+ *   Discuss  talks it through with Claude under the card (AskDiscuss.tsx); its
+ *            proposed answer is recorded only on Confirm. A fleet-level
+ *            question (no map) opens its ticket instead
  *
  * Every answer is an answer_ask (POST …/asks/:id/answer) in the viewer's
  * name; the next question slides in once it is recorded. Questions grouped
@@ -20,10 +22,11 @@ import type { Ask, AskAnswerInput } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import { answererName, Chip, QuestionText, ref, rowKey, title } from './AsksView.js';
-import { nodeHref, usePollTick } from './ApprovalsView.js';
+import { usePollTick } from './ApprovalsView.js';
 import { Muted } from './DigestView.js';
 import { formatAge } from './dispatch.js';
 import { loadQuestions, questionsHref } from './questions.js';
+import { AskDiscussion } from './AskDiscuss.js';
 import type { QuestionRow, Questions, QuestionScope } from './questions.js';
 
 /** A new card takes no tap this long: a double tap on Yes must not answer the next question. */
@@ -257,6 +260,7 @@ function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; on
   const [text, setText] = useState('');
   const [milestone, setMilestone] = useState('');
   const [whole, setWhole] = useState(false);
+  const [discussing, setDiscussing] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setArmed(true), ARM_MS);
     return () => clearTimeout(t);
@@ -266,7 +270,8 @@ function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; on
   // Without a recommendation there is nothing to say Yes to: the options are the answer.
   const showOther = otherOpen || !recommendation;
   const options = a.options.length > 0 ? a.options.filter((o) => o !== recommendation) : recommendation ? [] : ['Yes', 'No'];
-  const discuss = a.unblocks.node_id && row.mapId ? nodeHref(row.mapId, a.unblocks.node_id) : a.url;
+  // Without a map there is no AI policy to ask: the ticket is the place to talk.
+  const discussLink = row.mapId ? null : a.url;
 
   async function send(input: AskAnswerInput, said: string) {
     setBusy(true);
@@ -331,6 +336,12 @@ function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; on
         <div style={{ marginTop: 12, fontSize: 13, color: '#64748b' }}>No recommendation yet — pick an answer or write one.</div>
       )}
 
+      {row.recheck && (
+        <div data-testid="question-recheck" style={{ marginTop: 8, fontSize: 13, color: '#1e40af' }}>
+          The fleet's check pass was asked to look again: {row.recheck.question}
+        </div>
+      )}
+
       {error && (
         <div role="alert" style={{ marginTop: 10, fontSize: 13, color: '#b91c1c' }}>
           Not recorded: {error}
@@ -389,12 +400,19 @@ function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; on
             Later
           </button>
         )}
-        {discuss && (
-          <a href={discuss} target="_blank" rel="noreferrer" title="Opens the ticket to talk it over there; the question stays open" style={{ ...big, ...plain, textDecoration: 'none' }}>
+        {row.mapId ? (
+          <button aria-expanded={discussing} data-testid="question-discuss-toggle" disabled={off} style={{ ...big, ...plain }} onClick={() => setDiscussing((v) => !v)}>
             Discuss
-          </a>
+          </button>
+        ) : (
+          discussLink && (
+            <a href={discussLink} target="_blank" rel="noreferrer" title="Opens the ticket to talk it over there; the question stays open" style={{ ...big, ...plain, textDecoration: 'none' }}>
+              Discuss
+            </a>
+          )
         )}
       </div>
+      {discussing && row.mapId && <AskDiscussion mapId={row.mapId} askId={a.id} by={by} busy={busy} onConfirm={(input, said) => void send(input, said)} />}
     </section>
   );
 }

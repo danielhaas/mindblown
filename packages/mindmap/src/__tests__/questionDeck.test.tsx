@@ -15,12 +15,14 @@ vi.mock('../api.js', async (importOriginal) => ({
   listFleets: vi.fn(),
   answerAsk: vi.fn(),
   answerFleetAsk: vi.fn(),
+  discussAsk: vi.fn(),
 }));
 
 import * as api from '../api.js';
 import { QuestionsBadge, QuestionsPage } from '../QuestionDeck.js';
 import { questionsHref, questionsPageScope } from '../questions.js';
 import { useMindmapStore } from '../store.js';
+import { withoutGaps } from '../AskDiscuss.js';
 import { ASK, MAP_ID } from './needsYouFixtures.js';
 
 const m = vi.mocked(api);
@@ -171,6 +173,83 @@ describe('QuestionsPage', () => {
     expect((await card()).textContent).toContain('What about mine?');
     expect(screen.getByTestId('question-progress').textContent).toBe('1 of 1');
     expect(screen.queryByRole('button', { name: 'Later' })).toBeNull();
+  });
+});
+
+describe('Discuss (Questions 6)', () => {
+  async function* events(list: api.DiscussEvent[]) {
+    for (const e of list) yield e;
+  }
+
+  it('talks it through under the card; only Confirm records the proposed answer, in the viewer\'s name', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a'), ask('b')]));
+    m.discussAsk
+      .mockImplementationOnce(() => events([{ type: 'delta', content: 'The check says CSV: the importer only reads CSV.' }, { type: 'done' }]))
+      .mockImplementationOnce(() =>
+        events([
+          { type: 'tool_call', id: 't1', name: 'search_repo', args: { query: 'xlsx' } },
+          { type: 'tool_result', id: 't1', name: 'search_repo', result: 'no match' },
+          { type: 'delta', content: 'No XLSX reader in the repo — CSV it is.' },
+          { type: 'proposal', proposal: { action: 'answered', decision: 'CSV — XLSX later', next: null, why: 'Only CSV is read today.' } },
+          { type: 'done' },
+        ]),
+      );
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(await ready('Discuss'));
+    const panel = await screen.findByTestId('question-discuss');
+    await waitFor(() => expect(panel.textContent).toContain('the importer only reads CSV'));
+    expect(m.discussAsk).toHaveBeenCalledWith(MAP_ID, 'a', [], expect.anything());
+
+    fireEvent.change(screen.getByLabelText('Your message'), { target: { value: 'Are you sure? We want XLSX too' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    const proposal = await screen.findByTestId('discuss-proposal');
+    expect(proposal.textContent).toContain('CSV — XLSX later');
+    expect(proposal.textContent).toContain('Only CSV is read today.');
+    expect(panel.textContent).toContain('Looked at the repo “xlsx”');
+    // The second turn carries the whole conversation, opening and tool results included.
+    const sent = m.discussAsk.mock.calls[1][2];
+    expect(sent.map((t) => t.role)).toEqual(['user', 'assistant', 'user']);
+    expect(sent[2].content).toBe('Are you sure? We want XLSX too');
+    expect(m.answerAsk).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(m.answerAsk).toHaveBeenCalledWith(MAP_ID, 'a', { action: 'answered', decision: 'CSV — XLSX later', by: 'Rita' }));
+    await waitFor(() => expect(screen.getByTestId('question-card').textContent).toContain('What about b?'));
+    expect(screen.getByTestId('question-last').textContent).toContain('CSV — XLSX later');
+  });
+
+  it('Not yet keeps talking; a re-check request is said; an error shows', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a')]));
+    m.discussAsk.mockImplementationOnce(() =>
+      events([
+        { type: 'recheck', recheck: { question: 'Is OAuth live on support1?', requestedBy: 'Rita', requestedAt: ASK.pushedAt } },
+        { type: 'proposal', proposal: { action: 'later', decision: null, next: null, why: 'Wait for the check.' } },
+        { type: 'error', message: 'Claude is out' },
+      ]),
+    );
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(await ready('Discuss'));
+    expect((await screen.findByTestId('discuss-recheck')).textContent).toContain('Is OAuth live on support1?');
+    expect((await screen.findByRole('alert')).textContent).toContain('Claude is out');
+    fireEvent.click(screen.getByRole('button', { name: 'Not yet' }));
+    expect(screen.queryByTestId('discuss-proposal')).toBeNull();
+    expect(m.answerAsk).not.toHaveBeenCalled();
+  });
+
+  it('a re-check asked earlier shows on the card', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a', { recheck: { question: 'Is OAuth live?', requestedBy: 'Dan', requestedAt: ASK.pushedAt } })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect((await screen.findByTestId('question-recheck')).textContent).toContain('Is OAuth live?');
+  });
+
+  it('a failed turn leaves no gap: the person\'s messages are joined', () => {
+    expect(
+      withoutGaps([
+        { role: 'user', content: 'a' },
+        { role: 'assistant', content: '', toolCalls: [] },
+        { role: 'user', content: 'b' },
+      ]),
+    ).toEqual([{ role: 'user', content: 'a\n\nb' }]);
   });
 });
 

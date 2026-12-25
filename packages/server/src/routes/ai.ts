@@ -36,7 +36,7 @@ import { guardMapIdInPayload } from '../lib/mapAccess.js';
 import * as versionDb from '../db/versions.js';
 import { resolveProvider, providerStatus } from '../ai/providers/index.js';
 import { withProviderFallback } from '../ai/providers/fallback.js';
-import { MAX_STEPS, newChatRun, openChatStream, runChatSteps } from '../ai/chatRun.js';
+import { MAX_STEPS, newChatRun, openChatStream, priorMessages, runChatSteps } from '../ai/chatRun.js';
 import {
   MAX_PLAN_QUESTIONS,
   PLAN_QUESTIONS_SYSTEM_PROMPT,
@@ -55,7 +55,7 @@ import {
   getMapAiPolicy,
   resolveProviderForMap,
 } from '../ai/policy.js';
-import type { ChatProvider, NormalizedMessage, NormalizedToolCall } from '../ai/providers/types.js';
+import type { ChatProvider } from '../ai/providers/types.js';
 import { semanticSearch, backfillMapEmbeddings, scheduleEmbedNode } from '../ai/embeddings.js';
 import { hiddenSpamIds } from '../services/proposalSpam.js';
 import * as nodeDb from '../db/nodes.js';
@@ -781,31 +781,7 @@ Rules:
       // Round-trip prior turns' tool calls + results so the model can see
       // what it actually did — without these blocks it second-guesses its
       // own prose and re-executes completed actions.
-      const messages: NormalizedMessage[] = [];
-      for (let mIdx = 0; mIdx < body.messages.length; mIdx++) {
-        const m = body.messages[mIdx];
-        if (m.role !== 'assistant') {
-          messages.push({ role: 'user' as const, content: m.content });
-          continue;
-        }
-        // Drop tool calls without results — Anthropic rejects an unmatched tool_use block.
-        const completed = (m.toolCalls ?? []).filter((tc) => tc.result !== undefined);
-        const toolCalls: NormalizedToolCall[] = completed.map((tc, i) => ({
-          id: tc.id ?? `prior-${mIdx}-${i}`,
-          name: tc.name,
-          args: tc.args ?? {},
-        }));
-        messages.push({ role: 'assistant' as const, content: m.content, toolCalls });
-        for (let i = 0; i < completed.length; i++) {
-          const tc = completed[i];
-          messages.push({
-            role: 'tool' as const,
-            toolCallId: toolCalls[i].id,
-            toolName: tc.name,
-            content: typeof tc.result === 'string' ? tc.result : JSON.stringify(tc.result),
-          });
-        }
-      }
+      const messages = priorMessages(body.messages);
 
       // A draft is shown to the person before it is written (#709): an accept in
       // the same request as the intake call that drafted it is refused here,

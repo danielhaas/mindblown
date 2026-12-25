@@ -950,6 +950,22 @@ export const askChecks = pgTable(
   (t) => [unique('ask_checks_fleet_ask_map_uq').on(t.fleetId, t.askId, t.mapId).nullsNotDistinct()],
 );
 
+// The fleet's check pass asked to look at an open ask again (Questions 6,
+// Discuss): what to verify, by whom, when. Open while no check newer than
+// it is written (core openRecheck). The newest request replaces the one before.
+export const askRechecks = pgTable(
+  'ask_rechecks',
+  {
+    fleetId: uuid('fleet_id').notNull().references(() => fleets.id, { onDelete: 'cascade' }),
+    mapId: uuid('map_id').references(() => maps.id, { onDelete: 'cascade' }),
+    askId: text('ask_id').notNull(),
+    question: text('question').notNull(),
+    requestedBy: text('requested_by').notNull(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [unique('ask_rechecks_fleet_ask_map_uq').on(t.fleetId, t.askId, t.mapId).nullsNotDistinct()],
+);
+
 // Who an ask is routed to (Onboarding 3/6): one map member (view access
 // included) or anyone on the map. Apart from `asks` because a push rewrites
 // those rows and an open derived ask (services/derivedAsks.ts) has none.

@@ -13,6 +13,9 @@
  *   DELETE /api/maps/:id/asks/:askId/route  — back to the owner (edit)
  *   PUT  /api/maps/:id/asks/:askId/check    — what a check found: { recommendation | moot: true, reason, evidence[], checkedAt, checkedBy } (edit)
  *   DELETE /api/maps/:id/asks/:askId/check  — take it back (edit)
+ *   POST /api/maps/:id/asks/:askId/discuss  — Discuss (Questions 6): { messages } → SSE chat about this ask; whoever may
+ *                                             answer it. Ends in a `proposal` the card sends to …/answer on the person's
+ *                                             confirm — this route never answers (services/askDiscuss.ts)
  *
  *   PUT  /api/fleets/:id/asks               — a fleet-wide collector's push (items carry map_id)
  *   GET  /api/fleets/:id/asks               — the fleet's inbox, every map the reader can view (?productId= — only that product's maps, Products 3/7)
@@ -41,6 +44,7 @@ import * as permDb from '../db/permissions.js';
 import { alreadyResolvedAnswer, answerAsk, AskAlreadyResolvedError, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from '../services/asks.js';
 import { fleetCheckBlockers, fleetInbox, mapInbox, resolveFleetAnswer } from '../services/asksInbox.js';
 import { clearAskCheck, mapCheckKey, recommendAsk, resolveFleetCheck } from '../services/recommendAsk.js';
+import { parseDiscussTurns, prepareDiscussion, streamDiscussion } from '../services/askDiscuss.js';
 import { authorizeTickPush } from '../services/fleetTelemetry.js';
 import { syncNodeToGitHub } from './nodes.js';
 import { broadcast } from '../ws.js';
@@ -256,6 +260,17 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
   app.delete<{ Params: { id: string; askId: string }; Querystring: { mapId?: string } }>('/api/fleets/:id/asks/:askId/check', async (req, reply) => {
     if (!req.userId) return unauthorized(reply);
     return sendCheckCleared(reply, await resolveFleetCheck(req.userId, req.params.id, req.params.askId, req.query.mapId));
+  });
+
+  // ── Discuss (Questions 6) ───────────────────────────────────────
+
+  app.post<{ Params: { id: string; askId: string }; Body: { messages?: unknown } }>('/api/maps/:id/asks/:askId/discuss', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const turns = parseDiscussTurns(req.body?.messages);
+    if (typeof turns === 'string') return fail(reply, 400, 'VALIDATION_ERROR', turns);
+    const prepared = await prepareDiscussion(req.userId, req.params.id, req.params.askId);
+    if ('status' in prepared) return fail(reply, prepared.status, prepared.code, prepared.message);
+    await streamDiscussion(reply, req.userId, prepared, turns);
   });
 
   app.post<{ Params: { id: string }; Body: { askIds?: unknown } }>('/api/maps/:id/asks/worker-ack', async (req, reply) => {

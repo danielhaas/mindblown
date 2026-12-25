@@ -224,3 +224,43 @@ export async function runChatSteps(run: ChatRun, o: ChatRunOptions): Promise<voi
     if (stream.gone()) return;
   }
 }
+
+/** A turn of the conversation as the panel sends it back: its tool calls with their results. */
+export interface PriorTurn {
+  role: string;
+  content: string;
+  toolCalls?: Array<{ id?: string; name: string; args?: Record<string, unknown>; result?: unknown }>;
+}
+
+/**
+ * The earlier turns for the provider, tool calls and results included, so
+ * the model sees what it already did and does not do it again. A call
+ * without a result is dropped — Anthropic rejects an unmatched tool_use.
+ */
+export function priorMessages(turns: PriorTurn[]): NormalizedMessage[] {
+  const messages: NormalizedMessage[] = [];
+  for (let mIdx = 0; mIdx < turns.length; mIdx++) {
+    const m = turns[mIdx];
+    if (m.role !== 'assistant') {
+      messages.push({ role: 'user' as const, content: m.content });
+      continue;
+    }
+    const completed = (m.toolCalls ?? []).filter((tc) => tc.result !== undefined);
+    const toolCalls: NormalizedToolCall[] = completed.map((tc, i) => ({
+      id: tc.id ?? `prior-${mIdx}-${i}`,
+      name: tc.name,
+      args: tc.args ?? {},
+    }));
+    messages.push({ role: 'assistant' as const, content: m.content, toolCalls });
+    for (let i = 0; i < completed.length; i++) {
+      const tc = completed[i];
+      messages.push({
+        role: 'tool' as const,
+        toolCallId: toolCalls[i].id,
+        toolName: tc.name,
+        content: typeof tc.result === 'string' ? tc.result : JSON.stringify(tc.result),
+      });
+    }
+  }
+  return messages;
+}
