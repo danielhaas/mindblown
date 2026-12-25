@@ -15,6 +15,7 @@
 
 import type { AskRouteView } from './askRouting.js';
 import type { AskCheck } from './askCheck.js';
+import type { Node, StatusDef } from './types.js';
 
 export const ASK_ANSWERERS = ['Dan', 'Rita', 'Susi', 'Dana', 'Thomas', 'Kunde'] as const;
 export type AskAnswerer = (typeof ASK_ANSWERERS)[number];
@@ -55,6 +56,13 @@ export interface Ask {
   /** Every wording the collector folded into this record, by source (the «Mehr» view). */
   questions?: { source: string; author: string | null; text: string }[];
   options: string[];
+  /**
+   * What choosing an option does to the ticket, by option text: `done`
+   * closes it ("I'll test it myself, close"), `mine` keeps it a person's,
+   * `fleet` hands it back. An option not listed here is `fleet`. The asker
+   * says it; MindBlown never reads it out of the wording.
+   */
+  option_next?: Record<string, StepFollowUp>;
   answerer: AskAnswerer | string;
   answerers?: string[];
   hint: AskHint | string;
@@ -113,9 +121,11 @@ export interface AskAnswerInput {
   noRequeue?: boolean;
   delegateTo?: string;
   /**
-   * A step row's free-text answer is a decision (#619); this is what
-   * happens to the ticket after it: `fleet` (default) hands it back,
-   * `done` closes it, `mine` keeps the step with the text as its next step.
+   * What happens to the ticket after the answer: `fleet` hands it back,
+   * `done` closes it, `mine` keeps it a person's (on a step row the text
+   * is its new next step). On a step row it applies to a free-text decision
+   * (#619, default `fleet`); on a collector's ask or a blocker question it
+   * overrides noRequeue and the chosen option's own `option_next`.
    */
   next?: StepFollowUp;
   /**
@@ -125,8 +135,13 @@ export interface AskAnswerInput {
   replacedBy?: string;
 }
 
-/** What a decision on a step row does to the ticket — see AskAnswerInput.next. */
-export type StepFollowUp = 'fleet' | 'done' | 'mine';
+/** What an answer does to the ticket — see AskAnswerInput.next. */
+export const STEP_FOLLOW_UPS = ['fleet', 'done', 'mine'] as const;
+export type StepFollowUp = (typeof STEP_FOLLOW_UPS)[number];
+
+export function isStepFollowUp(v: unknown): v is StepFollowUp {
+  return (STEP_FOLLOW_UPS as readonly unknown[]).includes(v);
+}
 
 /** One planned or executed write, as the ledger records it. */
 export interface AskWrite {
@@ -183,6 +198,13 @@ function strList(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
 }
 
+/** The follow-ups of offered options; entries for other texts or with an unknown value are dropped, null when none is left. */
+export function parseOptionNext(raw: unknown, options: readonly string[]): Record<string, StepFollowUp> | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const kept = Object.entries(raw).filter((e): e is [string, StepFollowUp] => options.includes(e[0]) && isStepFollowUp(e[1]));
+  return kept.length > 0 ? Object.fromEntries(kept) : null;
+}
+
 /** Minimal shape check on one collector item; returns null when it is not one. */
 export function parseAsk(raw: unknown): Ask | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -191,6 +213,7 @@ export function parseAsk(raw: unknown): Ask | null {
   if (typeof o.question !== 'string') return null;
   const u = (o.unblocks && typeof o.unblocks === 'object' ? o.unblocks : {}) as Record<string, unknown>;
   const ticket = typeof o.ticket === 'number' && Number.isInteger(o.ticket) ? o.ticket : null;
+  const optionNext = parseOptionNext(o.option_next, strList(o.options));
   return {
     id: o.id,
     ticket,
@@ -206,6 +229,7 @@ export function parseAsk(raw: unknown): Ask | null {
     question: o.question,
     question_author: str(o.question_author),
     options: strList(o.options),
+    ...(optionNext ? { option_next: optionNext } : {}),
     answerer: str(o.answerer) ?? 'Dan',
     answerers: strList(o.answerers),
     hint: str(o.hint) ?? 'decision',
@@ -281,6 +305,43 @@ export function splitOptionAnswer(decision: string, options: readonly string[]):
     if (sep) return { option, rest: after.slice(sep[0].length).trim() };
   }
   return null;
+}
+
+/**
+ * What an answer to a collector's ask or a blocker question does to the
+ * ticket: `next` when the answer says it, else `stay` for noRequeue, else
+ * what the chosen option carries, else `fleet` — back to the queue.
+ */
+export function answerFollowUp(
+  ask: Partial<Pick<Ask, 'options' | 'option_next'>>,
+  input: Pick<AskAnswerInput, 'decision' | 'next' | 'noRequeue'>,
+): StepFollowUp | 'stay' {
+  if (isStepFollowUp(input.next)) return input.next;
+  if (input.noRequeue) return 'stay';
+  const hit = splitOptionAnswer(input.decision ?? '', ask.options ?? []);
+  const own = hit ? ask.option_next?.[hit.option] : undefined;
+  return isStepFollowUp(own) ? own : 'fleet';
+}
+
+/** The node fields a `done` or `mine` follow-up writes, on top of the blocker coming off. */
+export interface FollowUpPatch {
+  status?: string;
+  percentComplete?: number;
+  tagsAppend?: string[];
+  claimedBySession?: null;
+}
+
+/**
+ * done: the workflow's done status, a leaf at 100 %. mine: tagged
+ * needs-human and the claim released — the status alone would not hold the
+ * ticket back, a question's node is often still in todo.
+ */
+export function followUpPatch(node: Pick<Node, 'childrenIds'>, workflow: StatusDef[], next: 'done' | 'mine'): FollowUpPatch {
+  if (next === 'mine') return { tagsAppend: ['needs-human'], claimedBySession: null };
+  return {
+    status: workflow.find((s) => s.category === 'done')?.id ?? 'done',
+    ...((node.childrenIds?.length ?? 0) === 0 ? { percentComplete: 100 } : {}),
+  };
 }
 
 /** `Obsolete — Dan, 2026-12-10` — what an obsolete answer writes where a decision would go. */
@@ -375,7 +436,13 @@ export interface AskWritePlan {
   /** Comment to post on the ticket, when it has one and the question is not moot. */
   github: { ticket: number; body: string; milestone: string | null } | null;
   /** Node update, when the question hangs on a node. */
-  node: { nodeId: string; requeue: boolean; why: string } | null;
+  node: {
+    nodeId: string;
+    requeue: boolean;
+    why: string;
+    /** The answer ends the fleet's part instead (followUpPatch): closed, or a person's. */
+    next?: 'done' | 'mine';
+  } | null;
   /** A PROMPT-BLOCKED worker still has to receive the answer (claudia side). */
   worker: { worker: string } | null;
   /** Nothing is written and why (moot, later, delegate). */
@@ -387,7 +454,9 @@ export interface AskWritePlan {
  *   moot        → nothing (the PR behind the worker's dialog is merged/closed)
  *   ticket      → gh comment (+ milestone/label edit when NEEDS-VERSION and a milestone came)
  *   node        → decision into description, blockedReason null, tag off; status → todo
- *                 unless done, claimed, or --no-requeue
+ *                 unless done, claimed, or --no-requeue; an option that
+ *                 closes the ticket or keeps it a person's (option_next)
+ *                 does that instead and never requeues
  *   worker      → note for the fleet, delivered claudia-side
  * `later` and `delegate` are ledger-only. `obsolete` writes like an answer
  * with «Obsolete — by, date» as the line, but never requeues (status stays,
@@ -422,9 +491,14 @@ export function planAskWrites(ask: Ask, input: AskAnswerInput, node: AskNodeStat
   } else if (nid) {
     const st = node?.status ?? ask.unblocks.node_status;
     const claimed = node ? node.claimedBySession : ask.unblocks.claimed_by;
+    const next = answerFollowUp(ask, input);
     if (node?.isDone || st === 'done' || st === 'cancelled') {
       plan.node = { nodeId: nid, requeue: false, why: `node is ${st} — finished work is never reopened` };
-    } else if (input.noRequeue) {
+    } else if (next === 'done') {
+      plan.node = { nodeId: nid, requeue: false, next, why: 'closed: status → done (the linked issue closes via sync)' };
+    } else if (next === 'mine') {
+      plan.node = { nodeId: nid, requeue: false, next, why: "stays a person's: tagged needs-human, status stays" };
+    } else if (next === 'stay') {
       plan.node = { nodeId: nid, requeue: false, why: 'no requeue: answer recorded, status stays' };
     } else if (claimed) {
       plan.node = { nodeId: nid, requeue: false, why: `claimed by ${claimed}: status stays (the claim owner carries on)` };

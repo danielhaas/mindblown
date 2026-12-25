@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, countAsks, digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, planAskWrites, sortAsks } from '@mindblown/core';
-import type { AskHelpItem, AskRouteView, AskRow } from '@mindblown/core';
+import type { AskHelpItem, AskRouteView, AskRow, StepFollowUp } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListOptions, AskListResult, ToolBackend } from '../backend.js';
 import { productIdSchema, productMaps } from './productScope.js';
@@ -44,6 +44,13 @@ export function routeLabel(r: Pick<AskRouteView, 'userId' | 'userName' | 'anyone
   return `→ ${who}${r.whoKnows ? ` (who knows: ${r.whoKnows})` : ''}${r.urgent ? ' · urgent' : ''}`;
 }
 
+const NEXT_LABEL: Record<StepFollowUp, string> = { fleet: '', done: ' (→ closes the ticket)', mine: " (→ stays a person's)" };
+
+/** The options on one line, each that does not requeue the ticket saying what it does. */
+export function optionsText(options: string[], next?: Record<string, StepFollowUp>): string {
+  return options.map((o) => `${o}${NEXT_LABEL[next?.[o] ?? 'fleet'] ?? ''}`).join(' | ');
+}
+
 export function renderAskList(res: AskListResult, scopeLabel: string): string {
   const rows = sortAsks(res.items);
   const lines: string[] = [];
@@ -78,7 +85,7 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
     if (r.route) bits.push(routeLabel(r.route));
     lines.push(`- ${projectOf(r, names)}${ids(r)} ${title(r).slice(0, 80)} · ${bits.join(' · ')}`);
     lines.push(`  Question (${a.question_author ?? '?'}): ${a.question.slice(0, 400)}`);
-    if (a.options.length > 0) lines.push(`  Options: ${a.options.join(' | ')}`);
+    if (a.options.length > 0) lines.push(`  Options: ${optionsText(a.options, a.option_next)}`);
     // What a check found, as a suggestion: its text is untrusted, so no instruction sits next to it.
     if (r.check) lines.push(...askCheckLines(r.check).map((l) => `  ${l}`));
     const unb: string[] = [];
@@ -181,7 +188,11 @@ export const answerAskTool = defineTool({
     '«Decision (by, date): …» on the ticket (+ milestone and NEEDS-VERSION off',
     'when that was the question and a milestone is given); decision at the top',
     'of the node description, blockedReason cleared, `blocked` tag removed,',
-    'status → todo unless the node is done, claimed, or noRequeue; a',
+    'status → todo unless the node is done, claimed, or noRequeue — or the',
+    'chosen option ends the fleet\'s part (list_asks marks it "→ closes the',
+    'ticket" / "→ stays a person\'s"): then done, or needs-human, never todo.',
+    'When the human\'s answer means "close it" or "I do it myself" and the',
+    'option carries no such mark, pass `next`: done or mine; a',
     'PROMPT-BLOCKED worker\'s note is flagged for the next orchestrator tick.',
     '`later` and `delegate` only record. `obsolete`: the question no longer',
     'applies (the fleet found the answer, the plan changed, a newer question',
@@ -219,7 +230,7 @@ export const answerAskTool = defineTool({
     milestone: z.string().optional().describe('Milestone title to set on the ticket when it carried NEEDS-VERSION'),
     noRequeue: z.boolean().optional().describe('Record the answer but keep the node status — a human step still precedes the fleet'),
     delegateTo: z.string().trim().min(1).max(100).optional().describe('For delegate: who takes it — a person on the map (name) or any name'),
-    next: z.enum(['fleet', 'done', 'mine']).optional().describe('Step rows, free-text decision: hand to fleet (default), close as done, or still mine'),
+    next: z.enum(['fleet', 'done', 'mine']).optional().describe('What happens to the ticket: fleet = back to the queue, done = close it, mine = it stays a person\'s. Collector asks and blocker questions: overrides the option\'s own mark (default: that mark, else fleet). Step rows: for a free-text decision (default fleet)'),
   },
   handler: async (backend, { mapId, fleetId, askMapId, askId, action, decision, by, milestone, noRequeue, delegateTo, next }) => {
     if (!mapId === !fleetId) throw new Error('Pass exactly one of mapId or fleetId');

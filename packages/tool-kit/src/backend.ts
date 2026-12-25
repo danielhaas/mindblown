@@ -300,6 +300,8 @@ export interface FlagBlockerInput {
   reason: string;
   answerer?: string;
   options?: string[];
+  /** What choosing an option does to the ticket, by option text; not listed = back to the fleet. */
+  optionNext?: Record<string, 'fleet' | 'done' | 'mine'>;
   recheckDays?: number;
   waitsOn?: string;
 }

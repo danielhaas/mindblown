@@ -10,7 +10,7 @@ import { scheduleEmbedNode } from '../ai/embeddings.js';
 import { updateGitHubIssue, getGitHubIssue } from '@mindblown/integrations';
 import { getGitHubContextForMap } from './integrations.js';
 import type { ExternalLink, DependencyType, FlagBlockerKind, Node as CoreNode } from '@mindblown/core';
-import { FLAG_BLOCKER_KINDS, isForgeLink, userReporter } from '@mindblown/core';
+import { FLAG_BLOCKER_KINDS, isForgeLink, isStepFollowUp, userReporter } from '@mindblown/core';
 
 // ── Auto-link helper (#58) ──────────────────────────────────────
 // Titles that begin with `#NNNN` are almost always referencing an existing
@@ -1114,6 +1114,12 @@ export function parseFlagBlockerBody(body: unknown): FlagBlockerInput | { error:
   if (b.options != null) {
     if (!Array.isArray(b.options) || b.options.some((o) => typeof o !== 'string')) return { error: 'options must be an array of strings' };
     out.options = b.options as string[];
+  }
+  if (b.optionNext != null) {
+    if (typeof b.optionNext !== 'object' || Array.isArray(b.optionNext) || !Object.values(b.optionNext).every(isStepFollowUp)) {
+      return { error: 'optionNext must map an option to fleet, done or mine' };
+    }
+    out.optionNext = b.optionNext as FlagBlockerInput['optionNext'];
   }
   if (b.recheckDays != null) {
     if (typeof b.recheckDays !== 'number' || !Number.isFinite(b.recheckDays) || b.recheckDays < 0) return { error: 'recheckDays must be a number ≥ 0' };
