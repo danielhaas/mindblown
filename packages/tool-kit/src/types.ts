@@ -103,6 +103,7 @@ export interface NodeWithComputed {
     kind: 'question' | 'external';
     answerer?: string | null;
     options?: string[];
+    optionNext?: Record<string, 'fleet' | 'done' | 'mine'>;
     recheckAt?: string | null;
     auto?: boolean;
   } | null;

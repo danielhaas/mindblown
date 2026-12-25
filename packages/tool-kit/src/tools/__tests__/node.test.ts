@@ -1524,6 +1524,17 @@ describe('flag_blocker tool', () => {
     expect(out).toContain('Stripe | Adyen');
   });
 
+  it('question: passes what an option does to the ticket (optionNext)', async () => {
+    const rec = makeRecordingBackend();
+    const optionNext = { 'I test it myself, close': 'done' };
+    await flagBlockerTool.handler(rec.backend, {
+      mapId: 'm1', nodeId: 'leaf', reason: 'Who tests it?', kind: 'question', options: ['I test it myself, close', 'Fleet can do it'], optionNext,
+    } as never);
+    expect(rec.lastFlag?.input).toMatchObject({ optionNext });
+    expect(flagBlockerTool.schema.optionNext.safeParse(optionNext).success).toBe(true);
+    expect(flagBlockerTool.schema.optionNext.safeParse({ x: 'close' }).success).toBe(false);
+  });
+
   it('question under a parked branch: held, with the un-park call — not a promise of an ask (#701)', async () => {
     const rec = makeRecordingBackend();
     const backend = {

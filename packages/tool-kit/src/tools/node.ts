@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { defineTool } from '../spec.js';
 import { misfiledHint } from '@mindblown/core';
 import { formatApproval, formatClaim, formatReporter } from '../formatters.js';
+import { optionsText } from './asks.js';
 
 /** An ETA given as minutes from now, as the ISO timestamp the server stores. */
 export function etaFromMinutes(minutes: number, now: Date = new Date()): string {
@@ -489,7 +490,7 @@ export const flagBlockerTool = defineTool({
   name: 'flag_blocker',
   description:
     'Mark a node as blocked and route the blocker to whoever can lift it — every blocker reaches a person or resolves itself. Pick a `kind`: ' +
-    '"question" — a decision someone has to make: the reason becomes an ask on the Questions card (answerer default the map owner; pass `options` to offer answers); answering it (answer_ask) writes the decision into the description, clears the blocker and requeues the ticket. ' +
+    '"question" — a decision someone has to make: the reason becomes an ask on the Questions card (answerer default the map owner; pass `options` to offer answers); answering it (answer_ask) writes the decision into the description, clears the blocker and requeues the ticket — unless the chosen option says otherwise: give every option that ends the fleet\'s work an `optionNext` ("I\'ll test it myself, close" → done). ' +
     '"person-step" — something only a person can do (a phone check, a store upload, a key): no blocker; the node is tagged needs-human and the reason becomes "Next step (a person)" on Your steps. ' +
     '"external" — waiting on a party outside (vendor, client, another team): the blocker stays with a re-check date (`recheckDays`, default 7); on that date the owner is asked "Still waiting?" again. ' +
     '"waits-on" — waiting on another ticket: adds a dependency on it (`waitsOn`: its node id or the #number of its issue / PR; default the one the reason names) and sets NO blocker — it clears itself when that ticket is done. ' +
@@ -510,16 +511,21 @@ export const flagBlockerTool = defineTool({
       .describe('Where the blocker goes: question → an ask on the Questions card; person-step → needs-human, the reason as the next step; external → re-checked on a date; waits-on → a dependency, no blocker. Omit only when you cannot tell — it is classified after an hour.'),
     answerer: z.string().optional().describe('question: who answers (a first name, e.g. "Dan"). Default: the map owner.'),
     options: z.array(z.string()).optional().describe('question: the answers to offer (short, up to five), e.g. ["Stripe", "Adyen"].'),
+    optionNext: z
+      .record(z.enum(['fleet', 'done', 'mine']))
+      .optional()
+      .describe('question: what choosing an option does to the ticket, keyed by the exact option text — done = close it, mine = it stays a person\'s (needs-human), fleet = back to the queue (default for options not listed). E.g. {"I\'ll test it myself, close": "done"}.'),
     recheckDays: z.number().min(0).optional().describe('external: days until the owner is asked again whether the wait is over. Default 7.'),
     waitsOn: z.string().optional().describe('waits-on: the ticket it waits on — its node id, or "#12" / "owner/repo#12" of its linked issue or PR. Default: the open ticket the reason names.'),
   },
-  handler: async (backend, { mapId, nodeId, reason, kind, answerer, options, recheckDays, waitsOn }) => {
+  handler: async (backend, { mapId, nodeId, reason, kind, answerer, options, optionNext, recheckDays, waitsOn }) => {
     if (kind !== 'waits-on' && !reason.trim()) throw new Error('reason must not be empty');
     const r = await backend.flagBlocker(mapId, nodeId, {
       reason,
       ...(kind ? { kind } : {}),
       ...(answerer ? { answerer } : {}),
       ...(options?.length ? { options } : {}),
+      ...(optionNext ? { optionNext } : {}),
       ...(recheckDays !== undefined ? { recheckDays } : {}),
       ...(waitsOn ? { waitsOn } : {}),
     });
@@ -528,7 +534,7 @@ export const flagBlockerTool = defineTool({
     let done: string;
     switch (r.kind) {
       case 'question':
-        done = `Flagged ${nodeId} as blocked on a question: "${reason}" — ${held ? 'held off' : 'asked on'} the Questions card (answerer: ${node.blockerInfo?.answerer ?? 'the map owner'}${node.blockerInfo?.options?.length ? `; options: ${node.blockerInfo.options.join(' | ')}` : ''}).`;
+        done = `Flagged ${nodeId} as blocked on a question: "${reason}" — ${held ? 'held off' : 'asked on'} the Questions card (answerer: ${node.blockerInfo?.answerer ?? 'the map owner'}${node.blockerInfo?.options?.length ? `; options: ${optionsText(node.blockerInfo.options, node.blockerInfo.optionNext)}` : ''}).`;
         break;
       case 'person-step':
         done = `Tagged ${nodeId} needs-human — "Next step (a person): ${reason}" ${held ? 'goes' : 'is'} on Your steps. No blocker set; the fleet leaves it until a person does the step.`;

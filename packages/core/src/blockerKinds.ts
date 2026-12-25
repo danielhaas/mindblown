@@ -282,6 +282,7 @@ export function buildQuestionAsk(node: BlockerNode, mapId: string, defaultAnswer
     sources: ['mindblown-question'],
     question: (node.blockedReason ?? '').trim() || '(no question given)',
     options: [...(info?.options ?? [])],
+    ...(info?.optionNext ? { option_next: info.optionNext } : {}),
     answerer: info?.answerer?.trim() || defaultAnswerer,
   };
 }

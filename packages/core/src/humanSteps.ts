@@ -11,7 +11,7 @@
  * Like stalled asks (stalled.ts) they are derived on read, never stored
  * while open: the tag is the truth, and answering changes the tag.
  */
-import { questionParts, splitOptionAnswer, type Ask, type QuestionParts, type StepFollowUp } from './asks.js';
+import { answerFollowUp, questionParts, splitOptionAnswer, type Ask, type QuestionParts, type StepFollowUp } from './asks.js';
 import { dispatchSkipTag, fleetFixAction, holdTagPerson, WORKER_WAIT_NOTE } from './dispatch.js';
 import { proseMirrorToPlainText } from './richtext.js';
 import { isForgeLink, type ExternalLink } from './types.js';
@@ -488,7 +488,7 @@ export function briefAnswerAction(decision: string): BriefAnswer {
  * collector's rows preview through planAskWrites instead.
  */
 export function derivedAnswerPreview(
-  a: Pick<Ask, 'id'> & Partial<Pick<Ask, 'question' | 'unblocks'>>,
+  a: Pick<Ask, 'id'> & Partial<Pick<Ask, 'question' | 'unblocks' | 'options' | 'option_next'>>,
   decision: string,
   next: StepFollowUp = 'fleet',
 ): string[] | null {
@@ -553,7 +553,14 @@ export function derivedAnswerPreview(
     }
   }
   if (questionAskNodeId(a.id)) {
-    return [`Node: "Decision (…): ${d || '…'}" at the top of the description, blocker cleared, back to the queue unless done or claimed`];
+    const follow = answerFollowUp(a, { decision: d });
+    const then =
+      follow === 'done'
+        ? 'done, 100 % (the linked issue closes via sync)'
+        : follow === 'mine'
+          ? "tagged needs-human — it stays a person's"
+          : 'back to the queue unless done or claimed';
+    return [`Node: "Decision (…): ${d || '…'}" at the top of the description, blocker cleared, ${then}`];
   }
   if (externalAskNodeId(a.id)) {
     switch (externalAnswerAction(d)) {
