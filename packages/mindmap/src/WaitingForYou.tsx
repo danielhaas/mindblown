@@ -119,7 +119,7 @@ export function WaitingList({ mapId, waiting }: { mapId: string; waiting: Waitin
                 readOnly={false}
                 result={failed[i.key] ?? null}
                 onResult={(_id, res) =>
-                  res.ok ? finish(i.key, `✓ Answered: ${i.row.ask.title || i.row.ask.question.split('\n')[0]}`) : setFailed((f) => ({ ...f, [i.key]: res }))
+                  res.ok ? finish(i.key, res.resolved ? res.lines.join(' ') : `✓ Answered: ${i.row.ask.title || i.row.ask.question.split('\n')[0]}`) : setFailed((f) => ({ ...f, [i.key]: res }))
                 }
               />
             </div>

@@ -101,7 +101,15 @@ vi.mock('../../db/asks.js', () => ({
   listAsks: vi.fn(async () => state.stored),
   recordAnswer: (...a: unknown[]) => recordAnswer(...(a as [never, never, never])),
 }));
-vi.mock('../asks.js', () => ({ AskNotFoundError: class AskNotFoundError extends Error {}, AskValidationError: class AskValidationError extends Error {} }));
+vi.mock('../asks.js', () => {
+  class AskNotFoundError extends Error {}
+  class AskAlreadyResolvedError extends AskNotFoundError {
+    constructor(_id: string, readonly why: string) {
+      super(why);
+    }
+  }
+  return { AskNotFoundError, AskAlreadyResolvedError, AskValidationError: class AskValidationError extends Error {} };
+});
 // Whose fleet the Claude-refusal row goes to: f1's owner is the instance admin.
 const instanceAdmin = vi.hoisted(() => ({ owner: 'u-owner' as string | null }));
 vi.mock('../../db/fleets.js', async (importOriginal) => ({
@@ -865,5 +873,52 @@ describe('a Claude refusal that keeps coming back', () => {
     expect(recordAnswer).toHaveBeenCalledWith(k, row.ask, expect.objectContaining({ status: 'answered' }));
     state.stored = [{ ...row, status: 'answered', answeredAt: new Date().toISOString() }];
     expect(await refusalRows()).toEqual([]);
+  });
+});
+
+describe('a derived row that is gone says why (blocker-4a383f14 on 19.12.2026)', () => {
+  const answer = (askId: string) => answerDerivedAsk({ ...key, askId }, { action: 'answered', decision: 'Done' }, 'u1').then(() => 'answered', (e: { why?: string }) => e.why ?? 'not found');
+  const pr = (number: number, st: string) => ({ provider: 'github', externalId: `o/r#${number}`, url: 'x', isPullRequest: true, state: st });
+
+  it.each([
+    ['done, its PR closed', 'blocker-', { status: 'done', blockedReason: 'CI failed on PR #791', externalLinks: [pr(791, 'closed')] }, 'PR #791 is closed and the ticket is "Done" (its old blocker text is still on it)'],
+    ['cleared, its PR closed', 'blocker-', { externalLinks: [pr(791, 'closed')] }, 'PR #791 is closed and the blocker was cleared'],
+    ['cleared, a newer PR open', 'blocker-', { externalLinks: [pr(791, 'closed'), pr(800, 'open')] }, 'the blocker was cleared'],
+    ['at 100 %', 'question-', { percentComplete: 100 }, 'the ticket is at 100 %'],
+    ['checked by the fleet', 'blocker-', { blockedReason: 'x', tags: ['fleet-check'] }, 'the fleet is checking the blocker'],
+    ['now a step', 'blocker-', { blockedReason: 'x', tags: ['needs-human'] }, 'the ticket now has a different question, step-n'],
+    ['untagged', 'step-', {}, "the ticket is no longer tagged as a person's step"],
+    ['a start date ahead', 'step-', { tags: ['needs-human'], startDate: new Date(NOW + 86_400_000).toISOString() }, 'the step is not due yet'],
+    ['claimed', 'stalled-', { claimedBySession: 'w-1' }, 'the ticket is being worked on'],
+    ['queued again', 'stalled-', { status: 'todo', description: 'a brief' }, 'the ticket is no longer stalled'],
+    ['touched', 'stalled-', {}, 'the ticket has changed since'],
+  ])('%s', async (_name, prefix, extra, why) => {
+    state.nodes = [node('n', extra)];
+    state.stalled = [];
+    expect(await answer(`${prefix}n`)).toBe(why);
+    expect(recordAnswer).not.toHaveBeenCalled();
+    expect(applyLintFix).not.toHaveBeenCalled();
+    expect(updateNode).not.toHaveBeenCalled();
+  });
+
+  it('a daily-check finding that was fixed', async () => {
+    state.nodes = [node(NAVY)];
+    state.stalled = [];
+    expect(await answer(`lint-stale-blocked-reason-${NAVY}`)).toBe('the finding no longer holds');
+  });
+
+  it('no such node, or no reason to be found (the read of stalled work failed): stays not found', async () => {
+    expect(await answer('blocker-nobody')).toBe('not found');
+    state.stalled = [];
+    state.nodes = [node('n', { percentComplete: 50, updatedAt: hoursAgo(50) })];
+    expect(await answer('stalled-n')).toBe('not found');
+  });
+
+  it('a set deploy probe, a gate with nothing outside it any more', async () => {
+    state.probe = 'none';
+    expect(await answer('deploy-probe-m1')).toBe("the map's deploy probe is set");
+    const gate = { ...key, mapId: NAVY, askId: `gate-${NAVY}-abc` };
+    state.nodes = [];
+    await expect(answerDerivedAsk(gate, { action: 'answered', decision: 'Leave it' }, 'u1')).rejects.toMatchObject({ why: 'no ready ticket is outside the gate any more' });
   });
 });

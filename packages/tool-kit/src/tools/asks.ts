@@ -186,7 +186,9 @@ export const answerAskTool = defineTool({
     'a claim stays), a waiting worker is told to carry on without an answer;',
     'a derived row (stalled, step, lint, brief, gate) stays closed until its',
     'state changes. A moot ask (PR behind the dialog merged/closed) writes',
-    'nothing (obsolete there = the dismiss). NEVER call this without an explicit',
+    'nothing (obsolete there = the dismiss). An ask of MindBlown\'s own (blocker-,',
+    'step-, stalled- …) whose cause is settled meanwhile (its PR closed, the',
+    'ticket done) replies "already resolved: <why>" and writes nothing. NEVER call this without an explicit',
     'decision from the human — the tool records decisions, it does not make them.',
     'Pass `mapId`, or `fleetId` for an ask from a fleet-wide list_asks (add',
     '`askMapId` when two maps share the ask id; "" for a fleet-level ask).',
@@ -221,6 +223,7 @@ export const answerAskTool = defineTool({
     if (!mapId === !fleetId) throw new Error('Pass exactly one of mapId or fleetId');
     const input = { action, decision, by, milestone, noRequeue, delegateTo, ...(next ? { next } : {}) };
     const r = fleetId ? await backend.answerAskForFleet(fleetId, askId, input, askMapId) : await backend.answerAsk(mapId!, askId, input);
+    if (r.alreadyResolved !== undefined) return `${askId}: already resolved: ${r.alreadyResolved}. Nothing was written.`;
     const lines: string[] = [];
     lines.push(`${askId}: ${r.ask.status}${r.ask.answeredBy ? ` by ${r.ask.answeredBy}` : ''}${r.ok ? '' : ' — SOME WRITES FAILED'}`);
     for (const w of r.ask.writes) {

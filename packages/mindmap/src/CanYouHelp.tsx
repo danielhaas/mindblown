@@ -140,6 +140,10 @@ function HelpEntry({
     setError(null);
     try {
       const r = await api.answerAsk(mapId, i.askId, { action: 'answered', decision });
+      if (r.alreadyResolved !== undefined) {
+        onDone(`Already resolved: ${r.alreadyResolved}. Nothing was written.`);
+        return;
+      }
       onDone(`Thanks — answered${r.ask.answeredBy ? ` as ${r.ask.answeredBy}` : ''}: “${label.slice(0, 50)}”`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not send the answer');

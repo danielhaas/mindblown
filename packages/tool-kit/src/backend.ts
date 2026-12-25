@@ -94,7 +94,20 @@ export interface FleetCheckResult {
   failed: Array<{ askId: string; mapId: string; error: string }>;
 }
 
-export interface AskAnswerResult {
+export type AskAnswerResult = AskAnswerWritten | AskAlreadyResolved;
+
+/** A derived ask whose cause is settled (its PR closed, its ticket done): nothing was written. */
+export interface AskAlreadyResolved {
+  /** Why the ask is gone. */
+  alreadyResolved: string;
+  ok: true;
+  ask: null;
+  plan: null;
+  node: null;
+}
+
+export interface AskAnswerWritten {
+  alreadyResolved?: undefined;
   ask: AskRow;
   plan: AskWritePlan;
   /** False when a planned write failed — the row's `writes` say which. */

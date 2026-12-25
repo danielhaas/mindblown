@@ -130,6 +130,14 @@ describe('answer_ask', () => {
     expect(answerAskTool.description).toContain('`obsolete`');
   });
 
+  it('a blocker ask whose PR closed meanwhile: says already resolved and why, claims no write', async () => {
+    const result: AskAnswerResult = { alreadyResolved: 'PR #791 is closed and the ticket is "Done"', ok: true, ask: null, plan: null, node: null };
+    const backend = { answerAsk: async () => result, answerAskForFleet: async () => result } as unknown as ToolBackend;
+    const said = 'blocker-4a383f14: already resolved: PR #791 is closed and the ticket is "Done". Nothing was written.';
+    expect(await answerAskTool.handler(backend, { mapId: 'm1', askId: 'blocker-4a383f14', action: 'answered', decision: 'Done' } as never)).toBe(said);
+    expect(await answerAskTool.handler(backend, { fleetId: 'f1', askId: 'blocker-4a383f14', action: 'obsolete' } as never)).toBe(said);
+  });
+
   it('with fleetId answers through the fleet, passing askMapId (#479)', async () => {
     const calls: unknown[][] = [];
     const result: AskAnswerResult = { ask: row(ask(), { status: 'later' }), plan: { github: null, node: null, worker: null, skip: null }, ok: true, node: null };

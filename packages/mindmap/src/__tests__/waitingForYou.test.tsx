@@ -151,6 +151,18 @@ describe('WaitingForYou', () => {
     expect(screen.queryByTestId('waiting-ask')).toBeNull();
   });
 
+  it('an ask that was settled meanwhile leaves the list and says so, not "Answered"', async () => {
+    asksOf([ask('a1', '2026-12-01T00:00:00Z')]);
+    m.answerAsk.mockResolvedValue({ alreadyResolved: 'PR #791 is closed and the ticket is "Done"', ok: true, ask: null, plan: null, node: null });
+    render(<WaitingForYou mapId={MAP_ID} />);
+    const card = await screen.findByTestId('waiting-ask');
+    fireEvent.click(within(card).getByRole('button', { name: 'Recharts' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Answer' }));
+    await screen.findByText('Already resolved: PR #791 is closed and the ticket is "Done". Nothing was written.');
+    expect(screen.queryByTestId('waiting-ask')).toBeNull();
+    expect(screen.queryByText(/✓ Answered/)).toBeNull();
+  });
+
   it('an answer that fails stays, with why', async () => {
     asksOf([ask('a1', '2026-12-01T00:00:00Z')]);
     m.answerAsk.mockRejectedValue(new Error('boom'));
