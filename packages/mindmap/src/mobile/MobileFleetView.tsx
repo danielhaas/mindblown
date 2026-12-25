@@ -149,9 +149,15 @@ export function MobileFleetView({ mapId, map, versions, onChanged }: Props) {
       });
   }, [mapId]);
 
-  useEffect(() => loadNodes(), [loadNodes]);
-  useEffect(() => loadAudit(), [loadAudit]);
-  useEffect(() => loadMembers(), [loadMembers]);
+  useEffect(() => {
+    loadNodes();
+  }, [loadNodes]);
+  useEffect(() => {
+    loadAudit();
+  }, [loadAudit]);
+  useEffect(() => {
+    loadMembers();
+  }, [loadMembers]);
 
   // Reset the fine-tune draft only when the SAVED cap changes underneath —
   // our own write echoing back through onChanged(), or someone else's.
