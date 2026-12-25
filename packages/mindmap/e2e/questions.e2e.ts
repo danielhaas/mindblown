@@ -15,6 +15,11 @@ const ASKS = [
   ask('q2', `The export needs your call. ${'The old format drops the notes and the new one is not read by the importer yet. '.repeat(8)}`),
   ask('q3', 'Which colours?', { check: null }),
   ask('q4', 'Still needed?', { check: { ...check, verdict: 'moot', recommendation: null, reason: 'The chart page was dropped.' } }),
+  ...['Garmin live test', 'Review the installer text'].map((t, i): AskRow => ({
+    ...ASK,
+    ask: { ...ASK.ask, id: `step-s${i}`, title: t, question: `Next step: ${t} on the bench. ${'Note what differs from the last run. '.repeat(i * 10)}`, options: ['Done', 'Fleet can do it'], hint: 'ops-task', unblocks: { ...ASK.ask.unblocks, node_id: `s${i}` } },
+  })),
+  { ...ASK, ask: { ...ASK.ask, id: 'blocker-b1', title: 'TPM test', question: 'Blocked: the test needs a TPM', options: ['Fleet can fix it', 'Unblocked', 'Done'], hint: 'ops-task' } },
 ];
 
 async function serve(page: Page) {
@@ -25,7 +30,7 @@ async function serve(page: Page) {
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = (data: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
-    const hit = path.match(new RegExp(`^${M}/asks/(\\w+)/answer$`));
+    const hit = path.match(new RegExp(`^${M}/asks/([\\w-]+)/answer$`));
     if (hit) {
       const row = open.find((r) => r.ask.id === hit[1])!;
       open = open.filter((r) => r !== row);
@@ -62,7 +67,7 @@ for (const s of [
       };
       await page.goto(`/e2e/harness.html?shell=${s.shell}&map=${MAP_ID}&view=kanban`);
       const badge = page.getByTestId('questions-badge');
-      await expect(badge).toHaveText('3 questions');
+      await expect(badge).toHaveText('4 questions');
       await expect(badge).toBeInViewport();
       await shot('badge');
       const href = (await badge.getAttribute('href'))!;
@@ -73,7 +78,8 @@ for (const s of [
       const card = page.getByTestId('question-card');
       await expect(card).toContainText('Recharts or visx?');
       await expect(card).toContainText('checked 2 h ago');
-      await expect(page.getByTestId('question-progress')).toHaveText('1 of 3');
+      await expect(page.getByTestId('question-progress')).toHaveText('1 of 4');
+      await expect(page.getByTestId('question-summary')).toHaveText('4 questions · 2 to-dos below');
       await expect(card.getByText('package.json: recharts 2.12')).toBeHidden();
       await card.getByText('Evidence (2)').click();
       await expect(card.getByText('package.json: recharts 2.12')).toBeVisible();
@@ -84,7 +90,7 @@ for (const s of [
       await page.getByTestId('question-yes').click();
 
       // A long question does not push the answer off the screen.
-      await expect(page.getByTestId('question-progress')).toHaveText('2 of 3');
+      await expect(page.getByTestId('question-progress')).toHaveText('2 of 4');
       await expect(page.getByTestId('question-yes')).toBeInViewport();
       await card.getByRole('button', { name: 'Other…' }).click();
       await card.getByRole('button', { name: 'visx' }).click();
@@ -95,7 +101,18 @@ for (const s of [
       expect(await overflow()).toBe(0);
       await shot('no-recommendation');
       await card.getByRole('button', { name: 'Later' }).click();
-      await expect(page.getByTestId('questions-done')).toBeVisible();
+
+      await expect(card).toContainText('Blocked: the test needs a TPM');
+      await shot('blocker');
+      await card.getByRole('button', { name: 'Unblocked' }).click();
+      await card.getByTestId('question-send').click();
+      await expect(page.getByTestId('questions-done')).toContainText('2 to-dos still waiting');
+      expect(await overflow()).toBe(0);
+      await page.getByRole('button', { name: '2 to-dos below' }).click();
+      await expect(page.getByTestId('todo-row')).toHaveCount(2);
+      await shot('todos');
+      await page.getByTestId('todo-row').first().getByRole('button', { name: 'Done' }).click();
+      await expect(page.getByTestId('todo-row')).toHaveCount(1);
       await page.getByText('1 not asked: moot').click();
       await expect(page.getByText('The chart page was dropped.')).toBeVisible();
       await shot('done');
@@ -103,6 +120,8 @@ for (const s of [
         { action: 'answered', decision: 'Recharts', by: 'Kim' },
         { action: 'answered', decision: 'visx', by: 'Kim' },
         { action: 'later', by: 'Kim' },
+        { action: 'answered', decision: 'Unblocked', by: 'Kim' },
+        { action: 'answered', decision: 'Done', by: 'Kim' },
       ]);
     });
   });

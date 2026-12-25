@@ -125,9 +125,13 @@ export function isDerivedAsk(a: Pick<Ask, 'id'>): boolean {
   );
 }
 
-/** Rows for the "Your steps" card: steps, blockers and missing briefs. */
+/**
+ * A person's to-do ("Your steps", the Questions page's "Your to-dos"), not a
+ * question. A blocker and a missing brief each need an answer: they are
+ * questions (25.12.2026 — two blockers and a brief sat unseen behind "1 of 1").
+ */
 export function isPersonStepAsk(a: Pick<Ask, 'id'>): boolean {
-  return stepAskNodeId(a.id) !== null || blockerAskNodeId(a.id) !== null || briefAskNodeId(a.id) !== null;
+  return stepAskNodeId(a.id) !== null;
 }
 
 /** The step a needs-human node carries: "Next step (a person): …" at the top of its description. */

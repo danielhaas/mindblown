@@ -26,7 +26,11 @@ export function questionsPageScope(search: string): QuestionScope | undefined {
   return fleetId ? { fleetId } : null;
 }
 
-/** A question to decide, as the Questions card counts them: no person's step, no parked plan, no bare NEEDS-VERSION. */
+/**
+ * A question to decide — the one rule of this page, its header count and the
+ * Questions card: no person's step (a to-do), no parked plan, no bare
+ * NEEDS-VERSION. Blockers and missing briefs are questions.
+ */
 export function isQuestion(ask: Ask): boolean {
   return !isPersonStepAsk(ask) && !isNoQuestion(ask) && !isVersionOnly(ask);
 }
@@ -50,6 +54,8 @@ export interface Questions {
   /** To answer, grouped per map; within a map the order list_asks gives. */
   open: QuestionRow[];
   moot: QuestionRow[];
+  /** The person's steps ("Your to-dos"), grouped per map — never counted as questions. */
+  todos: QuestionRow[];
   mapNames: Map<string, string>;
   /** Fleets that could not be read, when others could. */
   failed: number;
@@ -86,17 +92,24 @@ export async function loadQuestions(scope: QuestionScope, userId: string): Promi
       rows.push(...r.value.items.map((row) => ({ row, fleetId: fleetIds[i] })));
     });
   }
-  const questions = rows.filter(({ row }) => row.status === 'open' && isQuestion(row.ask));
-  const mapIds = [...new Set(questions.map(({ row }) => row.mapId).filter((id): id is string => !!id))];
+  const shown = rows.filter(({ row }) => row.status === 'open' && (isQuestion(row.ask) || isPersonStepAsk(row.ask)));
+  const mapIds = [...new Set(shown.map(({ row }) => row.mapId).filter((id): id is string => !!id))];
   const access = new Map(
     // An access read that fails hides nothing: the server decides on the answer.
     await Promise.all(mapIds.map(async (id) => [id, await api.fetchMyMapAccess(id).then((a) => a.permission === 'edit' || a.permission === 'admin', () => true)] as const)),
   );
   const mine = groupRows(
-    questions.flatMap(({ row, fleetId }): QuestionRow[] => {
+    shown.flatMap(({ row, fleetId }): QuestionRow[] => {
       const canDefer = !row.mapId || access.get(row.mapId) !== false;
       return canDefer || mayAnswerRouted(row.route, userId) ? [{ ...row, fleetId, canDefer }] : [];
     }),
   );
-  return { open: mine.filter((r) => !isMoot(r)), moot: mine.filter(isMoot), mapNames, failed };
+  const questions = mine.filter((r) => isQuestion(r.ask));
+  return {
+    open: questions.filter((r) => !isMoot(r)),
+    moot: questions.filter(isMoot),
+    todos: mine.filter((r) => isPersonStepAsk(r.ask)),
+    mapNames,
+    failed,
+  };
 }
