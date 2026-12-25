@@ -261,15 +261,23 @@ describe('Wiki start page', () => {
     expect(screen.getByTestId('wiki-start').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('the Ask box shows only once the search asked for it', async () => {
+  it('the Ask box is above the start page, and the same one stays on a page and back at Home', async () => {
     m.aiConfig.mockResolvedValue({ capabilities: { chat: true } });
     render(<DocsView />);
     const box = await screen.findByLabelText('Your question');
-    expect(box.closest('[hidden]')).toBeTruthy();
-    act(() => store().requestFromSearch({ view: 'wiki', action: 'ask', text: 'who moors?' }));
     expect(box.closest('[hidden]')).toBeNull();
+    expect(box.compareDocumentPosition(screen.getByTestId('wiki-start')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    act(() => store().requestFromSearch({ view: 'wiki', action: 'ask', text: 'who moors?' }));
+    await waitFor(() => expect((box as HTMLInputElement).value).toBe('who moors?'));
     fireEvent.click(home());
-    expect(box.closest('[hidden]')).toBeTruthy();
+    expect(screen.getByLabelText('Your question')).toBe(box);
+  });
+
+  it('no Ask box where the map\'s AI policy allows no chat', async () => {
+    render(<DocsView />);
+    await screen.findByTestId('wiki-start');
+    await waitFor(() => expect(m.aiConfig).toHaveBeenCalledWith('m1'));
+    expect(screen.queryByLabelText('Your question')).toBeNull();
   });
 });
 

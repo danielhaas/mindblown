@@ -1,6 +1,6 @@
 /**
  * The Wiki's start page in a browser, with and without topics, on a desktop
- * and a phone: the search and the first pages are on the first screen, and
+ * and a phone: the Ask box, the search and the first pages are on the first screen, and
  * nothing is wider than the screen. This file plays the server; the data is
  * made up. `SHOTS=<dir>` also saves pictures.
  */
@@ -43,6 +43,7 @@ async function open(page: Page, topics: boolean) {
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url());
     const json = (data: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
+    if (url.pathname === '/api/ai/config') return json({ capabilities: { chat: true } });
     const rest = url.pathname.replace(`/api/maps/${MAP_ID}`, '');
     if (rest === '/docs/file') {
       const path = url.searchParams.get('path')!;
@@ -65,6 +66,7 @@ for (const [device, viewport] of [
       await expect(main.getByRole('heading', { name: 'Harbour', exact: true })).toBeInViewport({ ratio: 1 });
       await expect(main.getByText('Harbour books berths for visiting boats.', { exact: true })).toBeVisible();
       await expect(main.getByRole('button', { name: /Search pages/ })).toBeInViewport({ ratio: 1 });
+      await expect(main.getByRole('textbox', { name: 'Your question' })).toBeInViewport({ ratio: 1 });
       const first = topics ? main.getByRole('button', { name: /^Overview 2 pages/ }) : main.getByRole('button', { name: 'Overview' });
       await expect(first).toBeInViewport({ ratio: 1 });
       await expect(main.getByText('Welcoming guests')).toBeAttached();
