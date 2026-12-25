@@ -54,9 +54,9 @@ describe('POST /api/maps/:id/nodes/:nodeId/flag-blocker', () => {
   it('passes the kind and its fields to the service and answers with the node', async () => {
     const node = { id: NODE_ID, blockedReason: 'Stripe or Adyen?', blockerInfo: { kind: 'question', answerer: 'Dan' } };
     flagBlockerMock.mockResolvedValueOnce({ node, kind: 'question', changedFields: ['blockedReason', 'blockerInfo'] });
-    const res = await post({ kind: 'question', reason: 'Stripe or Adyen?', options: ['Stripe', 'Adyen'], answerer: 'Dan' });
+    const res = await post({ kind: 'question', reason: 'Stripe or Adyen?', options: ['Stripe', 'Adyen'], optionNext: { Stripe: 'done' }, answerer: 'Dan' });
     expect(res.statusCode).toBe(200);
-    expect(flagBlockerMock).toHaveBeenCalledWith(MAP_ID, NODE_ID, { kind: 'question', reason: 'Stripe or Adyen?', options: ['Stripe', 'Adyen'], answerer: 'Dan' }, USER_ID);
+    expect(flagBlockerMock).toHaveBeenCalledWith(MAP_ID, NODE_ID, { kind: 'question', reason: 'Stripe or Adyen?', options: ['Stripe', 'Adyen'], optionNext: { Stripe: 'done' }, answerer: 'Dan' }, USER_ID);
     expect(res.json()).toEqual({ node, kind: 'question' });
   });
 
@@ -88,6 +88,8 @@ describe('POST /api/maps/:id/nodes/:nodeId/flag-blocker', () => {
     [{ kind: 'question' }, 'reason is required'],
     [{ kind: 'external', reason: 'x', recheckDays: -1 }, 'recheckDays'],
     [{ kind: 'question', reason: 'x', options: [1] }, 'options'],
+    [{ kind: 'question', reason: 'x', options: ['a'], optionNext: { a: 'close' } }, 'optionNext'],
+    [{ kind: 'question', reason: 'x', options: ['a'], optionNext: ['done'] }, 'optionNext'],
   ])('refuses %j with 400', async (body, message) => {
     const res = await post(body);
     expect(res.statusCode).toBe(400);

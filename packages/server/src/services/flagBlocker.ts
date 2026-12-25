@@ -19,6 +19,7 @@ import {
   isForgeLink,
   isWorkerNote,
   parkedHolders,
+  parseOptionNext,
   unkindedDue,
   waitedOnNode,
   type BlockerInfo,
@@ -26,6 +27,7 @@ import {
   type MindMap,
   type Node as CoreNode,
   type SiblingMap,
+  type StepFollowUp,
 } from '@mindblown/core';
 import * as nodeDb from '../db/nodes.js';
 import * as mapDb from '../db/maps.js';
@@ -54,6 +56,8 @@ export interface FlagBlockerInput {
   answerer?: string | null;
   /** question: the answers to offer. */
   options?: string[];
+  /** question: what choosing an option does to the ticket, by option text — default back to the fleet. */
+  optionNext?: Record<string, StepFollowUp>;
   /** external: days until it is asked again (default 7). */
   recheckDays?: number;
   /** waits-on: the ticket — a node id, or "#12" / "owner/repo#12" of its issue or PR. Default: the one the reason names. */
@@ -200,7 +204,17 @@ export async function flagBlocker(mapId: string, nodeId: string, input: FlagBloc
   let blockerInfo: BlockerInfo | null = null;
   if (kind === 'question') {
     const options = (input.options ?? []).map((o) => o.trim()).filter(Boolean);
-    blockerInfo = { kind: 'question', answerer: input.answerer?.trim() || (await mapOwnerAnswerer(data.map)), ...(options.length ? { options } : {}) };
+    const byOption = Object.fromEntries(Object.entries(input.optionNext ?? {}).map(([o, next]) => [o.trim(), next]));
+    // A follow-up for a text nobody can choose is a typo that would requeue the ticket: say so.
+    const stray = Object.keys(byOption).filter((o) => !options.includes(o));
+    if (stray.length) throw new FlagBlockerError('BAD_INPUT', `optionNext names no offered option: ${stray.map((o) => `"${o}"`).join(', ')}`);
+    const optionNext = parseOptionNext(byOption, options);
+    blockerInfo = {
+      kind: 'question',
+      answerer: input.answerer?.trim() || (await mapOwnerAnswerer(data.map)),
+      ...(options.length ? { options } : {}),
+      ...(optionNext ? { optionNext } : {}),
+    };
   } else if (kind === 'external') {
     const days = input.recheckDays;
     if (days !== undefined && (!Number.isFinite(days) || days < 0)) throw new FlagBlockerError('BAD_INPUT', 'recheckDays must be a number ≥ 0');
