@@ -129,7 +129,7 @@ vi.mock('../../services/slackChannel.js', () => ({ slackChannelAnswered: replace
 vi.mock('../../services/slack.js', () => ({ slackDmsReplaced: replacedMocks.dms, slackAskRefresh: vi.fn(async () => 0) }));
 const checks = vi.hoisted(() => ({ recommendAsk: vi.fn(), clearAskCheck: vi.fn(async (..._a: unknown[]) => true) }));
 vi.mock('../../services/recommendAsk.js', async (orig) => ({ ...(await orig<typeof import('../../services/recommendAsk.js')>()), ...checks }));
-vi.mock('../../db/askChecks.js', () => ({ listAskChecks: async () => [] }));
+vi.mock('../../db/askChecks.js', () => ({ listAskChecks: async () => [], listAskRechecks: async () => [] }));
 
 import { asksRoutes } from '../asks.js';
 

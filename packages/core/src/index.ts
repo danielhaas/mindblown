@@ -346,6 +346,25 @@ export {
   currentAskCheck,
 } from './askCheck.js';
 export type { AskCheck, AskCheckInput, AskCheckStale, AskCheckValues, AskCheckVerdict } from './askCheck.js';
+// Questions 6: Discuss — talk one ask through with the AI; the person confirms the proposed answer
+export {
+  DISCUSS_CHAT_TOOLS,
+  DISCUSS_PROPOSE_TOOL,
+  DISCUSS_RECHECK_TOOL,
+  DISCUSS_ACTIONS,
+  DISCUSS_DECISION_MAX,
+  DISCUSS_WHY_MAX,
+  ASK_RECHECK_MAX,
+  parseDiscussProposal,
+  discussAnswerInput,
+  discussProposalText,
+  parseRecheckQuestion,
+  openRecheck,
+  askRecheckLine,
+  discussSeed,
+  discussSystemPrompt,
+} from './askDiscuss.js';
+export type { AskDiscussProposal, AskRecheck, DiscussAction, DiscussTicket } from './askDiscuss.js';
 export { mayAnswerRouted, isUrgentAsk, matchMember, suggestAnswerers } from './askRouting.js';
 export { matchWikiQuestions, parseWikiQuestions, sameWikiQuestion, wikiQuestionKey, WIKI_ANSWER_MAX, WIKI_QUESTION_MAX, WIKI_QUESTIONS_PER_PERSON } from './wikiQuestions.js';
 export { applyWikiAnswer, parseWikiAnswerReply, statesValue, wikiAnswerDescription, wikiAnswerMessage, WIKI_ANSWER_PAGE_MAX, WIKI_ANSWER_PROMPT } from './wikiAnswers.js';

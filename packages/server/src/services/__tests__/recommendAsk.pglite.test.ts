@@ -20,7 +20,7 @@ import { replaceAsks } from '../../db/asks.js';
 import { setRoute } from '../../db/askRoutes.js';
 import { asksForMe } from '../askRouting.js';
 import { inbox } from '../asksInbox.js';
-import { clearAskCheck, recommendAsk } from '../recommendAsk.js';
+import { clearAskCheck, recommendAsk, requestRecheck } from '../recommendAsk.js';
 
 let s: { ownerId: string; editorId: string; fleetId: string; mapId: string; nodeId: string };
 
@@ -101,5 +101,27 @@ describe('recommendAsk', () => {
     expect(await recommendAsk(s.editorId, key(), INPUT)).toMatchObject({ checkedBy: 'Rita' });
     expect(await recommendAsk(s.ownerId, key(), { recommendation: 'CSV' })).toMatchObject({ status: 400 });
     expect(await recommendAsk(s.ownerId, { ...key(), askId: 'gone' }, INPUT)).toMatchObject({ status: 404 });
+  });
+});
+
+describe('requestRecheck (Questions 6, Discuss)', () => {
+  it('shows on the inbox until the check pass writes a newer check; a newer request replaces the older', async () => {
+    await recommendAsk(s.ownerId, key(), { ...INPUT, checkedAt: new Date(Date.now() - 60_000).toISOString() });
+    const r = await requestRecheck(s.editorId, key(), '  Is the CSV importer   deployed on support1? ');
+    expect(r).toMatchObject({ question: 'Is the CSV importer deployed on support1?', requestedBy: 'Rita' });
+    expect((await shown()).recheck).toMatchObject({ question: 'Is the CSV importer deployed on support1?', requestedBy: 'Rita' });
+    expect(ws.broadcast).toHaveBeenCalledWith(s.mapId, { type: 'asks:updated', kind: 'check', askId: 'fleet-q' });
+    await requestRecheck(s.ownerId, key(), 'Is it live?');
+    expect((await shown()).recheck).toMatchObject({ question: 'Is it live?', requestedBy: 'Dan' });
+    // The check pass looked again.
+    await recommendAsk(s.ownerId, key(), INPUT);
+    const row = await shown();
+    expect(row.recheck).toBeUndefined();
+    expect(row.check).toMatchObject({ recommendation: 'CSV' });
+  });
+
+  it('refuses an empty question and an ask that is not open', async () => {
+    expect(await requestRecheck(s.ownerId, key(), ' ')).toMatchObject({ status: 400 });
+    expect(await requestRecheck(s.ownerId, { ...key(), askId: 'gone' }, 'x')).toMatchObject({ status: 404 });
   });
 });

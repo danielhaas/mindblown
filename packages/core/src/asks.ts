@@ -15,6 +15,7 @@
 
 import type { AskRouteView } from './askRouting.js';
 import type { AskCheck } from './askCheck.js';
+import type { AskRecheck } from './askDiscuss.js';
 import type { Node, StatusDef } from './types.js';
 
 export const ASK_ANSWERERS = ['Dan', 'Rita', 'Susi', 'Dana', 'Thomas', 'Kunde'] as const;
@@ -180,6 +181,8 @@ export interface AskRow {
    * or that it is moot — "Probably obsolete". A suggestion only — the ask stays open.
    */
   check?: AskCheck | null;
+  /** The fleet's check pass was asked to look again (Discuss, askDiscuss.ts) and has not written a newer check yet. */
+  recheck?: AskRecheck | null;
   /**
    * True when a PROMPT-BLOCKED worker still has to get this answer: the
    * note into the ops pane stays claudia-side (tmux), the next tick reads

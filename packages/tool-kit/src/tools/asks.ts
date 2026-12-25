@@ -4,7 +4,7 @@
  * `leidang-asks-apply` writes it, and sum a round up.
  */
 import { z } from 'zod';
-import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, countAsks, digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, planAskWrites, sortAsks } from '@mindblown/core';
+import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, planAskWrites, sortAsks } from '@mindblown/core';
 import type { AskHelpItem, AskRouteView, AskRow, StepFollowUp } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListOptions, AskListResult, ToolBackend } from '../backend.js';
@@ -88,6 +88,7 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
     if (a.options.length > 0) lines.push(`  Options: ${optionsText(a.options, a.option_next)}`);
     // What a check found, as a suggestion: its text is untrusted, so no instruction sits next to it.
     if (r.check) lines.push(...askCheckLines(r.check).map((l) => `  ${l}`));
+    if (r.recheck) lines.push(`  ${askRecheckLine(r.recheck)}`);
     const unb: string[] = [];
     if (a.unblocks.node_id) unb.push(`node ${a.unblocks.node_id}${a.unblocks.node_status ? ` (${a.unblocks.node_status})` : ''}`);
     if (a.unblocks.worker) unb.push(`worker ${a.unblocks.worker}`);
@@ -159,7 +160,9 @@ export const listAsksTool = defineTool({
     'An ask that was checked (recommend_ask) shows the recommendation or',
     '"Probably obsolete", the reason, the evidence and when it was checked;',
     'STALE = the ask changed since, or the check is old. A suggestion for the',
-    'human, never their decision.',
+    'human, never their decision. RE-CHECK ASKED = someone discussing the ask',
+    'in the app asked the fleet\'s check pass to verify that (host access);',
+    'it shows until a newer recommend_ask is written.',
     'Pass `mapId` for one project, or `fleetId` for every project of a fleet',
     '(each row then names its map; [fleet] = a fleet-level ask), or `productId`',
     'for every map of a product you can view, across fleets (with `fleetId`:',
@@ -354,7 +357,8 @@ export const recommendAskTool = defineTool({
     'line each ("support1: ZENDESK_CLIENT_ID set, health lokeApi live"). Never',
     'put a secret\'s value in it. Check first, then write: only what you looked',
     'at yourself. It never answers, closes or requeues anything; a new check',
-    'replaces the one before. list_asks and list_my_asks show it — as STALE',
+    'replaces the one before, and answers an open RE-CHECK ASKED request.',
+    'list_asks and list_my_asks show it — as STALE',
     `once the question or its ticket changes, or after ${ASK_CHECK_STALE_HOURS} h.`,
     '`clear: true` takes it back. Pass `mapId`, or `fleetId` for an ask from a',
     'fleet-wide list_asks (add `askMapId` when two maps share the ask id; ""',

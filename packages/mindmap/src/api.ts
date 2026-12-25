@@ -94,6 +94,7 @@ import type { ProductAskAnswer, ProductAskInfo, ProductAskMap, ReaderAsk, Reader
 import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
 import type { ProductWiki, ProductWikiSearch, WikiBookmark, WikiOverlapDecision, WikiOverlapDraft, WikiOverlaps, WikiPageRef, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList, WaitingDocText } from '@mindblown/core';
+import type { AskDiscussProposal, AskRecheck } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
 import { exitViewAs, getViewAs, type ViewAsSession } from './viewAs.js';
@@ -3063,6 +3064,29 @@ export async function* aiChat(
     },
     options?.signal,
   );
+}
+
+/** A turn of a Discuss conversation, as sent back on the next turn (tool calls with their results). */
+export interface DiscussTurn {
+  role: 'user' | 'assistant';
+  content: string;
+  toolCalls?: Array<{ id: string; name: string; args: Record<string, unknown>; result?: unknown }>;
+}
+
+/** What Discuss sends while it runs (Questions 6). `proposal` waits for the person's confirm; nothing is recorded by it. */
+export type DiscussEvent =
+  | { type: 'delta'; content: string }
+  | { type: 'tool_call'; id: string; name: string; args: Record<string, unknown> }
+  | { type: 'tool_result'; id: string; name: string; result: string }
+  | { type: 'proposal'; proposal: AskDiscussProposal }
+  | { type: 'recheck'; recheck: AskRecheck }
+  | { type: 'step_limit'; maxSteps: number }
+  | { type: 'done' }
+  | { type: 'error'; message: string; code?: string };
+
+/** One turn of talking an ask through with the AI. No turns yet: the AI opens. */
+export function discussAsk(mapId: string, askId: string, messages: DiscussTurn[], signal?: AbortSignal): AsyncGenerator<DiscussEvent> {
+  return streamAnswer<DiscussEvent>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/discuss`, { messages }, signal);
 }
 
 /** What an Ask in the product wiki sends while it runs; `answer` has the whole result. */

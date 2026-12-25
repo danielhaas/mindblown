@@ -2362,6 +2362,19 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── The check pass asked to look again (Questions 6, Discuss) ─────
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ask_rechecks (
+      fleet_id UUID NOT NULL REFERENCES fleets(id) ON DELETE CASCADE,
+      map_id UUID REFERENCES maps(id) ON DELETE CASCADE,
+      ask_id TEXT NOT NULL,
+      question TEXT NOT NULL,
+      requested_by TEXT NOT NULL,
+      requested_at TIMESTAMPTZ NOT NULL,
+      CONSTRAINT ask_rechecks_fleet_ask_map_uq UNIQUE NULLS NOT DISTINCT (fleet_id, ask_id, map_id)
+    )
+  `);
+
   // ── Products (Products epic) ─────────────────────────────────────
   // What several maps together build; a map belongs to 0..1 product.
   await db.execute(sql`

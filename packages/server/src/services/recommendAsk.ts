@@ -4,8 +4,8 @@
  * …/asks/:askId/check. Shared by the REST routes and the in-app chat backend.
  * It never answers or closes the ask.
  */
-import { askCheckFingerprint, parseAskCheckInput } from '@mindblown/core';
-import type { AskCheck, AskRow } from '@mindblown/core';
+import { askCheckFingerprint, parseAskCheckInput, parseRecheckQuestion } from '@mindblown/core';
+import type { AskCheck, AskRecheck, AskRow } from '@mindblown/core';
 import type { AskKey } from '../db/asks.js';
 import * as checksDb from '../db/askChecks.js';
 import * as routesDb from '../db/askRoutes.js';
@@ -34,7 +34,7 @@ export async function mapCheckKey(mapId: string, askId: string): Promise<AskKey 
   return fleetId ? { fleetId, mapId, askId } : notFound(askId);
 }
 
-async function openRow(k: AskKey): Promise<AskRow | null> {
+export async function openRow(k: AskKey): Promise<AskRow | null> {
   const scope = k.mapId ? { fleetId: k.fleetId, mapId: k.mapId } : { fleetId: k.fleetId, visibleMapIds: [], fleetLevel: true };
   const { items } = await inbox(scope, { status: 'open' }, false);
   return items.find((r) => r.ask.id === k.askId && (r.mapId ?? null) === k.mapId) ?? null;
@@ -51,6 +51,23 @@ export async function recommendAsk(userId: string, k: AskKey, input: unknown): P
   const checkedBy = (await answerName(userId, owner, values.checkedBy ?? undefined)) ?? (await routesDb.getUserBrief(userId))?.name ?? 'MindBlown';
   await checksDb.saveAskCheck({ ...k, ...values, checkedBy, checkedAt: new Date(values.checkedAt), fingerprint: askCheckFingerprint(row.ask) });
   return (await announce(k, row))!;
+}
+
+/**
+ * Ask the fleet's check pass to look again (Questions 6, Discuss): the ask
+ * shows the request (list_asks "RE-CHECK ASKED") until a newer check is
+ * written. Edit on the ask's map, as for a check (the caller checked it).
+ */
+export async function requestRecheck(userId: string, k: AskKey, question: unknown): Promise<AskRecheck | RoutingError> {
+  const q = parseRecheckQuestion(question);
+  if (typeof q !== 'string') return { status: 400, code: 'VALIDATION_ERROR', message: q.error };
+  const row = await openRow(k);
+  if (!row) return notFound(k.askId);
+  const requestedBy = (await routesDb.getUserBrief(userId))?.name.trim() || 'MindBlown';
+  const requestedAt = new Date();
+  await checksDb.saveAskRecheck({ ...k, question: q, requestedBy, requestedAt });
+  await announce(k, row);
+  return { question: q, requestedBy, requestedAt: requestedAt.toISOString() };
 }
 
 /** Take the written check back. The daily AI check's verdict, if any, shows again. */
