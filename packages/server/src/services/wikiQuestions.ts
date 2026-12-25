@@ -445,7 +445,7 @@ export async function decideWikiAnswer(mapId: string, id: string, by: { userId: 
 
   /** Makes the draft from the page as it is now. */
   const draftAgain = async (): Promise<StoredAnswerChange> => {
-    const next = await newAnswerChange(mapId);
+    const next = { ...(await newAnswerChange(mapId)), refused: stored?.refused ?? null };
     const taken = stored ? await questionsDb.moveChange(id, stored.id, [stored.state], next) : await questionsDb.firstChange(id, next);
     if (!taken) throw new WikiQuestionError(409, 'CONFLICT', 'Somebody else was faster. Look at the question again.');
     changed([mapId]);
