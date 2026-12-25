@@ -12,8 +12,9 @@
  *    stay; so do a node's blocker item and a worker's rollup item.
  *
  * 2. An AI check of a question open more than a day (suggestion only): is
- *    it still relevant? A `probably_obsolete` verdict is a badge on the
- *    card, the Slack message and list_asks — it never closes the ask.
+ *    it still relevant? A `probably_obsolete` verdict is shown as the ask's
+ *    moot check (askCheck.ts) on the card, the Slack message and list_asks —
+ *    it never closes the ask.
  *
  * Server side: db/asks.ts replaceAsks + services/derivedAsks.ts (1),
  * services/askObsoleteCheck.ts (2).
@@ -129,18 +130,12 @@ export const OBSOLETE_CHECK_AFTER_MS = 24 * 60 * 60 * 1000;
 
 export type AskObsoleteVerdict = 'relevant' | 'probably_obsolete';
 
-/** The badge an ask carries while the AI thinks it probably no longer applies. */
+/** The AI check's `probably_obsolete` verdict; shown as a moot check (askCheck.ts mootFromHint). */
 export interface AskObsoleteHint {
   reason: string;
   /** The provider that answered — `anthropic` or the local one; never relabelled. */
   provider: string;
   checkedAt: string;
-}
-
-/** "Probably obsolete: <reason>" — the badge's text on every surface. */
-export function obsoleteHintText(hint: Pick<AskObsoleteHint, 'reason'>): string {
-  const reason = hint.reason.trim();
-  return reason ? `Probably obsolete: ${reason}` : 'Probably obsolete';
 }
 
 /** The model's reply as a clean verdict; null when it is not one. */

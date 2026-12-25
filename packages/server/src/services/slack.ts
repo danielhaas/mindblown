@@ -460,7 +460,7 @@ export async function slackDmsReplaced(fleetId: string, mapId: string | null, as
 
 /**
  * Re-render the open DMs and channel posts of one open ask as it is now —
- * the AI check's badge (row.obsoleteHint) added or changed. The buttons
+ * the "Probably obsolete" line (a moot row.check) added or changed. The buttons
  * stay. A fleet-level ask (no map) is left as it is. Never throws.
  */
 export async function slackAskRefresh(fleet: { id: string; name: string }, row: AskRow, mapName: string): Promise<number> {

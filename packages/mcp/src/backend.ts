@@ -123,6 +123,10 @@ export const httpBackend: ToolBackend = {
   fleetCheckBlockers: (fleetId, by) => api.fleetCheckBlockers(fleetId, by),
   routeAsk: (mapId, askId, input) => api.routeAsk(mapId, askId, input),
   unrouteAsk: (mapId, askId) => api.unrouteAsk(mapId, askId),
+  recommendAsk: (mapId, askId, input) => api.recommendAsk(mapId, askId, input),
+  recommendAskForFleet: (fleetId, askId, input, mapId) => api.recommendAskForFleet(fleetId, askId, input, mapId),
+  clearAskCheck: (mapId, askId) => api.clearAskCheck(mapId, askId),
+  clearAskCheckForFleet: (fleetId, askId, mapId) => api.clearAskCheckForFleet(fleetId, askId, mapId),
   suggestAskAnswerers: (mapId, askId) => api.suggestAskAnswerers(mapId, askId),
   listAsksForMe: (mapId) => api.listAsksForMe(mapId),
   // ── Approvals (#494) ────────────────────────────────────────────

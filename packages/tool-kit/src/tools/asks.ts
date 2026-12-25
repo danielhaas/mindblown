@@ -4,7 +4,7 @@
  * `leidang-asks-apply` writes it, and sum a round up.
  */
 import { z } from 'zod';
-import { countAsks, digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, obsoleteHintText, planAskWrites, sortAsks } from '@mindblown/core';
+import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, countAsks, digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, planAskWrites, sortAsks } from '@mindblown/core';
 import type { AskHelpItem, AskRouteView, AskRow, StepFollowUp } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListOptions, AskListResult, ToolBackend } from '../backend.js';
@@ -85,9 +85,9 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
     if (r.route) bits.push(routeLabel(r.route));
     lines.push(`- ${projectOf(r, names)}${ids(r)} ${title(r).slice(0, 80)} · ${bits.join(' · ')}`);
     lines.push(`  Question (${a.question_author ?? '?'}): ${a.question.slice(0, 400)}`);
-    // The AI check's suggestion, the badge only: its reason is untrusted text, so no instruction sits next to it.
-    if (r.obsoleteHint) lines.push(`  ⚠ ${obsoleteHintText(r.obsoleteHint)} (AI suggestion)`);
     if (a.options.length > 0) lines.push(`  Options: ${optionsText(a.options, a.option_next)}`);
+    // What a check found, as a suggestion: its text is untrusted, so no instruction sits next to it.
+    if (r.check) lines.push(...askCheckLines(r.check).map((l) => `  ${l}`));
     const unb: string[] = [];
     if (a.unblocks.node_id) unb.push(`node ${a.unblocks.node_id}${a.unblocks.node_status ? ` (${a.unblocks.node_status})` : ''}`);
     if (a.unblocks.worker) unb.push(`worker ${a.unblocks.worker}`);
@@ -156,6 +156,10 @@ export const listAsksTool = defineTool({
     'can just do it), waiting-external, already-decided / parked-plan (folded',
     'as "no question"). MindBlown never invents an ask — wording, options and',
     'answerer come from the collector. Read-only; answer with answer_ask.',
+    'An ask that was checked (recommend_ask) shows the recommendation or',
+    '"Probably obsolete", the reason, the evidence and when it was checked;',
+    'STALE = the ask changed since, or the check is old. A suggestion for the',
+    'human, never their decision.',
     'Pass `mapId` for one project, or `fleetId` for every project of a fleet',
     '(each row then names its map; [fleet] = a fleet-level ask), or `productId`',
     'for every map of a product you can view, across fleets (with `fleetId`:',
@@ -336,6 +340,56 @@ export const routeAskTool = defineTool({
   },
 });
 
+export const recommendAskTool = defineTool({
+  name: 'recommend_ask',
+  description: [
+    'Record what a check of an open ask found, so the human can decide fast:',
+    'a `recommendation` — one of the ask\'s options, or free text — or',
+    '`moot: true` when the ask no longer applies (shown as "Probably',
+    'obsolete"). Always with the `reason` (1–3 sentences in plain words; for',
+    'moot: why) and the `evidence`: what was checked and what it showed, one',
+    'line each ("support1: ZENDESK_CLIENT_ID set, health lokeApi live"). Never',
+    'put a secret\'s value in it. Check first, then write: only what you looked',
+    'at yourself. It never answers, closes or requeues anything; a new check',
+    'replaces the one before. list_asks and list_my_asks show it — as STALE',
+    `once the question or its ticket changes, or after ${ASK_CHECK_STALE_HOURS} h.`,
+    '`clear: true` takes it back. Pass `mapId`, or `fleetId` for an ask from a',
+    'fleet-wide list_asks (add `askMapId` when two maps share the ask id; ""',
+    'for a fleet-level ask). Needs edit on the ask\'s map.',
+  ].join('\n'),
+  schema: {
+    mapId: z.string().optional().describe('The ask\'s map — one of mapId / fleetId'),
+    fleetId: z.string().optional().describe('The fleet the ask belongs to (list_asks fleetId=)'),
+    askMapId: z.string().optional().describe('With fleetId: which map\'s ask, when the id is not unique in the fleet ("" = fleet-level)'),
+    askId: z.string().describe('The ask id from list_asks'),
+    recommendation: z.string().trim().min(1).max(ASK_CHECK_TEXT_MAX).optional().describe('An option of the ask, or free text. Not with moot'),
+    moot: z.boolean().optional().describe('The ask no longer applies; `reason` says why'),
+    reason: z.string().trim().min(1).max(ASK_CHECK_REASON_MAX).optional().describe('1–3 sentences in plain words. Required unless clear'),
+    evidence: z.array(z.string().trim().min(1).max(ASK_CHECK_EVIDENCE_LINE_MAX)).max(ASK_CHECK_EVIDENCE_MAX).optional().describe('What was checked and what it showed, one line each'),
+    checkedAt: z.string().optional().describe('ISO 8601 — when you looked at the evidence; default now'),
+    checkedBy: z.string().trim().min(1).max(ASK_CHECK_BY_MAX).optional().describe('Who checked, e.g. "fleet check pass"; default the key\'s user. A person who does not own the map is recorded with their own name'),
+    clear: z.boolean().optional().describe('Take the check back'),
+  },
+  handler: async (backend, { mapId, fleetId, askMapId, askId, recommendation, moot, reason, evidence, checkedAt, checkedBy, clear }) => {
+    if (!mapId === !fleetId) throw new Error('Pass exactly one of mapId or fleetId');
+    if (clear) {
+      const r = fleetId ? await backend.clearAskCheckForFleet(fleetId, askId, askMapId) : await backend.clearAskCheck(mapId!, askId);
+      return r.removed ? `${askId}: check taken back` : `${askId} had no check`;
+    }
+    if (!recommendation === !moot) throw new Error('Pass either `recommendation` or `moot: true`');
+    if (!reason) throw new Error('`reason` is required');
+    const input = {
+      ...(moot ? { moot } : { recommendation }),
+      reason,
+      ...(evidence ? { evidence } : {}),
+      ...(checkedAt ? { checkedAt } : {}),
+      ...(checkedBy ? { checkedBy } : {}),
+    };
+    const check = fleetId ? await backend.recommendAskForFleet(fleetId, askId, input, askMapId) : await backend.recommendAsk(mapId!, askId, input);
+    return [`${askId}: check recorded. The ask shows:`, ...askCheckLines(check).map((l) => `  ${l}`)].join('\n');
+  },
+});
+
 export function renderHelpItems(items: AskHelpItem[]): string {
   if (items.length === 0) return 'Nothing routed to you on this map — no open ask needs your help.';
   const lines = [`Can you help? ${items.length} open ask(s):`];
@@ -345,6 +399,7 @@ export function renderHelpItems(items: AskHelpItem[]): string {
     lines.push('', `- ${i.askId} ${i.title ?? ''} · ${bits.join(' · ')}`.replace(/\s+·/, ' ·'));
     lines.push(`  Question (${i.askedBy ?? 'the team'}): ${i.question.slice(0, 400)}`);
     if (i.options.length > 0) lines.push(`  Options: ${i.options.join(' | ')}`);
+    if (i.check) lines.push(...askCheckLines(i.check).map((l) => `  ${l}`));
     const ctx: string[] = [];
     if (i.context.ticketUrl) ctx.push(`ticket ${i.context.ticketLabel ?? ''} ${i.context.ticketUrl}`.replace('  ', ' '));
     if (i.context.nodeId) ctx.push(`node ${i.context.nodeId}`);
@@ -361,7 +416,7 @@ export const listMyAsksTool = defineTool({
   description: [
     '"Can you help?" (Onboarding 3/6): the open asks on a map routed to you, plus',
     'the ones open to anyone on the map — question, options, who asked, and the',
-    'context (ticket, wiki page, proposal). View access is enough; answer one',
+    'context (ticket, wiki page, proposal), and what a check of it recommends. View access is enough; answer one',
     'with answer_ask (action "answered") — it is recorded with your name and',
     'written where the fleet picks it up. Read-only.',
     'With `productId` instead of `mapId`: every map of the product you can view, one section per map.',
@@ -384,4 +439,4 @@ export const listMyAsksTool = defineTool({
 /** Exposed so a caller can preview what an answer would write without writing. */
 export { planAskWrites };
 
-export const asksTools = [listAsksTool, answerAskTool, asksDigestTool, fleetCheckBlockersTool, routeAskTool, listMyAsksTool];
+export const asksTools = [listAsksTool, answerAskTool, asksDigestTool, fleetCheckBlockersTool, routeAskTool, recommendAskTool, listMyAsksTool];

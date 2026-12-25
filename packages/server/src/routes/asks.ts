@@ -10,10 +10,14 @@
  *   GET  /api/maps/:id/asks/:askId/suggest  — members who might know, from attribution (edit)
  *   PUT  /api/maps/:id/asks/:askId/route    — { userId } | { to: id/email/name } | { anyone: true } (+ whoKnows, urgent) (edit)
  *   DELETE /api/maps/:id/asks/:askId/route  — back to the owner (edit)
+ *   PUT  /api/maps/:id/asks/:askId/check    — what a check found: { recommendation | moot: true, reason, evidence[], checkedAt, checkedBy } (edit)
+ *   DELETE /api/maps/:id/asks/:askId/check  — take it back (edit)
  *
  *   PUT  /api/fleets/:id/asks               — a fleet-wide collector's push (items carry map_id)
  *   GET  /api/fleets/:id/asks               — the fleet's inbox, every map the reader can view (?productId= — only that product's maps, Products 3/7)
  *   POST /api/fleets/:id/asks/:askId/answer — ?mapId= picks the map when two share an ask id
+ *   PUT  /api/fleets/:id/asks/:askId/check  — as on the map; ?mapId= as for an answer
+ *   DELETE /api/fleets/:id/asks/:askId/check
  *   POST /api/fleets/:id/asks/worker-ack
  *
  * Auth: a signed-in user (session or API key). On the map routes push,
@@ -35,13 +39,14 @@ import * as fleetEntityDb from '../db/fleets.js';
 import * as permDb from '../db/permissions.js';
 import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from '../services/asks.js';
 import { fleetCheckBlockers, fleetInbox, mapInbox, resolveFleetAnswer } from '../services/asksInbox.js';
+import { clearAskCheck, mapCheckKey, recommendAsk, resolveFleetCheck } from '../services/recommendAsk.js';
 import { authorizeTickPush } from '../services/fleetTelemetry.js';
 import { syncNodeToGitHub } from './nodes.js';
 import { broadcast } from '../ws.js';
 import { emitOpenedAsks, forgetAnswered } from '../services/webhooks.js';
 import { slackChannelAnswered } from '../services/slackChannel.js';
 import { slackDmsReplaced } from '../services/slack.js';
-import { answerAccess, answerName, asksForMe, routeAsk, routeAskedPeople, suggestForAsk, unrouteAsk, type RouteInput } from '../services/askRouting.js';
+import { answerAccess, answerName, asksForMe, routeAsk, routeAskedPeople, suggestForAsk, unrouteAsk, type RouteInput, type RoutingError } from '../services/askRouting.js';
 
 /** 135 items × ~2 kB today; room for the whole backlog, not for abuse. */
 const PUSH_BODY_LIMIT = 4 * 1024 * 1024;
@@ -132,6 +137,17 @@ async function sendAnswer(reply: FastifyReply, key: asksDb.AskKey, body: AskAnsw
   }
 }
 
+async function sendCheck(reply: FastifyReply, key: asksDb.AskKey | RoutingError, userId: string, body: unknown) {
+  if ('status' in key) return fail(reply, key.status, key.code, key.message);
+  const out = await recommendAsk(userId, key, body);
+  return 'status' in out ? fail(reply, out.status, out.code, out.message) : reply.send({ check: out });
+}
+
+async function sendCheckCleared(reply: FastifyReply, key: asksDb.AskKey | RoutingError) {
+  if ('status' in key) return fail(reply, key.status, key.code, key.message);
+  return reply.send({ removed: await clearAskCheck(key) });
+}
+
 function askIdsOf(body: { askIds?: unknown } | undefined): string[] {
   return Array.isArray(body?.askIds) ? body.askIds.filter((x): x is string => typeof x === 'string') : [];
 }
@@ -215,6 +231,28 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
     const removed = await unrouteAsk(req.params.id, req.params.askId);
     if (removed) broadcast(req.params.id, { type: 'asks:updated', kind: 'route', askId: req.params.askId });
     return reply.send({ removed });
+  });
+
+  // ── What a check found (Questions 3) ────────────────────────────
+
+  app.put<{ Params: { id: string; askId: string } }>('/api/maps/:id/asks/:askId/check', async (req, reply) => {
+    if (!(await requirePermission(req, reply, req.params.id, 'edit'))) return;
+    return sendCheck(reply, await mapCheckKey(req.params.id, req.params.askId), req.userId!, req.body);
+  });
+
+  app.delete<{ Params: { id: string; askId: string } }>('/api/maps/:id/asks/:askId/check', async (req, reply) => {
+    if (!(await requirePermission(req, reply, req.params.id, 'edit'))) return;
+    return sendCheckCleared(reply, await mapCheckKey(req.params.id, req.params.askId));
+  });
+
+  app.put<{ Params: { id: string; askId: string }; Querystring: { mapId?: string } }>('/api/fleets/:id/asks/:askId/check', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    return sendCheck(reply, await resolveFleetCheck(req.userId, req.params.id, req.params.askId, req.query.mapId), req.userId, req.body);
+  });
+
+  app.delete<{ Params: { id: string; askId: string }; Querystring: { mapId?: string } }>('/api/fleets/:id/asks/:askId/check', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    return sendCheckCleared(reply, await resolveFleetCheck(req.userId, req.params.id, req.params.askId, req.query.mapId));
   });
 
   app.post<{ Params: { id: string }; Body: { askIds?: unknown } }>('/api/maps/:id/asks/worker-ack', async (req, reply) => {

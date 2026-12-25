@@ -11,6 +11,7 @@
  * Who may answer a routed ask: the person it is routed to, anyone on the
  * map when it is open to anyone, and — as before — editors of the map.
  */
+import type { AskCheck } from './askCheck.js';
 import type { Ask } from './asks.js';
 
 /** How a routed ask shows on the card and in the wiki. */
@@ -146,6 +147,8 @@ export interface AskHelpItem {
   whoKnows: string | null;
   urgent: boolean;
   since: string;
+  /** What a check of the ask found: a recommendation, or that it is moot (askCheck.ts). */
+  check?: AskCheck | null;
   context: {
     /** The ticket on the forge, when it has one. */
     ticketUrl: string | null;

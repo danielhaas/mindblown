@@ -14,7 +14,7 @@
 
 import type { WikiAnswerDecision, WikiAnswerDecisionInput, WikiQuestion, WikiQuestionAnswerInput, WikiQuestionForMe, WikiQuestionList } from '@mindblown/core';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskCheck, AskCheckInput, AskHelpItem, ForeignPredecessor, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, LintRun, NodeComment, RequirementGate, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, ReaderAsk, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion, WikiOverlaps, WikiOverlapDraft, WikiPageRef } from '@mindblown/core';
 import type { WikiOverlapDecideInput, PriorArtRunView, FlagBlockerInput, FlagBlockerResult, FleetJournalResult, FleetStatusResult, AskListOptions, AskListResult, AskAnswerResult, AskRouteInput, FleetCheckResult, AttachmentText, ReadAttachmentOptions, GetNextTicketResult, RepoDocsList, RepoDocText, ReaderVisibilityView, ProposeDocEditInput, ProposeDocEditResult, ReadRepoFileOptions, RepoFilePage, RepoSearchResult, CreateWebhookInput, UpdateWebhookInput, WebhookPingResult, MoveNodeToMapResult } from '@mindblown/tool-kit';
 import type { AskAnswerInput, DeployedResult, MergePrResult, PrSummary, PrsWaitingList, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, WaitingOnHumansResult, ReporterCheckList, StalledLeaf, TrustPolicy, MergeRiskPolicy, WebhookEventStat, WebhookSubscription } from '@mindblown/core';
@@ -2232,6 +2232,26 @@ export async function routeAsk(mapId: string, askId: string, input: AskRouteInpu
 
 export function unrouteAsk(mapId: string, askId: string): Promise<{ removed: boolean }> {
   return request<{ removed: boolean }>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/route`, { method: 'DELETE' });
+}
+
+const askCheckPath = (base: string, askId: string, askMapId?: string) =>
+  `${base}/asks/${encodeURIComponent(askId)}/check${askMapId !== undefined ? `?mapId=${encodeURIComponent(askMapId)}` : ''}`;
+
+/** recommend_ask (Questions 3): what a check of an open ask found. */
+export async function recommendAsk(mapId: string, askId: string, input: AskCheckInput): Promise<AskCheck> {
+  return (await request<{ check: AskCheck }>(askCheckPath(`/api/maps/${mapId}`, askId), { method: 'PUT', body: JSON.stringify(input) })).check;
+}
+
+export async function recommendAskForFleet(fleetId: string, askId: string, input: AskCheckInput, mapId?: string): Promise<AskCheck> {
+  return (await request<{ check: AskCheck }>(askCheckPath(`/api/fleets/${fleetId}`, askId, mapId), { method: 'PUT', body: JSON.stringify(input) })).check;
+}
+
+export function clearAskCheck(mapId: string, askId: string): Promise<{ removed: boolean }> {
+  return request<{ removed: boolean }>(askCheckPath(`/api/maps/${mapId}`, askId), { method: 'DELETE' });
+}
+
+export function clearAskCheckForFleet(fleetId: string, askId: string, mapId?: string): Promise<{ removed: boolean }> {
+  return request<{ removed: boolean }>(askCheckPath(`/api/fleets/${fleetId}`, askId, mapId), { method: 'DELETE' });
 }
 
 export function suggestAskAnswerers(mapId: string, askId: string): Promise<AskSuggestResult> {

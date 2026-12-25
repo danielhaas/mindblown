@@ -2344,6 +2344,24 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── What a check of an ask found (Questions 3) ───────────────────
+  // A recommendation or a moot verdict, with reason, evidence, when and by whom.
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS ask_checks (
+      fleet_id UUID NOT NULL REFERENCES fleets(id) ON DELETE CASCADE,
+      map_id UUID REFERENCES maps(id) ON DELETE CASCADE,
+      ask_id TEXT NOT NULL,
+      verdict TEXT NOT NULL,
+      recommendation TEXT,
+      reason TEXT NOT NULL,
+      evidence JSONB NOT NULL DEFAULT '[]'::jsonb,
+      fingerprint TEXT NOT NULL,
+      checked_at TIMESTAMPTZ NOT NULL,
+      checked_by TEXT NOT NULL,
+      CONSTRAINT ask_checks_fleet_ask_map_uq UNIQUE NULLS NOT DISTINCT (fleet_id, ask_id, map_id)
+    )
+  `);
+
   // ── Products (Products epic) ─────────────────────────────────────
   // What several maps together build; a map belongs to 0..1 product.
   await db.execute(sql`

@@ -126,7 +126,10 @@ vi.mock('../../services/webhooks.js', () => ({
 vi.mock('../../ws.js', () => ({ broadcast: (...a: unknown[]) => broadcastMock(...a) }));
 const replacedMocks = vi.hoisted(() => ({ channel: vi.fn(async () => {}), dms: vi.fn(async () => 1) }));
 vi.mock('../../services/slackChannel.js', () => ({ slackChannelAnswered: replacedMocks.channel }));
-vi.mock('../../services/slack.js', () => ({ slackDmsReplaced: replacedMocks.dms }));
+vi.mock('../../services/slack.js', () => ({ slackDmsReplaced: replacedMocks.dms, slackAskRefresh: vi.fn(async () => 0) }));
+const checks = vi.hoisted(() => ({ recommendAsk: vi.fn(), clearAskCheck: vi.fn(async (..._a: unknown[]) => true) }));
+vi.mock('../../services/recommendAsk.js', async (orig) => ({ ...(await orig<typeof import('../../services/recommendAsk.js')>()), ...checks }));
+vi.mock('../../db/askChecks.js', () => ({ listAskChecks: async () => [] }));
 
 import { asksRoutes } from '../asks.js';
 
@@ -653,5 +656,56 @@ describe('Where we need you (Onboarding 3/6)', () => {
     expect(q1.route).toMatchObject({ userId: 'v1', userName: 'Vera Viewer' });
     expect(del.json()).toEqual({ removed: true });
     expect(routing.routes.size).toBe(0);
+  });
+});
+
+describe('PUT / DELETE …/asks/:askId/check (Questions 3)', () => {
+  const body = { recommendation: 'keep', reason: 'Still used.', evidence: ['support1: live'], checkedAt: '2026-12-25T10:00:00Z', checkedBy: 'check pass' };
+  const saved = { verdict: 'recommend', ...body, stale: null };
+  const url = `/api/maps/${MAP_ID}/asks/${encodeURIComponent('#6823')}/check`;
+
+  it('map route: edit required; the whole body reaches the service, its check comes back', async () => {
+    checks.recommendAsk.mockResolvedValue(saved);
+    const app = await buildApp();
+    const res = await app.inject({ method: 'PUT', url, payload: body });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ check: saved });
+    expect(checks.recommendAsk).toHaveBeenCalledWith('u1', { fleetId: FLEET, mapId: MAP_ID, askId: '#6823' }, body);
+    const del = await app.inject({ method: 'DELETE', url });
+    expect(del.json()).toEqual({ removed: true });
+    checks.recommendAsk.mockClear();
+    state.perm[MAP_ID] = 'view';
+    expect((await app.inject({ method: 'PUT', url, payload: body })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(403);
+    userId = undefined;
+    expect((await app.inject({ method: 'PUT', url, payload: body })).statusCode).toBe(401);
+    expect(checks.recommendAsk).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('maps the service\'s refusals; a map without a fleet has no ask', async () => {
+    const app = await buildApp();
+    checks.recommendAsk.mockResolvedValueOnce({ status: 400, code: 'VALIDATION_ERROR', message: 'reason is required' });
+    const res = await app.inject({ method: 'PUT', url, payload: {} });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().error.message).toBe('reason is required');
+    expect((await app.inject({ method: 'PUT', url: `/api/maps/${LONE}/asks/q/check`, payload: body })).statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('fleet route: a reader an ask is routed to may answer it, but not write a check', async () => {
+    const app = await buildApp();
+    checks.recommendAsk.mockResolvedValue(saved);
+    findAsksMock.mockResolvedValue([{ mapId: MAP_ID }]);
+    const fleetUrl = `/api/fleets/${FLEET}/asks/q1/check?mapId=${MAP_ID}`;
+    expect((await app.inject({ method: 'PUT', url: fleetUrl, payload: body })).statusCode).toBe(200);
+    expect(checks.recommendAsk).toHaveBeenCalledWith('u1', { fleetId: FLEET, mapId: MAP_ID, askId: 'q1' }, body);
+    userId = 'v1';
+    state.perm[MAP_ID] = 'view';
+    routing.routes.set(`${MAP_ID}|q1`, { mapId: MAP_ID, askId: 'q1', userId: 'v1', anyone: false });
+    expect((await app.inject({ method: 'PUT', url: fleetUrl, payload: body })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'DELETE', url: fleetUrl })).statusCode).toBe(403);
+    findAsksMock.mockResolvedValue([]);
+    await app.close();
   });
 });

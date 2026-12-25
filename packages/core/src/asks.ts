@@ -14,7 +14,7 @@
  */
 
 import type { AskRouteView } from './askRouting.js';
-import type { AskObsoleteHint } from './askObsolete.js';
+import type { AskCheck } from './askCheck.js';
 import type { Node, StatusDef } from './types.js';
 
 export const ASK_ANSWERERS = ['Dan', 'Rita', 'Susi', 'Dana', 'Thomas', 'Kunde'] as const;
@@ -176,10 +176,10 @@ export interface AskRow {
   /** Who the ask is routed to (Onboarding 3/6); absent = nobody named, the owner's. */
   route?: AskRouteView | null;
   /**
-   * The AI check's badge (services/askObsoleteCheck.ts): this open question
-   * probably no longer applies. A suggestion only — the ask stays open.
+   * What a check of this open question found (askCheck.ts): a recommendation,
+   * or that it is moot — "Probably obsolete". A suggestion only — the ask stays open.
    */
-  obsoleteHint?: AskObsoleteHint | null;
+  check?: AskCheck | null;
   /**
    * True when a PROMPT-BLOCKED worker still has to get this answer: the
    * note into the ops pane stays claudia-side (tmux), the next tick reads
