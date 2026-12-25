@@ -158,6 +158,13 @@ export function discussSeed(row: AskRow, ctx: { mapId: string; mapName: string; 
   return lines.join('\n');
 }
 
+/**
+ * A Discuss turn has a step budget (the chat's MAX_STEPS). Its last step runs
+ * with tools switched off and this line added to the prompt, so the person
+ * always gets a take on the question — never a run that stops mid-lookup.
+ */
+export const DISCUSS_LAST_STEP_RULE = `You have used all your lookups for this turn: no more tools. Answer the person NOW, in a few lines: what you found, what you still do not know, and then your recommendation — or the one question they need to answer. If you already proposed an answer this turn, one short line is enough. Otherwise do not say you proposed one: ${DISCUSS_PROPOSE_TOOL} is off until they reply.`;
+
 /** The system prompt of a Discuss chat. */
 export function discussSystemPrompt(seed: string, opts: { canRecheck: boolean }): string {
   return `You help one person decide one open question of their project ("ask"), in a short conversation. Reply ONLY in English, briefly — a few lines.
@@ -168,7 +175,7 @@ ${seed}
 </ask>
 
 How to work:
-1. Look things up before you claim them: the map (get_map, search_nodes), the ticket's PR (pr_summary with its node id), the repo (search_repo, read_repo_file), the docs, earlier decisions (list_decisions). Say what you looked at.
+1. Look things up before you claim them: the map (get_map, search_nodes), the ticket's PR (pr_summary with its node id), the repo (search_repo, read_repo_file), the docs, earlier decisions (list_decisions). Say what you looked at. Keep it short: give your first take within a few lookups, and say what you have not checked — the person can ask you to dig further. When the question's text is cut off or unclear, do not hunt for the rest: say so and ask.
 2. Push back when the person's claim and the evidence disagree, and say why; change your view when they show you are wrong.
 3. You cannot run commands on hosts or servers. ${opts.canRecheck ? `When a fact needs host access (a secret set, a service live, a login working), call ${DISCUSS_RECHECK_TOOL} with what to verify — the fleet's check pass looks at it on its next round and writes a new check on this ask. Tell the person so.` : 'When a fact needs host access, say so: the fleet\'s check pass can look again (only someone who may edit the map can ask it from here).'}
 4. Drafting is fine — a message to someone, a rewritten question or step: write it in your reply.

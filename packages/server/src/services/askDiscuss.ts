@@ -15,6 +15,7 @@
  *             request_recheck — the fleet's check pass looks again at what
  *               needs host access (services/recommendAsk requestRecheck);
  *               only with edit on the map, as a check needs.
+ *   budget  — the last of MAX_STEPS has no tools: the turn ends in an answer.
  *   events  — the chat's (delta, tool_call, tool_result, step_limit, done,
  *             error) and `proposal` { proposal }, `recheck` { recheck }.
  */
@@ -23,6 +24,7 @@ import type { FastifyReply } from 'fastify';
 import {
   DISCUSS_ACTIONS,
   DISCUSS_DECISION_MAX,
+  DISCUSS_LAST_STEP_RULE,
   DISCUSS_PROPOSE_TOOL,
   DISCUSS_RECHECK_TOOL,
   DISCUSS_WHY_MAX,
@@ -158,6 +160,7 @@ export async function streamDiscussion(
       prompt: () => system,
       tools: (p) => [...getDiscussToolSpecs(p), ...own],
       messages,
+      lastStepRule: DISCUSS_LAST_STEP_RULE,
       execute: async (call, provider) => {
         send('tool_call', { id: call.id, name: call.name, args: call.args });
         let result: string;

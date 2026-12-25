@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import Fastify from 'fastify';
-import type { AskRow } from '@mindblown/core';
+import { DISCUSS_LAST_STEP_RULE, type AskRow } from '@mindblown/core';
 import type { ProviderEvent, RunTurnOptions } from '../../ai/providers/types.js';
 
 const MAP = 'mmmm-mmmm';
@@ -70,6 +70,7 @@ vi.mock('../../ai/policy.js', () => {
 });
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
 
+import { MAX_STEPS } from '../../ai/chatRun.js';
 import { asksRoutes } from '../asks.js';
 
 let userId = 'u1';
@@ -173,6 +174,32 @@ describe('POST /api/maps/:id/asks/:askId/discuss', () => {
     const { events } = await discuss({});
     expect((fake.turn.mock.calls[0][0] as RunTurnOptions).messages[0]).toEqual({ role: 'user', content: expect.stringContaining('talk this question through') });
     expect(events.filter((e) => e.type === 'delta').map((e) => e.content).join('')).toContain('remove it');
+  });
+
+  it('a model that looks things up as long as it may still ends the turn with an answer, not step_limit', async () => {
+    fake.turn.mockImplementation((o: RunTurnOptions) =>
+      turn(o.toolChoice === 'none' ? say('I found PR #77. Remove the token?') : call('pr_summary', { nodeId: NODE }, `t${o.messages.length}`)),
+    );
+    const { events } = await discuss({});
+    fake.turn.mockReset();
+    expect(spies.executeTool).toHaveBeenCalledTimes(MAX_STEPS - 1);
+    expect(events.slice(-2)).toEqual([{ type: 'delta', content: 'I found PR #77. Remove the token?' }, { type: 'done' }]);
+    expect(events.some((e) => e.type === 'step_limit')).toBe(false);
+  });
+
+  it('only the last step has tools off and the answer-now rule', async () => {
+    const seen: RunTurnOptions[] = [];
+    fake.turn.mockImplementation((o: RunTurnOptions) => {
+      seen.push(o);
+      return turn(call('pr_summary', { nodeId: NODE }, `t${seen.length}`));
+    });
+    // Ignores tools-off: that call is not run, and the person is told.
+    const { events } = await discuss({});
+    fake.turn.mockReset();
+    expect(seen.map((o) => o.toolChoice)).toEqual([...Array(MAX_STEPS - 1).fill(undefined), 'none']);
+    expect(seen.map((o) => o.systemPrompt.includes(DISCUSS_LAST_STEP_RULE))).toEqual([...Array(MAX_STEPS - 1).fill(false), true]);
+    expect(spies.executeTool).toHaveBeenCalledTimes(MAX_STEPS - 1);
+    expect(events.slice(-2).map((e) => e.type)).toEqual(['step_limit', 'done']);
   });
 
   it('a malformed proposal is refused back to the model, not shown', async () => {
