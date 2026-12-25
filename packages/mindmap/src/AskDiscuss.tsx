@@ -106,7 +106,10 @@ export function AskDiscussion({
     return () => abort.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per question
   }, [mapId, askId]);
-  useEffect(() => end.current?.scrollIntoView?.({ block: 'nearest' }), [turns, proposal]);
+  // Block body: Chrome's scrollIntoView now returns a Promise, and an effect's return value is its cleanup.
+  useEffect(() => {
+    end.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [turns, proposal]);
 
   function say() {
     const text = draft.trim();

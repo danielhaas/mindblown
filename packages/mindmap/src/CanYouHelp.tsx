@@ -65,7 +65,9 @@ export function CanYouHelp({
   }, [mapId]);
 
   const waiting = items.filter((i) => !done[i.askId]).length + questions.filter((q) => !done[q.id]).length;
-  useEffect(() => onCount?.(waiting), [onCount, waiting]);
+  useEffect(() => {
+    onCount?.(waiting);
+  }, [onCount, waiting]);
 
   const answered = Object.keys(done);
   if (items.length === 0 && questions.length === 0 && answered.length === 0) return null;
