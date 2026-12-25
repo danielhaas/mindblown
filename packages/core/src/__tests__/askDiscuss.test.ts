@@ -64,6 +64,19 @@ describe('parseDiscussProposal', () => {
     expect(parseDiscussProposal({ decision: 'x', why: 'y', next: 'soon' }, ask())).toMatch(/next must be/);
   });
 
+  it('a deploy question takes only a probe URL or none — what the answer route accepts', () => {
+    const probeAsk = ask({ id: 'deploy-probe-87335fa2-96ae-4954-9b12-5c4295c07370', options: ['None — not deployed'] });
+    // Confirmed three times on prod (25.12) and refused by the route each time: refuse it here instead.
+    expect(parseDiscussProposal({ decision: 'Deployed on the portal host; add a version endpoint later', why: 'No probe yet.' }, probeAsk)).toMatch(/only the probe URL/);
+    expect(parseDiscussProposal({ decision: 'none — the POC runs locally', why: 'Not deployed.' }, probeAsk)).toMatchObject({ action: 'answered', decision: 'None — not deployed' });
+    expect(parseDiscussProposal({ decision: 'The probe is https://portal.example.test/api/version', why: 'It returns the commit.' }, probeAsk)).toMatchObject({
+      action: 'answered',
+      decision: 'https://portal.example.test/api/version',
+    });
+    // Later / obsolete stay free.
+    expect(parseDiscussProposal({ action: 'later', why: 'Not decided yet.' }, probeAsk)).toMatchObject({ action: 'later' });
+  });
+
   it('later and obsolete need no decision and carry no next', () => {
     expect(parseDiscussProposal({ action: 'later', why: 'Waiting on Dennis.', next: 'done' }, ask())).toEqual({ action: 'later', decision: null, next: null, why: 'Waiting on Dennis.' });
     expect(parseDiscussProposal({ action: 'obsolete', decision: 'PR merged', why: 'Done already.' }, ask())).toMatchObject({ action: 'obsolete', decision: 'PR merged' });
