@@ -26,7 +26,6 @@ import {
   isPersonStepAsk,
   isReplacedAnswer,
   isStepOption,
-  obsoleteHintText,
   isVersionOnly,
   planAskWrites,
   proseMirrorToPlainText,
@@ -40,6 +39,7 @@ import type { Ask, AskAnswerInput, AskRouteView, AskRow, AskSuggestResult, AskWr
 import { useMindmapStore } from './store.js';
 import { SuggestionsList } from './SuggestionsCard.js';
 import * as api from './api.js';
+import { AskCheckNote } from './AskCheckNote.js';
 import { ProductFilter, useProducts } from './ProductFilter.js';
 import type { AsksResponse } from './api.js';
 import { Card, Muted } from './DigestView.js';
@@ -627,15 +627,7 @@ export function AskCard({
         {askRoute && <Tag color="#7c3aed">{routeText(askRoute)}</Tag>}
       </div>
       <QuestionText ask={a} />
-      {row.obsoleteHint && (
-        <div
-          data-testid="ask-obsolete-hint"
-          title={`The AI check (${row.obsoleteHint.provider === 'anthropic' ? 'Claude' : row.obsoleteHint.provider}, ${fmtTime(row.obsoleteHint.checkedAt)}) — a suggestion: it never closes the question. Click Obsolete if it agrees.`}
-          style={{ marginTop: 4, fontSize: 12, color: '#92400e', background: '#fef3c7', borderRadius: 4, padding: '2px 8px', display: 'inline-block' }}
-        >
-          {obsoleteHintText(row.obsoleteHint)}
-        </div>
-      )}
+      {row.check && <AskCheckNote check={row.check} />}
       <div style={{ marginTop: 4, fontSize: 12, color: '#64748b', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
         {unb.length > 0 && <span>holds up:</span>}
         {unb}

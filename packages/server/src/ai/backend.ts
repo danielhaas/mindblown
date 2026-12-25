@@ -62,6 +62,7 @@ import type { AskKey } from '../db/asks.js';
 import { answerAsk as answerAskService } from '../services/asks.js';
 import * as askRouting from '../services/askRouting.js';
 import * as asksInbox from '../services/asksInbox.js';
+import * as recommendAsk from '../services/recommendAsk.js';
 import * as approvals from '../services/approvals.js';
 import * as proposals from '../services/proposals.js';
 import { visibleMapData } from '../services/proposalSpam.js';
@@ -729,6 +730,18 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       if (removed) broadcast(mapId, { type: 'asks:updated', kind: 'route', askId });
       return { removed };
     },
+    async recommendAsk(mapId, askId, input) {
+      return orThrow(await recommendAsk.recommendAsk(userId, orThrow(await recommendAsk.mapCheckKey(mapId, askId)), input));
+    },
+    async recommendAskForFleet(fleetId, askId, input, mapId) {
+      return orThrow(await recommendAsk.recommendAsk(userId, orThrow(await recommendAsk.resolveFleetCheck(userId, fleetId, askId, mapId)), input));
+    },
+    async clearAskCheck(mapId, askId) {
+      return { removed: await recommendAsk.clearAskCheck(orThrow(await recommendAsk.mapCheckKey(mapId, askId))) };
+    },
+    async clearAskCheckForFleet(fleetId, askId, mapId) {
+      return { removed: await recommendAsk.clearAskCheck(orThrow(await recommendAsk.resolveFleetCheck(userId, fleetId, askId, mapId))) };
+    },
     async suggestAskAnswerers(mapId, askId) {
       const out = await askRouting.suggestForAsk(mapId, askId, userId);
       if ('status' in out) throw new Error(out.message);
@@ -1020,9 +1033,11 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
 }
 
 /** A service result, or its refusal thrown — the tool loop hands the message back to the model. */
-function orThrow<T extends object>(out: T | proposals.ProposalError): T {
-  if ('code' in out && 'status' in out && 'message' in out) throw new Error((out as proposals.ProposalError).message);
-  return out as T;
+type ServiceError = { status: number; code: string; message: string };
+
+function orThrow<T extends object>(out: T): Exclude<T, ServiceError> {
+  if ('code' in out && 'status' in out && 'message' in out) throw new Error(String(out.message));
+  return out as Exclude<T, ServiceError>;
 }
 
 async function requireNodeOnMap(mapId: string, nodeId: string): Promise<void> {
@@ -1168,6 +1183,9 @@ export const CHAT_BACKEND_UNSCOPED_METHODS: ReadonlySet<keyof ToolBackend> = new
   // Fleet asks (#479): services/asksInbox scopes the read and checks the answer.
   'listAsksForFleet',
   'answerAskForFleet',
+  // Edit on the ask's map checked in services/recommendAsk.
+  'recommendAskForFleet',
+  'clearAskCheckForFleet',
   // Edit on each map checked in services/asksInbox.
   'fleetCheckBlockers',
   // Approvals (#494): the list scopes itself to viewable maps (services/approvals).

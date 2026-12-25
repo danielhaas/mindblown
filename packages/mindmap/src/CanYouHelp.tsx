@@ -12,6 +12,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { AskHelpItem, WikiQuestionForMe } from '@mindblown/core';
 import * as api from './api.js';
+import { AskCheckNote } from './AskCheckNote.js';
 import { useMindmapStore } from './store.js';
 
 const INK = '#1e293b';
@@ -164,6 +165,7 @@ function HelpEntry({
         <div style={{ fontSize: 12, color: INK, lineHeight: 1.5, padding: '4px 0 6px' }}>
           <div style={{ color: MUTED }}>{i.askedBy ? `${i.askedBy} asks:` : 'The team asks:'}</div>
           <div style={{ whiteSpace: 'pre-wrap', margin: '2px 0 4px' }}>{i.question}</div>
+          {i.check && <AskCheckNote check={i.check} />}
           {!i.forMe && i.whoKnows && <div style={{ color: MUTED }}>Who knows: {i.whoKnows}</div>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '2px 0 6px' }}>
             {i.context.ticketUrl && (

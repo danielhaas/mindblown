@@ -321,10 +321,27 @@ export {
   sameQuestionSlot,
   replacedAsks,
   OBSOLETE_CHECK_AFTER_MS,
-  obsoleteHintText,
   sanitizeObsoleteVerdict,
 } from './askObsolete.js';
 export type { AskObsoleteHint, AskObsoleteVerdict } from './askObsolete.js';
+export {
+  ASK_CHECK_STALE_HOURS,
+  ASK_CHECK_TEXT_MAX,
+  ASK_CHECK_REASON_MAX,
+  ASK_CHECK_EVIDENCE_MAX,
+  ASK_CHECK_EVIDENCE_LINE_MAX,
+  ASK_CHECK_BY_MAX,
+  parseAskCheckInput,
+  askCheckFingerprint,
+  askCheckStale,
+  askCheckStaleText,
+  askCheckTime,
+  askCheckLines,
+  mootFromHint,
+  mootText,
+  currentAskCheck,
+} from './askCheck.js';
+export type { AskCheck, AskCheckInput, AskCheckStale, AskCheckValues, AskCheckVerdict } from './askCheck.js';
 export { mayAnswerRouted, isUrgentAsk, matchMember, suggestAnswerers } from './askRouting.js';
 export { matchWikiQuestions, parseWikiQuestions, sameWikiQuestion, wikiQuestionKey, WIKI_ANSWER_MAX, WIKI_QUESTION_MAX, WIKI_QUESTIONS_PER_PERSON } from './wikiQuestions.js';
 export { applyWikiAnswer, parseWikiAnswerReply, statesValue, wikiAnswerDescription, wikiAnswerMessage, WIKI_ANSWER_PAGE_MAX, WIKI_ANSWER_PROMPT } from './wikiAnswers.js';

@@ -10,7 +10,7 @@
 
 import type { WikiAnswerDecision, WikiAnswerDecisionInput, WikiQuestion, WikiQuestionAnswerInput, WikiQuestionForMe, WikiQuestionList } from '@mindblown/core';
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
-import type { AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
+import type { AskCheck, AskCheckInput, AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
 import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion, WikiOverlaps, WikiOverlapDraft, WikiPageRef } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
@@ -922,6 +922,17 @@ export interface ToolBackend {
   routeAsk(mapId: string, askId: string, input: AskRouteInput): Promise<AskRouteView>;
   /** Take the route back — the ask is the owner's again. */
   unrouteAsk(mapId: string, askId: string): Promise<{ removed: boolean }>;
+  /**
+   * Questions 3 — what a check of an open ask found: a recommendation (an
+   * option, or free text) or moot, with the reason and evidence. Edit on the
+   * map. Returns the check the ask shows now.
+   */
+  recommendAsk(mapId: string, askId: string, input: AskCheckInput): Promise<AskCheck>;
+  /** The same through the fleet; `mapId` picks between rows sharing an ask id ('' = fleet-level). */
+  recommendAskForFleet(fleetId: string, askId: string, input: AskCheckInput, mapId?: string): Promise<AskCheck>;
+  /** Take a written check back. */
+  clearAskCheck(mapId: string, askId: string): Promise<{ removed: boolean }>;
+  clearAskCheckForFleet(fleetId: string, askId: string, mapId?: string): Promise<{ removed: boolean }>;
   /** Who might know (attribution on the ask's area) and every member it can go to. Edit on the map. */
   suggestAskAnswerers(mapId: string, askId: string): Promise<AskSuggestResult>;
   /** "Can you help?": the map's open asks routed to the caller or open to anyone. View on the map. */

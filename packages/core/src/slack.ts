@@ -24,7 +24,8 @@ import type { PendingApproval } from './approval.js';
 import type { PrSummary, PrWaiting } from './prMerge.js';
 import { BLOCKER_ASK_PREFIX, GATE_ASK_PREFIX, STEP_ASK_PREFIX } from './humanSteps.js';
 import { LINT_ASK_PREFIX } from './lint.js';
-import { isReplacedAnswer, obsoleteHintText, REPLACED_OUTCOME } from './askObsolete.js';
+import { askCheckTime, mootText } from './askCheck.js';
+import { isReplacedAnswer, REPLACED_OUTCOME } from './askObsolete.js';
 import { NOTE_HOLD_WAY_OUT } from './noteHold.js';
 
 /** A person's Slack link as the API returns it. */
@@ -107,7 +108,7 @@ export interface SlackItem {
   url: string;
   /** The tickets it is about: an ask's node, a PR's tickets (#752 — a PR DM takes in their blocker asks). */
   nodeIds?: string[];
-  /** The AI check's badge on an ask, "Probably obsolete: <reason>" — a context line next to the buttons. */
+  /** An ask's moot verdict, "Probably obsolete: <reason> (checked <time>)" — a context line next to the buttons. */
   obsoleteHint?: string | null;
   /** A person's step (a needs-human ticket, an ops task), not a question: headed "Step for you" (#853). */
   step?: boolean;
@@ -192,7 +193,8 @@ export function askSlackItems(
     const nodeId = r.ask.unblocks?.node_id ?? null;
     out.push({
       ...(nodeId ? { nodeIds: [nodeId] } : {}),
-      ...(r.obsoleteHint ? { obsoleteHint: obsoleteHintText(r.obsoleteHint) } : {}),
+      // Not once the ask has moved past it; the time is printed because a sent message does not age by itself.
+      ...(r.check?.verdict === 'moot' && r.check.stale !== 'changed' ? { obsoleteHint: `${mootText(r.check)} (checked ${askCheckTime(r.check.checkedAt)})` } : {}),
       ...(r.ask.hint === 'ops-task' || r.ask.id.startsWith(STEP_ASK_PREFIX) ? { step: true } : {}),
       key: `ask:${mapId ?? `fleet:${fleet.id}`}:${r.ask.id}`,
       kind: 'ask',

@@ -4,9 +4,9 @@
  * the "no question" fold, the write report after an answer, the digest.
  */
 import { describe, it, expect } from 'vitest';
-import { listAsksTool, answerAskTool, asksDigestTool, fleetCheckBlockersTool, routeAskTool, listMyAsksTool } from '../asks.js';
+import { listAsksTool, answerAskTool, asksDigestTool, fleetCheckBlockersTool, routeAskTool, listMyAsksTool, recommendAskTool } from '../asks.js';
 import type { ToolBackend, AskListResult, AskAnswerResult } from '../../backend.js';
-import type { Ask, AskRow } from '@mindblown/core';
+import type { Ask, AskCheck, AskCheckInput, AskRow } from '@mindblown/core';
 
 function ask(over: Partial<Ask> = {}): Ask {
   return {
@@ -57,7 +57,7 @@ describe('list_asks', () => {
 describe('list_asks: obsolete questions', () => {
   it('shows the AI check\'s badge on an open ask, and a replaced ask as replaced', async () => {
     const items = [
-      row(ask(), { obsoleteHint: { reason: 'The migration PR merged.', provider: 'ollama', checkedAt: '2026-09-04T07:00:00Z' } }),
+      row(ask(), { check: { verdict: 'moot', recommendation: null, reason: 'The migration PR merged.', evidence: [], checkedAt: '2026-09-04T07:00:00Z', checkedBy: 'AI check (ollama)', stale: null } }),
       row(ask({ id: '#7', ticket: 7, title: '#7 Old' }), {
         status: 'answered', answeredBy: 'MindBlown', answeredAt: '2026-09-04T08:00:00Z',
         answer: { action: 'obsolete', by: 'MindBlown', decision: 'Replaced by a newer question — 2026-09-04', replacedBy: '#8' },
@@ -261,5 +261,57 @@ describe('list_my_asks (Onboarding 3/6)', () => {
   it('nothing routed: says so', async () => {
     const backend = { listAsksForMe: async () => ({ items: [] }) } as unknown as ToolBackend;
     expect(await listMyAsksTool.handler(backend, { mapId: 'm1' } as never)).toContain('Nothing routed to you');
+  });
+});
+
+describe('recommend_ask (Questions 3)', () => {
+  const input = { recommendation: 'keep', reason: 'The script still runs nightly.', evidence: ['support1: ZENDESK_CLIENT_ID set, health lokeApi live'], checkedAt: '2026-12-25T10:00:00Z', checkedBy: 'check pass' };
+  /** A backend that keeps the check, as the server does. */
+  function store() {
+    let check: AskCheck | null = null;
+    const calls: unknown[][] = [];
+    const save = (i: AskCheckInput): AskCheck =>
+      (check = { verdict: i.moot ? 'moot' : 'recommend', recommendation: i.recommendation ?? null, reason: i.reason, evidence: i.evidence ?? [], checkedAt: i.checkedAt ?? '2026-12-25T11:00:00Z', checkedBy: i.checkedBy ?? 'Dan', stale: null });
+    const backend = {
+      recommendAsk: async (...a: [string, string, AskCheckInput]) => { calls.push(a); return save(a[2]); },
+      recommendAskForFleet: async (...a: [string, string, AskCheckInput, string?]) => { calls.push(a); return save(a[2]); },
+      clearAskCheck: async () => { const removed = check !== null; check = null; return { removed }; },
+      listAsks: async () => listResult([row(ask(), { check })]),
+      listAsksForMe: async () => ({ items: [{ askId: 'q1', mapId: 'm1', question: 'Q?', title: 'T', options: [], askedBy: null, forMe: true, whoKnows: null, urgent: false, since: 't', check, context: { ticketUrl: null, ticketLabel: null, nodeId: null, nodeTitle: null, docPath: null, proposalId: null, proposalTitle: null } }] }),
+    } as unknown as ToolBackend;
+    return { backend, calls, age: () => { check = { ...check!, stale: 'changed' }; } };
+  }
+
+  it('round-trips every field: written by the tool, shown by list_asks and list_my_asks, stale once the ask changed', async () => {
+    const s = store();
+    for (const [k, v] of Object.entries(input)) expect((recommendAskTool.schema as Record<string, { safeParse(v: unknown): { success: boolean } }>)[k].safeParse(v).success).toBe(true);
+    const wrote = await recommendAskTool.handler(s.backend, { mapId: 'm1', askId: '#6823', ...input } as never);
+    expect(s.calls).toEqual([['m1', '#6823', input]]);
+    const lists = [wrote, await listAsksTool.handler(s.backend, { mapId: 'm1' } as never), await listMyAsksTool.handler(s.backend, { mapId: 'm1' } as never)];
+    for (const out of lists) {
+      expect(out).toContain('Recommendation (AI suggestion): keep — The script still runs nightly.');
+      expect(out).toContain('Evidence: support1: ZENDESK_CLIENT_ID set, health lokeApi live');
+      expect(out).toContain('Checked 2026-12-25 10:00 UTC by check pass');
+      expect(out).not.toContain('STALE');
+    }
+    s.age();
+    expect(await listAsksTool.handler(s.backend, { mapId: 'm1' } as never)).toContain('STALE: the question or its ticket changed since');
+  });
+
+  it('moot shows as "Probably obsolete"; clear takes it back; a fleet ask goes through the fleet', async () => {
+    const s = store();
+    await recommendAskTool.handler(s.backend, { fleetId: 'f1', askMapId: '', askId: '#6823', moot: true, reason: 'The PR merged.' } as never);
+    expect(s.calls).toEqual([['f1', '#6823', { moot: true, reason: 'The PR merged.' }, '']]);
+    expect(await listAsksTool.handler(s.backend, { mapId: 'm1' } as never)).toContain('⚠ Probably obsolete: The PR merged. (AI suggestion)');
+    expect(await recommendAskTool.handler(s.backend, { mapId: 'm1', askId: '#6823', clear: true } as never)).toContain('taken back');
+    expect(await listAsksTool.handler(s.backend, { mapId: 'm1' } as never)).not.toContain('Probably obsolete');
+  });
+
+  it('refuses both or neither verdict, and a missing reason', async () => {
+    const { backend } = store();
+    const call = (a: object) => recommendAskTool.handler(backend, { mapId: 'm1', askId: 'q', ...a } as never);
+    await expect(call({ reason: 'r' })).rejects.toThrow(/either/);
+    await expect(call({ recommendation: 'a', moot: true, reason: 'r' })).rejects.toThrow(/either/);
+    await expect(call({ recommendation: 'a' })).rejects.toThrow(/reason/);
   });
 });

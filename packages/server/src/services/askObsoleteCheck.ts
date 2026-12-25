@@ -7,7 +7,8 @@
  * blocker, its recent change history and its PR. The model answers
  * `{ verdict: 'relevant' | 'probably_obsolete', reason }`.
  *
- * A suggestion only. `probably_obsolete` is a badge — "Probably obsolete:
+ * A suggestion only. `probably_obsolete` shows as the ask's moot check
+ * (services/askChecks.ts), a badge — "Probably obsolete:
  * <reason>" on the web Asks card, as a context line in the Slack DM /
  * channel post next to the buttons (Obsolete among them), and in list_asks.
  * It never closes the ask: a person clicks Obsolete, or answers it.
@@ -27,7 +28,7 @@
  * it on the next Slack round (clearStaleObsoleteBadges).
  */
 import { buildIsDonePredicate, isNoQuestion, OBSOLETE_CHECK_AFTER_MS, proseMirrorToPlainText, sanitizeObsoleteVerdict } from '@mindblown/core';
-import type { AskObsoleteHint, AskObsoleteVerdict, AskRow, Node as CoreNode } from '@mindblown/core';
+import type { AskCheck, AskObsoleteHint, AskObsoleteVerdict, AskRow, Node as CoreNode } from '@mindblown/core';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../db/connection.js';
 import { asks, fleets, maps } from '../db/schema.js';
@@ -41,6 +42,7 @@ import { aiCapabilities } from '../ai/capabilities.js';
 import { capabilitiesForMap, getMapAiPolicy, resolveProviderForMap } from '../ai/policy.js';
 import { withProviderFallback } from '../ai/providers/fallback.js';
 import { broadcast } from '../ws.js';
+import { checkKey, checkOfRow } from './askChecks.js';
 import { openDerivedAsks } from './derivedAsks.js';
 import { linkedTicketBlocks, linkedTickets, linkedTicketsHash, type LinkedTicket } from './linkedTickets.js';
 
@@ -230,7 +232,7 @@ export async function runAskObsoleteChecks(now: Date = new Date(), deps: Obsolet
       // The Slack messages show the badge now — or drop one an older check put there.
       if (flagged || last?.verdict === 'probably_obsolete') {
         const hint: AskObsoleteHint | null = flagged ? { reason: j.reason, provider: j.provider, checkedAt: now.toISOString() } : null;
-        await deps.refreshSlack(fleet, { ...row, obsoleteHint: hint }, mapName);
+        await deps.refreshSlack(fleet, { ...row, check: await checkOfRow(fleet.id, row, hint, now) }, mapName);
         broadcast(mapId, { type: 'asks:updated', kind: 'obsolete-check', askId: row.ask.id });
       }
     } catch (err) {
@@ -285,8 +287,8 @@ export interface AskCheckNow {
    * cached — ticket and question unchanged since the last read; asked — read now; failed — the read failed.
    */
   read: 'off' | 'none' | 'cached' | 'asked' | 'failed';
-  /** The badge to show now; null = none. */
-  hint: AskObsoleteHint | null;
+  /** The check to show now; null = none. */
+  check: AskCheck | null;
 }
 
 /**
@@ -305,17 +307,17 @@ export async function checkAskObsoleteNow(
 ): Promise<AskCheckNow> {
   const mapId = row.mapId;
   const nodeId = row.ask.unblocks?.node_id;
-  const shown = row.obsoleteHint ?? null;
-  if (!mapId || !nodeId || row.status !== 'open' || row.ask.moot || isNoQuestion(row.ask)) return { read: 'none', hint: shown };
-  if (!(await deps.aiOn(mapId))) return { read: 'off', hint: null };
+  const shown = row.check ?? null;
+  if (!mapId || !nodeId || row.status !== 'open' || row.ask.moot || isNoQuestion(row.ask)) return { read: 'none', check: shown };
+  if (!(await deps.aiOn(mapId))) return { read: 'off', check: await checkOfRow(fleet.id, row, null, now) };
   const node = await nodeDb.getNode(nodeId);
-  if (!node || node.mapId !== mapId) return { read: 'none', hint: shown };
+  if (!node || node.mapId !== mapId) return { read: 'none', check: shown };
   const last = (await checksDb.listChecks([mapId])).find((c) => c.askId === row.ask.id);
   const qHash = checksDb.questionHash(row.ask.question);
   const linked = await linkedTickets(node);
   if (last && last.nodeId === nodeId && last.nodeUpdatedAt.getTime() === new Date(node.updatedAt).getTime() && last.questionHash === qHash && (last.linkedHash ?? null) === linkedTicketsHash(linked)) {
     const hint = last.verdict === 'probably_obsolete' ? { reason: last.reason, provider: last.provider, checkedAt: last.checkedAt.toISOString() } : null;
-    return { read: 'cached', hint };
+    return { read: 'cached', check: await checkOfRow(fleet.id, row, hint, now) };
   }
   const fails = (await checksDb.listFailures([mapId])).find((f) => f.askId === row.ask.id);
   let j: ObsoleteJudgement;
@@ -323,16 +325,17 @@ export async function checkAskObsoleteNow(
     j = await readAsk(row, node, linked, deps, now, !!fails);
   } catch (err) {
     console.warn(`[ask-obsolete] check of ${row.ask.id} on ${mapId}: ${err instanceof Error ? err.message : err}`);
-    return { read: 'failed', hint: shown };
+    return { read: 'failed', check: shown };
   }
   const flagged = j.verdict === 'probably_obsolete';
   const hint: AskObsoleteHint | null = flagged ? { reason: j.reason, provider: j.provider, checkedAt: now.toISOString() } : null;
+  const check = await checkOfRow(fleet.id, row, hint, now);
   // The ask's other Slack messages show the badge now — or drop one an older check put there.
   if (flagged || last?.verdict === 'probably_obsolete') {
-    await deps.refreshSlack(fleet, { ...row, obsoleteHint: hint }, mapName);
+    await deps.refreshSlack(fleet, { ...row, check }, mapName);
     broadcast(mapId, { type: 'asks:updated', kind: 'obsolete-check', askId: row.ask.id });
   }
-  return { read: 'asked', hint };
+  return { read: 'asked', check };
 }
 
 /**
@@ -392,7 +395,7 @@ export async function clearStaleObsoleteBadges(
         const [fleet] = await db.select({ id: fleets.id, name: fleets.name }).from(fleets).where(eq(fleets.id, map.fleetId));
         for (const row of derivedByMap.get(f.mapId)!) if (fleet && row.ask.id === f.askId) open.push({ fleet, row });
       }
-      for (const o of open) await refreshSlack(o.fleet, { ...o.row, obsoleteHint: null }, map?.name ?? '');
+      for (const o of open) await refreshSlack(o.fleet, { ...o.row, check: await checkOfRow(o.fleet.id, o.row, null, now) }, map?.name ?? '');
       await checksDb.deleteCheck(f.mapId, f.askId);
       cleared++;
       if (open.length > 0) broadcast(f.mapId, { type: 'asks:updated', kind: 'obsolete-check', askId: f.askId });
@@ -404,27 +407,29 @@ export async function clearStaleObsoleteBadges(
 }
 
 /**
- * The badges to show on these rows: a `probably_obsolete` verdict whose
- * ticket and question read as they did when checked, on a map whose AI
- * policy is not `none`. Sets `row.obsoleteHint` on the open rows. A failed
- * read shows no badge.
+ * The daily check's verdicts that hold for these rows, keyed by checkKey: a
+ * `probably_obsolete` one whose ticket and question read as they did when
+ * checked, on a map whose AI policy is not `none`; open rows only. A failed
+ * read gives none.
  */
-export async function attachObsoleteHints(rows: AskRow[]): Promise<void> {
+export async function obsoleteHints(rows: AskRow[]): Promise<Map<string, AskObsoleteHint>> {
+  const out = new Map<string, AskObsoleteHint>();
   const mapIds = [...new Set(rows.filter((r) => r.status === 'open' && r.mapId).map((r) => r.mapId!))];
-  if (mapIds.length === 0) return;
+  if (mapIds.length === 0) return out;
   try {
     const flags = await currentFlags(mapIds);
-    if (flags.size === 0) return;
+    if (flags.size === 0) return out;
     const off = new Map<string, boolean>();
     for (const r of rows) {
       if (r.status !== 'open' || !r.mapId) continue;
-      const f = flags.get(`${r.mapId}|${r.ask.id}`);
+      const f = flags.get(checkKey(r));
       if (!f || f.questionHash !== checksDb.questionHash(r.ask.question)) continue;
       if (!off.has(r.mapId)) off.set(r.mapId, (await getMapAiPolicy(r.mapId)) === 'none');
       if (off.get(r.mapId)) continue;
-      r.obsoleteHint = { reason: f.reason, provider: f.provider, checkedAt: f.checkedAt.toISOString() };
+      out.set(checkKey(r), { reason: f.reason, provider: f.provider, checkedAt: f.checkedAt.toISOString() });
     }
   } catch (err) {
     console.warn(`[asks] obsolete badges unavailable: ${err instanceof Error ? err.message : err}`);
   }
+  return out;
 }

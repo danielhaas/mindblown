@@ -21,7 +21,8 @@ import { waitingMaps } from '../lib/waitingMaps.js';
 import { authorizeTickPush, type TelemetryError } from './fleetTelemetry.js';
 import { autoCheckBlockers, openDerivedAsks, requeueOrphans, sendBlockersToFleet, type FleetCheckOutcome } from './derivedAsks.js';
 import * as nodeDb from '../db/nodes.js';
-import { attachObsoleteHints } from './askObsoleteCheck.js';
+import { attachChecks } from './askChecks.js';
+import { obsoleteHints } from './askObsoleteCheck.js';
 
 export interface AskInbox {
   items: AskRow[];
@@ -76,8 +77,8 @@ export async function inbox(scope: asksDb.AskScope, filters: asksDb.AskListFilte
       }
     }
   }
-  // The AI check's "Probably obsolete" badge (services/askObsoleteCheck.ts) — a side signal too.
-  await attachObsoleteHints(merged);
+  // What a check found — a recommendation or "Probably obsolete" (services/askChecks.ts) — a side signal too.
+  await attachChecks(scope.fleetId, merged, await obsoleteHints(merged));
   const sorted = sortAsks(merged);
   const items = filters.limit && filters.limit > 0 ? sorted.slice(0, filters.limit) : sorted;
   const meta: AskDocumentMeta | null = push

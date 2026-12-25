@@ -662,27 +662,27 @@ async function checkAsk(slackUser: string, channel: string, ts: string, value: S
     const mapName = mapId ? ((await fleetEntityDb.listFleetMaps(fleetId)).find((m) => m.id === mapId)?.name ?? '') : '';
     const fleetRef = { id: fleetId, name: fleet?.name ?? '' };
     const now = Date.now();
-    let hint = row.obsoleteHint ?? null;
+    // On a map with AI policy none the inbox leaves the daily AI check's verdict out already.
+    let check = row.check ?? null;
     let why = '';
     if (mapId && row.ask.unblocks?.node_id) {
       const readKey = `${mapId}|${askId}`;
       const lastRead = askAiReads.get(readKey);
       if ((await getMapAiPolicy(mapId)) === 'none') {
-        hint = null;
         why = ' (no AI check: this map does not use AI)';
       } else if (lastRead !== undefined && now - lastRead < ASK_AI_CHECK_EVERY_MS) {
         why = ` (the AI checked it at ${checkedAt(lastRead)} — again after ${checkedAt(lastRead + ASK_AI_CHECK_EVERY_MS)})`;
       } else {
         const out = await checkAskObsoleteNow(fleetRef, row, mapName, new Date(now));
         if (out.read === 'asked' || out.read === 'failed') askAiReads.set(readKey, now);
-        hint = out.hint;
+        check = out.check;
         if (out.read === 'failed') why = ' (the AI check failed — try again later)';
         else if (out.read === 'off') why = ' (no AI check: AI is off)';
         else if (out.read === 'cached') why = ' (the ticket has not changed since the AI last checked it)';
       }
     }
     const answerer = String(row.ask.answerer ?? '');
-    const [item] = askSlackItems([{ ...row, obsoleteHint: hint }], new Map(mapId ? [[mapId, mapName]] : []), fleetRef, answerer, FRONTEND_URL);
+    const [item] = askSlackItems([{ ...row, check }], new Map(mapId ? [[mapId, mapName]] : []), fleetRef, answerer, FRONTEND_URL);
     // `why` is fixed text plus `checkedAt` date tokens — no user text, and escaping would break the tokens.
     const line = `Checked ${checkedAt(now)} — still open${why}`;
     if (!item) {

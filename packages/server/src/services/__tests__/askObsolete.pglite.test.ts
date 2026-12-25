@@ -207,10 +207,10 @@ describe('the AI check (suggestion only)', () => {
     expect(prompt).toContain('Title: Export to CSV');
     const [q] = await open();
     expect(q.status).toBe('open');
-    expect(q.obsoleteHint).toMatchObject({ reason: 'The PR that adds the export merged.', provider: 'ollama' });
+    expect(q.check).toMatchObject({ verdict: 'moot', reason: 'The PR that adds the export merged.', checkedBy: 'AI check (ollama)', stale: null });
     expect((await row(s.fleet.id, 'fleet-q')).status).toBe('open');
     const refreshed = (d.refreshSlack.mock.calls[0] as unknown as [unknown, AskRow])[1];
-    expect(refreshed.obsoleteHint?.reason).toBe('The PR that adds the export merged.');
+    expect(refreshed.check?.reason).toBe('The PR that adds the export merged.');
   });
 
   it('an unchanged ticket is not asked again; a change to it is; the badge goes with the change', async () => {
@@ -221,13 +221,13 @@ describe('the AI check (suggestion only)', () => {
     expect(d.judge).toHaveBeenCalledTimes(1);
 
     await db.update(nodes).set({ text: 'Export to CSV and XLSX', updatedAt: new Date(Date.now() + 1000) }).where(eq(nodes.id, s.node.id));
-    expect((await open())[0].obsoleteHint ?? null).toBeNull();
+    expect((await open())[0].check ?? null).toBeNull();
     const relevant = deps({ judge: vi.fn(async () => ({ verdict: 'relevant' as const, reason: '', provider: 'anthropic' })) });
     const third = await runAskObsoleteChecks(new Date(), relevant.deps);
     expect(third).toMatchObject({ asked: 1, flagged: 0 });
-    expect((await open())[0].obsoleteHint ?? null).toBeNull();
+    expect((await open())[0].check ?? null).toBeNull();
     // The old badge is taken off the Slack messages.
-    expect((relevant.refreshSlack.mock.calls[0] as unknown as [unknown, AskRow])[1].obsoleteHint).toBeNull();
+    expect((relevant.refreshSlack.mock.calls[0] as unknown as [unknown, AskRow])[1].check).toBeNull();
   });
 
   // #844: a question answered in another ticket the ticket mentions as #N.
@@ -254,9 +254,9 @@ describe('the AI check (suggestion only)', () => {
     await db.update(nodes).set({ description: 'Decided: CSV only.', externalLinks: [link(13)] }).where(eq(nodes.id, s.other.id));
     const d = deps();
     await runAskObsoleteChecks(new Date(), d.deps);
-    expect((await open())[0].obsoleteHint).toBeTruthy();
+    expect((await open())[0].check).toBeTruthy();
     await db.update(nodes).set({ description: 'Withdrawn: format still open.' }).where(eq(nodes.id, s.other.id));
-    expect((await open())[0].obsoleteHint ?? null).toBeNull();
+    expect((await open())[0].check ?? null).toBeNull();
     expect(await clearStaleObsoleteBadges(d.refreshSlack, new Date())).toBe(1);
   });
 
@@ -264,12 +264,12 @@ describe('the AI check (suggestion only)', () => {
     const off = deps({ aiOn: async () => false });
     expect(await runAskObsoleteChecks(new Date(), off.deps)).toMatchObject({ asked: 0, flagged: 0 });
     expect(off.judge).not.toHaveBeenCalled();
-    expect((await open())[0].obsoleteHint ?? null).toBeNull();
+    expect((await open())[0].check ?? null).toBeNull();
 
     const failing = deps({ judge: vi.fn(async () => { throw new Error('backend down'); }) });
     const r = await runAskObsoleteChecks(new Date(), failing.deps);
     expect(r.errors).toHaveLength(1);
-    expect((await open())[0].obsoleteHint ?? null).toBeNull();
+    expect((await open())[0].check ?? null).toBeNull();
     expect((await row(s.fleet.id, 'fleet-q')).status).toBe('open');
   });
 
@@ -314,17 +314,17 @@ describe('the AI check (suggestion only)', () => {
     expect(fleet.id).toBe(s.fleet.id);
     expect(r.ask.id).toBe('fleet-q');
     expect(r.status).toBe('open');
-    expect(r.obsoleteHint).toBeNull();
+    expect(r.check).toBeNull();
     // Done once: the next round leaves it alone.
     expect(await clearStaleObsoleteBadges(refresh)).toBe(0);
     expect(refresh).toHaveBeenCalledTimes(1);
 
     // A new verdict, then the question's text changes under the same id.
     await runAskObsoleteChecks(new Date(), deps().deps);
-    expect((await open())[0].obsoleteHint).toBeTruthy();
+    expect((await open())[0].check).toBeTruthy();
     await db.update(asks).set({ payload: { ...ask('fleet-q', s.node.id, ['fleet-worker']), question: 'Which one now?' } }).where(eq(asks.askId, 'fleet-q'));
     expect(await clearStaleObsoleteBadges(refresh)).toBe(1);
-    expect((refresh.mock.calls[1] as unknown as [unknown, AskRow])[1].obsoleteHint).toBeNull();
+    expect((refresh.mock.calls[1] as unknown as [unknown, AskRow])[1].check).toBeNull();
   });
 
   it('a question open less than a day is not read; the cap holds', async () => {
@@ -341,17 +341,17 @@ describe('the AI check (suggestion only)', () => {
     const d = deps();
     const [q] = await open();
     const first = await checkAskObsoleteNow(fleet, q, 'Navy App', new Date(), d.deps);
-    expect(first).toMatchObject({ read: 'asked', hint: { reason: 'The PR that adds the export merged.', provider: 'ollama' } });
+    expect(first).toMatchObject({ read: 'asked', check: { verdict: 'moot', reason: 'The PR that adds the export merged.', checkedBy: 'AI check (ollama)' } });
     expect(d.judge).toHaveBeenCalledTimes(1);
     expect(d.refreshSlack).toHaveBeenCalledTimes(1);
     // Never closes it: a suggestion only.
     expect((await row(s.fleet.id, 'fleet-q')).status).toBe('open');
     // Ticket and question unchanged: the stored verdict, no second read.
     const second = await checkAskObsoleteNow(fleet, q, 'Navy App', new Date(), d.deps);
-    expect(second).toMatchObject({ read: 'cached', hint: { reason: 'The PR that adds the export merged.' } });
+    expect(second).toMatchObject({ read: 'cached', check: { reason: 'The PR that adds the export merged.' } });
     expect(d.judge).toHaveBeenCalledTimes(1);
     const off = deps({ aiOn: async () => false });
-    expect(await checkAskObsoleteNow(fleet, q, 'Navy App', new Date(), off.deps)).toEqual({ read: 'off', hint: null });
+    expect(await checkAskObsoleteNow(fleet, q, 'Navy App', new Date(), off.deps)).toEqual({ read: 'off', check: null });
     expect(off.judge).not.toHaveBeenCalled();
   });
 });

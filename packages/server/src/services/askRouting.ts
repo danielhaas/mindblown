@@ -151,6 +151,7 @@ export async function asksForMe(userId: string, mapId: string): Promise<AskHelpI
       whoKnows: route.whoKnows,
       urgent: route.urgent,
       since: row.firstSeenAt,
+      check: row.check ?? null,
       context: {
         ticketUrl: a.url,
         ticketLabel: a.ticket != null ? `#${a.ticket}` : a.requirement,

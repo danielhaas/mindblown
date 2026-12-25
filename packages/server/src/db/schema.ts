@@ -928,6 +928,28 @@ export const askObsoleteFailures = pgTable(
   (t) => [primaryKey({ columns: [t.mapId, t.askId] })],
 );
 
+// What a check of an open ask found (Questions 3, core askCheck.ts): a
+// recommendation or a moot verdict, with reason and evidence. Written by the
+// fleet's check pass. Apart from `asks` for the same reason as `ask_routes`,
+// and keyed like `asks`: a fleet-level ask (no map) can be checked too.
+export const askChecks = pgTable(
+  'ask_checks',
+  {
+    fleetId: uuid('fleet_id').notNull().references(() => fleets.id, { onDelete: 'cascade' }),
+    mapId: uuid('map_id').references(() => maps.id, { onDelete: 'cascade' }),
+    askId: text('ask_id').notNull(),
+    verdict: text('verdict').notNull(), // recommend | moot
+    recommendation: text('recommendation'), // NULL when moot
+    reason: text('reason').notNull(),
+    evidence: jsonb('evidence').notNull().default([]), // string[]
+    // The ask as it was checked (core askCheckFingerprint): other wording or options = stale.
+    fingerprint: text('fingerprint').notNull(),
+    checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
+    checkedBy: text('checked_by').notNull(),
+  },
+  (t) => [unique('ask_checks_fleet_ask_map_uq').on(t.fleetId, t.askId, t.mapId).nullsNotDistinct()],
+);
+
 // Who an ask is routed to (Onboarding 3/6): one map member (view access
 // included) or anyone on the map. Apart from `asks` because a push rewrites
 // those rows and an open derived ask (services/derivedAsks.ts) has none.

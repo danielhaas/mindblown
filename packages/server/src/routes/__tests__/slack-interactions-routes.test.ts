@@ -961,7 +961,7 @@ describe('Check again on a question', () => {
     ask: { id: 'q1', question: 'Stripe or Adyen?', answerer: 'Dan', options: ['Stripe', 'Adyen'], hint: 'decision', unblocks: { node_id: 'n1', node_title: 'Payments' } },
     mapId: 'm1', status: 'open', firstSeenAt: '2026-12-08T08:00:00.000Z', ...over,
   });
-  const HINT = { reason: 'The PR that settles it was merged.', provider: 'claude', checkedAt: '2026-12-10T08:00:00.000Z' };
+  const MOOT = { verdict: 'moot', recommendation: null, reason: 'The PR that settles it was merged.', evidence: [], checkedAt: '2026-12-10T08:00:00.000Z', checkedBy: 'AI check (Claude)', stale: null };
   type Msg = { text: string; blocks: Array<{ type: string; elements?: Array<{ action_id?: string; text?: string }> }> };
   const lastMessage = () => m.updateMessage.mock.calls.at(-1)![2] as Msg;
   const contextText = (msg: Msg) => msg.blocks.filter((b) => b.type === 'context').map((b) => b.elements?.map((e) => e.text).join(' ')).join('\n');
@@ -998,7 +998,7 @@ describe('Check again on a question', () => {
   });
 
   it('an open question gets the AI check now, and its message the badge and "Checked … — still open", buttons kept; nothing written', async () => {
-    m.checkAskObsoleteNow.mockResolvedValue({ read: 'asked', hint: HINT });
+    m.checkAskObsoleteNow.mockResolvedValue({ read: 'asked', check: MOOT });
     const app = await buildApp();
     await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
     await settled();
@@ -1015,7 +1015,7 @@ describe('Check again on a question', () => {
   });
 
   it('at most one AI read per ask per 15 minutes: a sooner click checks only the open state, and says so', async () => {
-    m.checkAskObsoleteNow.mockResolvedValue({ read: 'asked', hint: null });
+    m.checkAskObsoleteNow.mockResolvedValue({ read: 'asked', check: null });
     const app = await buildApp();
     await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
     await settled();
@@ -1041,7 +1041,6 @@ describe('Check again on a question', () => {
 
   it("the map's AI policy none: only the state check — no AI read, no badge", async () => {
     m.getMapAiPolicy.mockResolvedValue('none');
-    m.fleetInbox.mockResolvedValue({ items: [row({ obsoleteHint: HINT })] });
     const app = await buildApp();
     await app.inject(signed(clicked(SLACK_ACTION.check, ASK)));
     await settled();

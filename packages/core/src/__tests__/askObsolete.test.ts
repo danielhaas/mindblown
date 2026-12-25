@@ -2,13 +2,13 @@ import { describe, it, expect } from 'vitest';
 import type { Ask, AskRow } from '../asks.js';
 import {
   isReplacedAnswer,
-  obsoleteHintText,
   replacedAnswer,
   replacedAsks,
   replacedLine,
   sameQuestionSlot,
   sanitizeObsoleteVerdict,
 } from '../askObsolete.js';
+import { askCheckTime, mootFromHint } from '../askCheck.js';
 import { askSlackItems, slackItemMessage } from '../slack.js';
 
 const NODE = '11111111-2222-3333-4444-555555555555';
@@ -110,10 +110,9 @@ describe('the AI check verdict', () => {
   });
 
   it('the badge is a context line next to the buttons (Obsolete among them) in Slack', () => {
-    const r = row('fleet-a', {}, undefined, { obsoleteHint: { reason: 'The PR merged.', provider: 'ollama', checkedAt: LATER } });
-    expect(obsoleteHintText(r.obsoleteHint!)).toBe('Probably obsolete: The PR merged.');
+    const r = row('fleet-a', {}, undefined, { check: mootFromHint({ reason: 'The PR merged.', provider: 'ollama', checkedAt: LATER }, new Date(LATER)) });
     const [item] = askSlackItems([r], new Map([[MAP, 'Navy']]), { id: 'f', name: 'F' }, 'Dan', 'http://x');
-    expect(item.obsoleteHint).toBe('Probably obsolete: The PR merged.');
+    expect(item.obsoleteHint).toBe(`Probably obsolete: The PR merged. (checked ${askCheckTime(LATER)})`);
     const msg = slackItemMessage(item, { interactive: true }) as { blocks: Array<{ type: string; elements?: Array<{ text?: string; action_id?: string }> }> };
     const types = msg.blocks.map((b) => b.type);
     expect(types).toEqual(['section', 'actions', 'context']);
