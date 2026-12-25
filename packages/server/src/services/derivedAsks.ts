@@ -118,6 +118,7 @@ import {
   buildGateAsk,
   defaultVersionForNewLeaf,
   gateAnswerAction,
+  gateAskId,
   gateAskMapId,
   gatedOutReady,
   effectiveVersionId,
@@ -166,6 +167,8 @@ import {
   stepNotYetDue,
   buildMissedNoteAsk,
   missedNoteAskCommentId,
+  hasBrief,
+  isStalledCandidate,
   buildStuckNoteAsk,
   stuckNoteAskCommentId,
   buildClaudeRefusalAsk,
@@ -183,7 +186,7 @@ import { broadcast } from '../ws.js';
 import { getGitHubContextForMap } from '../lib/githubContext.js';
 import { stalledForMap } from '../lib/stalled.js';
 import { applyLintFix, issueLinkOf } from '../lint/fix.js';
-import { AskNotFoundError, AskValidationError, type AnswerAskOutcome } from './asks.js';
+import { AskAlreadyResolvedError, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from './asks.js';
 import { removeIssueLabels } from './issueLabels.js';
 import { latestDeployDrift } from './deployDrift.js';
 import { syncNodeToGitHub } from '../routes/nodes.js';
@@ -357,7 +360,7 @@ async function claudeRefusalRows(scope: asksDb.AskScope, now: Date): Promise<Ask
  * live so an answer or edit since the run drops the row without a new run.
  * Rules with no per-node condition (map-level, forge-backed) keep the run's word.
  */
-function lintFindingHolds(a: LintRunAsk, node: CoreNode, isDone: (status: string | null) => boolean, stalledIds: Set<string>): boolean {
+function lintFindingHolds(a: Pick<LintRunAsk, 'ruleId'>, node: CoreNode, isDone: (status: string | null) => boolean, stalledIds: Set<string>): boolean {
   const done = isDone(node.status);
   const leaf = node.childrenIds.length === 0;
   const pct = node.percentComplete ?? 0;
@@ -565,9 +568,97 @@ async function stepIssueWrites(
 }
 
 /**
+ * The error for a derived row that is not there: already resolved, with the
+ * reason, when the live map shows one — else not found. On 19.12.2026 a PR
+ * closed as a duplicate finished its ticket, the blocker row went with it,
+ * and the answer got a 404 that read like a wrong id. A row can also be
+ * missing because a read failed (derivedAskRows drops it), so no reason
+ * found stays not found: never "resolved" on a guess.
+ */
+async function goneError(askId: string, mapId: string, now: Date): Promise<AskNotFoundError> {
+  const why = await goneReason(askId, mapId, now);
+  return why ? new AskAlreadyResolvedError(askId, why) : new AskNotFoundError(askId);
+}
+
+async function goneReason(askId: string, mapId: string, now: Date): Promise<string | null> {
+  const data = await mapDb.getMap(mapId);
+  if (!data) return null;
+  const { map, nodes } = data;
+  const noteId = missedNoteAskCommentId(askId) ?? stuckNoteAskCommentId(askId);
+  if (noteId) {
+    const note = await commentDb.getComment(noteId).catch(() => null);
+    if (!note || !nodes.some((n) => n.id === note.nodeId)) return null;
+    if (note.withdrawnAt) return 'the note was withdrawn';
+    return stuckNoteAskCommentId(askId) && note.stuckOnPr == null ? 'the note no longer holds its PR' : null;
+  }
+  const nodeId = derivedAskNodeId(askId);
+  const node = nodeId ? nodes.find((n) => n.id === nodeId) : undefined;
+  if (nodeId && !node) return null;
+  if (map.archivedAt) return 'the map is archived';
+  if (deployProbeAskMapId(askId)) return map.deployProbe ? "the map's deploy probe is set" : null;
+  if (gateAskMapId(askId)) {
+    const gated = gatedOutReady(nodes, { workflow: map.statusWorkflow ?? [], gate: map.dispatchGate ?? [] });
+    if (gated.ids.length === 0) return 'no ready ticket is outside the gate any more';
+    return gateAskId(mapId, gated.ids) !== askId ? 'the tickets outside the gate have changed since' : null;
+  }
+  return node ? nodeGoneReason(askId, node, map, nodes, now) : null;
+}
+
+/** Why the node no longer has this row — the conditions of derivedAskRows, read the other way round. */
+async function nodeGoneReason(askId: string, node: CoreNode, map: MindMap, nodes: CoreNode[], now: Date): Promise<string | null> {
+  const workflow = map.statusWorkflow ?? [];
+  const isDone = buildIsDonePredicate(workflow);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const blocked = !!node.blockedReason?.trim();
+  const aboutBlocker = !!(blockerAskNodeId(askId) ?? questionAskNodeId(askId) ?? externalAskNodeId(askId));
+  const pr = aboutBlocker ? closedPrOf(node) : null;
+  const withPr = (why: string) => (pr ? `${pr} is closed and ${why}` : why);
+
+  if (isDone(node.status) || (node.childrenIds.length === 0 && (node.percentComplete ?? 0) >= 100)) {
+    const status = workflow.find((s) => s.id === node.status || s.name.toLowerCase() === node.status?.toLowerCase())?.name ?? node.status;
+    const state = isDone(node.status) ? `the ticket is "${status}"` : 'the ticket is at 100 %';
+    return withPr(state) + (aboutBlocker && blocked ? ' (its old blocker text is still on it)' : '');
+  }
+  if (parkedNodeIds(nodes).has(node.id)) return 'the ticket is parked, so nobody is asked about it';
+  if (aboutBlocker && !blocked) return withPr('the blocker was cleared');
+  if (stepAskNodeId(askId) && dispatchSkipTag(node) === null) return "the ticket is no longer tagged as a person's step";
+
+  // Still open work, asked about differently now.
+  const current = (await derivedAskRows([map.id], now)).find((r) => derivedAskNodeId(r.ask.id) === node.id);
+  if (current) return `the ticket now has a different question, ${current.ask.id}`;
+
+  if (stepAskNodeId(askId)) return stepNotYetDue(node, byId, now, isDone) ? 'the step is not due yet' : null;
+  if (aboutBlocker) {
+    if (node.tags.includes(FLEET_CHECK_TAG)) return 'the fleet is checking the blocker';
+    if (node.blockerInfo?.kind === 'external' && !externalRecheckDue(node.blockerInfo, now)) return 'the wait is not due for another check yet';
+    return node.childrenIds.length > 0 ? 'the ticket has subtickets now' : null;
+  }
+  if (node.claimedBySession) return 'the ticket is being worked on';
+  if (briefAskNodeId(askId)) return hasBrief(node) ? 'the ticket has a brief now' : null;
+  const rule = parseLintAskId(askId)?.ruleId;
+  if (stalledAskNodeId(askId) || rule === 'stalled-unclaimed') {
+    if (!isStalledCandidate(node, workflow)) return 'the ticket is no longer stalled';
+    return now.getTime() - Date.parse(node.updatedAt) < stalledAskAfterHours(node.text) * 3_600_000 ? 'the ticket has changed since' : null;
+  }
+  if (rule && !lintFindingHolds({ ruleId: rule }, node, isDone, new Set())) return 'the finding no longer holds';
+  return null;
+}
+
+/** "PR #791" when the PR the blocker names — or, unnamed, the ticket's only PRs — is closed or merged. */
+function closedPrOf(node: CoreNode): string | null {
+  const prs = (node.externalLinks ?? []).filter((l) => isForgeLink(l) && l.isPullRequest);
+  const number = (l: { externalId: string }) => /#(\d+)$/.exec(l.externalId)?.[1];
+  const named = /\bPR #(\d+)/.exec(node.blockedReason ?? '')?.[1];
+  const about = named ? prs.filter((l) => number(l) === named) : prs;
+  if (about.length === 0 || about.some((l) => l.state !== 'closed')) return null;
+  const n = number(about[about.length - 1]);
+  return n ? `PR #${n}` : null;
+}
+
+/**
  * Answer a derived row (stalled question or step). The row must still be
  * there — a node claimed, changed, finished or untagged since has nothing
- * left to answer.
+ * left to answer, and the caller is told why (goneError).
  */
 export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput, userId: string | null): Promise<AnswerAskOutcome> {
   if (gateAskMapId(key.askId)) return answerGateAsk(key, input, userId);
@@ -578,7 +669,7 @@ export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput
   if (!nodeId || !key.mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
   const [row] = (await derivedAskRows([key.mapId], now)).filter((r) => r.ask.id === key.askId);
-  if (!row) throw new AskNotFoundError(key.askId);
+  if (!row) throw await goneError(key.askId, key.mapId, now);
 
   const by = input.by?.trim() || 'Dan';
   const answer: AskAnswerInput = input.action === 'obsolete' ? { action: 'obsolete', by, decision: OBSOLETE_WORKER_NOTE } : { ...input, by };
@@ -648,7 +739,7 @@ async function answerGateAsk(key: asksDb.AskKey, input: AskAnswerInput, userId: 
   if (!mapId || key.mapId !== mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
   const [row] = (await derivedAskRows([mapId], now)).filter((r) => r.ask.id === key.askId);
-  if (!row) throw new AskNotFoundError(key.askId);
+  if (!row) throw await goneError(key.askId, mapId, now);
 
   const by = input.by?.trim() || 'Dan';
   const answer: AskAnswerInput = { ...input, by };
@@ -741,7 +832,7 @@ async function answerDeployProbeAsk(key: asksDb.AskKey, input: AskAnswerInput, u
   if (!mapId || mapId !== key.mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
   const [row] = (await derivedAskRows([mapId], now)).filter((r) => r.ask.id === key.askId);
-  if (!row) throw new AskNotFoundError(key.askId);
+  if (!row) throw await goneError(key.askId, mapId, now);
   const by = input.by?.trim() || 'Dan';
   const answer: AskAnswerInput = { ...input, by };
   const writes: AskWrite[] = [];
@@ -775,7 +866,7 @@ async function answerShowcaseQuestion(key: asksDb.AskKey, input: AskAnswerInput)
   if (!mapId || mapId !== key.mapId) throw new AskNotFoundError(key.askId);
   const now = new Date();
   const [row] = (await derivedAskRows([mapId], now)).filter((r) => r.ask.id === key.askId);
-  if (!row) throw new AskNotFoundError(key.askId);
+  if (!row) throw await goneError(key.askId, mapId, now);
   const by = input.by?.trim() || 'Dan';
   const answer: AskAnswerInput = { ...input, by };
   const detail = input.action === 'answered' ? (input.decision ?? '').trim() : input.action + (input.delegateTo ? ` → ${input.delegateTo}` : '');

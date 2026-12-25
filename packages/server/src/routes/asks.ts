@@ -4,7 +4,8 @@
  *
  *   PUT  /api/maps/:id/asks                 — the collector's push for one map (orchestrator, every tick)
  *   GET  /api/maps/:id/asks                 — the map's inbox (?status=&hint=&answerer=&since=&limit=)
- *   POST /api/maps/:id/asks/:askId/answer   — answered | later | delegate | obsolete (writes like apply)
+ *   POST /api/maps/:id/asks/:askId/answer   — answered | later | delegate | obsolete (writes like apply);
+ *                                             a derived ask whose cause is settled: 200 { alreadyResolved: why }, nothing written
  *   POST /api/maps/:id/asks/worker-ack      — the fleet delivered the worker notes
  *   GET  /api/maps/:id/asks/for-me          — "Can you help?": open asks routed to me or open to anyone (view)
  *   GET  /api/maps/:id/asks/:askId/suggest  — members who might know, from attribution (edit)
@@ -37,7 +38,7 @@ import type { AskAnswerInput, AskStatus } from '@mindblown/core';
 import * as asksDb from '../db/asks.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as permDb from '../db/permissions.js';
-import { answerAsk, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from '../services/asks.js';
+import { alreadyResolvedAnswer, answerAsk, AskAlreadyResolvedError, AskNotFoundError, AskValidationError, type AnswerAskOutcome } from '../services/asks.js';
 import { fleetCheckBlockers, fleetInbox, mapInbox, resolveFleetAnswer } from '../services/asksInbox.js';
 import { clearAskCheck, mapCheckKey, recommendAsk, resolveFleetCheck } from '../services/recommendAsk.js';
 import { authorizeTickPush } from '../services/fleetTelemetry.js';
@@ -131,6 +132,8 @@ async function sendAnswer(reply: FastifyReply, key: asksDb.AskKey, body: AskAnsw
     await announceAnswer(key, out);
     return reply.send({ ask: out.row, plan: out.plan, ok: out.ok, node: out.node ? { id: out.node.id, status: out.node.status } : null });
   } catch (err) {
+    // Before not-found, its base class: gone because it is settled is an answer, not an error.
+    if (err instanceof AskAlreadyResolvedError) return reply.send(alreadyResolvedAnswer(err));
     if (err instanceof AskNotFoundError) return fail(reply, 404, 'ASK_NOT_FOUND', err.message);
     if (err instanceof AskValidationError) return fail(reply, 400, 'VALIDATION_ERROR', err.message);
     throw err;

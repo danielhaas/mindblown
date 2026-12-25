@@ -64,6 +64,16 @@ describe('CanYouHelp', () => {
     expect(await screen.findByText(/answered as Vera Viewer/)).toBeTruthy();
   });
 
+  it('an ask settled meanwhile says so instead of thanking for an answer', async () => {
+    answerAsk.mockResolvedValue({ alreadyResolved: 'the blocker was cleared', ok: true, ask: null, plan: null, node: null });
+    render(<CanYouHelp mapId="m1" onOpenDoc={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Billing export/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'EU' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    expect(await screen.findByText('Already resolved: the blocker was cleared. Nothing was written.')).toBeTruthy();
+    expect(screen.queryByText(/Thanks/)).toBeNull();
+  });
+
   it('shows the "who knows" hint on an ask open to anyone', async () => {
     render(<CanYouHelp mapId="m1" onOpenDoc={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: /CDN/ }));

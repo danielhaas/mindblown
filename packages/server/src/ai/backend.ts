@@ -59,7 +59,7 @@ import { saveWikiEdit } from '../services/wikiEdits.js';
 import * as wikiQuestions from '../services/wikiQuestions.js';
 import { readWikiSoon } from '../services/wikiTopicQueue.js';
 import type { AskKey } from '../db/asks.js';
-import { answerAsk as answerAskService } from '../services/asks.js';
+import { alreadyResolvedAnswer, answerAsk as answerAskService, AskAlreadyResolvedError } from '../services/asks.js';
 import * as askRouting from '../services/askRouting.js';
 import * as asksInbox from '../services/asksInbox.js';
 import * as recommendAsk from '../services/recommendAsk.js';
@@ -181,7 +181,13 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
   const aiConsumer = opts.aiConsumer ?? 'remote';
   // An answer writes to the ask's map; a fleet-level one tells every map of the fleet.
   const answerAndBroadcast = async (key: AskKey, input: AskAnswerInput) => {
-    const out = await answerAskService(key, input, userId);
+    let out;
+    try {
+      out = await answerAskService(key, input, userId);
+    } catch (err) {
+      if (err instanceof AskAlreadyResolvedError) return alreadyResolvedAnswer(err);
+      throw err;
+    }
     if (out.row.status !== 'open') {
       // As routes/asks announceAnswer: a re-opened ask is news again, and its channel message says who answered.
       void webhookService.forgetAnswered(key.mapId, key.askId);
