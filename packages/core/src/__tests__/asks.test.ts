@@ -21,7 +21,7 @@ import {
   digestAsks,
   formatAskDigest,
 } from '../asks.js';
-import type { Ask, AskRow } from '../asks.js';
+import type { Ask, AskNodeState, AskRow } from '../asks.js';
 
 const DATE = '2026-09-03';
 
@@ -159,6 +159,38 @@ describe('planAskWrites — apply\'s decision table', () => {
     expect(p.worker).toEqual({ worker: 'sat3:worker-2' });
     expect(planAskWrites(ask(), { action: 'later' }, null, DATE)).toMatchObject({ github: null, node: null, worker: null, skip: expect.stringContaining('deferred') });
     expect(planAskWrites(ask(), { action: 'delegate', delegateTo: 'Rita' }, null, DATE).skip).toContain('Rita');
+  });
+});
+
+describe('planAskWrites — an option that ends the ticket (option_next)', () => {
+  const CLOSE = "I'll test it myself, close";
+  const open: AskNodeState = { status: 'blocked', claimedBySession: null, isDone: false };
+  const a =ask({ options: [CLOSE, "I'll do it", 'Fleet can do it'], option_next: { [CLOSE]: 'done', "I'll do it": 'mine' } });
+  const plan = (decision: string, over: object = {}, node = open) => planAskWrites(a, { action: 'answered', decision, ...over }, node, DATE).node!;
+
+  it('done / mine never requeue; an unmarked option requeues as before', () => {
+    expect(plan(CLOSE)).toMatchObject({ requeue: false, next: 'done' });
+    expect(plan(`${CLOSE} — on Friday`)).toMatchObject({ requeue: false, next: 'done' });
+    expect(plan("I'll do it")).toMatchObject({ requeue: false, next: 'mine' });
+    expect(plan('Fleet can do it')).toEqual({ nodeId: 'n1n1n1n1-0000', requeue: true, why: expect.stringContaining('todo') });
+  });
+
+  it('closes a claimed ticket too, never touches a done one', () => {
+    expect(plan(CLOSE, {}, { ...open, claimedBySession: 'sat3:worker-2' }).next).toBe('done');
+    expect(plan(CLOSE, {}, { ...open, status: 'done', isDone: true }).next).toBeUndefined();
+  });
+
+  it('an explicit next wins over the option, then noRequeue; the wording alone decides nothing', () => {
+    expect(plan(CLOSE, { next: 'fleet' }).requeue).toBe(true);
+    expect(plan('Fleet can do it', { next: 'done' }).next).toBe('done');
+    expect(plan(CLOSE, { noRequeue: true })).toEqual({ nodeId: 'n1n1n1n1-0000', requeue: false, why: expect.stringContaining('status stays') });
+    expect(planAskWrites(ask({ options: [CLOSE] }), { action: 'answered', decision: CLOSE }, open, DATE).node!.requeue).toBe(true);
+  });
+
+  it('survives the push; entries for unknown options or follow-ups are dropped', () => {
+    const doc = parseAskDocument({ items: [{ ...a, option_next: { [CLOSE]: 'done', "I'll do it": 'close', other: 'done' } }, { ...a, id: '#2', option_next: 'done' }] });
+    expect(doc!.items[0].option_next).toEqual({ [CLOSE]: 'done' });
+    expect(doc!.items[1]).not.toHaveProperty('option_next');
   });
 });
 

@@ -7,7 +7,10 @@
  *             off when that was the question and a milestone came along)
  *   node    → decision at the top of the description, blockedReason null,
  *             `blocked` tag off, status → todo unless done / claimed / noRequeue
- *             (status rule: core `planUnblock`, the same one the Fleet tab uses)
+ *             (status rule: core `planUnblock`, the same one the Fleet tab uses);
+ *             an option that closes the ticket or keeps it a person's
+ *             (`option_next`, or the answer's `next`) → done / needs-human,
+ *             never todo (core `followUpPatch`)
  *   worker  → NOT written here. A PROMPT-BLOCKED worker gets its note from
  *             claudia (tmux is not reachable from the server); the row is
  *             flagged workerPending and the next orchestrator tick delivers.
@@ -20,13 +23,13 @@
  * worker's dialog is merged/closed) writes nothing, exactly like apply.
  * Every write is recorded on the row (`writes`) — the ledger.
  */
-import { decisionLine, isDerivedAsk, OBSOLETE_WORKER_NOTE, obsoleteLine, planAskWrites, planUnblock, prependDecision } from '@mindblown/core';
+import { decisionLine, followUpPatch, isDerivedAsk, isStepFollowUp, OBSOLETE_WORKER_NOTE, obsoleteLine, planAskWrites, planUnblock, prependDecision } from '@mindblown/core';
 import type { AskAnswerInput, AskNodeState, AskRow, AskWrite, AskWritePlan, Node as CoreNode } from '@mindblown/core';
 import { commentOnGitHubIssue, setGitHubIssueMilestone } from '@mindblown/integrations';
 import * as asksDb from '../db/asks.js';
 import * as nodeDb from '../db/nodes.js';
 import * as mapDb from '../db/maps.js';
-import { recordFieldChanges } from '../db/events.js';
+import { recordClaimTransition, recordFieldChanges } from '../db/events.js';
 import { getGitHubContextForMap } from '../lib/githubContext.js';
 import { answerDerivedAsk } from './derivedAsks.js';
 
@@ -84,6 +87,10 @@ export function validateAnswer(input: AskAnswerInput): void {
   }
   if (input.action === 'delegate' && !(input.delegateTo ?? '').trim()) {
     throw new AskValidationError('delegate needs delegateTo');
+  }
+  // A misspelt `done` must not fall through to the default and requeue the ticket.
+  if (input.next != null && !isStepFollowUp(input.next)) {
+    throw new AskValidationError('next must be fleet | done | mine');
   }
 }
 
@@ -199,13 +206,21 @@ export async function answerAsk(key: asksDb.AskKey, input: AskAnswerInput, userI
           patch.tagsRemove = unblock.tagsRemove;
           changedFields.push('tags');
         }
-        if (plan.node.requeue && unblock.status !== undefined) {
+        if (plan.node.next) {
+          const { tagsAppend, ...fields } = followUpPatch(node, workflow, plan.node.next);
+          Object.assign(patch, fields, tagsAppend ? { tagsAppend } : {});
+          changedFields.push(...Object.keys(fields));
+          if (tagsAppend && !changedFields.includes('tags')) changedFields.push('tags');
+        } else if (plan.node.requeue && unblock.status !== undefined) {
           patch.status = unblock.status;
           changedFields.push('status');
         }
         updated = await nodeDb.updateNode(node.id, patch);
         if (!updated) throw new Error('node vanished during update');
         await recordFieldChanges(node.mapId, node.id, userId, node, updated);
+        if (plan.node.next) {
+          await recordClaimTransition(node.mapId, node.id, userId, node, updated, { reason: plan.node.next === 'done' ? 'done' : 'release' }).catch(() => {});
+        }
         w.done = true;
       } catch (err) {
         w.error = err instanceof Error ? err.message : String(err);

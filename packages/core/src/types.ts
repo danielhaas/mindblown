@@ -59,6 +59,8 @@ export interface BlockerInfo {
   answerer?: string | null;
   /** question: the answers to offer, if any. */
   options?: string[];
+  /** question: what an option does to the ticket, by option text (core asks.ts `option_next`); not listed = back to the fleet. */
+  optionNext?: Record<string, 'fleet' | 'done' | 'mine'>;
   /** external: when to ask again whether the wait is over (ISO 8601). */
   recheckAt?: string | null;
   /** Set by the hourly classification of an unkinded blocker, not by a person. */

@@ -54,6 +54,15 @@ describe('list_asks', () => {
   });
 });
 
+describe('list_asks: options that end the ticket', () => {
+  it('says what an option does when it does not requeue', async () => {
+    const items = [row(ask({ options: ['close it', 'I do it', 'Fleet can do it'], option_next: { 'close it': 'done', 'I do it': 'mine', 'Fleet can do it': 'fleet' } }))];
+    const backend = { listAsks: async () => listResult(items) } as unknown as ToolBackend;
+    const out = await listAsksTool.handler(backend, { mapId: 'm1' } as never);
+    expect(out).toContain("Options: close it (→ closes the ticket) | I do it (→ stays a person's) | Fleet can do it\n");
+  });
+});
+
 describe('list_asks: obsolete questions', () => {
   it('shows the AI check\'s badge on an open ask, and a replaced ask as replaced', async () => {
     const items = [

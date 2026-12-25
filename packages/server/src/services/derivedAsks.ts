@@ -151,6 +151,8 @@ import {
   isOrphanRequeueable,
   isStalledAskDue,
   planAskWrites,
+  answerFollowUp,
+  followUpPatch,
   stalledAskAfterHours,
   stalledAnswerAction,
   stalledAnswerNote,
@@ -172,14 +174,14 @@ import {
   buildClaudeRefusalAsk,
   isClaudeRefusalAskId,
 } from '@mindblown/core';
-import type { AskAnswerInput, AskRow, AskWrite, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, Version } from '@mindblown/core';
+import type { AskAnswerInput, AskRow, AskWrite, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, StepFollowUp, Version } from '@mindblown/core';
 import { commentOnGitHubIssue } from '@mindblown/integrations';
 import * as asksDb from '../db/asks.js';
 import * as lintRunsDb from '../db/lintRuns.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
 import * as versionDb from '../db/versions.js';
-import { recordFieldChanges } from '../db/events.js';
+import { recordClaimTransition, recordFieldChanges } from '../db/events.js';
 import { broadcast } from '../ws.js';
 import { getGitHubContextForMap } from '../lib/githubContext.js';
 import { stalledForMap } from '../lib/stalled.js';
@@ -686,7 +688,7 @@ export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput
     writes.push({ kind: 'ledger-only', target: row.ask.id, detail: 'obsolete — closed until its state changes', done: true });
   } else if (input.action === 'answered' && (questionAskNodeId(key.askId) || externalAskNodeId(key.askId))) {
     const decision = (input.decision ?? '').trim();
-    const out = await answerBlockerQuestion(key.mapId, nodeId, key.askId, { by, decision, date, now }, userId, writes);
+    const out = await answerBlockerQuestion(key.mapId, nodeId, key.askId, { by, decision, date, now, next: answerFollowUp(row.ask, input) }, userId, writes);
     node = out.node;
     changedFields = out.changedFields;
   } else if (input.action === 'answered' && !plannedFix(row.ask, input, (input.decision ?? '').trim())) {
@@ -888,11 +890,15 @@ async function answerClaudeRefusal(key: asksDb.AskKey, input: AskAnswerInput): P
   return { row: saved, plan: planAskWrites(row.ask, answer, null, now.toISOString().slice(0, 10)), ok: true, node: null, changedFields: [] };
 }
 
+/** What the ledger adds to "clear-blocker" when the answer does not requeue. */
+const FOLLOW_UP_DETAIL: Record<StepFollowUp | 'stay', string> = { fleet: '', done: ', closed as done', mine: ", needs-human (stays a person's)", stay: ', status stays' };
+
 /**
  * The answer to a blocker question or an external re-check, written like a
  * collector ask's answer (services/asks.ts): the decision on top of the
  * description and as a comment on the linked issue, blocker and `blocked`
- * tag off, status back to todo unless done or claimed (core planUnblock).
+ * tag off, status back to todo unless done or claimed (core planUnblock) —
+ * or, by `next`, closed / a person's / left as it is instead of requeued.
  * An external wait answered "Still waiting" keeps its blocker and is asked
  * again EXTERNAL_RECHECK_DAYS later; "Unblocked" lifts it without a decision.
  */
@@ -900,7 +906,7 @@ async function answerBlockerQuestion(
   mapId: string,
   nodeId: string,
   askId: string,
-  a: { by: string; decision: string; date: string; now: Date; obsolete?: boolean },
+  a: { by: string; decision: string; date: string; now: Date; obsolete?: boolean; next?: StepFollowUp | 'stay' },
   userId: string | null,
   writes: AskWrite[],
 ): Promise<{ node: CoreNode | null; changedFields: string[] }> {
@@ -909,7 +915,7 @@ async function answerBlockerQuestion(
   const w: AskWrite = {
     kind: 'mb-put',
     target: nodeId.slice(0, 8),
-    detail: action === 'decision' ? `clear-blocker — ${line}` : action === 'obsolete' ? `clear-blocker, status stays — ${line}` : action,
+    detail: action === 'decision' ? `clear-blocker${FOLLOW_UP_DETAIL[a.next ?? 'fleet']} — ${line}` : action === 'obsolete' ? `clear-blocker, status stays — ${line}` : action,
     done: false,
   };
   writes.push(w);
@@ -946,7 +952,12 @@ async function answerBlockerQuestion(
         } else if (before.tags.includes(READER_QUESTION_TAG)) {
           patch.percentComplete = 100;
           changedFields.push('percentComplete');
-        } else if (unblock.status !== undefined) {
+        } else if (a.next === 'done' || a.next === 'mine') {
+          const { tagsAppend, ...fields } = followUpPatch(before, workflow, a.next);
+          Object.assign(patch, fields, tagsAppend ? { tagsAppend } : {});
+          changedFields.push(...Object.keys(fields));
+          if (tagsAppend && !changedFields.includes('tags')) changedFields.push('tags');
+        } else if (a.next !== 'stay' && unblock.status !== undefined) {
           patch.status = unblock.status;
           changedFields.push('status');
         }
@@ -955,12 +966,16 @@ async function answerBlockerQuestion(
     const updated = await nodeDb.updateNode(nodeId, patch);
     if (!updated) throw new Error('node vanished during update');
     await recordFieldChanges(mapId, nodeId, userId, before, updated).catch(() => {});
+    if (action === 'decision' && (a.next === 'done' || a.next === 'mine')) {
+      await recordClaimTransition(mapId, nodeId, userId, before, updated, { reason: a.next === 'done' ? 'done' : 'release' }).catch(() => {});
+    }
     broadcast(mapId, { type: 'node:updated', nodeId, fields: changedFields, node: updated });
     syncNodeToGitHub(updated, changedFields).catch(() => {});
     w.done = true;
     if (action === 'decision' || action === 'obsolete') {
       const comment = action === 'obsolete' ? obsoleteCommentBody(a.by, a.date) : decisionCommentBody(a.by, a.decision, a.date);
-      await stepIssueWrites(mapId, updated, { comment, line, dropLabels: changedFields.includes('tags') }, writes);
+      // `mine` just put needs-human on: its label is a hold label too, so none come off.
+      await stepIssueWrites(mapId, updated, { comment, line, dropLabels: changedFields.includes('tags') && a.next !== 'mine' }, writes);
     }
     return { node: updated, changedFields };
   } catch (err) {
