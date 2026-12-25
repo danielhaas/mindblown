@@ -1,0 +1,427 @@
+/**
+ * Questions one at a time (Questions 5) — `/?questions`, for one map, a
+ * fleet or everything the viewer can answer (questions.ts). The inbox of
+ * the Questions card as a deck: the question, the recommendation of its
+ * last check with the reason, and big buttons.
+ *
+ *   Yes      takes the recommendation, as shown on the button
+ *   Other…   another option, or free text
+ *   Later    defers it
+ *   Discuss  opens the question's ticket; the question stays open
+ *
+ * Every answer is an answer_ask (POST …/asks/:id/answer) in the viewer's
+ * name; the next question slides in once it is recorded. Questions grouped
+ * per map, in the order list_asks gives. Moot ones are not asked, only
+ * listed: a check's verdict is a suggestion, they stay open on the card.
+ */
+import React, { useEffect, useMemo, useState } from 'react';
+import { answerFollowUp, derivedAnswerPreview } from '@mindblown/core';
+import type { Ask, AskAnswerInput } from '@mindblown/core';
+import { useMindmapStore } from './store.js';
+import * as api from './api.js';
+import { answererName, Chip, QuestionText, ref, rowKey, title } from './AsksView.js';
+import { nodeHref, usePollTick } from './ApprovalsView.js';
+import { Muted } from './DigestView.js';
+import { formatAge } from './dispatch.js';
+import { loadQuestions, questionsHref } from './questions.js';
+import type { QuestionRow, Questions, QuestionScope } from './questions.js';
+
+/** A new card takes no tap this long: a double tap on Yes must not answer the next question. */
+export const ARM_MS = 400;
+/** A longer question is folded, so that the recommendation shows without scrolling. */
+const LONG_QUESTION = 420;
+/** On a map the socket announces changes; the count polls only for what no socket tells. */
+const BADGE_POLL_MS = 5 * 60_000;
+
+function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions | null; error: string | null } {
+  const userId = useMindmapStore((s) => s.user?.id ?? '');
+  const asksRev = useMindmapStore((s) => s.asksRev);
+  const key = JSON.stringify(scope);
+  const [state, setState] = useState<{ key: string; data: Questions } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [poll] = usePollTick(pollMs);
+  useEffect(() => {
+    let live = true;
+    loadQuestions(scope, userId).then(
+      (data) => {
+        if (!live) return;
+        setState({ key, data });
+        setError(null);
+      },
+      (e: unknown) => live && setError(e instanceof Error ? e.message : 'unavailable'),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key is `scope` by value
+  }, [key, userId, asksRev, poll]);
+  return { data: state?.key === key ? state.data : null, error };
+}
+
+/** Header count: the questions the viewer can answer — a link to the page. Nothing while there are none. */
+export function QuestionsBadge({ scope, mobile = false }: { scope: QuestionScope; mobile?: boolean }) {
+  const { data } = useQuestions(scope, BADGE_POLL_MS);
+  const n = data?.open.length ?? 0;
+  if (n === 0) return null;
+  return (
+    <a
+      href={questionsHref(scope)}
+      data-testid="questions-badge"
+      title="Open questions you can answer — one at a time"
+      style={{
+        flexShrink: 0,
+        fontSize: 12,
+        fontWeight: 600,
+        whiteSpace: 'nowrap',
+        textDecoration: 'none',
+        color: '#3730a3',
+        background: '#eef2ff',
+        border: '1px solid #c7d2fe',
+        borderRadius: 999,
+        padding: mobile ? '2px 8px' : '3px 10px',
+      }}
+    >
+      {n === 1 ? '1 question' : `${n} questions`}
+    </a>
+  );
+}
+
+/** What happened to a question of this round. `problem`: recorded, but a write failed — stays on screen. */
+interface Handled {
+  key: string;
+  mapId: string | null;
+  line: string;
+  problem: string | null;
+}
+
+/** The ticket is not simply handed back to the queue: say so before the tap. */
+function afterAnswer(ask: Ask, decision: string): string | null {
+  const derived = derivedAnswerPreview(ask, decision);
+  if (derived) return derived.join(' · ');
+  const next = answerFollowUp(ask, { decision });
+  if (next === 'done') return 'This closes the ticket.';
+  if (next === 'mine') return "The ticket stays a person's — the fleet does not take it.";
+  return null;
+}
+
+export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope; mobile?: boolean }) {
+  const { data, error } = useQuestions(scope);
+  const user = useMindmapStore((s) => s.user);
+  const [handled, setHandled] = useState<Handled[]>([]);
+  // The question on screen stays there when a push brings a more urgent one.
+  const [pinned, setPinned] = useState<string | null>(null);
+  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const scopeMapId = scope && 'mapId' in scope ? scope.mapId : null;
+  useEffect(() => {
+    if (!scopeMapId) return;
+    let live = true;
+    api.fetchMaps().then(
+      (maps) => live && setNames(new Map(maps.map((m) => [m.id, m.name]))),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [scopeMapId]);
+
+  const queue = useMemo(() => {
+    const done = new Set(handled.map((h) => h.key));
+    return (data?.open ?? []).filter((r) => !done.has(rowKey(r)));
+  }, [data, handled]);
+  const current = queue.find((r) => rowKey(r) === pinned) ?? queue[0] ?? null;
+  const currentKey = current ? rowKey(current) : null;
+  useEffect(() => setPinned(currentKey), [currentKey]);
+
+  const mapName = (id: string | null | undefined) => (id ? (data?.mapNames.get(id) ?? names.get(id) ?? 'This project') : 'Fleet');
+  const groups: Array<{ mapId: string | null; rows: QuestionRow[] }> = [];
+  for (const r of queue) {
+    const g = groups.find((x) => x.mapId === (r.mapId ?? null));
+    if (g) g.rows.push(r);
+    else groups.push({ mapId: r.mapId ?? null, rows: [r] });
+  }
+  const group = current ? groups.find((g) => g.mapId === (current.mapId ?? null))! : null;
+  const doneHere = group ? handled.filter((h) => h.mapId === group.mapId).length : 0;
+  const total = group ? doneHere + group.rows.length : 0;
+  const last = handled[handled.length - 1];
+
+  const body = (
+    <div data-testid="questions-page" style={{ width: '100%', maxWidth: 640, margin: '0 auto', boxSizing: 'border-box', overflowWrap: 'anywhere', overflowX: 'clip' }}>
+      <style>{CSS}</style>
+      {groups.length > 1 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }} data-testid="question-maps">
+          {groups.map((g) => (
+            <Chip key={g.mapId ?? ''} active={g === group} onClick={() => setPinned(rowKey(g.rows[0]))}>
+              {mapName(g.mapId)} {g.rows.length}
+            </Chip>
+          ))}
+        </div>
+      )}
+      {error && <Muted>{data ? `Could not refresh: ${error} — showing the last good read.` : `Questions unavailable: ${error} — retrying every minute.`}</Muted>}
+      {!data && !error && <Muted>Loading…</Muted>}
+      {!!data?.failed && <Muted>{data.failed === 1 ? 'One fleet' : `${data.failed} fleets`} could not be read — its questions are missing here.</Muted>}
+      {handled
+        .filter((h) => h.problem)
+        .map((h) => (
+          <div key={h.key} role="alert" style={{ fontSize: 13, color: '#b91c1c', marginBottom: 8 }}>
+            {h.line} — recorded, but: {h.problem}
+          </div>
+        ))}
+      {last && !last.problem && (
+        <div data-testid="question-last" role="status" style={{ fontSize: 13, color: '#166534', marginBottom: 8 }}>
+          ✓ {last.line}
+        </div>
+      )}
+      {current && group && (
+        <>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, color: '#475569', marginBottom: 6 }}>
+            <b>{mapName(current.mapId)}</b>
+            <span data-testid="question-progress" style={{ whiteSpace: 'nowrap' }}>
+              {doneHere + 1} of {total}
+            </span>
+          </div>
+          <div style={{ height: 4, borderRadius: 2, background: '#e2e8f0', marginBottom: 12 }}>
+            <div style={{ height: 4, borderRadius: 2, background: '#4f46e5', width: `${(doneHere / total) * 100}%`, transition: 'width .2s' }} />
+          </div>
+          <QuestionCard
+            key={currentKey}
+            row={current}
+            by={answererName(user)}
+            onHandled={(line, problem) => setHandled((h) => [...h, { key: rowKey(current), mapId: current.mapId ?? null, line, problem }])}
+          />
+        </>
+      )}
+      {data && !current && (
+        <div data-testid="questions-done" style={{ ...cardStyle, textAlign: 'center', padding: '32px 16px' }}>
+          <div style={{ fontSize: 18, fontWeight: 700, color: '#1e293b' }}>{handled.length > 0 ? 'All done 🎉' : 'No open question 🎉'}</div>
+          {handled.length > 0 && <Muted>{handled.length === 1 ? 'One question' : `${handled.length} questions`} handled.</Muted>}
+        </div>
+      )}
+      {!!data?.moot.length && (
+        <details data-testid="questions-moot" style={{ marginTop: 16, fontSize: 13, color: '#64748b' }}>
+          <summary style={{ cursor: 'pointer' }}>{data.moot.length} not asked: moot</summary>
+          <ul style={{ margin: '6px 0', paddingLeft: 18 }}>
+            {data.moot.map((r) => (
+              <li key={rowKey(r)} style={{ marginBottom: 4 }}>
+                {`${ref(r.ask)} ${title(r.ask) || r.ask.question.slice(0, 120)}`.trim()} — {mootReason(r)}
+              </li>
+            ))}
+          </ul>
+          They stay on the Questions card until someone closes them there.
+        </details>
+      )}
+    </div>
+  );
+
+  const back = scopeMapId ? { href: `/?map=${encodeURIComponent(scopeMapId)}&view=fleet`, label: '← Project' } : scope ? { href: `/?fleet=${encodeURIComponent((scope as { fleetId: string }).fleetId)}`, label: '← Fleet' } : { href: '/', label: '← Maps' };
+  if (mobile) {
+    return (
+      <div className="mb-mobile">
+        <div className="mb-topbar">
+          <a className="mb-topbar-btn" href={back.href} style={{ textDecoration: 'none', display: 'flex', alignItems: 'center' }}>
+            {back.label}
+          </a>
+          <div className="mb-topbar-title">Questions</div>
+          <span style={{ width: 60 }} />
+        </div>
+        <div className="mb-body">{body}</div>
+      </div>
+    );
+  }
+  return (
+    <div style={{ height: '100%', overflow: 'auto', background: '#f8fafc', padding: '24px 16px 48px', boxSizing: 'border-box' }}>
+      <div style={{ maxWidth: 640, margin: '0 auto 16px' }}>
+        <a href={back.href} style={{ fontSize: 12, color: '#4f46e5' }}>
+          {back.label}
+        </a>
+        <h1 style={{ margin: '8px 0 0', fontSize: 20, fontWeight: 700, color: '#1e293b' }}>Questions</h1>
+      </div>
+      {body}
+    </div>
+  );
+}
+
+function mootReason(r: QuestionRow): string {
+  if (r.check?.verdict === 'moot') return r.check.reason;
+  return r.ask.moot ? `its PR is ${r.ask.unblocks.pr_state ?? 'closed'}` : 'its ticket is closed';
+}
+
+/** One question. Mounted anew per question, so nothing typed for one ends up on the next. */
+function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; onHandled: (line: string, problem: string | null) => void }) {
+  const a = row.ask;
+  const check = row.check?.verdict === 'recommend' ? row.check : null;
+  const recommendation = check?.recommendation ?? null;
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [otherOpen, setOtherOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [milestone, setMilestone] = useState('');
+  const [whole, setWhole] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setArmed(true), ARM_MS);
+    return () => clearTimeout(t);
+  }, []);
+  const off = busy || !armed;
+  const long = a.question.length > LONG_QUESTION && !whole;
+  // Without a recommendation there is nothing to say Yes to: the options are the answer.
+  const showOther = otherOpen || !recommendation;
+  const options = a.options.length > 0 ? a.options.filter((o) => o !== recommendation) : recommendation ? [] : ['Yes', 'No'];
+  const discuss = a.unblocks.node_id && row.mapId ? nodeHref(row.mapId, a.unblocks.node_id) : a.url;
+
+  async function send(input: AskAnswerInput, said: string) {
+    setBusy(true);
+    setError(null);
+    const name = ref(a) || title(a) || 'Question';
+    try {
+      const r = row.mapId ? await api.answerAsk(row.mapId, a.id, input) : row.fleetId ? await api.answerFleetAsk(row.fleetId, a.id, input, null) : null;
+      if (!r) throw new Error('This question names no map and no fleet to answer through.');
+      if (r.alreadyResolved !== undefined) return onHandled(`${name}: already resolved: ${r.alreadyResolved}. Nothing was written.`, null);
+      const failed = r.ask.writes.filter((w) => w.error).map((w) => `${w.target}: ${w.error}`);
+      onHandled(`${name}: ${said}`, r.ok ? null : failed.join(' · ') || 'not everything was written');
+    } catch (e) {
+      if (e instanceof api.ApiError && e.code === 'ASK_NOT_FOUND') return onHandled(`${name}: no longer open — answered elsewhere, nothing written`, null);
+      setError(e instanceof Error ? e.message : 'failed');
+      setBusy(false);
+    }
+  }
+  const answer = (decision: string) => send({ action: 'answered', decision, by, ...(milestone.trim() ? { milestone: milestone.trim() } : {}) }, decision);
+
+  return (
+    <section className="mb-question" data-testid="question-card" style={cardStyle}>
+      <div style={{ fontSize: 13, color: '#64748b' }}>
+        {a.url ? (
+          <a href={a.url} target="_blank" rel="noreferrer" style={{ fontWeight: 700, color: '#1d4ed8', minHeight: 0, minWidth: 0 }}>
+            {ref(a) || 'Ticket'}
+          </a>
+        ) : (
+          <b>{ref(a)}</b>
+        )}{' '}
+        {title(a)}
+      </div>
+      <div style={long ? { maxHeight: 180, overflow: 'hidden', maskImage: 'linear-gradient(#000 70%, transparent)', WebkitMaskImage: 'linear-gradient(#000 70%, transparent)' } : undefined}>
+        <QuestionText ask={a} />
+      </div>
+      {long && (
+        <button style={linkStyle} onClick={() => setWhole(true)}>
+          Read all
+        </button>
+      )}
+
+      {check && recommendation ? (
+        <div data-testid="question-recommendation" style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: check.stale ? '#f1f5f9' : '#ecfdf5', color: '#0f172a', fontSize: 14, lineHeight: 1.45 }}>
+          <div style={{ fontSize: 12, color: '#64748b' }}>Recommendation</div>
+          <div style={{ fontWeight: 700, fontSize: 16 }}>{recommendation}</div>
+          <div style={{ marginTop: 4 }}>{check.reason}</div>
+          <div style={{ marginTop: 6, fontSize: 12, color: check.stale ? '#b45309' : '#64748b' }}>
+            checked {formatAge(check.checkedAt, new Date()).replace(/(?=[mhd]$)/, ' ').replace(/ m$/, ' min')} ago
+            {check.stale === 'changed' ? ' — out of date: the question or its ticket changed since' : check.stale ? ' — may be out of date' : ''}
+          </div>
+          {check.evidence.length > 0 && (
+            <details style={{ marginTop: 6, fontSize: 13 }}>
+              <summary style={{ cursor: 'pointer', color: '#4f46e5', padding: '4px 0' }}>Evidence ({check.evidence.length})</summary>
+              <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                {check.evidence.map((e, i) => (
+                  <li key={i}>{e}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      ) : (
+        <div style={{ marginTop: 12, fontSize: 13, color: '#64748b' }}>No recommendation yet — pick an answer or write one.</div>
+      )}
+
+      {error && (
+        <div role="alert" style={{ marginTop: 10, fontSize: 13, color: '#b91c1c' }}>
+          Not recorded: {error}
+        </div>
+      )}
+
+      {recommendation && (
+        <>
+          <button data-testid="question-yes" disabled={off} style={{ ...big, ...primary, marginTop: 14, opacity: busy ? 0.6 : 1 }} onClick={() => answer(recommendation)}>
+            {busy ? 'Recording…' : 'Yes'}
+          </button>
+          {afterAnswer(a, recommendation) && <div style={hint}>{afterAnswer(a, recommendation)}</div>}
+        </>
+      )}
+
+      {showOther && (
+        <div data-testid="question-other" style={{ marginTop: 12 }}>
+          {options.map((o) => (
+            <button key={o} aria-pressed={text === o} style={{ ...big, ...plain, marginBottom: 6, fontSize: 15, minHeight: 44, justifyContent: 'flex-start', textAlign: 'left', ...(text === o ? { border: '1px solid #4f46e5', background: '#eef2ff' } : {}) }} onClick={() => setText(text === o ? '' : o)}>
+              {o}
+            </button>
+          ))}
+          <textarea
+            aria-label="Your answer"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={options.length > 0 ? 'Pick one, or write your answer…' : 'Write your answer…'}
+            rows={3}
+            style={{ width: '100%', boxSizing: 'border-box', fontSize: 16, fontFamily: 'inherit', padding: 10, border: '1px solid #cbd5e1', borderRadius: 8 }}
+          />
+          {a.needs_version && (
+            <input
+              type="text"
+              aria-label="Milestone"
+              value={milestone}
+              onChange={(e) => setMilestone(e.target.value)}
+              placeholder="Milestone, e.g. V1.5 (optional)"
+              style={{ width: '100%', boxSizing: 'border-box', fontSize: 16, padding: 10, marginBottom: 6, border: '1px solid #cbd5e1', borderRadius: 8 }}
+            />
+          )}
+          <button data-testid="question-send" disabled={off || !text.trim()} style={{ ...big, ...primary, opacity: busy || !text.trim() ? 0.5 : 1 }} onClick={() => answer(text.trim())}>
+            {busy ? 'Recording…' : 'Send answer'}
+          </button>
+          {text.trim() && afterAnswer(a, text) && <div style={hint}>{afterAnswer(a, text)}</div>}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+        {recommendation && (
+          <button aria-expanded={otherOpen} disabled={off} style={{ ...big, ...plain }} onClick={() => setOtherOpen((v) => !v)}>
+            Other…
+          </button>
+        )}
+        {row.canDefer && (
+          <button disabled={off} style={{ ...big, ...plain }} onClick={() => send({ action: 'later', by }, 'later')}>
+            Later
+          </button>
+        )}
+        {discuss && (
+          <a href={discuss} target="_blank" rel="noreferrer" title="Opens the ticket to talk it over there; the question stays open" style={{ ...big, ...plain, textDecoration: 'none' }}>
+            Discuss
+          </a>
+        )}
+      </div>
+    </section>
+  );
+}
+
+const CSS = `
+@keyframes mb-question-in { from { transform: translateX(32px); opacity: 0; } }
+.mb-question { animation: mb-question-in .22s ease-out; }
+@media (prefers-reduced-motion: reduce) { .mb-question { animation: none; } }
+`;
+const cardStyle: React.CSSProperties = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16 };
+const linkStyle: React.CSSProperties = { background: 'none', border: 'none', padding: 0, color: '#4f46e5', fontSize: 13, cursor: 'pointer' };
+const hint: React.CSSProperties = { marginTop: 6, fontSize: 12, color: '#64748b' };
+const big: React.CSSProperties = {
+  flex: 1,
+  width: '100%',
+  minHeight: 48,
+  minWidth: 0,
+  boxSizing: 'border-box',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '8px 12px',
+  borderRadius: 10,
+  fontSize: 16,
+  fontWeight: 600,
+  fontFamily: 'inherit',
+  cursor: 'pointer',
+};
+const primary: React.CSSProperties = { border: '1px solid #4f46e5', background: '#4f46e5', color: '#fff' };
+const plain: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', color: '#334155' };

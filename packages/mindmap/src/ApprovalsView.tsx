@@ -59,21 +59,21 @@ const LEVEL_LABEL: Record<PendingApproval['trustLevel'], string> = {
   external: 'outside',
 };
 
-/** A counter that ticks every minute while the tab is shown — and once when it is shown again. */
-function usePollTick(): [number, () => void] {
+/** A counter that ticks every minute (or `everyMs`) while the tab is shown — and once when it is shown again. */
+export function usePollTick(everyMs = POLL_MS): [number, () => void] {
   const [poll, setPoll] = useState(0);
   // Every open browser tab polls; a hidden one waits and catches up when it is shown again.
   useEffect(() => {
     const tick = () => {
       if (!document.hidden) setPoll((t) => t + 1);
     };
-    const p = setInterval(tick, POLL_MS);
+    const p = setInterval(tick, everyMs);
     document.addEventListener('visibilitychange', tick);
     return () => {
       clearInterval(p);
       document.removeEventListener('visibilitychange', tick);
     };
-  }, []);
+  }, [everyMs]);
   return [poll, () => setPoll((t) => t + 1)];
 }
 

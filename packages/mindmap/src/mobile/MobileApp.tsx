@@ -5,6 +5,8 @@ import { MobileMapList } from './MobileMapList.js';
 import { MobileViewer } from './MobileViewer.js';
 import { FleetPage } from '../FleetView.js';
 import { ApprovalsBadge, ApprovalsPage, isApprovalsPage } from '../ApprovalsView.js';
+import { QuestionsBadge, QuestionsPage } from '../QuestionDeck.js';
+import { questionsPageScope } from '../questions.js';
 import * as api from '../api.js';
 import type { MapSummary } from '../api.js';
 import { EMPTY_URL_STATE, parseUrlState, serializeUrlState } from '../urlState.js';
@@ -104,6 +106,12 @@ export function MobileApp() {
     );
   }
 
+  // Open questions one at a time (?questions) — a map's, a fleet's or all.
+  const questionScope = !selectedMap ? questionsPageScope(window.location.search) : undefined;
+  if (questionScope !== undefined) {
+    return <QuestionsPage scope={questionScope} mobile />;
+  }
+
   // The fleet page (?fleet=, #480) — the same view as on desktop; its
   // sections are plain cards that read fine on a narrow screen.
   const fleetPageId = !selectedMap ? new URLSearchParams(window.location.search).get('fleet') : null;
@@ -118,8 +126,9 @@ export function MobileApp() {
     return (
       <div className="mb-mobile">
         <div className="mb-topbar">
-          <span style={{ minWidth: 60 }}>
-            <ApprovalsBadge mobile />
+          <span style={{ minWidth: 60, whiteSpace: 'nowrap' }}>
+            <ApprovalsBadge mobile />{' '}
+            <QuestionsBadge scope={null} mobile />
           </span>
           <div className="mb-topbar-title">MindBlown</div>
           <button
@@ -144,8 +153,9 @@ export function MobileApp() {
           ← Maps
         </button>
         <div className="mb-topbar-title">{selectedMap.name}</div>
-        <span style={{ minWidth: 60, textAlign: 'right' }}>
-          <ApprovalsBadge mobile />
+        <span style={{ minWidth: 60, textAlign: 'right', whiteSpace: 'nowrap' }}>
+          <ApprovalsBadge mobile />{' '}
+          <QuestionsBadge scope={{ mapId: selectedMap.id }} mobile />
         </span>
       </div>
       <MobileViewer key={selectedMap.id} map={selectedMap} />

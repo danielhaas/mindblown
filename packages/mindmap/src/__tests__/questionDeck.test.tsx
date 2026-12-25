@@ -1,0 +1,191 @@
+// @vitest-environment jsdom
+/**
+ * Questions one at a time (`/?questions`) and its header count. The API
+ * module is mocked; the components are the real ones.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { AskCheck, AskRow } from '@mindblown/core';
+
+vi.mock('../api.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api.js')>()),
+  fetchAsks: vi.fn(),
+  fetchMaps: vi.fn(),
+  fetchMyMapAccess: vi.fn(),
+  listFleets: vi.fn(),
+  answerAsk: vi.fn(),
+  answerFleetAsk: vi.fn(),
+}));
+
+import * as api from '../api.js';
+import { QuestionsBadge, QuestionsPage } from '../QuestionDeck.js';
+import { questionsHref, questionsPageScope } from '../questions.js';
+import { useMindmapStore } from '../store.js';
+import { ASK, MAP_ID } from './needsYouFixtures.js';
+
+const m = vi.mocked(api);
+
+const CHECK: AskCheck = {
+  verdict: 'recommend',
+  recommendation: 'CSV',
+  reason: 'The importer only reads CSV.',
+  evidence: ['importer.ts: CSV only'],
+  checkedAt: new Date(Date.now() - 2 * 3_600_000 - 1000).toISOString(),
+  checkedBy: 'check pass',
+  stale: null,
+};
+const ask = (id: string, extra: Partial<AskRow> = {}, askExtra: Partial<AskRow['ask']> = {}): AskRow => ({
+  ...ASK,
+  check: CHECK,
+  ...extra,
+  ask: { ...ASK.ask, id, title: `Ticket ${id}`, question: `What about ${id}?`, options: ['CSV', 'JSON'], ...askExtra },
+});
+const inbox = (items: AskRow[], maps?: { id: string; name: string }[]) => ({ items, counts: {} as never, pushedAt: ASK.pushedAt, meta: null, now: ASK.pushedAt, maps });
+const access = (permission: 'view' | 'edit') => ({ permission, roleLabel: null, invitedByName: null, welcome: false });
+const answered = (row: AskRow, ok = true, error?: string) => ({ ask: { ...row, status: 'answered' as const, writes: error ? [{ kind: 'gh-comment' as const, target: '#7', detail: '', done: false, error }] : [] }, plan: {} as never, ok, node: null });
+
+const card = () => screen.findByTestId('question-card');
+/** The button, once the card takes taps. */
+async function ready(name: string): Promise<HTMLElement> {
+  const b = await screen.findByRole('button', { name });
+  await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false));
+  return b;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useMindmapStore.setState({ user: { id: 'u1', name: 'Rita Muster', email: 'r@x' } as never });
+  m.fetchMaps.mockResolvedValue([{ id: MAP_ID, name: 'Bike shop' }] as never);
+  m.fetchMyMapAccess.mockResolvedValue(access('edit'));
+  m.answerAsk.mockResolvedValue(answered(ask('a')));
+  m.answerFleetAsk.mockResolvedValue(answered(ask('a')));
+});
+afterEach(cleanup);
+
+describe('the address', () => {
+  it('names a map, a fleet or everything', () => {
+    for (const scope of [{ mapId: 'm 1' }, { fleetId: 'f1' }, null]) expect(questionsPageScope(questionsHref(scope).slice(1))).toEqual(scope);
+    expect(questionsPageScope('?map=x&view=fleet')).toBeUndefined();
+    expect(questionsPageScope('?fleet=x')).toBeUndefined();
+  });
+});
+
+describe('QuestionsPage', () => {
+  it('shows recommendation, reason, evidence and age; Yes takes it and the next question comes', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a'), ask('b')]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    const text = (await card()).textContent!;
+    for (const t of ['What about a?', 'CSV', CHECK.reason, 'importer.ts: CSV only', 'checked 2 h ago']) expect(text).toContain(t);
+    expect(screen.getByTestId('question-progress').textContent).toBe('1 of 2');
+    // A tap that comes with the card's arrival does nothing (double tap on the one before).
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    expect(m.answerAsk).not.toHaveBeenCalled();
+    fireEvent.click(await ready('Yes'));
+    await waitFor(() => expect(screen.getByTestId('question-card').textContent).toContain('What about b?'));
+    expect(m.answerAsk).toHaveBeenCalledWith(MAP_ID, 'a', { action: 'answered', decision: 'CSV', by: 'Rita' });
+    expect(screen.getByTestId('question-progress').textContent).toBe('2 of 2');
+    fireEvent.click(await ready('Later'));
+    await screen.findByTestId('questions-done');
+    expect(m.answerAsk).toHaveBeenLastCalledWith(MAP_ID, 'b', { action: 'later', by: 'Rita' });
+  });
+
+  it('Other…: another option, or free text', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a', {}, { option_next: { JSON: 'done' } })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(await ready('Other…'));
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    expect(screen.getByTestId('question-other').textContent).toContain('closes the ticket');
+    fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'JSON — but zipped' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+    await screen.findByTestId('questions-done');
+    expect(m.answerAsk).toHaveBeenCalledWith(MAP_ID, 'a', { action: 'answered', decision: 'JSON — but zipped', by: 'Rita' });
+  });
+
+  it('no recommendation: no Yes, the options are there at once', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a', { check: null })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    await card();
+    expect(screen.queryByTestId('question-yes')).toBeNull();
+    expect(screen.getByRole('button', { name: 'CSV' })).toBeTruthy();
+  });
+
+  it('moot ones are listed, not asked — unless the question changed since; no steps or parked plans', async () => {
+    const moot: AskCheck = { ...CHECK, verdict: 'moot', recommendation: null, reason: 'Export was dropped.' };
+    m.fetchAsks.mockResolvedValue(
+      inbox([ask('gone', { check: moot }), ask('back', { check: { ...moot, stale: 'changed' } }), ask('closed', {}, { stale: true }), ask('plan', {}, { hint: 'parked-plan' })]),
+    );
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect((await card()).textContent).toContain('What about back?');
+    expect(screen.getByTestId('question-progress').textContent).toBe('1 of 1');
+    const line = screen.getByTestId('questions-moot').textContent!;
+    expect(line).toContain('2 not asked: moot');
+    expect(line).toContain('Export was dropped.');
+  });
+
+  it('says when a recommendation is out of date', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a', { check: { ...CHECK, stale: 'changed' } })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect((await card()).textContent).toContain('out of date: the question or its ticket changed since');
+  });
+
+  it('an answer that fails stays on the question; one that could not write everything says so', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a')]));
+    m.answerAsk.mockRejectedValueOnce(new Error('offline'));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(await ready('Yes'));
+    expect((await screen.findByRole('alert')).textContent).toContain('Not recorded: offline');
+    m.answerAsk.mockResolvedValueOnce(answered(ask('a'), false, 'no access to the issue'));
+    fireEvent.click(await ready('Yes'));
+    await screen.findByTestId('questions-done');
+    expect(screen.getByRole('alert').textContent).toContain('recorded, but: #7: no access to the issue');
+  });
+
+  it('a question settled meanwhile says so, not that the answer was recorded', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a'), ask('b')]));
+    m.answerAsk.mockResolvedValueOnce({ alreadyResolved: 'the blocker was cleared', ok: true, ask: null, plan: null, node: null });
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(await ready('Yes'));
+    await screen.findByText(/already resolved: the blocker was cleared\. Nothing was written\./);
+    expect(screen.getByTestId('question-card').textContent).toContain('What about b?');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('every fleet: grouped per map; a fleet-level question is answered through its fleet', async () => {
+    m.listFleets.mockResolvedValue([{ id: 'f1' }] as never);
+    m.fetchAsks.mockResolvedValue(inbox([ask('f', { mapId: null }), ask('a', { mapId: 'ma' }), ask('b', { mapId: 'mb' }), ask('a2', { mapId: 'ma' })], [{ id: 'ma', name: 'Alpha' }, { id: 'mb', name: 'Beta' }]));
+    render(<QuestionsPage scope={null} />);
+    expect((await screen.findByTestId('question-maps')).textContent).toBe('Fleet 1Alpha 2Beta 1');
+    fireEvent.click(await ready('Yes'));
+    await waitFor(() => expect(screen.getByTestId('question-card').textContent).toContain('What about a?'));
+    expect(m.answerFleetAsk).toHaveBeenCalledWith('f1', 'f', expect.objectContaining({ decision: 'CSV' }), null);
+    fireEvent.click(await ready('Yes'));
+    await waitFor(() => expect(screen.getByTestId('question-card').textContent).toContain('What about a2?'));
+    expect(screen.getByTestId('question-progress').textContent).toBe('2 of 2');
+  });
+
+  it('view access: only what is routed to the reader, and no Later', async () => {
+    m.fetchMyMapAccess.mockResolvedValue(access('view'));
+    const route = { userId: 'u1', userName: null, anyone: false, whoKnows: null, urgent: false, routedBy: null, routedAt: ASK.pushedAt, source: 'member' as const, notifiedAt: null };
+    m.fetchAsks.mockResolvedValue(inbox([ask('theirs'), ask('mine', { route })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect((await card()).textContent).toContain('What about mine?');
+    expect(screen.getByTestId('question-progress').textContent).toBe('1 of 1');
+    expect(screen.queryByRole('button', { name: 'Later' })).toBeNull();
+  });
+});
+
+describe('QuestionsBadge', () => {
+  it('counts the open questions and links to the page; nothing at none', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a'), ask('b')]));
+    render(<QuestionsBadge scope={{ mapId: MAP_ID }} />);
+    const badge = await screen.findByTestId('questions-badge');
+    expect(badge.textContent).toBe('2 questions');
+    expect(badge.getAttribute('href')).toBe(`/?questions=${MAP_ID}`);
+    cleanup();
+    m.fetchAsks.mockClear();
+    m.fetchAsks.mockResolvedValue(inbox([]));
+    render(<QuestionsBadge scope={{ mapId: MAP_ID }} />);
+    await waitFor(() => expect(m.fetchAsks).toHaveBeenCalled());
+    expect(screen.queryByTestId('questions-badge')).toBeNull();
+  });
+});

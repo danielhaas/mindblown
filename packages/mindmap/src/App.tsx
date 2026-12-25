@@ -58,6 +58,8 @@ import { CockpitView } from './CockpitView.js';
 import { PaceStrip } from './PaceStrip.js';
 import { FleetPage, FleetView } from './FleetView.js';
 import { ApprovalsBadge, ApprovalsPage, isApprovalsPage } from './ApprovalsView.js';
+import { QuestionsBadge, QuestionsPage } from './QuestionDeck.js';
+import { questionsPageScope } from './questions.js';
 import type { ViewRole, PanelKey } from './roles.js';
 import { useHomeWidgetSync } from './homeWidget.js';
 import { useMapDocumentTitle } from './useDocumentTitle.js';
@@ -640,6 +642,7 @@ export function MapList({
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <ApprovalsBadge />
+            <QuestionsBadge scope={null} />
             <button
               onClick={onHelp}
               title="Help / User Guide"
@@ -1853,6 +1856,12 @@ export function App() {
     );
   }
 
+  // ?questions without a map: open questions one at a time — a map's, a fleet's or all.
+  const questionScope = !currentMapId ? questionsPageScope(window.location.search) : undefined;
+  if (questionScope !== undefined) {
+    return <QuestionsPage scope={questionScope} />;
+  }
+
   // ── Fleet page (#480) ────────────────────────────────────────
   // ?fleet=<id> without a map: the fleet's workers, Questions and journal
   // across every project the reader can view. Reached from a map's Fleet tab.
@@ -2012,9 +2021,10 @@ export function App() {
             Maps
           </button>
 
-          {/* The only way into the inbox: at the start of the bar, where an
+          {/* The ways into the inboxes: at the start of the bar, where an
               overflowing row of tabs and buttons never pushes it off screen. */}
           <ApprovalsBadge />
+          {currentMapId && viewRole !== 'stakeholder' && <QuestionsBadge scope={{ mapId: currentMapId }} />}
 
           <div style={{ width: 1, height: 20, background: '#e2e8f0', flexShrink: 0 }} />
 

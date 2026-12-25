@@ -255,9 +255,9 @@ export function useUrlState(): boolean {
   useEffect(() => {
     if (mapClaimed.current || currentMapId || loading) return;
     if (maps.length !== 1) return;
-    // The fleet page (?fleet=, #480) and the Approvals page have no map — don't open one over them.
+    // The fleet page (?fleet=, #480), the Approvals and the Questions page have no map — don't open one over them.
     const params = new URLSearchParams(window.location.search);
-    if (params.has('fleet') || params.has('approvals')) return;
+    if (params.has('fleet') || params.has('approvals') || params.has('questions')) return;
     mapClaimed.current = true;
     void useMindmapStore.getState().openMap(maps[0].id);
   }, [maps, currentMapId, loading]);
