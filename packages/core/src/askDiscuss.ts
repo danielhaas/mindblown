@@ -10,6 +10,8 @@ import type { Ask, AskAnswerInput, AskRow, StepFollowUp } from './asks.js';
 import { STEP_FOLLOW_UPS, splitOptionAnswer } from './asks.js';
 import { askCheckLines } from './askCheck.js';
 import { DEPLOY_PROBE_NONE, DEPLOY_PROBE_ASK_OPTIONS, deployProbeAskMapId, deployProbeFromAnswer } from './deployProbe.js';
+import { BLOCKER_ASK_OPTIONS, BRIEF_ASK_OPTIONS, blockerAnswerAction, blockerAnswerText, blockerAskNodeId, briefAnswerAction, briefAskNodeId } from './humanSteps.js';
+import type { BlockerAnswer } from './humanSteps.js';
 
 /** The read-only MindBlown tools of a Discuss chat — it never writes through them. */
 export const DISCUSS_CHAT_TOOLS: readonly string[] = [
@@ -62,6 +64,37 @@ export interface AskRecheck {
 
 const oneLine = (v: string) => v.replace(/\s+/g, ' ').trim();
 
+const BLOCKER_OPTION: Record<Exclude<BlockerAnswer, 'needs-human'>, string> = {
+  'fleet-fix': BLOCKER_ASK_OPTIONS[0],
+  'clear-blocker': BLOCKER_ASK_OPTIONS[1],
+  'mark-done': BLOCKER_ASK_OPTIONS[2],
+};
+
+/**
+ * A blocker's or brief's answer as its route reads it (derivedAsks
+ * plannedFix): the text, or why it is refused. Neither route reads `next` —
+ * the answer itself says what happens to the ticket. Null for any other ask.
+ */
+function blockerOrBriefText(askId: string, decision: string, next: unknown): { text: string } | { refused: string } | null {
+  if (blockerAskNodeId(askId)) {
+    const action = blockerAnswerAction(decision);
+    // Free text would turn the ticket into a person's step: never by accident from a chat.
+    if (action === 'needs-human') return { refused: `a blocker takes one of its options — ${BLOCKER_ASK_OPTIONS.join(', ')} — with a note after " — " if needed` };
+    if (next === 'mine' || (next === 'done' && action !== 'mark-done')) return { refused: `next has no effect on a blocker: leave it out — "${BLOCKER_OPTION['mark-done']}" closes the ticket` };
+    const note = blockerAnswerText(decision);
+    return { text: note ? `${BLOCKER_OPTION[action]} — ${note}` : BLOCKER_OPTION[action] };
+  }
+  if (briefAskNodeId(askId)) {
+    const done = BRIEF_ASK_OPTIONS[0];
+    if (briefAnswerAction(decision) === 'mark-done') return next === 'mine' ? { refused: 'next has no effect on a missing brief: leave it out' } : { text: done };
+    // Only a bare "Done" closes it; "Done — built in #12" would become the description.
+    if (splitOptionAnswer(decision, BRIEF_ASK_OPTIONS)) return { refused: `"${done}" stands alone here — put the note in why. Any other text becomes the ticket's description` };
+    if (next === 'mine' || next === 'done') return { refused: `next has no effect on a missing brief: leave it out — the text becomes the description, "${done}" alone closes the ticket` };
+    return { text: decision };
+  }
+  return null;
+}
+
 /** Validate the AI's propose_answer call. A string is why it is refused — the AI is told and may try again. */
 export function parseDiscussProposal(raw: unknown, ask: Pick<Ask, 'options'> & Partial<Pick<Ask, 'id'>>): AskDiscussProposal | string {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
@@ -85,10 +118,13 @@ export function parseDiscussProposal(raw: unknown, ask: Pick<Ask, 'options'> & P
     if (!probe) return `this question takes only the probe URL (a URL that returns the deployed commit, e.g. https://…/api/version) or "${DEPLOY_PROBE_ASK_OPTIONS[0]}" — put any other note in why`;
     text = probe === DEPLOY_PROBE_NONE ? DEPLOY_PROBE_ASK_OPTIONS[0] : probe;
   }
+  const own = action === 'answered' && ask.id ? blockerOrBriefText(ask.id, decision, next) : null;
+  if (own && 'refused' in own) return own.refused;
+  if (own) text = own.text;
   return {
     action: action as DiscussAction,
     decision: action === 'answered' ? text : decision || null,
-    next: action === 'answered' ? ((next as StepFollowUp | null) ?? null) : null,
+    next: action === 'answered' && !own ? ((next as StepFollowUp | null) ?? null) : null,
     why,
   };
 }

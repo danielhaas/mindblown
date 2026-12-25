@@ -77,6 +77,26 @@ describe('parseDiscussProposal', () => {
     expect(parseDiscussProposal({ action: 'later', why: 'Not decided yet.' }, probeAsk)).toMatchObject({ action: 'later' });
   });
 
+  it('a blocker takes one of its options, with a note', () => {
+    const blocker = ask({ id: 'blocker-n1', options: ['Fleet can fix it', 'Unblocked', 'Done'] });
+    expect(parseDiscussProposal({ decision: 'unblocked: the TPM test passed', why: 'x' }, blocker)).toMatchObject({ decision: 'Unblocked — the TPM test passed', next: null });
+    expect(parseDiscussProposal({ decision: 'unblock', next: 'fleet', why: 'x' }, blocker)).toMatchObject({ decision: 'Unblocked', next: null });
+    expect(parseDiscussProposal({ decision: 'Done', next: 'done', why: 'x' }, blocker)).toMatchObject({ decision: 'Done', next: null });
+    // Free text would make it a person's step; `next` is not read by the route.
+    expect(parseDiscussProposal({ decision: 'Use the software TPM', why: 'x' }, blocker)).toMatch(/one of its options — Fleet can fix it, Unblocked, Done/);
+    expect(parseDiscussProposal({ decision: 'Unblocked', next: 'done', why: 'x' }, blocker)).toMatch(/next has no effect/);
+    expect(parseDiscussProposal({ action: 'later', why: 'x' }, blocker)).toMatchObject({ action: 'later' });
+  });
+
+  it('a missing brief takes free text, or Done alone', () => {
+    const brief = ask({ id: 'brief-n1', options: ['Done'] });
+    expect(parseDiscussProposal({ decision: 'List the open Gitea issues.\nRead-only.', why: 'x' }, brief)).toMatchObject({ decision: 'List the open Gitea issues.\nRead-only.', next: null });
+    expect(parseDiscussProposal({ decision: 'done', why: 'x' }, brief)).toMatchObject({ decision: 'Done' });
+    // The route would write this as the description.
+    expect(parseDiscussProposal({ decision: 'Done — built in #12', why: 'x' }, brief)).toMatch(/stands alone/);
+    expect(parseDiscussProposal({ decision: 'List the issues', next: 'done', why: 'x' }, brief)).toMatch(/next has no effect/);
+  });
+
   it('later and obsolete need no decision and carry no next', () => {
     expect(parseDiscussProposal({ action: 'later', why: 'Waiting on Dennis.', next: 'done' }, ask())).toEqual({ action: 'later', decision: null, next: null, why: 'Waiting on Dennis.' });
     expect(parseDiscussProposal({ action: 'obsolete', decision: 'PR merged', why: 'Done already.' }, ask())).toMatchObject({ action: 'obsolete', decision: 'PR merged' });

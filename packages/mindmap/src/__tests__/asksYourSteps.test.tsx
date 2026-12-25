@@ -12,6 +12,7 @@ vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeo
 import * as api from '../api.js';
 import { AsksSection, YOUR_STEPS_ID } from '../AsksView.js';
 import { useMindmapStore } from '../store.js';
+import { ASK } from './needsYouFixtures.js';
 
 const m = vi.mocked(api);
 
@@ -29,6 +30,14 @@ describe('Your steps on the Fleet tab', () => {
     const steps = document.getElementById(YOUR_STEPS_ID)!;
     expect(steps.textContent).toContain('Your steps — what only a person can do (0)');
     expect(steps.textContent).toContain('Nothing waiting on a person.');
+  });
+
+  it('blockers and missing briefs count as questions, as on the Questions page; only steps are Your steps', async () => {
+    const row = (id: string) => ({ ...ASK, ask: { ...ASK.ask, id } });
+    m.fetchAsks.mockResolvedValue({ items: ['q1', 'blocker-a', 'brief-b', 'step-c'].map(row), counts: {} as never, pushedAt: ASK.pushedAt, meta: null, now: '' });
+    render(<AsksSection />);
+    expect(await screen.findByText('Questions — what the fleet needs decided (3)')).toBeTruthy();
+    expect(document.getElementById(YOUR_STEPS_ID)!.textContent).toContain('Your steps — what only a person can do (1)');
   });
 
   it('while loading and when the asks cannot be read, the card keeps its place', async () => {

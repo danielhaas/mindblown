@@ -15,14 +15,18 @@
  * name; the next question slides in once it is recorded. Questions grouped
  * per map, in the order list_asks gives. Moot ones are not asked, only
  * listed: a check's verdict is a suggestion, they stay open on the card.
+ *
+ * Below the questions: "Your to-dos", the steps only a person can do, per
+ * map, with Done and Later (Questions 8). They never count as questions, but
+ * the line above the counter names them — the page is not empty while they wait.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { answerFollowUp, derivedAnswerPreview } from '@mindblown/core';
 import type { Ask, AskAnswerInput } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import { answererName, Chip, QuestionText, ref, rowKey, title } from './AsksView.js';
-import { usePollTick } from './ApprovalsView.js';
+import { nodeHref, usePollTick } from './ApprovalsView.js';
 import { Muted } from './DigestView.js';
 import { formatAge } from './dispatch.js';
 import { loadQuestions, questionsHref } from './questions.js';
@@ -33,6 +37,8 @@ import type { QuestionRow, Questions, QuestionScope } from './questions.js';
 export const ARM_MS = 400;
 /** A longer question is folded, so that the recommendation shows without scrolling. */
 const LONG_QUESTION = 420;
+/** A to-do is one of many rows: folded sooner. */
+const LONG_STEP = 240;
 /** On a map the socket announces changes; the count polls only for what no socket tells. */
 const BADGE_POLL_MS = 5 * 60_000;
 
@@ -97,6 +103,24 @@ interface Handled {
   problem: string | null;
 }
 
+/** Sends an answer through the ask's map, or its fleet. Resolves to what to show; throws when nothing was recorded. */
+async function record(row: QuestionRow, input: AskAnswerInput, said: string): Promise<{ line: string; problem: string | null }> {
+  const a = row.ask;
+  const name = ref(a) || title(a) || 'Question';
+  try {
+    const r = row.mapId ? await api.answerAsk(row.mapId, a.id, input) : row.fleetId ? await api.answerFleetAsk(row.fleetId, a.id, input, null) : null;
+    if (!r) throw new Error('This question names no map and no fleet to answer through.');
+    if (r.alreadyResolved !== undefined) return { line: `${name}: already resolved: ${r.alreadyResolved}. Nothing was written.`, problem: null };
+    const failed = r.ask.writes.filter((w) => w.error).map((w) => `${w.target}: ${w.error}`);
+    return { line: `${name}: ${said}`, problem: r.ok ? null : failed.join(' · ') || 'not everything was written' };
+  } catch (e) {
+    if (e instanceof api.ApiError && e.code === 'ASK_NOT_FOUND') return { line: `${name}: no longer open — answered elsewhere, nothing written`, problem: null };
+    throw e;
+  }
+}
+
+const todoCount = (n: number) => (n === 1 ? '1 to-do' : `${n} to-dos`);
+
 /** The ticket is not simply handed back to the queue: say so before the tap. */
 function afterAnswer(ask: Ask, decision: string): string | null {
   const derived = derivedAnswerPreview(ask, decision);
@@ -146,6 +170,12 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
   const doneHere = group ? handled.filter((h) => h.mapId === group.mapId).length : 0;
   const total = group ? doneHere + group.rows.length : 0;
   const last = handled[handled.length - 1];
+  const [doneTodos, setDoneTodos] = useState<Handled[]>([]);
+  const todos = useMemo(() => {
+    const done = new Set(doneTodos.map((h) => h.key));
+    return (data?.todos ?? []).filter((r) => !done.has(rowKey(r)));
+  }, [data, doneTodos]);
+  const todosRef = useRef<HTMLElement>(null);
 
   const body = (
     <div data-testid="questions-page" style={{ width: '100%', maxWidth: 640, margin: '0 auto', boxSizing: 'border-box', overflowWrap: 'anywhere', overflowX: 'clip' }}>
@@ -174,6 +204,14 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
           ✓ {last.line}
         </div>
       )}
+      {data && todos.length > 0 && (
+        <div data-testid="question-summary" style={{ fontSize: 13, color: '#475569', marginBottom: 8 }}>
+          {queue.length === 1 ? '1 question' : `${queue.length} questions`} ·{' '}
+          <button style={linkStyle} onClick={() => todosRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+            {todoCount(todos.length)} below
+          </button>
+        </div>
+      )}
       {current && group && (
         <>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 13, color: '#475569', marginBottom: 6 }}>
@@ -195,9 +233,20 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
       )}
       {data && !current && (
         <div data-testid="questions-done" style={{ ...cardStyle, textAlign: 'center', padding: '32px 16px' }}>
-          <div style={{ fontSize: 18, fontWeight: 700, color: '#1e293b' }}>{handled.length > 0 ? 'All done 🎉' : 'No open question 🎉'}</div>
+          <div style={{ fontSize: 18, fontWeight: 700, color: '#1e293b' }}>{todos.length > 0 ? 'No more questions' : handled.length > 0 ? 'All done 🎉' : 'No open question 🎉'}</div>
           {handled.length > 0 && <Muted>{handled.length === 1 ? 'One question' : `${handled.length} questions`} handled.</Muted>}
+          {todos.length > 0 && <Muted>{todoCount(todos.length)} still waiting for you below.</Muted>}
         </div>
+      )}
+      {(todos.length > 0 || doneTodos.length > 0) && (
+        <TodoList
+          sectionRef={todosRef}
+          rows={todos}
+          handled={doneTodos}
+          mapName={mapName}
+          by={answererName(user)}
+          onHandled={(row, r) => setDoneTodos((h) => [...h, { key: rowKey(row), mapId: row.mapId ?? null, ...r }])}
+        />
       )}
       {!!data?.moot.length && (
         <details data-testid="questions-moot" style={{ marginTop: 16, fontSize: 13, color: '#64748b' }}>
@@ -259,14 +308,12 @@ function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; on
   const [otherOpen, setOtherOpen] = useState(false);
   const [text, setText] = useState('');
   const [milestone, setMilestone] = useState('');
-  const [whole, setWhole] = useState(false);
   const [discussing, setDiscussing] = useState(false);
   useEffect(() => {
     const t = setTimeout(() => setArmed(true), ARM_MS);
     return () => clearTimeout(t);
   }, []);
   const off = busy || !armed;
-  const long = a.question.length > LONG_QUESTION && !whole;
   // Without a recommendation there is nothing to say Yes to: the options are the answer.
   const showOther = otherOpen || !recommendation;
   const options = a.options.length > 0 ? a.options.filter((o) => o !== recommendation) : recommendation ? [] : ['Yes', 'No'];
@@ -276,15 +323,10 @@ function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; on
   async function send(input: AskAnswerInput, said: string) {
     setBusy(true);
     setError(null);
-    const name = ref(a) || title(a) || 'Question';
     try {
-      const r = row.mapId ? await api.answerAsk(row.mapId, a.id, input) : row.fleetId ? await api.answerFleetAsk(row.fleetId, a.id, input, null) : null;
-      if (!r) throw new Error('This question names no map and no fleet to answer through.');
-      if (r.alreadyResolved !== undefined) return onHandled(`${name}: already resolved: ${r.alreadyResolved}. Nothing was written.`, null);
-      const failed = r.ask.writes.filter((w) => w.error).map((w) => `${w.target}: ${w.error}`);
-      onHandled(`${name}: ${said}`, r.ok ? null : failed.join(' · ') || 'not everything was written');
+      const r = await record(row, input, said);
+      onHandled(r.line, r.problem);
     } catch (e) {
-      if (e instanceof api.ApiError && e.code === 'ASK_NOT_FOUND') return onHandled(`${name}: no longer open — answered elsewhere, nothing written`, null);
       setError(e instanceof Error ? e.message : 'failed');
       setBusy(false);
     }
@@ -303,14 +345,7 @@ function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; on
         )}{' '}
         {title(a)}
       </div>
-      <div style={long ? { maxHeight: 180, overflow: 'hidden', maskImage: 'linear-gradient(#000 70%, transparent)', WebkitMaskImage: 'linear-gradient(#000 70%, transparent)' } : undefined}>
-        <QuestionText ask={a} />
-      </div>
-      {long && (
-        <button style={linkStyle} onClick={() => setWhole(true)}>
-          Read all
-        </button>
-      )}
+      <FoldedText ask={a} longFrom={LONG_QUESTION} maxHeight={180} />
 
       {check && recommendation ? (
         <div data-testid="question-recommendation" style={{ marginTop: 12, padding: '10px 12px', borderRadius: 8, background: check.stale ? '#f1f5f9' : '#ecfdf5', color: '#0f172a', fontSize: 14, lineHeight: 1.45 }}>
@@ -414,6 +449,125 @@ function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; on
       </div>
       {discussing && row.mapId && <AskDiscussion mapId={row.mapId} askId={a.id} by={by} busy={busy} onConfirm={(input, said) => void send(input, said)} />}
     </section>
+  );
+}
+
+/** The question or step, a long one folded behind "Read all". */
+function FoldedText({ ask, longFrom, maxHeight }: { ask: Ask; longFrom: number; maxHeight: number }) {
+  const [whole, setWhole] = useState(false);
+  const long = ask.question.length > longFrom && !whole;
+  return (
+    <>
+      <div style={long ? { maxHeight, overflow: 'hidden', maskImage: 'linear-gradient(#000 70%, transparent)', WebkitMaskImage: 'linear-gradient(#000 70%, transparent)' } : undefined}>
+        <QuestionText ask={ask} />
+      </div>
+      {long && (
+        <button style={linkStyle} onClick={() => setWhole(true)}>
+          Read all
+        </button>
+      )}
+    </>
+  );
+}
+
+/** "Your to-dos": the steps only a person can do, per map. No recommendation, no Discuss — they are work, not decisions. */
+function TodoList({
+  sectionRef,
+  rows,
+  handled,
+  mapName,
+  by,
+  onHandled,
+}: {
+  sectionRef: React.Ref<HTMLElement>;
+  rows: QuestionRow[];
+  handled: Handled[];
+  mapName: (id: string | null | undefined) => string;
+  by: string;
+  onHandled: (row: QuestionRow, r: { line: string; problem: string | null }) => void;
+}) {
+  // A row that goes moves the next one under the finger: like a new card, the list takes no tap for a moment.
+  const listed = rows.map(rowKey).join();
+  const [armedFor, setArmedFor] = useState<string | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => setArmedFor(listed), ARM_MS);
+    return () => clearTimeout(t);
+  }, [listed]);
+  const last = handled[handled.length - 1];
+  return (
+    <section ref={sectionRef} data-testid="todos" style={{ marginTop: 28 }}>
+      <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#1e293b' }}>Your to-dos ({rows.length})</h2>
+      <Muted>Steps only you can do. Done closes the ticket.</Muted>
+      {handled
+        .filter((h) => h.problem)
+        .map((h) => (
+          <div key={h.key} role="alert" style={{ fontSize: 13, color: '#b91c1c', marginTop: 8 }}>
+            {h.line} — recorded, but: {h.problem}
+          </div>
+        ))}
+      {last && !last.problem && (
+        <div data-testid="todo-last" role="status" style={{ fontSize: 13, color: '#166534', marginTop: 8 }}>
+          ✓ {last.line}
+        </div>
+      )}
+      {rows.map((r, i) => (
+        <React.Fragment key={rowKey(r)}>
+          {(i === 0 || rows[i - 1].mapId !== r.mapId) && (
+            <h3 data-testid="todo-map" style={{ margin: '16px 0 6px', fontSize: 13, fontWeight: 700, color: '#475569' }}>
+              {mapName(r.mapId)} ({rows.filter((x) => x.mapId === r.mapId).length})
+            </h3>
+          )}
+          <TodoRow row={r} by={by} armed={armedFor === listed} onHandled={(res) => onHandled(r, res)} />
+        </React.Fragment>
+      ))}
+    </section>
+  );
+}
+
+function TodoRow({ row, by, armed, onHandled }: { row: QuestionRow; by: string; armed: boolean; onHandled: (r: { line: string; problem: string | null }) => void }) {
+  const a = row.ask;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const off = busy || !armed;
+  const nodeId = a.unblocks.node_id;
+  const name = title(a) || ref(a) || 'Open the ticket';
+  async function send(input: AskAnswerInput, said: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      onHandled(await record(row, input, said));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+      setBusy(false);
+    }
+  }
+  const small: React.CSSProperties = { ...big, flex: '0 0 auto', width: 'auto', minWidth: 88, minHeight: 44, fontSize: 14 };
+  return (
+    <div data-testid="todo-row" style={{ ...cardStyle, padding: 12, marginBottom: 8 }}>
+      {row.mapId && nodeId ? (
+        <a href={nodeHref(row.mapId, nodeId)} style={{ display: 'inline-block', minHeight: 0, minWidth: 0, fontSize: 14, fontWeight: 700, color: '#1d4ed8' }}>
+          {name}
+        </a>
+      ) : (
+        <b style={{ fontSize: 14 }}>{name}</b>
+      )}
+      <FoldedText ask={a} longFrom={LONG_STEP} maxHeight={90} />
+      {error && (
+        <div role="alert" style={{ marginTop: 8, fontSize: 13, color: '#b91c1c' }}>
+          Not recorded: {error}
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+        <button disabled={off} style={{ ...small, ...primary }} onClick={() => void send({ action: 'answered', decision: 'Done', by }, 'Done')}>
+          {busy ? 'Recording…' : 'Done'}
+        </button>
+        {row.canDefer && (
+          <button disabled={off} style={{ ...small, ...plain }} onClick={() => void send({ action: 'later', by }, 'later')}>
+            Later
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 

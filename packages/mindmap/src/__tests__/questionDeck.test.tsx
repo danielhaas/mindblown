@@ -20,7 +20,7 @@ vi.mock('../api.js', async (importOriginal) => ({
 
 import * as api from '../api.js';
 import { QuestionsBadge, QuestionsPage } from '../QuestionDeck.js';
-import { questionsHref, questionsPageScope } from '../questions.js';
+import { isQuestion, questionsHref, questionsPageScope } from '../questions.js';
 import { useMindmapStore } from '../store.js';
 import { withoutGaps } from '../AskDiscuss.js';
 import { ASK, MAP_ID } from './needsYouFixtures.js';
@@ -173,6 +173,73 @@ describe('QuestionsPage', () => {
     expect((await card()).textContent).toContain('What about mine?');
     expect(screen.getByTestId('question-progress').textContent).toBe('1 of 1');
     expect(screen.queryByRole('button', { name: 'Later' })).toBeNull();
+  });
+});
+
+const step = (id: string, extra: Partial<AskRow> = {}) =>
+  ask(`step-${id}`, { check: null, ...extra }, { title: `Step ${id}`, question: `Next step: test ${id} live`, hint: 'ops-task', options: ['Done', 'Fleet can do it'], unblocks: { ...ASK.ask.unblocks, node_id: id } });
+const blocker = (id: string, extra: Partial<AskRow> = {}) =>
+  ask(`blocker-${id}`, { check: null, ...extra }, { question: `Blocked: ${id} waits`, hint: 'ops-task', options: ['Fleet can fix it', 'Unblocked', 'Done'] });
+const brief = (id: string, extra: Partial<AskRow> = {}) =>
+  ask(`brief-${id}`, { check: null, ...extra }, { question: 'The AI could not write the brief and asks: Which inbox? — your answer becomes the description.', hint: 'ops-task', options: ['Done'] });
+
+describe('questions and to-dos (Questions 8)', () => {
+  it('a decision, a blocker and a missing brief are questions; a step, a parked plan and a bare NEEDS-VERSION are not', () => {
+    for (const r of [ask('a'), blocker('b'), brief('c')]) expect(isQuestion(r.ask)).toBe(true);
+    for (const r of [step('d'), ask('p', {}, { hint: 'parked-plan' }), ask('v', {}, { sources: ['github:needs-version'] })]) expect(isQuestion(r.ask)).toBe(false);
+  });
+
+  it('4 questions and 35 to-dos: the counter counts questions, the page names the to-dos, grouped per map', async () => {
+    m.listFleets.mockResolvedValue([{ id: 'f1' }] as never);
+    const steps = Array.from({ length: 35 }, (_, i) => step(`s${i}`, { mapId: i % 2 ? 'mb' : 'ma' }));
+    m.fetchAsks.mockResolvedValue(inbox([...steps, ask('installer', { mapId: 'ma' }), blocker('tpm', { mapId: 'ma' }), blocker('mkernel', { mapId: 'ma' }), brief('gitea', { mapId: 'ma' })], [{ id: 'ma', name: 'Alpha' }, { id: 'mb', name: 'Beta' }]));
+    render(<><QuestionsBadge scope={null} /><QuestionsPage scope={null} /></>);
+    await card();
+    expect(screen.getByTestId('questions-badge').textContent).toBe('4 questions');
+    expect(screen.getByTestId('question-progress').textContent).toBe('1 of 4');
+    expect(screen.getByTestId('question-summary').textContent).toBe('4 questions · 35 to-dos below');
+    expect(screen.getByTestId('todos').textContent).toContain('Your to-dos (35)');
+    expect(screen.getAllByTestId('todo-map').map((e) => e.textContent)).toEqual(['Alpha (18)', 'Beta (17)']);
+    const row = screen.getAllByTestId('todo-row')[0];
+    expect(row.textContent).toContain('test s0 live');
+    expect(row.querySelector('a')!.getAttribute('href')).toBe('/?map=ma&node=s0');
+    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Done', 'Later']);
+  });
+
+  it('a blocker and a brief are answered from the deck', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([blocker('tpm'), brief('gitea')]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect((await card()).textContent).toContain('Blocked: tpm waits');
+    fireEvent.click(screen.getByRole('button', { name: 'Unblocked' }));
+    fireEvent.click(await ready('Send answer'));
+    await waitFor(() => expect(screen.getByTestId('question-card').textContent).toContain('Which inbox?'));
+    expect(m.answerAsk).toHaveBeenLastCalledWith(MAP_ID, 'blocker-tpm', { action: 'answered', decision: 'Unblocked', by: 'Rita' });
+    fireEvent.change(screen.getByLabelText('Your answer'), { target: { value: 'The issues inbox' } });
+    fireEvent.click(await ready('Send answer'));
+    await screen.findByTestId('questions-done');
+    expect(m.answerAsk).toHaveBeenLastCalledWith(MAP_ID, 'brief-gitea', { action: 'answered', decision: 'The issues inbox', by: 'Rita' });
+  });
+
+  it('only to-dos: no question, but never an empty page; Done and Later answer the step', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([step('a'), step('b')]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect((await screen.findByTestId('questions-done')).textContent).toContain('2 to-dos still waiting for you below');
+    expect(screen.getByTestId('question-summary').textContent).toBe('0 questions · 2 to-dos below');
+    const button = (i: number, name: string) => [...screen.getAllByTestId('todo-row')[i].querySelectorAll('button')].find((b) => b.textContent === name)!;
+    m.answerAsk.mockRejectedValueOnce(new Error('offline'));
+    await waitFor(() => expect(button(0, 'Done').disabled).toBe(false));
+    fireEvent.click(button(0, 'Done'));
+    await screen.findByText('Not recorded: offline');
+    fireEvent.click(button(0, 'Done'));
+    await waitFor(() => expect(screen.getAllByTestId('todo-row')).toHaveLength(1));
+    expect(m.answerAsk).toHaveBeenLastCalledWith(MAP_ID, 'step-a', { action: 'answered', decision: 'Done', by: 'Rita' });
+    // The next row moved under the finger: a double tap must not close it too.
+    expect(button(0, 'Done').disabled).toBe(true);
+    await waitFor(() => expect(button(0, 'Later').disabled).toBe(false));
+    fireEvent.click(button(0, 'Later'));
+    await waitFor(() => expect(screen.queryAllByTestId('todo-row')).toHaveLength(0));
+    expect(m.answerAsk).toHaveBeenLastCalledWith(MAP_ID, 'step-b', { action: 'later', by: 'Rita' });
+    expect(screen.getByTestId('questions-done').textContent).not.toContain('waiting');
   });
 });
 

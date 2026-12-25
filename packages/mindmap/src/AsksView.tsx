@@ -45,7 +45,7 @@ import type { AsksResponse } from './api.js';
 import { Card, Muted } from './DigestView.js';
 import { answerRoute, projectLabel, scopeTarget, useFleetScope } from './fleetScope.js';
 import type { FleetScope } from './fleetScope.js';
-import { questionsHref } from './questions.js';
+import { isQuestion, questionsHref } from './questions.js';
 import { projectTag } from './FleetTelemetry.js';
 
 /**
@@ -218,10 +218,10 @@ export function AsksSection() {
     const rows = sortAsks(data?.items ?? []);
     const allOpen = rows.filter((r) => r.status === 'open' || results[rowKey(r)]);
     const done = rows.filter((r) => r.status !== 'open' && !results[rowKey(r)]);
-    // A person's steps (needs-human tickets, manual blockers) get their own card below.
+    // A person's steps (needs-human tickets) get their own card below; blockers and missing briefs are questions.
     const steps = allOpen.filter((r) => isPersonStepAsk(r.ask));
     const open = allOpen.filter((r) => !isPersonStepAsk(r.ask));
-    const questions = open.filter((r) => !isNoQuestion(r.ask) && !isVersionOnly(r.ask));
+    const questions = open.filter((r) => isQuestion(r.ask));
     const noQuestion = open.filter((r) => isNoQuestion(r.ask));
     const versionOnly = open.filter((r) => isVersionOnly(r.ask) && !isNoQuestion(r.ask));
     const byAnswerer: Record<string, number> = {};
@@ -272,7 +272,7 @@ export function AsksSection() {
   const answerers = (ASK_ANSWERERS as readonly string[]).filter((a) => groups.byAnswerer[a]);
   const hints = Object.keys(groups.byHint);
 
-  const blockerCount = groups.steps.filter((r) => blockerAskNodeId(r.ask.id) !== null).length;
+  const blockerCount = groups.questions.filter((r) => blockerAskNodeId(r.ask.id) !== null).length;
   const checkAll = async () => {
     if (!scope?.fleetId) return;
     if (!window.confirm(`Hand all ${blockerCount} blocked tickets to the fleet?\n\nA worker's own PR with red CI or a conflict: the worker reworks it. Any other blocker: the fleet takes the ticket next, with the blocker in its brief — it gets past it, or writes down what you must do.`)) return;
@@ -293,17 +293,8 @@ export function AsksSection() {
     <Card title={stepsTitle}>
       <Muted>
         Tickets tagged needs-human (or kira-skip …): the fleet never takes them. Done when you did it; Fleet can do it puts it back in the queue; any text
-        becomes the new next step. Blocked tickets: Fleet can fix it hands one back to the fleet; Unblocked clears the blocker once you fixed it.
-        Tickets with no brief: what you write becomes the description, and the fleet takes the ticket on its next pull.
+        is a decision, and Then says where the ticket goes.
       </Muted>
-      {scope?.fleetId && blockerCount > 0 && !readOnly && (
-        <div style={{ marginTop: 8, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button data-testid="fleet-check-all" disabled={checking} onClick={checkAll} style={btn('fleet', checking)}>
-            {checking ? 'Handing over…' : `Let the fleet check all ${blockerCount} blockers`}
-          </button>
-          {checkNote && <span style={{ fontSize: 12, color: '#475569' }}>{checkNote}</span>}
-        </div>
-      )}
       <div style={{ marginTop: 12 }} data-testid="your-steps">
         {/* Your own setup suggestions (#723): a setting that would have helped you lately. */}
         {currentMapId && <SuggestionsList mapId={currentMapId} audience="person" />}
@@ -334,6 +325,15 @@ export function AsksSection() {
           <a href={questionsHref(typeof target === 'string' ? { mapId: target } : target)} data-testid="questions-one-at-a-time" style={{ fontSize: 13, color: '#4f46e5', fontWeight: 600 }}>
             Answer one at a time →
           </a>
+        </div>
+      )}
+
+      {scope?.fleetId && blockerCount > 0 && !readOnly && (
+        <div style={{ marginTop: 8, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button data-testid="fleet-check-all" disabled={checking} onClick={checkAll} style={btn('fleet', checking)}>
+            {checking ? 'Handing over…' : `Let the fleet check all ${blockerCount} blockers`}
+          </button>
+          {checkNote && <span style={{ fontSize: 12, color: '#475569' }}>{checkNote}</span>}
         </div>
       )}
 
@@ -674,7 +674,7 @@ export function AskCard({
                 ? 'Write the brief — what is to be done…'
                 : stepAskNodeId(a.id)
                   ? 'Pick an option above, or write your answer (a decision)…'
-                  : isPersonStepAsk(a)
+                  : blockerAskNodeId(a.id)
                     ? 'Pick an option above, or write the next step…'
                     : 'Decision (free text, or pick an option above)…'
             }
@@ -973,8 +973,11 @@ const NEEDS_BRIEF = 'Needs a brief: ';
  * A person's step splits by core stepParts — runs numbered, a finding's points bulleted.
  */
 export function QuestionText({ ask: a }: { ask: Ask }) {
-  const step = isPersonStepAsk(a);
-  const s = step ? stepLabel(a.question) : null;
+  const brief = briefAskNodeId(a.id) !== null;
+  // Blockers and briefs read like steps: "Blocked: …", not "Question (MindBlown): Blocked: …".
+  const step = isPersonStepAsk(a) || blockerAskNodeId(a.id) !== null || brief;
+  // A brief the AI asks about says so itself.
+  const s = !step ? null : brief && !a.question.startsWith(NEEDS_BRIEF) ? { label: null, text: a.question } : stepLabel(a.question);
   const { lead, items, tail, ordered } = s ? stepParts(s.text) : { ...questionParts(a.question), ordered: true };
   const labelText = s ? (s.label ? `${s.label}: ` : '') : `Question (${a.question_author ?? '?'}): `;
   const label = labelText && <span style={{ color: '#64748b', fontSize: 12 }}>{labelText}</span>;

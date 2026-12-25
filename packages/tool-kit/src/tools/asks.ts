@@ -256,7 +256,7 @@ export const fleetCheckBlockersTool = defineTool({
   name: 'fleet_check_blockers',
   description: [
     'Hand every blocked ticket on the fleet\'s maps back to the fleet ("Fleet',
-    'can fix it" on each blocker row of Your steps). A worker\'s own PR with red',
+    'can fix it" on each blocker row on the Questions card). A worker\'s own PR with red',
     'CI or a merge conflict: the worker reworks the branch (fleet-fix). Any',
     'other blocker: the queue hands the ticket out first, the blocker in the',
     'brief — the agent gets past it or writes down what a person must do',
