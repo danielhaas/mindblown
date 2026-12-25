@@ -140,6 +140,16 @@ describe('QuestionsPage', () => {
     expect(screen.getByRole('alert').textContent).toContain('recorded, but: #7: no access to the issue');
   });
 
+  it('a question settled meanwhile says so, not that the answer was recorded', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a'), ask('b')]));
+    m.answerAsk.mockResolvedValueOnce({ alreadyResolved: 'the blocker was cleared', ok: true, ask: null, plan: null, node: null });
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(await ready('Yes'));
+    await screen.findByText(/already resolved: the blocker was cleared\. Nothing was written\./);
+    expect(screen.getByTestId('question-card').textContent).toContain('What about b?');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('every fleet: grouped per map; a fleet-level question is answered through its fleet', async () => {
     m.listFleets.mockResolvedValue([{ id: 'f1' }] as never);
     m.fetchAsks.mockResolvedValue(inbox([ask('f', { mapId: null }), ask('a', { mapId: 'ma' }), ask('b', { mapId: 'mb' }), ask('a2', { mapId: 'ma' })], [{ id: 'ma', name: 'Alpha' }, { id: 'mb', name: 'Beta' }]));

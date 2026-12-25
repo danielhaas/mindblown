@@ -275,6 +275,7 @@ function QuestionCard({ row, by, onHandled }: { row: QuestionRow; by: string; on
     try {
       const r = row.mapId ? await api.answerAsk(row.mapId, a.id, input) : row.fleetId ? await api.answerFleetAsk(row.fleetId, a.id, input, null) : null;
       if (!r) throw new Error('This question names no map and no fleet to answer through.');
+      if (r.alreadyResolved !== undefined) return onHandled(`${name}: already resolved: ${r.alreadyResolved}. Nothing was written.`, null);
       const failed = r.ask.writes.filter((w) => w.error).map((w) => `${w.target}: ${w.error}`);
       onHandled(`${name}: ${said}`, r.ok ? null : failed.join(' · ') || 'not everything was written');
     } catch (e) {
