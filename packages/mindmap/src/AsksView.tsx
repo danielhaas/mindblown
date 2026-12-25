@@ -97,7 +97,8 @@ export function title(a: Ask): string {
   return r && t.startsWith(r + ' ') ? t.slice(r.length + 1) : t;
 }
 
-export type AnswerResult = { ok: boolean; lines: string[] };
+/** `resolved`: the ask was already settled — nothing was recorded as an answer. */
+export type AnswerResult = { ok: boolean; lines: string[]; resolved?: boolean };
 
 function fmtTime(iso: string | null): string {
   if (!iso) return '—';
@@ -544,6 +545,10 @@ export function AskCard({
     try {
       if (!route) throw new Error('This question names no map and no fleet to answer through.');
       const r = route.kind === 'fleet' ? await api.answerFleetAsk(route.fleetId, a.id, input, route.askMapId) : await api.answerAsk(route.mapId, a.id, input);
+      if (r.alreadyResolved !== undefined) {
+        setResult({ ok: true, resolved: true, lines: [`Already resolved: ${r.alreadyResolved}. Nothing was written.`] });
+        return;
+      }
       const head = `${STATUS_LABEL[r.ask.status] ?? r.ask.status}${r.ask.answeredBy ? ` (${r.ask.answeredBy})` : ''}`;
       setResult({
         ok: r.ok,

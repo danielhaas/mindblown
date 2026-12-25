@@ -40,6 +40,25 @@ export class AskNotFoundError extends Error {
   }
 }
 
+/**
+ * An ask MindBlown derived itself that is gone because its cause is settled
+ * (the PR closed, the ticket is done, the blocker was cleared). Nothing was
+ * written. The routes turn it into a plain 200 (`alreadyResolvedAnswer`); a
+ * caller that only knows AskNotFoundError still refuses, with this message.
+ */
+export class AskAlreadyResolvedError extends AskNotFoundError {
+  constructor(askId: string, readonly why: string) {
+    super(askId);
+    this.message = `Already resolved: ${why}. Nothing was written.`;
+    this.name = 'AskAlreadyResolvedError';
+  }
+}
+
+/** The answer response for an ask that was already resolved — REST and the chat backend alike. */
+export function alreadyResolvedAnswer(err: AskAlreadyResolvedError) {
+  return { alreadyResolved: err.why, ok: true as const, ask: null, plan: null, node: null };
+}
+
 export class AskValidationError extends Error {
   constructor(msg: string) {
     super(msg);

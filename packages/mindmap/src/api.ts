@@ -1786,7 +1786,19 @@ export interface AsksResponse {
   maps?: { id: string; name: string }[];
 }
 
-export interface AnswerAskResponse {
+export type AnswerAskResponse = AnswerAskWritten | AnswerAskResolved;
+
+/** The ask went away because its cause is settled (its PR closed, its ticket done): nothing was written. */
+export interface AnswerAskResolved {
+  alreadyResolved: string;
+  ok: true;
+  ask: null;
+  plan: null;
+  node: null;
+}
+
+export interface AnswerAskWritten {
+  alreadyResolved?: undefined;
   ask: AskRow;
   plan: AskWritePlan;
   ok: boolean;
