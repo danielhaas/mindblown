@@ -9,6 +9,7 @@
 import type { Ask, AskAnswerInput, AskRow, StepFollowUp } from './asks.js';
 import { STEP_FOLLOW_UPS, splitOptionAnswer } from './asks.js';
 import { askCheckLines } from './askCheck.js';
+import { DEPLOY_PROBE_NONE, DEPLOY_PROBE_ASK_OPTIONS, deployProbeAskMapId, deployProbeFromAnswer } from './deployProbe.js';
 
 /** The read-only MindBlown tools of a Discuss chat — it never writes through them. */
 export const DISCUSS_CHAT_TOOLS: readonly string[] = [
@@ -62,7 +63,7 @@ export interface AskRecheck {
 const oneLine = (v: string) => v.replace(/\s+/g, ' ').trim();
 
 /** Validate the AI's propose_answer call. A string is why it is refused — the AI is told and may try again. */
-export function parseDiscussProposal(raw: unknown, ask: Pick<Ask, 'options'>): AskDiscussProposal | string {
+export function parseDiscussProposal(raw: unknown, ask: Pick<Ask, 'options'> & Partial<Pick<Ask, 'id'>>): AskDiscussProposal | string {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const action = o.action ?? 'answered';
   if (typeof action !== 'string' || !(DISCUSS_ACTIONS as readonly string[]).includes(action)) return `action must be one of ${DISCUSS_ACTIONS.join(', ')}`;
@@ -76,7 +77,14 @@ export function parseDiscussProposal(raw: unknown, ask: Pick<Ask, 'options'>): A
   if (why.length > DISCUSS_WHY_MAX) return `why is over ${DISCUSS_WHY_MAX} characters`;
   // An option spelled differently is still that option, as the ask spells it.
   const option = splitOptionAnswer(decision, ask.options ?? []);
-  const text = option ? (option.rest ? `${option.option} — ${option.rest}` : option.option) : decision;
+  let text = option ? (option.rest ? `${option.option} — ${option.rest}` : option.option) : decision;
+  // "How is <map> deployed?" takes only a probe URL or "none" (derivedAsks answerDeployProbeAsk):
+  // refuse anything else here, so the AI fixes it before the person presses Confirm.
+  if (action === 'answered' && ask.id && deployProbeAskMapId(ask.id)) {
+    const probe = deployProbeFromAnswer(decision);
+    if (!probe) return `this question takes only the probe URL (a URL that returns the deployed commit, e.g. https://…/api/version) or "${DEPLOY_PROBE_ASK_OPTIONS[0]}" — put any other note in why`;
+    text = probe === DEPLOY_PROBE_NONE ? DEPLOY_PROBE_ASK_OPTIONS[0] : probe;
+  }
   return {
     action: action as DiscussAction,
     decision: action === 'answered' ? text : decision || null,
