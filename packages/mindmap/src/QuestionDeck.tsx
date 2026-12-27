@@ -21,6 +21,8 @@
  * (Delegate 1/3) — a handed step moves to the folded "Waiting on others"
  * until its person did it, or it is taken back. They never count as questions, but
  * the line above the counter names them — the page is not empty while they wait.
+ * Each says "Your step" and "Done means" (Questions 11, StepLines.tsx), an AI
+ * draft marked, with Edit.
  * A step whose predecessor ticket is open (Delegate 2/3) is not due yet: it
  * sits in the folded "Not yet (N)", "waiting for: <ticket>", outside every
  * count, and comes back to "Your to-dos" once that ticket is done.
@@ -47,6 +49,7 @@ import { formatAge } from './dispatch.js';
 import { loadQuestions, questionsHref, withRoutes } from './questions.js';
 import { AskDiscussion, Discussion } from './AskDiscuss.js';
 import { CORRECTION_FILED, filesCorrection, ReviewAnswer, ReviewBlocks } from './ReviewCard.js';
+import { StepLines } from './StepLines.js';
 import type { QuestionRow, Questions, QuestionScope } from './questions.js';
 
 /** A new card takes no tap this long: a double tap on Yes must not answer the next question. */
@@ -793,7 +796,8 @@ function TodoRow({ row, by, armed, onHandled, onMoved }: { row: QuestionRow; by:
   return (
     <div data-testid="todo-row" style={{ ...cardStyle, padding: 12, marginBottom: 8 }}>
       <StepLink row={row} />
-      {a.review ? <ReviewBlocks review={a.review} /> : <FoldedText ask={a} longFrom={LONG_STEP} maxHeight={90} />}
+      {a.step && <StepLines step={a.step} mapId={row.mapId ?? null} askId={a.id} />}
+      {a.review ? <ReviewBlocks review={a.review} /> : !a.step && <FoldedText ask={a} longFrom={LONG_STEP} maxHeight={90} />}
       {error && (
         <div role="alert" style={{ marginTop: 8, fontSize: 13, color: '#b91c1c' }}>
           Not recorded: {error}

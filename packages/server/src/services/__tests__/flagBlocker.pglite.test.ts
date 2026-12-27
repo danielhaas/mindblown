@@ -106,11 +106,11 @@ describe('flag_blocker with a kind', () => {
 
   it('person-step → needs-human, the text the next step on Your steps, no blocker', async () => {
     const { user, map, ticket } = await seed();
-    await flagBlocker(map.id, ticket.id, { kind: 'person-step', reason: 'Upload the build to the store' }, user.id);
+    await flagBlocker(map.id, ticket.id, { kind: 'person-step', reason: 'Upload the build to the store', doneMeans: 'The store lists it' }, user.id);
     const after = await row(ticket.id);
     expect(after.blockedReason).toBeNull();
     expect(after.tags).toContain('needs-human');
-    expect(String(after.description)).toMatch(/^\*\*Next step \(a person\): Upload the build to the store\*\*/);
+    expect(String(after.description)).toMatch(/^\*\*Next step \(a person\): Upload the build to the store\*\*\n\n\*\*Done means: The store lists it\*\*/);
     const rows = await derivedAskRows([map.id]);
     expect(rows.find((r) => r.ask.id === `step-${ticket.id}`)?.ask.question).toBe('Next step: Upload the build to the store');
   });

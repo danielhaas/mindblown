@@ -11,7 +11,7 @@
  * stamp the stored link state so the finding clears immediately instead
  * of after the next catch-up poll, and leave an `issueState` change event.
  */
-import { BLOCKED_TAG, buildTodoIds, isDispatchSkipTag, FLEET_CHECK_TAG, FLEET_FIX_TAG, NEEDS_BRIEF_TAG, prependDecision, proseMirrorToPlainText, replaceNextStep, type AskWrite, type LintActionId, type Node as CoreNode } from '@mindblown/core';
+import { BLOCKED_TAG, buildTodoIds, doneMeansLine, isDispatchSkipTag, FLEET_CHECK_TAG, FLEET_FIX_TAG, NEEDS_BRIEF_TAG, nextStepLine, prependDecision, proseMirrorToPlainText, replaceNextStep, type AskWrite, type LintActionId, type Node as CoreNode } from '@mindblown/core';
 import * as nodeDb from '../db/nodes.js';
 import * as mapDb from '../db/maps.js';
 import { recordClaimTransition, recordEvent, recordFieldChanges } from '../db/events.js';
@@ -77,11 +77,12 @@ export async function applyLintFix(
   userId: string | null,
   /**
    * note: the text a fix carries (needs-human's next step, write-brief's brief).
+   * doneMeans: with needs-human, the new step's "Done means" line.
    * decision: a "Decision (by, date): …" line that takes the place of the
    * step's next-step lines — with mark-done and to-fleet (#619); with
    * fleet-fix and fleet-check it goes on top (a blocker answer's note).
    */
-  opts: { note?: string; decision?: string } = {},
+  opts: { note?: string; decision?: string; doneMeans?: string } = {},
 ): Promise<LintFixOutcome> {
   const before = await nodeDb.getNode(nodeId);
   if (!before || before.mapId !== mapId) throw new LintFixError('NODE_NOT_FOUND', `Node ${nodeId} not found`);
@@ -216,8 +217,12 @@ export async function applyLintFix(
       changedFields = ['tags', 'claimedBySession'];
       let description: unknown = before.description;
       const reason = before.blockedReason?.trim();
-      if (reason) description = prependDecision(description, `Next step (a person): ${reason}`);
-      if (opts.note?.trim()) description = prependDecision(description, `Next step (a person): ${opts.note.trim()}`);
+      const steps = [reason, opts.note?.trim()].filter((s): s is string => !!s);
+      steps.forEach((s, i) => {
+        // "Done means" belongs to the current step, the one on top.
+        if (i === steps.length - 1 && opts.doneMeans?.trim()) description = prependDecision(description, doneMeansLine(opts.doneMeans.trim()));
+        description = prependDecision(description, nextStepLine(s));
+      });
       if (description !== before.description) {
         input.description = description as nodeDb.UpdateNodeInput['description'];
         changedFields.push('description');

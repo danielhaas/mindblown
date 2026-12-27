@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { defineTool } from '../spec.js';
-import { misfiledHint } from '@mindblown/core';
+import { DONE_MEANS_MAX, misfiledHint } from '@mindblown/core';
 import { formatApproval, formatClaim, formatReporter } from '../formatters.js';
 import { optionsText } from './asks.js';
 
@@ -491,7 +491,7 @@ export const flagBlockerTool = defineTool({
   description:
     'Mark a node as blocked and route the blocker to whoever can lift it — every blocker reaches a person or resolves itself. Pick a `kind`: ' +
     '"question" — a decision someone has to make: the reason becomes an ask on the Questions card (answerer default the map owner; pass `options` to offer answers); answering it (answer_ask) writes the decision into the description, clears the blocker and requeues the ticket — unless the chosen option says otherwise: give every option that ends the fleet\'s work an `optionNext` ("I\'ll test it myself, close" → done). ' +
-    '"person-step" — something only a person can do (a phone check, a store upload, a key): no blocker; the node is tagged needs-human and the reason becomes "Next step (a person)" on Your steps. ' +
+    '"person-step" — something only a person can do (a phone check, a store upload, a key): no blocker; the node is tagged needs-human and the reason becomes "Next step (a person)" on Your steps — write it as one concrete action, and pass `doneMeans`: when it is done. ' +
     '"external" — waiting on a party outside (vendor, client, another team): the blocker stays with a re-check date (`recheckDays`, default 7); on that date the owner is asked "Still waiting?" again. ' +
     '"waits-on" — waiting on another ticket: adds a dependency on it (`waitsOn`: its node id or the #number of its issue / PR; default the one the reason names) and sets NO blocker — it clears itself when that ticket is done. ' +
     'Without a kind the reason is free text and is classified after an hour: a dependency when it names an open ticket/PR of the same map or a map of the same product ("owner/repo#12", "repo#12", "repo PR #12" — the repo bound to that map); a question to the map owner when it reads as one (a "?", a choice); else a person-step (plan_lint blocker-without-question lists it until then). ' +
@@ -516,9 +516,10 @@ export const flagBlockerTool = defineTool({
       .optional()
       .describe('question: what choosing an option does to the ticket, keyed by the exact option text — done = close it, mine = it stays a person\'s (needs-human), fleet = back to the queue (default for options not listed). E.g. {"I\'ll test it myself, close": "done"}.'),
     recheckDays: z.number().min(0).optional().describe('external: days until the owner is asked again whether the wait is over. Default 7.'),
+    doneMeans: z.string().max(DONE_MEANS_MAX).optional().describe('person-step: one short line, when the step is done (e.g. "The second start does not ask again"). Shown as "Done means" on the to-do; without it the map\'s AI drafts one.'),
     waitsOn: z.string().optional().describe('waits-on: the ticket it waits on — its node id, or "#12" / "owner/repo#12" of its linked issue or PR. Default: the open ticket the reason names.'),
   },
-  handler: async (backend, { mapId, nodeId, reason, kind, answerer, options, optionNext, recheckDays, waitsOn }) => {
+  handler: async (backend, { mapId, nodeId, reason, kind, answerer, options, optionNext, recheckDays, doneMeans, waitsOn }) => {
     if (kind !== 'waits-on' && !reason.trim()) throw new Error('reason must not be empty');
     const r = await backend.flagBlocker(mapId, nodeId, {
       reason,
@@ -527,6 +528,7 @@ export const flagBlockerTool = defineTool({
       ...(options?.length ? { options } : {}),
       ...(optionNext ? { optionNext } : {}),
       ...(recheckDays !== undefined ? { recheckDays } : {}),
+      ...(doneMeans ? { doneMeans } : {}),
       ...(waitsOn ? { waitsOn } : {}),
     });
     const node = r.node;

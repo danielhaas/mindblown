@@ -318,6 +318,8 @@ export interface FlagBlockerInput {
   /** What choosing an option does to the ticket, by option text; not listed = back to the fleet. */
   optionNext?: Record<string, 'fleet' | 'done' | 'mine'>;
   recheckDays?: number;
+  /** person-step: when the step is done. */
+  doneMeans?: string;
   waitsOn?: string;
 }
 

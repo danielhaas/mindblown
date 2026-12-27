@@ -19,6 +19,7 @@ vi.mock('../api.js', async (importOriginal) => ({
   fetchMapMembers: vi.fn(),
   routeAsk: vi.fn(),
   unrouteAsk: vi.fn(),
+  saveAskStep: vi.fn(),
   fetchPrsWaiting: vi.fn(),
   fetchPrSummary: vi.fn(),
   fetchMergeReview: vi.fn(),
@@ -294,6 +295,55 @@ describe('Not yet (Delegate 2/3)', () => {
     render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
     expect((await screen.findByTestId('todos-waiting')).textContent).toContain('Waiting on others (1)');
     expect(screen.queryByTestId('todos-not-yet')).toBeNull();
+  });
+});
+
+describe('Your step and Done means (Questions 11)', () => {
+  const lines = (over: Partial<NonNullable<AskRow['ask']['step']>> = {}) => {
+    const r = step('l');
+    return { ...r, ask: { ...r.ask, step: { yourStep: 'Open the app and answer a prompt.', doneMeans: 'It is remembered.', draft: { yourStep: true, doneMeans: true }, about: null, ...over } } };
+  };
+  const row = () => screen.findByTestId('todo-row');
+
+  it('shows both lines, a draft marked; Edit saves the person\'s text and the marker goes', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([lines()]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    const r = await row();
+    expect(within(r).getByTestId('your-step').textContent).toBe('Your step:Open the app and answer a prompt.');
+    expect(within(r).getByTestId('done-means').textContent).toBe('Done means:It is remembered.');
+    expect(within(r).getByTestId('step-draft').textContent).toBe('drafted by AI');
+    fireEvent.click(within(r).getByRole('button', { name: 'Edit your step' }));
+    const field = within(r).getByLabelText('Your step') as HTMLTextAreaElement;
+    expect(field.value).toBe('Open the app and answer a prompt.');
+    fireEvent.change(field, { target: { value: 'Restart it twice' } });
+    m.saveAskStep.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(within(r).getByRole('button', { name: 'Save' }));
+    await screen.findByText('Not saved: offline');
+    expect((within(r).getByLabelText('Your step') as HTMLTextAreaElement).value).toBe('Restart it twice');
+    m.saveAskStep.mockResolvedValueOnce({ yourStep: 'Restart it twice', doneMeans: 'It is remembered.', draft: { yourStep: false, doneMeans: false }, about: null });
+    fireEvent.click(within(r).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(r).getByTestId('your-step').textContent).toContain('Restart it twice'));
+    expect(within(r).queryByTestId('step-draft')).toBeNull();
+    expect(m.saveAskStep).toHaveBeenLastCalledWith(MAP_ID, 'step-l', { step: 'Restart it twice', doneMeans: 'It is remembered.' });
+  });
+
+  it('an unclear step says so, with what the ticket says a tap away; a person\'s own lines carry no marker', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([lines({ yourStep: null, doneMeans: null, draft: { yourStep: false, doneMeans: false }, about: 'Built as described.' })]));
+    const { unmount } = render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect(within(await row()).getByTestId('your-step').textContent).toContain('Unclear what is left — Discuss or open the ticket');
+    expect(screen.getByTestId('step-about').textContent).toContain('Built as described.');
+    unmount();
+    m.fetchAsks.mockResolvedValue(inbox([lines({ draft: { yourStep: false, doneMeans: false } })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect(within(await row()).queryByTestId('step-draft')).toBeNull();
+  });
+
+  it('a review shows them above its three blocks', async () => {
+    const r = lines();
+    m.fetchAsks.mockResolvedValue(inbox([{ ...r, ask: { ...r.ask, options: ['Confirm', 'Correction'], review: { idea: 'A lamp.', built: null, tested: null, source: 'text', text: null } } }]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect(within(await row()).getByTestId('done-means')).toBeTruthy();
+    expect(within(await row()).getByTestId('review-idea')).toBeTruthy();
   });
 });
 

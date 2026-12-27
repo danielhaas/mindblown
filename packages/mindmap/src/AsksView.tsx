@@ -34,6 +34,8 @@ import {
   sortAsks,
   STEP_FOLLOW_UPS,
   stepAskNodeId,
+  STEP_DRAFT_PREFIX,
+  STEP_UNCLEAR,
   stepParts,
 } from '@mindblown/core';
 import type { Ask, AskAnswerInput, AskRouteView, AskRow, AskSuggestResult, AskWritePlan, Node, StepFollowUp } from '@mindblown/core';
@@ -43,6 +45,7 @@ import * as api from './api.js';
 import { AskCheckNote } from './AskCheckNote.js';
 import { AskDiscussion } from './AskDiscuss.js';
 import { CORRECTION_FILED, filesCorrection, ReviewAnswer, ReviewBlocks } from './ReviewCard.js';
+import { PartsText, StepLines } from './StepLines.js';
 import { ProductFilter, useProducts } from './ProductFilter.js';
 import type { AsksResponse } from './api.js';
 import { Card, Muted } from './DigestView.js';
@@ -711,7 +714,8 @@ export function AskCard({
         {a.needs_version && <Tag color="#b45309">NEEDS-VERSION</Tag>}
         {askRoute && <Tag color="#7c3aed">{routeText(askRoute)}</Tag>}
       </div>
-      {a.review ? <ReviewBlocks review={a.review} /> : <QuestionText ask={a} />}
+      {a.step && <StepLines step={a.step} mapId={askMapId} askId={a.id} readOnly={readOnly} />}
+      {a.review ? <ReviewBlocks review={a.review} /> : !a.step && <QuestionText ask={a} />}
       {row.check && <AskCheckNote check={row.check} />}
       <div style={{ marginTop: 4, fontSize: 12, color: '#64748b', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
         {unb.length > 0 && <span>holds up:</span>}
@@ -1052,9 +1056,10 @@ export function RoutePicker({ mapId, askId, current, onRouted }: { mapId: string
 /** The step's own label: its "Next step" line, the description's gist, or none for the bare tag note. */
 function stepLabel(question: string): { label: string | null; text: string } {
   if (question.startsWith(NEXT_STEP)) return { label: 'Next step', text: question.slice(NEXT_STEP.length) };
+  if (question.startsWith(STEP_DRAFT_PREFIX)) return { label: 'Next step (AI draft)', text: question.slice(STEP_DRAFT_PREFIX.length) };
   if (question.startsWith(BLOCKED)) return { label: 'Blocked', text: question.slice(BLOCKED.length) };
   if (question.startsWith(NEEDS_BRIEF)) return { label: 'Needs a brief', text: question.slice(NEEDS_BRIEF.length) };
-  if (question.startsWith('Tagged ')) return { label: null, text: question };
+  if (question === STEP_UNCLEAR || question.startsWith('Tagged ')) return { label: null, text: question };
   return { label: "What's left", text: question };
 }
 const NEXT_STEP = 'Next step: ';
@@ -1074,23 +1079,9 @@ export function QuestionText({ ask: a }: { ask: Ask }) {
   const { lead, items, tail, ordered } = s ? stepParts(s.text) : { ...questionParts(a.question), ordered: true };
   const labelText = s ? (s.label ? `${s.label}: ` : '') : `Question (${a.question_author ?? '?'}): `;
   const label = labelText && <span style={{ color: '#64748b', fontSize: 12 }}>{labelText}</span>;
-  const List = ordered ? 'ol' : 'ul';
   return (
     <div style={{ marginTop: 6, fontSize: 14, lineHeight: 1.45 }} data-testid={step ? 'step-text' : 'ask-question'}>
-      <div style={{ whiteSpace: 'pre-wrap' }}>
-        {label}
-        {lead}
-      </div>
-      {items.length > 0 && (
-        <List style={{ margin: '6px 0 0', paddingLeft: 22 }}>
-          {items.map((it, i) => (
-            <li key={i} style={{ marginBottom: 4, whiteSpace: 'pre-wrap' }}>
-              {it}
-            </li>
-          ))}
-        </List>
-      )}
-      {tail && <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{tail}</div>}
+      <PartsText lead={<>{label}{lead}</>} items={items} tail={tail} ordered={ordered} />
     </div>
   );
 }

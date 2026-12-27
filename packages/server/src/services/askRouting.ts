@@ -198,6 +198,7 @@ export async function asksForMe(userId: string, mapId: string): Promise<AskHelpI
       since: row.firstSeenAt,
       check: row.check ?? null,
       ...(a.review ? { review: a.review } : {}),
+      ...(a.step ? { step: a.step } : {}),
       context: {
         ticketUrl: a.url,
         ticketLabel: a.ticket != null ? `#${a.ticket}` : a.requirement,

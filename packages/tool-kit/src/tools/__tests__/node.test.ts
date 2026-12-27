@@ -1557,8 +1557,8 @@ describe('flag_blocker tool', () => {
 
   it('person-step: needs-human, no blocker', async () => {
     const rec = makeRecordingBackend();
-    const out = await flagBlockerTool.handler(rec.backend, { mapId: 'm1', nodeId: 'leaf', reason: 'Upload the build to the store', kind: 'person-step' } as never);
-    expect(rec.lastFlag?.input.kind).toBe('person-step');
+    const out = await flagBlockerTool.handler(rec.backend, { mapId: 'm1', nodeId: 'leaf', reason: 'Upload the build to the store', kind: 'person-step', doneMeans: 'The store lists it' } as never);
+    expect(rec.lastFlag?.input).toMatchObject({ kind: 'person-step', doneMeans: 'The store lists it' });
     expect(out).toContain('needs-human');
     expect(out).toContain('Next step (a person): Upload the build to the store');
   });
