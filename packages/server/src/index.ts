@@ -20,6 +20,7 @@ import { runTrashGc } from './sync/trashGc.js';
 import { runSprintAutomation } from './sync/sprintAutomation.js';
 import { runBriefDrafts } from './services/briefDrafts.js';
 import { runScopeDrafts } from './services/scopeDrafts.js';
+import { runReviewDrafts } from './services/reviewDrafts.js';
 import { runDocDriftSweep } from './services/docDrift.js';
 import { retryDocChangeMerges } from './services/askDocs.js';
 import { settleLandedEdits } from './services/docPrInbox.js';
@@ -692,6 +693,10 @@ async function main(): Promise<void> {
       const sc = await runScopeDrafts();
       if (sc.scoped > 0 || sc.errors.length > 0) console.log(`[brief-drafts] scoped=${sc.scoped} errors=${sc.errors.length}`);
       for (const err of sc.errors.slice(0, 5)) console.warn(`[brief-drafts] ${err}`);
+      // And the three sections of a review step that has none (services/reviewDrafts).
+      const rv = await runReviewDrafts();
+      if (rv.drafted > 0 || rv.errors.length > 0) console.log(`[brief-drafts] reviews=${rv.drafted} errors=${rv.errors.length}`);
+      for (const err of rv.errors.slice(0, 5)) console.warn(`[brief-drafts] ${err}`);
     } catch (err) {
       console.error('[brief-drafts] tick caught unexpected error:', err);
     } finally {

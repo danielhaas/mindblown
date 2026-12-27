@@ -13,6 +13,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { AskHelpItem, WikiQuestionForMe } from '@mindblown/core';
 import * as api from './api.js';
 import { AskCheckNote } from './AskCheckNote.js';
+import { CORRECTION_FILED, filesCorrection, ReviewAnswer, ReviewBlocks } from './ReviewCard.js';
 import { useMindmapStore } from './store.js';
 
 const INK = '#1e293b';
@@ -86,6 +87,11 @@ export function CanYouHelp({
             onToggle={() => setOpen(open === i.askId ? null : i.askId)}
             onOpenDoc={onOpenDoc}
             onDone={(msg) => setDone((d) => ({ ...d, [i.askId]: msg }))}
+            onFiled={(msg) => {
+              // A corrected review comes back once its ticket is done: closed, not done.
+              setDone((d) => ({ ...d, [`${i.askId}|corrected`]: msg }));
+              setOpen(null);
+            }}
           />
         ),
       )}
@@ -117,6 +123,7 @@ function HelpEntry({
   onToggle,
   onOpenDoc,
   onDone,
+  onFiled,
 }: {
   item: AskHelpItem;
   mapId: string;
@@ -124,6 +131,8 @@ function HelpEntry({
   onToggle: () => void;
   onOpenDoc: (path: string) => void;
   onDone: (msg: string) => void;
+  /** A review's correction was filed (Delegate 3/3). */
+  onFiled: (msg: string) => void;
 }) {
   const selectNode = useMindmapStore((s) => s.selectNode);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
@@ -136,8 +145,8 @@ function HelpEntry({
     setActiveView('mindmap');
   };
 
-  async function send() {
-    const decision = text.trim();
+  async function send(answer = text) {
+    const decision = answer.trim();
     if (!decision) return;
     setBusy(true);
     setError(null);
@@ -145,6 +154,11 @@ function HelpEntry({
       const r = await api.answerAsk(mapId, i.askId, { action: 'answered', decision });
       if (r.alreadyResolved !== undefined) {
         onDone(`Already resolved: ${r.alreadyResolved}. Nothing was written.`);
+        return;
+      }
+      if (filesCorrection(i, { action: 'answered', decision })) {
+        if (!r.ok) throw new Error(r.ask.writes.find((w) => w.error)?.error ?? 'The correction was not filed');
+        onFiled(`${label.slice(0, 50)}: ${CORRECTION_FILED}`);
         return;
       }
       onDone(`Thanks — answered${r.ask.answeredBy ? ` as ${r.ask.answeredBy}` : ''}: “${label.slice(0, 50)}”`);
@@ -170,7 +184,7 @@ function HelpEntry({
       {open && (
         <div style={{ fontSize: 12, color: INK, lineHeight: 1.5, padding: '4px 0 6px' }}>
           <div style={{ color: MUTED }}>{i.askedBy ? `${i.askedBy} asks:` : 'The team asks:'}</div>
-          <div style={{ whiteSpace: 'pre-wrap', margin: '2px 0 4px' }}>{i.question}</div>
+          {i.review ? <ReviewBlocks review={i.review} /> : <div style={{ whiteSpace: 'pre-wrap', margin: '2px 0 4px' }}>{i.question}</div>}
           {i.check && <AskCheckNote check={i.check} />}
           {!i.forMe && i.whoKnows && <div style={{ color: MUTED }}>Who knows: {i.whoKnows}</div>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '2px 0 6px' }}>
@@ -195,39 +209,45 @@ function HelpEntry({
               </button>
             )}
           </div>
-          {i.options.length > 0 && (
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 4 }}>
-              {i.options.map((o) => (
-                <button
-                  key={o}
-                  type="button"
-                  onClick={() => setText(o)}
-                  aria-pressed={text === o}
-                  style={{ fontSize: 11, padding: '1px 8px', borderRadius: 10, border: `1px solid ${text === o ? ACCENT : HAIRLINE}`, background: '#fff', color: INK, cursor: 'pointer' }}
-                >
-                  {o}
-                </button>
-              ))}
-            </div>
-          )}
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.stopPropagation()}
-            aria-label="Your answer"
-            placeholder="Your answer…"
-            rows={3}
-            style={{ width: '100%', boxSizing: 'border-box', fontSize: 12, padding: 6, border: `1px solid ${HAIRLINE}`, borderRadius: 6, fontFamily: 'inherit' }}
-          />
           {error && <div style={{ color: '#b91c1c' }}>{error}</div>}
-          <button
-            type="button"
-            disabled={busy || !text.trim()}
-            onClick={send}
-            style={{ marginTop: 4, padding: '4px 12px', fontSize: 12, fontWeight: 600, borderRadius: 6, border: `1px solid ${ACCENT}`, background: ACCENT, color: '#fff', cursor: busy || !text.trim() ? 'default' : 'pointer', opacity: busy || !text.trim() ? 0.6 : 1 }}
-          >
-            {busy ? 'Sending…' : 'Answer'}
-          </button>
+          {i.review ? (
+            <ReviewAnswer busy={busy} onAnswer={(d) => void send(d)} />
+          ) : (
+            <>
+              {i.options.length > 0 && (
+                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 4 }}>
+                  {i.options.map((o) => (
+                    <button
+                      key={o}
+                      type="button"
+                      onClick={() => setText(o)}
+                      aria-pressed={text === o}
+                      style={{ fontSize: 11, padding: '1px 8px', borderRadius: 10, border: `1px solid ${text === o ? ACCENT : HAIRLINE}`, background: '#fff', color: INK, cursor: 'pointer' }}
+                    >
+                      {o}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => e.stopPropagation()}
+                aria-label="Your answer"
+                placeholder="Your answer…"
+                rows={3}
+                style={{ width: '100%', boxSizing: 'border-box', fontSize: 12, padding: 6, border: `1px solid ${HAIRLINE}`, borderRadius: 6, fontFamily: 'inherit' }}
+              />
+              <button
+                type="button"
+                disabled={busy || !text.trim()}
+                onClick={() => void send()}
+                style={{ marginTop: 4, padding: '4px 12px', fontSize: 12, fontWeight: 600, borderRadius: 6, border: `1px solid ${ACCENT}`, background: ACCENT, color: '#fff', cursor: busy || !text.trim() ? 'default' : 'pointer', opacity: busy || !text.trim() ? 0.6 : 1 }}
+              >
+                {busy ? 'Sending…' : 'Answer'}
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

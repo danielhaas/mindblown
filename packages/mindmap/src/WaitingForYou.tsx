@@ -126,6 +126,11 @@ export function WaitingList({ mapId, waiting }: { mapId: string; waiting: Waitin
                 by={by}
                 readOnly={false}
                 result={failed[i.key] ?? null}
+                onFiled={(line) => {
+                  // A corrected review is not decided: it waits under "Not yet" and comes back.
+                  finish(`${i.key}|corrected`, `✓ ${line}`);
+                  refresh();
+                }}
                 onResult={(_id, res) =>
                   res.ok ? finish(i.key, res.resolved ? res.lines.join(' ') : `✓ Answered: ${i.row.ask.title || i.row.ask.question.split('\n')[0]}`) : setFailed((f) => ({ ...f, [i.key]: res }))
                 }

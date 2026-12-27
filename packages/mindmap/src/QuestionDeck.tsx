@@ -24,6 +24,8 @@
  * A step whose predecessor ticket is open (Delegate 2/3) is not due yet: it
  * sits in the folded "Not yet (N)", "waiting for: <ticket>", outside every
  * count, and comes back to "Your to-dos" once that ticket is done.
+ * A review step (Delegate 3/3) shows ReviewCard.tsx instead of its text and
+ * takes Confirm or Correct…; a corrected one waits under "Not yet" too.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { answerFollowUp, derivedAnswerPreview } from '@mindblown/core';
@@ -36,6 +38,7 @@ import { Muted } from './DigestView.js';
 import { formatAge } from './dispatch.js';
 import { loadQuestions, questionsHref, withRoutes } from './questions.js';
 import { AskDiscussion } from './AskDiscuss.js';
+import { CORRECTION_FILED, filesCorrection, ReviewAnswer, ReviewBlocks } from './ReviewCard.js';
 import type { QuestionRow, Questions, QuestionScope } from './questions.js';
 
 /** A new card takes no tap this long: a double tap on Yes must not answer the next question. */
@@ -47,13 +50,13 @@ const LONG_STEP = 240;
 /** On a map the socket announces changes; the count polls only for what no socket tells. */
 const BADGE_POLL_MS = 5 * 60_000;
 
-function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions | null; error: string | null; reroute: (routes: ReadonlyMap<string, AskRouteView | null>) => void } {
+function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions | null; error: string | null; reroute: (routes: ReadonlyMap<string, AskRouteView | null>) => void; reload: () => void } {
   const userId = useMindmapStore((s) => s.user?.id ?? '');
   const asksRev = useMindmapStore((s) => s.asksRev);
   const key = JSON.stringify(scope);
   const [state, setState] = useState<{ key: string; data: Questions } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [poll] = usePollTick(pollMs);
+  const [poll, reload] = usePollTick(pollMs);
   useEffect(() => {
     let live = true;
     loadQuestions(scope, userId).then(
@@ -70,7 +73,7 @@ function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions 
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key is `scope` by value
   }, [key, userId, asksRev, poll]);
   const reroute = (routes: ReadonlyMap<string, AskRouteView | null>) => setState((s) => s && { ...s, data: withRoutes(s.data, routes, userId) });
-  return { data: state?.key === key ? state.data : null, error, reroute };
+  return { data: state?.key === key ? state.data : null, error, reroute, reload };
 }
 
 /** Header count: the questions the viewer can answer — a link to the page. Nothing while there are none. */
@@ -138,7 +141,7 @@ function afterAnswer(ask: Ask, decision: string): string | null {
 }
 
 export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope; mobile?: boolean }) {
-  const { data, error, reroute } = useQuestions(scope);
+  const { data, error, reroute, reload } = useQuestions(scope);
   const user = useMindmapStore((s) => s.user);
   const [handled, setHandled] = useState<Handled[]>([]);
   // The question on screen stays there when a push brings a more urgent one.
@@ -258,7 +261,11 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
           handled={doneTodos}
           mapName={mapName}
           by={answererName(user)}
-          onHandled={(row, r) => setDoneTodos((h) => [...h, { key: rowKey(row), mapId: row.mapId ?? null, ...r }])}
+          onHandled={(row, r, stays) => {
+            // A corrected review is not done: it moves to "Not yet", and back here after its ticket.
+            setDoneTodos((h) => [...h, { key: stays ? `${rowKey(row)}|corrected` : rowKey(row), mapId: row.mapId ?? null, ...r }]);
+            if (stays) reload();
+          }}
           onMoved={onMoved}
         />
       )}
@@ -511,7 +518,7 @@ function TodoList({
   handled: Handled[];
   mapName: (id: string | null | undefined) => string;
   by: string;
-  onHandled: (row: QuestionRow, r: { line: string; problem: string | null }) => void;
+  onHandled: (row: QuestionRow, r: { line: string; problem: string | null }, stays: boolean) => void;
   onMoved: (m: Moved) => void;
 }) {
   // A row that goes moves the next one under the finger: like a new card, the list takes no tap for a moment.
@@ -543,7 +550,7 @@ function TodoList({
           {(i === 0 || rows[i - 1].mapId !== r.mapId) && (
             <TodoGroupHead name={mapName(r.mapId)} rows={rows.filter((x) => x.mapId === r.mapId)} armed={armedFor === listed} onMoved={onMoved} />
           )}
-          <TodoRow row={r} by={by} armed={armedFor === listed} onHandled={(res) => onHandled(r, res)} onMoved={onMoved} />
+          <TodoRow row={r} by={by} armed={armedFor === listed} onHandled={(res, stays) => onHandled(r, res, stays)} onMoved={onMoved} />
         </React.Fragment>
       ))}
     </section>
@@ -719,7 +726,7 @@ function StepLink({ row }: { row: QuestionRow }) {
   );
 }
 
-function TodoRow({ row, by, armed, onHandled, onMoved }: { row: QuestionRow; by: string; armed: boolean; onHandled: (r: { line: string; problem: string | null }) => void; onMoved: (m: Moved) => void }) {
+function TodoRow({ row, by, armed, onHandled, onMoved }: { row: QuestionRow; by: string; armed: boolean; onHandled: (r: { line: string; problem: string | null }, stays: boolean) => void; onMoved: (m: Moved) => void }) {
   const a = row.ask;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -730,41 +737,56 @@ function TodoRow({ row, by, armed, onHandled, onMoved }: { row: QuestionRow; by:
     setBusy(true);
     setError(null);
     try {
-      onHandled(await record(row, input, said));
+      const stays = filesCorrection(a, input);
+      const r = await record(row, input, stays ? CORRECTION_FILED : said);
+      // A correction that was not filed keeps the row, with what was typed.
+      if (stays && r.problem) throw new Error(r.problem);
+      onHandled(r, stays);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'failed');
       setBusy(false);
     }
   }
+  const more = (
+    <>
+      {row.canDefer && (
+        <button disabled={off} style={{ ...small, ...plain }} onClick={() => void send({ action: 'later', by }, 'later')}>
+          Later
+        </button>
+      )}
+      {row.mapId && (
+        <button aria-expanded={discussing} disabled={off} style={{ ...small, ...plain }} onClick={() => setDiscussing((v) => !v)}>
+          Discuss
+        </button>
+      )}
+      {row.mapId && row.canDefer && (
+        <button aria-expanded={handing} disabled={off} style={{ ...small, ...plain }} onClick={() => setHanding((v) => !v)}>
+          Hand to…
+        </button>
+      )}
+    </>
+  );
   return (
     <div data-testid="todo-row" style={{ ...cardStyle, padding: 12, marginBottom: 8 }}>
       <StepLink row={row} />
-      <FoldedText ask={a} longFrom={LONG_STEP} maxHeight={90} />
+      {a.review ? <ReviewBlocks review={a.review} /> : <FoldedText ask={a} longFrom={LONG_STEP} maxHeight={90} />}
       {error && (
         <div role="alert" style={{ marginTop: 8, fontSize: 13, color: '#b91c1c' }}>
           Not recorded: {error}
         </div>
       )}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-        <button disabled={off} style={{ ...small, ...primary }} onClick={() => void send({ action: 'answered', decision: 'Done', by }, 'Done')}>
-          {busy ? 'Recording…' : 'Done'}
-        </button>
-        {row.canDefer && (
-          <button disabled={off} style={{ ...small, ...plain }} onClick={() => void send({ action: 'later', by }, 'later')}>
-            Later
+      {a.review ? (
+        <ReviewAnswer busy={off} onAnswer={(decision) => void send({ action: 'answered', decision, by }, 'confirmed')}>
+          {more}
+        </ReviewAnswer>
+      ) : (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+          <button disabled={off} style={{ ...small, ...primary }} onClick={() => void send({ action: 'answered', decision: 'Done', by }, 'Done')}>
+            {busy ? 'Recording…' : 'Done'}
           </button>
-        )}
-        {row.mapId && (
-          <button aria-expanded={discussing} disabled={off} style={{ ...small, ...plain }} onClick={() => setDiscussing((v) => !v)}>
-            Discuss
-          </button>
-        )}
-        {row.mapId && row.canDefer && (
-          <button aria-expanded={handing} disabled={off} style={{ ...small, ...plain }} onClick={() => setHanding((v) => !v)}>
-            Hand to…
-          </button>
-        )}
-      </div>
+          {more}
+        </div>
+      )}
       {handing && row.mapId && <HandPicker mapId={row.mapId} rows={[row]} onMoved={onMoved} onClose={() => setHanding(false)} />}
       {discussing && row.mapId && <AskDiscussion mapId={row.mapId} askId={a.id} by={by} busy={busy} onConfirm={(input, said) => void send(input, said)} />}
     </div>

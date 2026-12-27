@@ -41,6 +41,8 @@ import { useMindmapStore } from './store.js';
 import { SuggestionsList } from './SuggestionsCard.js';
 import * as api from './api.js';
 import { AskCheckNote } from './AskCheckNote.js';
+import { AskDiscussion } from './AskDiscuss.js';
+import { CORRECTION_FILED, filesCorrection, ReviewAnswer, ReviewBlocks } from './ReviewCard.js';
 import { ProductFilter, useProducts } from './ProductFilter.js';
 import type { AsksResponse } from './api.js';
 import { Card, Muted } from './DigestView.js';
@@ -67,13 +69,15 @@ export const rowKey = (r: { mapId?: string | null; ask: { id: string } }) => `${
 
 /**
  * A step not due yet (Delegate 2/3): "waiting for: <ticket>", each a link to
- * that ticket; another map's the reader cannot view is only named so.
+ * that ticket; another map's the reader cannot view is only named so. A
+ * review waiting for its correction says so (Delegate 3/3).
  */
 export function WaitingForLine({ row, prefix = '' }: { row: { mapId?: string | null; ask: Ask }; prefix?: string }) {
   const waits = row.ask.waitingFor ?? [];
   return (
     <div data-testid="waiting-for" style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
-      {prefix}waiting for:{' '}
+      {prefix}
+      {waits.length > 0 && waits.every((w) => w.correction) ? 'correction in progress' : 'waiting for'}:{' '}
       {waits.map((w, i) => {
         const mapId = w.mapId ?? row.mapId;
         const name = w.title ?? 'a ticket in another map';
@@ -536,6 +540,7 @@ export function AskCard({
   readOnly,
   result,
   onResult,
+  onFiled,
 }: {
   row: AskRow;
   /** The map the tab is on; null on the fleet page. */
@@ -545,6 +550,8 @@ export function AskCard({
   readOnly: boolean;
   result: AnswerResult | null;
   onResult: (id: string, r: AnswerResult) => void;
+  /** A review's correction was filed (Delegate 3/3): no result, the row leaves the open list and comes back. */
+  onFiled?: (line: string) => void;
 }) {
   const a = row.ask;
   // Who it is routed to (Onboarding 3/6); a route set here shows at once.
@@ -560,6 +567,8 @@ export function AskCard({
   const [delegateTo, setDelegateTo] = useState('');
   const [delegateOther, setDelegateOther] = useState('');
   const [busy, setBusy] = useState(false);
+  const [discussing, setDiscussing] = useState(false);
+  const [filed, setFiled] = useState<string | null>(null);
   const setResult = (r: AnswerResult) => onResult(rowKey(row), r);
   // The ask's own map (#480): its node lives there, and an answer for another
   // project — or a fleet-level one — goes through the fleet.
@@ -602,6 +611,14 @@ export function AskCard({
       const r = route.kind === 'fleet' ? await api.answerFleetAsk(route.fleetId, a.id, input, route.askMapId) : await api.answerAsk(route.mapId, a.id, input);
       if (r.alreadyResolved !== undefined) {
         setResult({ ok: true, resolved: true, lines: [`Already resolved: ${r.alreadyResolved}. Nothing was written.`] });
+        return;
+      }
+      if (filesCorrection(a, input)) {
+        const failed = r.ask.writes.filter((w) => w.error).map((w) => `Not filed: ${w.error}`);
+        if (!r.ok) throw new Error(failed.join(' · ') || 'Not filed');
+        const line = `${title(a) || 'Review'}: ${CORRECTION_FILED}`;
+        setFiled(line);
+        onFiled?.(line);
         return;
       }
       const head = `${STATUS_LABEL[r.ask.status] ?? r.ask.status}${r.ask.answeredBy ? ` (${r.ask.answeredBy})` : ''}`;
@@ -694,7 +711,7 @@ export function AskCard({
         {a.needs_version && <Tag color="#b45309">NEEDS-VERSION</Tag>}
         {askRoute && <Tag color="#7c3aed">{routeText(askRoute)}</Tag>}
       </div>
-      <QuestionText ask={a} />
+      {a.review ? <ReviewBlocks review={a.review} /> : <QuestionText ask={a} />}
       {row.check && <AskCheckNote check={row.check} />}
       <div style={{ marginTop: 4, fontSize: 12, color: '#64748b', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
         {unb.length > 0 && <span>holds up:</span>}
@@ -708,120 +725,141 @@ export function AskCard({
       </div>
       {more && <AskDetails ask={a} row={row} node={node} />}
 
-      {result ? (
+      {filed ? (
+        <div role="status" style={{ marginTop: 10, fontSize: 13, color: '#047857' }}>{filed}</div>
+      ) : result ? (
         <div style={{ marginTop: 10, fontSize: 12, color: result.ok ? '#047857' : '#b91c1c', whiteSpace: 'pre-wrap' }}>
           {result.lines.length ? result.lines.join('\n') : 'recorded'}
         </div>
       ) : readOnly ? null : (
         <div style={{ marginTop: 10 }}>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
-            {options.map((o) => (
-              <Chip key={o} active={decision === o} onClick={() => setDecision(decision === o ? '' : o)}>
-                {o}
-              </Chip>
-            ))}
-          </div>
-          <textarea
-            value={decision}
-            onChange={(e) => setDecision(e.target.value)}
-            placeholder={
-              briefAskNodeId(a.id)
-                ? 'Write the brief — what is to be done…'
-                : stepAskNodeId(a.id)
-                  ? 'Pick an option above, or write your answer (a decision)…'
-                  : blockerAskNodeId(a.id)
-                    ? 'Pick an option above, or write the next step…'
-                    : 'Decision (free text, or pick an option above)…'
-            }
-            rows={2}
-            style={{ width: '100%', boxSizing: 'border-box', fontSize: 13, padding: 6, border: '1px solid #cbd5e1', borderRadius: 6 }}
-          />
-          {stepDecision && (
-            <div data-testid="step-next" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 6, fontSize: 12, color: '#475569' }}>
-              <span>Then:</span>
-              {STEP_FOLLOW_UPS.map((f) => (
-                <Chip key={f.id} active={next === f.id} onClick={() => setNext(f.id)}>
-                  {f.label}
-                </Chip>
-              ))}
-            </div>
+          {a.review ? (
+            <ReviewAnswer busy={busy} onAnswer={(d) => void submit({ action: 'answered', decision: d, by })}>
+              {askMapId && (
+                <button type="button" aria-expanded={discussing} disabled={busy} style={btn('plain', busy)} onClick={() => setDiscussing((v) => !v)}>
+                  Discuss
+                </button>
+              )}
+            </ReviewAnswer>
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                {options.map((o) => (
+                  <Chip key={o} active={decision === o} onClick={() => setDecision(decision === o ? '' : o)}>
+                    {o}
+                  </Chip>
+                ))}
+              </div>
+              <textarea
+                value={decision}
+                onChange={(e) => setDecision(e.target.value)}
+                placeholder={
+                  briefAskNodeId(a.id)
+                    ? 'Write the brief — what is to be done…'
+                    : stepAskNodeId(a.id)
+                      ? 'Pick an option above, or write your answer (a decision)…'
+                      : blockerAskNodeId(a.id)
+                        ? 'Pick an option above, or write the next step…'
+                        : 'Decision (free text, or pick an option above)…'
+                }
+                rows={2}
+                style={{ width: '100%', boxSizing: 'border-box', fontSize: 13, padding: 6, border: '1px solid #cbd5e1', borderRadius: 6 }}
+              />
+              {stepDecision && (
+                <div data-testid="step-next" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 6, fontSize: 12, color: '#475569' }}>
+                  <span>Then:</span>
+                  {STEP_FOLLOW_UPS.map((f) => (
+                    <Chip key={f.id} active={next === f.id} onClick={() => setNext(f.id)}>
+                      {f.label}
+                    </Chip>
+                  ))}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 6, fontSize: 12, color: '#475569' }}>
+                {a.needs_version && (
+                  <label>
+                    Milestone{' '}
+                    <input
+                      value={milestone}
+                      onChange={(e) => setMilestone(e.target.value)}
+                      placeholder="V1.5"
+                      style={{ fontSize: 12, padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: 4, width: 90 }}
+                    />
+                  </label>
+                )}
+                {a.unblocks.node_id && !derived && (
+                  <label>
+                    <input type="checkbox" checked={noRequeue} onChange={(e) => setNoRequeue(e.target.checked)} /> no requeue (status stays)
+                  </label>
+                )}
+              </div>
+              <div style={{ marginTop: 8, fontSize: 12, color: '#64748b' }}>
+                <b>This answer writes:</b>
+                <ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>
+                  {derivedPreview ? (
+                    derivedPreview.map((l) => <li key={l}>{l}</li>)
+                  ) : (
+                    <>
+                  {preview.skip && <li>{preview.skip}</li>}
+                  {preview.github && (
+                    <li>
+                      Comment on #{preview.github.ticket}: «Decision ({by}, {today}): {decision || '…'}»
+                      {preview.github.milestone ? ` · milestone ${preview.github.milestone}, NEEDS-VERSION label removed` : ''}
+                    </li>
+                  )}
+                  {preview.node && (
+                    <li>
+                      Node {preview.node.nodeId.slice(0, 8)}: decision into the description, blockedReason cleared, blocked tag removed; {preview.node.why}
+                    </li>
+                  )}
+                  {preview.worker && <li>Note to worker {preview.worker.worker} — delivered by the next tick</li>}
+                  {!preview.skip && !preview.github && !preview.node && !preview.worker && <li>only the ledger row (no ticket, no node, no worker)</li>}
+                    </>
+                  )}
+                </ul>
+              </div>
+            </>
           )}
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 6, fontSize: 12, color: '#475569' }}>
-            {a.needs_version && (
-              <label>
-                Milestone{' '}
-                <input
-                  value={milestone}
-                  onChange={(e) => setMilestone(e.target.value)}
-                  placeholder="V1.5"
-                  style={{ fontSize: 12, padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: 4, width: 90 }}
-                />
-              </label>
-            )}
-            {a.unblocks.node_id && !derived && (
-              <label>
-                <input type="checkbox" checked={noRequeue} onChange={(e) => setNoRequeue(e.target.checked)} /> no requeue (status stays)
-              </label>
-            )}
-          </div>
-          <div style={{ marginTop: 8, fontSize: 12, color: '#64748b' }}>
-            <b>This answer writes:</b>
-            <ul style={{ margin: '2px 0 0', paddingLeft: 18 }}>
-              {derivedPreview ? (
-                derivedPreview.map((l) => <li key={l}>{l}</li>)
-              ) : (
-                <>
-              {preview.skip && <li>{preview.skip}</li>}
-              {preview.github && (
-                <li>
-                  Comment on #{preview.github.ticket}: «Decision ({by}, {today}): {decision || '…'}»
-                  {preview.github.milestone ? ` · milestone ${preview.github.milestone}, NEEDS-VERSION label removed` : ''}
-                </li>
-              )}
-              {preview.node && (
-                <li>
-                  Node {preview.node.nodeId.slice(0, 8)}: decision into the description, blockedReason cleared, blocked tag removed; {preview.node.why}
-                </li>
-              )}
-              {preview.worker && <li>Note to worker {preview.worker.worker} — delivered by the next tick</li>}
-              {!preview.skip && !preview.github && !preview.node && !preview.worker && <li>only the ledger row (no ticket, no node, no worker)</li>}
-                </>
-              )}
-            </ul>
-          </div>
+          {discussing && askMapId && <AskDiscussion mapId={askMapId} askId={a.id} by={by} busy={busy} onConfirm={(input) => void submit(input)} />}
           <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button
-              disabled={!canAnswer}
-              style={btn('primary', !canAnswer)}
-              onClick={() =>
-                submit({ action: 'answered', decision: decision.trim(), by, milestone: milestone.trim() || undefined, noRequeue, ...(stepDecision ? { next } : {}) })
-              }
-            >
-              Answer
-            </button>
-            {fleetOption && (
-              <button
-                data-testid="ask-fleet"
-                disabled={busy}
-                style={btn('fleet', busy)}
-                title={derivedAnswerPreview(a, fleetOption)?.join(' ') ?? undefined}
-                onClick={() => submit({ action: 'answered', decision: fleetOption, by })}
-              >
-                {fleetOption}
-              </button>
+            {!a.review && (
+              <>
+                <button
+                  disabled={!canAnswer}
+                  style={btn('primary', !canAnswer)}
+                  onClick={() =>
+                    submit({ action: 'answered', decision: decision.trim(), by, milestone: milestone.trim() || undefined, noRequeue, ...(stepDecision ? { next } : {}) })
+                  }
+                >
+                  Answer
+                </button>
+                {fleetOption && (
+                  <button
+                    data-testid="ask-fleet"
+                    disabled={busy}
+                    style={btn('fleet', busy)}
+                    title={derivedAnswerPreview(a, fleetOption)?.join(' ') ?? undefined}
+                    onClick={() => submit({ action: 'answered', decision: fleetOption, by })}
+                  >
+                    {fleetOption}
+                  </button>
+                )}
+              </>
             )}
             <button disabled={busy} style={btn('plain', busy)} onClick={() => submit({ action: 'later', by })}>
               Later
             </button>
-            <button
-              data-testid="ask-obsolete"
-              disabled={busy}
-              style={btn('plain', busy)}
-              title="The question no longer applies: cleared without an answer, the ticket is not requeued"
-              onClick={() => submit({ action: 'obsolete', by })}
-            >
-              Obsolete
-            </button>
+            {!a.review && (
+              <button
+                data-testid="ask-obsolete"
+                disabled={busy}
+                style={btn('plain', busy)}
+                title="The question no longer applies: cleared without an answer, the ticket is not requeued"
+                onClick={() => submit({ action: 'obsolete', by })}
+              >
+                Obsolete
+              </button>
+            )}
             <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
               <DelegatePicker mapId={askMapId} value={delegateTo} onChange={setDelegateTo} other={delegateOther} onOther={setDelegateOther} />
               <button

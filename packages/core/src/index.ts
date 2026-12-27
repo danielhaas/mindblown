@@ -580,6 +580,21 @@ export {
   isNotYetAsk,
 } from './humanSteps.js';
 export type { ForeignStepPredecessor } from './humanSteps.js';
+export {
+  REVIEW_TAGS,
+  REVIEW_CORRECTION_TAG,
+  REVIEW_ASK_OPTIONS,
+  REVIEW_SECTIONS,
+  isReviewStep,
+  isReviewCorrection,
+  parseReviewSections,
+  buildAskReview,
+  reviewAnswer,
+  correctionDecision,
+  confirmedLine,
+  correctionTicket,
+} from './review.js';
+export type { AskReview, ReviewAnswer, ReviewSections } from './review.js';
 export type { StepAnswer, StepParts, BlockerAnswer, BriefAnswer, GateAnswer } from './humanSteps.js';
 
 // Every blocker reaches a person or resolves itself: flag_blocker's kinds

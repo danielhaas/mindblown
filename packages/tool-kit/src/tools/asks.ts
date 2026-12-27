@@ -4,8 +4,8 @@
  * `leidang-asks-apply` writes it, and sum a round up.
  */
 import { z } from 'zod';
-import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isNotYetAsk, isReplacedAnswer, isVersionOnly, planAskWrites, sortAsks, stepAskNodeId } from '@mindblown/core';
-import type { AskHelpItem, AskRouteView, AskRow, StepFollowUp, StepWait } from '@mindblown/core';
+import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isNotYetAsk, isReplacedAnswer, isVersionOnly, planAskWrites, REVIEW_SECTIONS, sortAsks, stepAskNodeId } from '@mindblown/core';
+import type { AskHelpItem, AskReview, AskRouteView, AskRow, StepFollowUp, StepWait } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListOptions, AskListResult, ToolBackend } from '../backend.js';
 import { productIdSchema, productMaps } from './productScope.js';
@@ -51,6 +51,13 @@ export function optionsText(options: string[], next?: Record<string, StepFollowU
   return options.map((o) => `${o}${NEXT_LABEL[next?.[o] ?? 'fleet'] ?? ''}`).join(' | ');
 }
 
+/** A review step's three parts (core review.ts), one line each. */
+function reviewLines(review: AskReview | undefined): string[] {
+  if (!review) return [];
+  const parts = REVIEW_SECTIONS.flatMap((s) => (review[s.key] ? [`  ${s.label}: ${review[s.key]!.replace(/\s+/g, ' ').slice(0, 600)}`] : []));
+  return review.source === 'ai' ? ["  (drafted by AI from the description)", ...parts] : parts;
+}
+
 export function renderAskList(res: AskListResult, scopeLabel: string): string {
   const rows = sortAsks(res.items);
   const lines: string[] = [];
@@ -86,6 +93,7 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
     if (r.route) bits.push(routeLabel(r.route));
     lines.push(`- ${projectOf(r, names)}${ids(r)} ${title(r).slice(0, 80)} · ${bits.join(' · ')}`);
     lines.push(`  Question (${a.question_author ?? '?'}): ${a.question.slice(0, 400)}`);
+    lines.push(...reviewLines(a.review));
     if (a.options.length > 0) lines.push(`  Options: ${optionsText(a.options, a.option_next)}`);
     // What a check found, as a suggestion: its text is untrusted, so no instruction sits next to it.
     if (r.check) lines.push(...askCheckLines(r.check).map((l) => `  ${l}`));
@@ -119,7 +127,7 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
 /** "Lab check (node …)" — another map's ticket names its map; one the reader cannot view is only "a ticket in another map". */
 function waitLabel(w: StepWait): string {
   const name = w.title ?? 'a ticket in another map';
-  return `${name} (node ${w.nodeId}${w.mapId ? `, map ${w.mapId}` : ''})`;
+  return `${w.correction ? 'correction in progress: ' : ''}${name} (node ${w.nodeId}${w.mapId ? `, map ${w.mapId}` : ''})`;
 }
 
 /**
@@ -184,6 +192,9 @@ export const listAsksTool = defineTool({
     'A person\'s step whose predecessor ticket is not done yet is listed apart',
     'under "Not yet", with a "waiting for:" line naming that ticket — not in the',
     'counts and not to be put to the person until it is due.',
+    'A step tagged review (or parts-plan) is a review: the row carries Your idea /',
+    'What we built / How it was tested, for the person to compare. After a',
+    'correction it waits under "Not yet" ("correction in progress") and is asked again.',
   ].join('\n'),
   schema: {
     mapId: z.string().optional().describe('The map ID the fleet pulls from — or fleetId / productId'),
@@ -232,6 +243,11 @@ export const answerAskTool = defineTool({
     'step and as a comment on the linked issue, then `next`: fleet (default —',
     'skip tags and blocked off, labels too, status todo), done, or mine (the',
     'step stays a person\'s, the text its new next step).',
+    'A review step (list_asks shows Your idea / What we built / How it was',
+    'tested) takes "Confirm" — done, «Confirmed (by, date)» on the node — or',
+    '"Correction: <what is wrong>" — a ticket under the step, tagged correction,',
+    'credited to the person the API key belongs to; the step stays open, waits for that ticket, then',
+    'asks again. Other text is refused there unless `next` is set.',
     'An answer that starts with one of the ask\'s options (case-insensitive,',
     'followed by the end, " — ", " - ", ":", "," or ".") IS that option; the',
     'rest is its note — "Fleet can fix it — rebase on main" on a blocker runs',
@@ -426,6 +442,7 @@ export function renderHelpItems(items: AskHelpItem[]): string {
     if (i.urgent) bits.push('urgent');
     lines.push('', `- ${i.askId} ${i.title ?? ''} · ${bits.join(' · ')}`.replace(/\s+·/, ' ·'));
     lines.push(`  Question (${i.askedBy ?? 'the team'}): ${i.question.slice(0, 400)}`);
+    lines.push(...reviewLines(i.review));
     if (i.options.length > 0) lines.push(`  Options: ${i.options.join(' | ')}`);
     if (i.check) lines.push(...askCheckLines(i.check).map((l) => `  ${l}`));
     const ctx: string[] = [];

@@ -23,6 +23,7 @@ import { externalAnswerAction, externalAskNodeId, questionAskNodeId } from './bl
 import { lintAskNodeId } from './lint.js';
 import { isClaudeRefusalAskId } from './claudeRefusal.js';
 import { computeProgress } from './compute.js';
+import { buildAskReview, isReviewCorrection, isReviewStep, REVIEW_ASK_OPTIONS, reviewAnswer, type ReviewSections } from './review.js';
 import type { Node, NodeMap } from './types.js';
 
 export const STEP_ASK_PREFIX = 'step-';
@@ -239,25 +240,33 @@ export type ForeignStepPredecessor = (nodeId: string) => { title: string | null;
  * its status (a custom done column) or at 100 %; a deleted one counts as
  * done. A target outside `nodeMap` is another map's: `foreign` says, and
  * without it such a predecessor is skipped. `isDone` is the map's done
- * predicate (buildIsDonePredicate).
+ * predicate (buildIsDonePredicate). A review step also waits for the
+ * corrections filed under it (Delegate 3/3) — not for a rejected one.
  */
 export function stepWaitingFor(
-  node: Pick<Node, 'dependencies'>,
+  node: Pick<Node, 'dependencies'> & Partial<Pick<Node, 'tags' | 'childrenIds'>>,
   nodeMap: NodeMap,
   isDone: (status: string | null) => boolean = () => false,
   foreign?: ForeignStepPredecessor,
 ): StepWait[] {
   const out: StepWait[] = [];
+  const isOpen = (n: Node) => !isDone(n.status ?? null) && computeProgress(n, nodeMap) < 100;
   // `?? []`: optimistic stubs and fixtures may come without dependencies.
   for (const dep of node.dependencies ?? []) {
     if (out.some((w) => w.nodeId === dep.targetNodeId)) continue;
     const target = nodeMap.get(dep.targetNodeId);
     if (target) {
-      if (!isDone(target.status ?? null) && computeProgress(target, nodeMap) < 100) out.push({ nodeId: target.id, title: target.text ?? null, mapId: null });
+      if (isOpen(target)) out.push({ nodeId: target.id, title: target.text ?? null, mapId: null });
       continue;
     }
     const f = foreign?.(dep.targetNodeId);
     if (f && !f.done) out.push({ nodeId: dep.targetNodeId, title: f.title, mapId: f.mapId });
+  }
+  if (isReviewStep(node)) {
+    for (const id of node.childrenIds ?? []) {
+      const c = nodeMap.get(id);
+      if (c && isReviewCorrection(c) && !c.deletedAt && c.approval?.state !== 'rejected' && isOpen(c)) out.push({ nodeId: id, title: c.text ?? null, mapId: null, correction: true });
+    }
   }
   return out;
 }
@@ -271,7 +280,7 @@ export function stepWaitingFor(
  * question waits. Parking is for work with no date at all.
  */
 export function stepNotYetDue(
-  node: Pick<Node, 'dependencies' | 'startDate'>,
+  node: Pick<Node, 'dependencies' | 'startDate'> & Partial<Pick<Node, 'tags' | 'childrenIds'>>,
   nodeMap: NodeMap,
   now: Date,
   isDone: (status: string | null) => boolean = () => false,
@@ -298,11 +307,14 @@ export function buildStepAsk(
   node: { id: string; text: string; tags: string[]; description?: unknown; priority?: string | null; externalLinks?: ExternalLink[]; percentComplete?: number | null },
   mapId: string,
   waitingFor: StepWait[] = [],
+  /** The AI's draft of a review's sections (server reviewDrafts). */
+  reviewDraft: ReviewSections | null = null,
 ): Ask {
   const issue = (node.externalLinks ?? []).find((l) => isForgeLink(l) && !l.isPullRequest);
   const tag = dispatchSkipTag(node) ?? 'needs-human';
   const step = nextStepOf(node.description);
   const summary = step ? null : stepSummaryOf(node.description);
+  const review = isReviewStep(node);
   return {
     id: stepAskId(node.id),
     map_id: mapId,
@@ -317,7 +329,7 @@ export function buildStepAsk(
         ? summary
         : `Tagged ${tag} — the fleet leaves it to a person. Open the node for what is left.`,
     question_author: 'MindBlown',
-    options: [...STEP_ASK_OPTIONS],
+    options: review ? [...REVIEW_ASK_OPTIONS] : [...STEP_ASK_OPTIONS],
     // `needs-<name>` holds the ticket for that person (needs-dan → Dan).
     answerer: holdTagPerson(tag) ?? 'Dan',
     hint: 'ops-task',
@@ -336,6 +348,7 @@ export function buildStepAsk(
     },
     moot: false,
     ...(waitingFor.length > 0 ? { waitingFor } : {}),
+    ...(review ? { review: buildAskReview(node.description, reviewDraft) } : {}),
   };
 }
 
@@ -538,7 +551,7 @@ export function briefAnswerAction(decision: string): BriefAnswer {
  * collector's rows preview through planAskWrites instead.
  */
 export function derivedAnswerPreview(
-  a: Pick<Ask, 'id'> & Partial<Pick<Ask, 'question' | 'unblocks' | 'options' | 'option_next'>>,
+  a: Pick<Ask, 'id'> & Partial<Pick<Ask, 'question' | 'unblocks' | 'options' | 'option_next' | 'review'>>,
   decision: string,
   next: StepFollowUp = 'fleet',
 ): string[] | null {
@@ -559,6 +572,9 @@ export function derivedAnswerPreview(
       }
     }
   }
+  const review = a.review ? reviewAnswer(d) : null;
+  if (review?.kind === 'confirm') return ['Node: "Confirmed (…)" at the top of the description, done, 100 % (the linked issue closes via sync)'];
+  if (review) return ['A ticket under this step with your text, credited to you — the step waits for it, then asks again'];
   if (stepAskNodeId(a.id)) {
     const action = stepAnswerAction(d, next);
     const text = stepAnswerText(d);

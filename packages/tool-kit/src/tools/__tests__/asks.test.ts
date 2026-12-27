@@ -72,6 +72,20 @@ describe('list_asks: steps not due yet (Delegate 2/3)', () => {
   });
 });
 
+describe('list_asks: a review step (Delegate 3/3)', () => {
+  const review = { idea: 'A lamp.', built: 'A dimmer.\nThree steps.', tested: null, source: 'ai' as const, text: 'We made it dim.' };
+  const list = (items: AskRow[]) => listAsksTool.handler({ listAsks: async () => listResult(items) } as unknown as ToolBackend, { mapId: 'm1' } as never);
+  it('prints the three parts and the two answers', async () => {
+    const out = await list([row(ask({ id: 'step-r', ticket: null, options: ['Confirm', 'Correction'], review }))]);
+    expect(out).toContain('(drafted by AI from the description)\n  Your idea: A lamp.\n  What we built: A dimmer. Three steps.\n  Options: Confirm | Correction');
+    expect(out).not.toContain('How it was tested:');
+  });
+  it('says a correction is in progress', async () => {
+    const out = await list([row(ask({ id: 'step-r', ticket: null, review, waitingFor: [{ nodeId: 'c1', title: 'Correction: red', mapId: null, correction: true }] }))]);
+    expect(out).toContain('waiting for: correction in progress: Correction: red (node c1)');
+  });
+});
+
 describe('list_asks: options that end the ticket', () => {
   it('says what an option does when it does not requeue', async () => {
     const items = [row(ask({ options: ['close it', 'I do it', 'Fleet can do it'], option_next: { 'close it': 'done', 'I do it': 'mine', 'Fleet can do it': 'fleet' } }))];

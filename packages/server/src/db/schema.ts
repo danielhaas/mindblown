@@ -1074,6 +1074,19 @@ export const briefDrafts = pgTable('brief_drafts', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// ── AI drafts of a review's sections ────────────────────────────────
+// One row per review step the draft job read (services/reviewDrafts.ts),
+// keyed by a hash of its description. All three null = nothing to draft.
+export const reviewDrafts = pgTable('review_drafts', {
+  nodeId: uuid('node_id').primaryKey().references(() => nodes.id, { onDelete: 'cascade' }),
+  textHash: text('text_hash').notNull(),
+  idea: text('idea'),
+  built: text('built'),
+  tested: text('tested'),
+  provider: text('provider'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ── The reporter's check ────────────────────────────────────────────
 // One row per ticket an outside reporter filed and a person approved: after
 // the merge and the next deploy the reporter is asked on the issue to check
