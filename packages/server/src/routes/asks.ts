@@ -58,7 +58,7 @@ import { answerAccess, answerName, asksForMe, routeAsk, routeAskedPeople, sugges
 const PUSH_BODY_LIMIT = 4 * 1024 * 1024;
 const STATUSES = new Set<string>(['open', 'answered', 'later', 'delegated', 'all']);
 
-type ListQuery = { status?: string; hint?: string; answerer?: string; since?: string; limit?: string; productId?: string };
+type ListQuery = { status?: string; hint?: string; answerer?: string; since?: string; limit?: string; productId?: string; notYet?: string };
 
 function unauthorized(reply: FastifyReply) {
   return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Not authenticated' } });
@@ -97,6 +97,8 @@ function parseList(q: ListQuery, reply: FastifyReply): asksDb.AskListFilters | n
     answerer: q.answerer,
     since: q.since,
     limit: lim !== undefined && Number.isFinite(lim) && lim > 0 ? lim : undefined,
+    // Delegate 2/3: the steps not due yet, for a list that folds them ("Not yet").
+    ...(q.notYet === '1' || q.notYet === 'true' ? { notYet: true } : {}),
   };
 }
 

@@ -1807,9 +1807,11 @@ export interface AnswerAskWritten {
 }
 
 /** The fleet's open human questions, as the orchestrator last pushed them. */
-export function fetchAsks(target: FleetTarget, opts: { status?: AskStatus | 'all'; productId?: string | null } = {}): Promise<AsksResponse> {
+export function fetchAsks(target: FleetTarget, opts: { status?: AskStatus | 'all'; productId?: string | null; notYet?: boolean } = {}): Promise<AsksResponse> {
   const params = new URLSearchParams();
   if (opts.status) params.set('status', opts.status);
+  // Delegate 2/3: also the steps not due yet (Ask.waitingFor), for a list that folds them.
+  if (opts.notYet) params.set('notYet', '1');
   // Products 3/7: a fleet read cut to one product's maps.
   if (opts.productId && typeof target === 'object' && 'fleetId' in target) params.set('productId', opts.productId);
   const qs = params.toString();

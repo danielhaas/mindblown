@@ -40,6 +40,19 @@ describe('Your steps on the Fleet tab', () => {
     expect(document.getElementById(YOUR_STEPS_ID)!.textContent).toContain('Your steps — what only a person can do (1)');
   });
 
+  it('a step whose predecessor is open folds under "Not yet", outside the count (Delegate 2/3)', async () => {
+    const row = (id: string, waitingFor?: unknown) => ({ ...ASK, ask: { ...ASK.ask, id, title: `Step ${id}`, unblocks: { ...ASK.ask.unblocks, node_id: id.slice(5) }, ...(waitingFor ? { waitingFor } : {}) } });
+    m.fetchAsks.mockResolvedValue({ items: [row('step-c'), row('step-d', [{ nodeId: 'lab-a', title: 'Lab check stage A', mapId: null }])] as never, counts: {} as never, pushedAt: ASK.pushedAt, meta: null, now: '' });
+    render(<AsksSection />);
+    const fold = (await screen.findByTestId('steps-not-yet')) as HTMLDetailsElement;
+    expect(m.fetchAsks).toHaveBeenCalledWith({ mapId: 'm1' }, expect.objectContaining({ notYet: true }));
+    expect(document.getElementById(YOUR_STEPS_ID)!.textContent).toContain('Your steps — what only a person can do (1)');
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector('summary')!.textContent).toBe('Not yet (1)');
+    expect(screen.getByTestId('waiting-for').textContent).toBe('waiting for: Lab check stage A');
+    expect(screen.getByText('Lab check stage A').getAttribute('href')).toBe(`/?map=${ASK.mapId}&node=lab-a`);
+  });
+
   it('while loading and when the asks cannot be read, the card keeps its place', async () => {
     m.fetchAsks.mockRejectedValue(new Error('down'));
     render(<AsksSection />);

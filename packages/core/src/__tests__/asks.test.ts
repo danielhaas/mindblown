@@ -246,7 +246,7 @@ describe('reading', () => {
 
   it('counts by answerer, hint and status', () => {
     const c = countAsks([row(ask()), row(ask({ id: 'x', answerer: 'Rita', hint: 'ops-task' }), { status: 'later' })]);
-    expect(c).toEqual({ total: 2, byAnswerer: { Dan: 1, Rita: 1 }, byHint: { decision: 1, 'ops-task': 1 }, byStatus: { open: 1, later: 1 } });
+    expect(c).toEqual({ total: 2, notYet: 0, byAnswerer: { Dan: 1, Rita: 1 }, byHint: { decision: 1, 'ops-task': 1 }, byStatus: { open: 1, later: 1 } });
   });
 
   it('digest sums a run like --digest', () => {

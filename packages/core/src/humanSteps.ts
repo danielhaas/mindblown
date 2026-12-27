@@ -11,7 +11,7 @@
  * Like stalled asks (stalled.ts) they are derived on read, never stored
  * while open: the tag is the truth, and answering changes the tag.
  */
-import { answerFollowUp, questionParts, splitOptionAnswer, type Ask, type QuestionParts, type StepFollowUp } from './asks.js';
+import { answerFollowUp, questionParts, splitOptionAnswer, type Ask, type QuestionParts, type StepFollowUp, type StepWait } from './asks.js';
 import { dispatchSkipTag, fleetFixAction, holdTagPerson, WORKER_WAIT_NOTE } from './dispatch.js';
 import { proseMirrorToPlainText } from './richtext.js';
 import { isForgeLink, type ExternalLink } from './types.js';
@@ -226,33 +226,78 @@ export function stepParts(text: string): StepParts {
 }
 
 /**
- * Whether a person's step cannot be done yet, so nobody is asked about it.
+ * A predecessor in another map, as the caller read it (server db/foreignDeps):
+ * undefined = gone (counts as done). `title`/`mapId` null when the caller
+ * may not see that map.
+ */
+export type ForeignStepPredecessor = (nodeId: string) => { title: string | null; mapId: string | null; done: boolean } | undefined;
+
+/**
+ * The unfinished predecessors a person's step waits for (Delegate 2/3):
+ * every dependency — FS, SS, FF or SF, the ready-check reads them alike
+ * ("is the predecessor done?") — whose target is open. A target is done by
+ * its status (a custom done column) or at 100 %; a deleted one counts as
+ * done. A target outside `nodeMap` is another map's: `foreign` says, and
+ * without it such a predecessor is skipped. `isDone` is the map's done
+ * predicate (buildIsDonePredicate).
+ */
+export function stepWaitingFor(
+  node: Pick<Node, 'dependencies'>,
+  nodeMap: NodeMap,
+  isDone: (status: string | null) => boolean = () => false,
+  foreign?: ForeignStepPredecessor,
+): StepWait[] {
+  const out: StepWait[] = [];
+  // `?? []`: optimistic stubs and fixtures may come without dependencies.
+  for (const dep of node.dependencies ?? []) {
+    if (out.some((w) => w.nodeId === dep.targetNodeId)) continue;
+    const target = nodeMap.get(dep.targetNodeId);
+    if (target) {
+      if (!isDone(target.status ?? null) && computeProgress(target, nodeMap) < 100) out.push({ nodeId: target.id, title: target.text ?? null, mapId: null });
+      continue;
+    }
+    const f = foreign?.(dep.targetNodeId);
+    if (f && !f.done) out.push({ nodeId: dep.targetNodeId, title: f.title, mapId: f.mapId });
+  }
+  return out;
+}
+
+/**
+ * Whether a person's step cannot be done yet, so nobody is asked about it now.
  * On Loke-Support (01.12.2026) "Review M4" asked Dan every day while M4 was
  * not built: the step is planned, not due. It is due once every
- * Finish-to-Start predecessor is done and its start date (if any) has come.
+ * predecessor is done (stepWaitingFor) and its start date (if any) has come.
  * The tag stays and the ticket stays in the plan with its dates — only the
- * question waits. Parking is for work with no date at all. `isDone` is
- * the map's done predicate (buildIsDonePredicate).
+ * question waits. Parking is for work with no date at all.
  */
 export function stepNotYetDue(
   node: Pick<Node, 'dependencies' | 'startDate'>,
   nodeMap: NodeMap,
   now: Date,
   isDone: (status: string | null) => boolean = () => false,
+  foreign?: ForeignStepPredecessor,
 ): boolean {
-  if (node.startDate && Date.parse(node.startDate) > now.getTime()) return true;
-  // `?? []`: optimistic stubs and fixtures may come without dependencies.
-  return (node.dependencies ?? []).some((dep) => {
-    if (dep.type !== 'FS') return false;
-    const target = nodeMap.get(dep.targetNodeId);
-    // Done by its status (a custom done column) counts even below 100 %.
-    return target !== undefined && !isDone(target.status ?? null) && computeProgress(target, nodeMap) < 100;
-  });
+  if (stepStartAhead(node, now)) return true;
+  return stepWaitingFor(node, nodeMap, isDone, foreign).length > 0;
+}
+
+/** The step's start date has not come yet: planned, asked about nowhere until then. */
+export function stepStartAhead(node: Pick<Node, 'startDate'>, now: Date): boolean {
+  return !!node.startDate && Date.parse(node.startDate) > now.getTime();
+}
+
+/**
+ * A step not due yet because a predecessor is open (Delegate 2/3): it is
+ * listed folded under "Not yet", outside every count, until it is due.
+ */
+export function isNotYetAsk(a: Pick<Ask, 'waitingFor'>): boolean {
+  return (a.waitingFor?.length ?? 0) > 0;
 }
 
 export function buildStepAsk(
   node: { id: string; text: string; tags: string[]; description?: unknown; priority?: string | null; externalLinks?: ExternalLink[]; percentComplete?: number | null },
   mapId: string,
+  waitingFor: StepWait[] = [],
 ): Ask {
   const issue = (node.externalLinks ?? []).find((l) => isForgeLink(l) && !l.isPullRequest);
   const tag = dispatchSkipTag(node) ?? 'needs-human';
@@ -290,6 +335,7 @@ export function buildStepAsk(
       pr_state: null,
     },
     moot: false,
+    ...(waitingFor.length > 0 ? { waitingFor } : {}),
   };
 }
 

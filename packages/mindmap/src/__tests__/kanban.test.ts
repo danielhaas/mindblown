@@ -365,6 +365,24 @@ describe('personHolds', () => {
     expect(cardBlockState(nodes[5], { manual: false, predecessorIds: [] }, false, title, holds.get('pilot') ?? null)).toEqual({ kind: 'later', detail: "A person's step, due from 2099-01-15" });
   });
 
+  it('"Needs you" leaves out a step waiting for any dependency type, or for another map\'s open ticket (Delegate 2/3)', () => {
+    const dep = (targetNodeId: string, type: string) => [{ targetNodeId, type, lag: 0 }];
+    const nodes = [
+      node('root', { parentId: null }),
+      node('build', { percentComplete: 40 }),
+      node('ss', { tags: ['needs-human'], dependencies: dep('build', 'SS') }),
+      node('cross', { tags: ['needs-human'], dependencies: dep('x-open', 'FS') }),
+      node('cross-done', { tags: ['needs-human'], dependencies: dep('x-done', 'FF') }),
+    ];
+    const foreign = [
+      { id: 'x-open', mapId: 'm2', mapName: 'Lab', text: 'Lab sign-off', done: false },
+      { id: 'x-done', mapId: 'm2', mapName: 'Lab', text: 'Old check', done: true },
+    ];
+    expect([...personHolds(nodes, workflow, new Date(), foreign).keys()]).toEqual(['cross-done']);
+    // Without the map read's foreign predecessors, another map's ticket is not known to wait.
+    expect([...personHolds(nodes, workflow, new Date()).keys()].sort()).toEqual(['cross', 'cross-done']);
+  });
+
   it('a parent person\'s step with an open predecessor of its own: no "Needs you", but Waiting on it (parentStepWaitsOn)', () => {
     const fs = (targetNodeId: string) => [{ targetNodeId, type: 'FS', lag: 0 }];
     const nodes = [

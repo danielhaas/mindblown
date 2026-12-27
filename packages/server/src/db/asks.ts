@@ -45,6 +45,8 @@ export interface AskListFilters {
   /** Rows answered at/after this ISO timestamp (answered/later/delegated only). */
   since?: string;
   limit?: number;
+  /** Also the steps not due yet (Delegate 2/3, Ask.waitingFor) — for a list that folds them. */
+  notYet?: boolean;
 }
 
 export interface AskPushResult {

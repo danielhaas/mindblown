@@ -110,6 +110,9 @@ vi.mock('../asks.js', () => {
   }
   return { AskNotFoundError, AskAlreadyResolvedError, AskValidationError: class AskValidationError extends Error {} };
 });
+// Another map's predecessors (db/foreignDeps): none unless a test sets them.
+const foreign = vi.hoisted(() => ({ nodes: new Map<string, unknown>() }));
+vi.mock('../../db/foreignDeps.js', () => ({ loadForeignPredecessors: vi.fn(async () => foreign.nodes) }));
 // Whose fleet the Claude-refusal row goes to: f1's owner is the instance admin.
 const instanceAdmin = vi.hoisted(() => ({ owner: 'u-owner' as string | null }));
 vi.mock('../../db/fleets.js', async (importOriginal) => ({
@@ -126,6 +129,7 @@ const scope = { fleetId: 'f1', mapId: 'm1' };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  foreign.nodes = new Map();
   state.stalled = [
     { nodeId: 'old', percentComplete: 90, lastChangeAt: hoursAgo(30), lastRelease: null },
     { nodeId: 'new', percentComplete: 20, lastChangeAt: hoursAgo(5), lastRelease: null },
@@ -251,10 +255,10 @@ describe('a person\'s steps', () => {
     expect(await derivedAskRows(['m1'])).toEqual([]);
   });
 
-  it('a step that cannot be done yet is not asked: open predecessor or start date ahead (Loke "Review M4")', async () => {
+  it('a step that cannot be done yet is not asked: open predecessor ("not yet", waitingFor) or start date ahead (Loke "Review M4")', async () => {
     const fs = (target: string) => [{ targetNodeId: target, type: 'FS', lag: 0 }];
     state.nodes = [
-      node('build-m4', { percentComplete: 40 }),
+      node('build-m4', { text: 'Build M4', percentComplete: 40 }),
       node('built', { status: 'done', percentComplete: 100 }),
       node('closed-low', { status: 'done', percentComplete: 60 }),
       node('review-closed', { tags: ['needs-human'], dependencies: fs('closed-low') }),
@@ -265,7 +269,42 @@ describe('a person\'s steps', () => {
       node('due-now', { tags: ['needs-human'], startDate: hoursAgo(48) }),
     ];
     const steps = (await derivedAskRows(['m1'])).filter((r) => r.ask.id.startsWith('step-'));
-    expect(steps.map((r) => r.ask.id)).toEqual(['step-review-closed', 'step-review-built', 'step-review-ss', 'step-due-now']);
+    expect(steps.map((r) => r.ask.id)).toEqual(['step-review-closed', 'step-review-m4', 'step-review-built', 'step-review-ss', 'step-due-now']);
+    const waits = Object.fromEntries(steps.map((r) => [r.ask.id, r.ask.waitingFor]));
+    // Any dependency type: FS and SS alike wait for the open ticket, by title.
+    expect(waits['step-review-m4']).toEqual([{ nodeId: 'build-m4', title: 'Build M4', mapId: null }]);
+    expect(waits['step-review-ss']).toEqual([{ nodeId: 'build-m4', title: 'Build M4', mapId: null }]);
+    expect(waits['step-review-built']).toBeUndefined();
+    // Only a reader that folds them gets the not-yet rows.
+    const ids = async (notYet: boolean) => (await openDerivedAsks(scope, ['m1'], new Date(), { notYet })).map((r) => r.ask.id).filter((id) => id.startsWith('step-'));
+    expect(await ids(false)).toEqual(['step-review-closed', 'step-review-built', 'step-due-now']);
+    expect(await ids(true)).toEqual(['step-review-closed', 'step-review-m4', 'step-review-built', 'step-review-ss', 'step-due-now']);
+  });
+
+  it('a not-yet step returns to the plain list once its predecessor is done (Delegate 2/3)', async () => {
+    const step = node('confirm-b', { tags: ['needs-human'], dependencies: [{ targetNodeId: 'lab-a', type: 'FS', lag: 0 }] });
+    state.nodes = [node('lab-a', { text: 'Lab check stage A' }), step];
+    const row = async () => (await derivedAskRows(['m1'])).find((r) => r.ask.id === 'step-confirm-b')!;
+    expect((await row()).ask.waitingFor).toEqual([{ nodeId: 'lab-a', title: 'Lab check stage A', mapId: null }]);
+    state.nodes = [node('lab-a', { text: 'Lab check stage A', status: 'done', percentComplete: 100 }), step];
+    expect((await row()).ask.waitingFor).toBeUndefined();
+    expect((await openDerivedAsks(scope, ['m1'])).map((r) => r.ask.id)).toContain('step-confirm-b');
+  });
+
+  it('a step waits for another map\'s open ticket too; a done or deleted one does not hold it', async () => {
+    foreign.nodes = new Map([
+      ['x-open', { id: 'x-open', mapId: 'm2', mapName: 'Lab', productId: 'p', text: 'Lab sign-off', status: 'wip', done: false }],
+      ['x-done', { id: 'x-done', mapId: 'm2', mapName: 'Lab', productId: 'p', text: 'Old check', status: 'done', done: true }],
+    ]);
+    state.nodes = [
+      node('waits', { tags: ['needs-human'], dependencies: [{ targetNodeId: 'x-open', type: 'FF', lag: 0 }] }),
+      node('free-a', { tags: ['needs-human'], dependencies: [{ targetNodeId: 'x-done', type: 'FS', lag: 0 }] }),
+      node('free-b', { tags: ['needs-human'], dependencies: [{ targetNodeId: 'x-gone', type: 'FS', lag: 0 }] }),
+    ];
+    const rows = await derivedAskRows(['m1']);
+    expect(rows.find((r) => r.ask.id === 'step-waits')!.ask.waitingFor).toEqual([{ nodeId: 'x-open', title: 'Lab sign-off', mapId: 'm2' }]);
+    expect(rows.find((r) => r.ask.id === 'step-free-a')!.ask.waitingFor).toBeUndefined();
+    expect(rows.find((r) => r.ask.id === 'step-free-b')!.ask.waitingFor).toBeUndefined();
   });
 
   it('no step row for a node a collector\'s open question already names', async () => {

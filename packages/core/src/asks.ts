@@ -96,6 +96,19 @@ export interface Ask {
   doc_path?: string;
   /** Context: the proposal the question is about (its node id). */
   proposal_id?: string;
+  /**
+   * A person's step not due yet (Delegate 2/3): the open predecessors it
+   * waits for (core stepWaitingFor). Listed folded under "Not yet", outside
+   * every count, and nobody is told about it until it is due.
+   */
+  waitingFor?: StepWait[];
+}
+
+/** An open predecessor of a step (Ask.waitingFor). `mapId` set = another map's ticket; `title` null = a map the reader cannot view. */
+export interface StepWait {
+  nodeId: string;
+  title: string | null;
+  mapId: string | null;
 }
 
 export interface AskDocumentMeta {
@@ -589,15 +602,22 @@ export function isVersionOnly(ask: Ask): boolean {
 }
 
 export interface AskCounts {
+  /** Without the steps not due yet (Ask.waitingFor) — those are `notYet`. */
   total: number;
+  notYet: number;
   byAnswerer: Record<string, number>;
   byHint: Record<string, number>;
   byStatus: Record<string, number>;
 }
 
 export function countAsks(rows: { ask: Ask; status: AskStatus }[]): AskCounts {
-  const c: AskCounts = { total: rows.length, byAnswerer: {}, byHint: {}, byStatus: {} };
+  const c: AskCounts = { total: 0, notYet: 0, byAnswerer: {}, byHint: {}, byStatus: {} };
   for (const r of rows) {
+    if ((r.ask.waitingFor?.length ?? 0) > 0) {
+      c.notYet++;
+      continue;
+    }
+    c.total++;
     c.byAnswerer[r.ask.answerer] = (c.byAnswerer[r.ask.answerer] ?? 0) + 1;
     c.byHint[r.ask.hint] = (c.byHint[r.ask.hint] ?? 0) + 1;
     c.byStatus[r.status] = (c.byStatus[r.status] ?? 0) + 1;

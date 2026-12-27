@@ -96,6 +96,25 @@ describe('routing a step ask', () => {
     expect(await open()).toHaveLength(3);
   });
 
+  it('a step whose predecessor is open is "not yet" (Delegate 2/3): outside the counts, handed without a notice, in their digest once the predecessor is done', async () => {
+    const [lab] = await db.insert(nodes).values({ mapId: s.mapId, text: 'Lab check stage A', createdBy: s.owner, status: 'todo' }).returning();
+    await db.update(nodes).set({ dependencies: [{ targetNodeId: lab.id, type: 'FS', lag: 0 }] }).where(eq(nodes.id, s.steps[0]));
+
+    expect((await open()).map((r) => r.ask.id)).not.toContain(stepId(0));
+    const listed = (await app.inject({ method: 'GET', url: `/api/maps/${s.mapId}/asks?notYet=1` })).json();
+    expect(listed.counts).toMatchObject({ total: 2, notYet: 1 });
+    expect(listed.items.find((r: { ask: { id: string } }) => r.ask.id === stepId(0)).ask.waitingFor).toEqual([{ nodeId: lab.id, title: 'Lab check stage A', mapId: null }]);
+
+    // Handed while not due: routed and assigned, but nothing to hear about yet.
+    expect(await routeAsk(s.owner, s.mapId, stepId(0), { userId: s.reader })).toMatchObject({ userId: s.reader });
+    expect((await node(0)).assigneeIds).toEqual([s.reader]);
+    expect(await pendingRoutedAsks(s.reader)).toEqual([]);
+
+    await db.update(nodes).set({ status: 'done', percentComplete: 100 }).where(eq(nodes.id, lab.id));
+    expect((await open()).map((r) => r.ask.id)).toContain(stepId(0));
+    expect((await pendingRoutedAsks(s.reader)).map((p) => p.route.askId)).toEqual([stepId(0)]);
+  });
+
   it('delegated to a name without a route: hidden as before', async () => {
     await app.inject({ method: 'POST', url: `/api/maps/${s.mapId}/asks/${stepId(0)}/answer`, payload: { action: 'delegate', delegateTo: 'A supplier' } });
     expect(await open()).toHaveLength(2);

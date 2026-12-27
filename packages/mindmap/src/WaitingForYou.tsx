@@ -12,12 +12,12 @@
  * leaves the list and says so in one line. Nothing waiting → says so.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { isWaitingProposal } from '@mindblown/core';
+import { isNotYetAsk, isWaitingProposal } from '@mindblown/core';
 import type { AskRow, OpenProposal } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
-import { AskCard, answererName, rowKey, type AnswerResult } from './AsksView.js';
-import { ProposalRow } from './ApprovalsView.js';
+import { AskCard, answererName, rowKey, WaitingForLine, type AnswerResult } from './AsksView.js';
+import { nodeHref, ProposalRow } from './ApprovalsView.js';
 import { Card, Muted } from './DigestView.js';
 
 /** How many items show before "N more". */
@@ -32,10 +32,10 @@ export function isAskForViewer(row: AskRow, viewer: { id: string; name?: string 
   return row.ask.answerer.trim().toLowerCase() === answererName(viewer).toLowerCase();
 }
 
-/** The viewer's asks and decidable proposals on `mapId`, oldest first. */
+/** The viewer's asks and decidable proposals on `mapId`, oldest first — not the steps not due yet (`notYetFor`). */
 export function waitingItems(asks: AskRow[], proposals: OpenProposal[], mapId: string, viewer: { id: string; name?: string | null }): WaitingItem[] {
   const items: WaitingItem[] = [
-    ...asks.filter((r) => isAskForViewer(r, viewer)).map((row) => ({ kind: 'ask' as const, key: `ask|${rowKey(row)}`, since: row.firstSeenAt, row })),
+    ...asks.filter((r) => isAskForViewer(r, viewer) && !isNotYetAsk(r.ask)).map((row) => ({ kind: 'ask' as const, key: `ask|${rowKey(row)}`, since: row.firstSeenAt, row })),
     ...proposals
       .filter((p) => p.mapId === mapId && p.canDecide && isWaitingProposal(p))
       .map((proposal) => ({ kind: 'proposal' as const, key: `proposal|${proposal.nodeId}`, since: proposal.createdAt, proposal })),
@@ -44,9 +44,16 @@ export function waitingItems(asks: AskRow[], proposals: OpenProposal[], mapId: s
   return items.sort((a, b) => t(a.since) - t(b.since));
 }
 
+/** The viewer's steps whose predecessor is open (Delegate 2/3): folded under "Not yet", not counted. */
+export function notYetFor(asks: AskRow[], viewer: { id: string; name?: string | null }): AskRow[] {
+  return asks.filter((r) => isAskForViewer(r, viewer) && isNotYetAsk(r.ask));
+}
+
 export interface Waiting {
   /** Still waiting (decided ones left out); null while loading. */
   items: WaitingItem[] | null;
+  /** The viewer's steps not due yet — listed folded, outside `items` and every count. */
+  notYet: AskRow[];
   /** Decided here: key → the one line that says so. */
   done: Record<string, string>;
   finish: (key: string, line: string) => void;
@@ -65,7 +72,7 @@ export function useWaiting(mapId: string): Waiting {
   useEffect(() => {
     let live = true;
     // Either source failing leaves the other standing — an older server, no fleet, no access.
-    api.fetchAsks({ mapId }, { status: 'open' }).then(
+    api.fetchAsks({ mapId }, { status: 'open', notYet: true }).then(
       (r) => live && setAsks(r.items),
       () => live && setAsks([]),
     );
@@ -81,6 +88,7 @@ export function useWaiting(mapId: string): Waiting {
   const items = !user ? [] : asks === null || proposals === null ? null : waitingItems(asks, proposals, mapId, user).filter((i) => !(i.key in done));
   return {
     items,
+    notYet: user && asks ? notYetFor(asks, user) : [],
     done,
     finish: useCallback((key: string, line: string) => setDone((d) => ({ ...d, [key]: line })), []),
     refresh: useCallback(() => setPoll((n) => n + 1), []),
@@ -134,6 +142,23 @@ export function WaitingList({ mapId, waiting }: { mapId: string; waiting: Waitin
         <button type="button" data-testid="waiting-more" onClick={() => setExpanded(true)} style={moreBtn}>
           {more} more
         </button>
+      )}
+      {waiting.notYet.length > 0 && (
+        <details data-testid="waiting-not-yet" style={{ marginTop: 8 }}>
+          <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600, color: '#475569', padding: '6px 0' }}>Not yet ({waiting.notYet.length})</summary>
+          {waiting.notYet.map((r) => (
+            <div key={rowKey(r)} data-testid="not-yet-row" style={{ padding: '6px 0', borderTop: '1px solid #f1f5f9' }}>
+              {r.ask.unblocks.node_id ? (
+                <a href={nodeHref(mapId, r.ask.unblocks.node_id)} style={{ fontSize: 14, fontWeight: 600, color: '#1d4ed8' }}>
+                  {r.ask.title || r.ask.unblocks.node_title || 'Open the ticket'}
+                </a>
+              ) : (
+                <b style={{ fontSize: 14 }}>{r.ask.title || 'A step'}</b>
+              )}
+              <WaitingForLine row={{ mapId, ask: r.ask }} />
+            </div>
+          ))}
+        </details>
       )}
       {Object.entries(done).map(([key, line]) => (
         <div key={key} data-testid="waiting-done" style={{ fontSize: 13, color: '#166534', padding: '4px 0' }}>

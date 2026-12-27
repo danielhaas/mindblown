@@ -215,5 +215,36 @@ for (const s of [
       await expect(rows).toContainText('Sign the form');
       await expect(waiting.locator('summary')).toHaveText('Waiting on others (1)');
     });
+
+    test('a step waiting for an open ticket is "Not yet", outside the counts; back in the list once that ticket is done (Delegate 2/3)', async ({ page }) => {
+      const step = (id: string, title: string, waitingFor?: AskRow['ask']['waitingFor']): AskRow => ({
+        ...ASKS[4],
+        ask: { ...ASKS[4].ask, id: `step-${id}`, title, question: `Next step: ${title}`, unblocks: { ...ASK.ask.unblocks, node_id: id }, ...(waitingFor ? { waitingFor } : {}) },
+      });
+      const lab = [{ nodeId: 'lab-a', title: `Lab check of stage A ${'with the long sensor run '.repeat(3)}`, mapId: null }];
+      await serve(page, [step('a', 'Order parts'), step('b', 'Confirm stage B', lab)]);
+      const deck = `/e2e/harness.html?shell=${s.shell}&questions=${MAP_ID}`;
+      const overflow = () => page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth);
+      await page.goto(deck);
+      await expect(page.getByTestId('todo-row')).toHaveCount(1);
+      await expect(page.getByTestId('question-summary')).toHaveText('0 questions · 1 to-do below');
+      const fold = page.getByTestId('todos-not-yet');
+      await expect(fold.locator('summary')).toHaveText('Not yet (1)');
+      await expect(page.getByTestId('not-yet-row')).toBeHidden();
+      await fold.locator('summary').click();
+      const row = page.getByTestId('not-yet-row');
+      await expect(row.getByTestId('waiting-for')).toContainText('waiting for: Lab check of stage A');
+      await expect(row.getByRole('link', { name: /Lab check of stage A/ })).toHaveAttribute('href', `/?map=${MAP_ID}&node=lab-a`);
+      expect(await overflow()).toBe(0);
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${s.name}-not-yet.png`, fullPage: true });
+
+      // Lab check A is done: the server lists B without waitingFor — a to-do again.
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      await serve(page, [step('a', 'Order parts'), step('b', 'Confirm stage B')]);
+      await page.goto(deck);
+      await expect(page.getByTestId('todo-row')).toHaveCount(2);
+      await expect(page.getByTestId('question-summary')).toHaveText('0 questions · 2 to-dos below');
+      await expect(page.getByTestId('todos-not-yet')).toHaveCount(0);
+    });
   });
 }

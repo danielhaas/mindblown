@@ -61,6 +61,8 @@ export interface AskListOptions {
   limit?: number;
   /** Fleet read only (Products 3/7): only the product's maps — no fleet-level asks. */
   productId?: string;
+  /** Also the steps not due yet (Delegate 2/3, Ask.waitingFor) — list_asks folds them. */
+  notYet?: boolean;
 }
 
 /** GET /api/maps/:id/asks, /api/fleets/:id/asks */
