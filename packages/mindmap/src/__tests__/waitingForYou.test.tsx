@@ -151,6 +151,18 @@ describe('WaitingForYou', () => {
     expect(screen.queryByTestId('waiting-ask')).toBeNull();
   });
 
+  it('a step handed to me: Done answers it; one handed to someone else is not here', async () => {
+    const step = (id: string, to: string) => ask(id, '2026-12-01T00:00:00Z', { route: route(to), ask: { ...ASK.ask, id, title: `Step ${id}`, options: ['Done', 'Fleet can do it'] } });
+    asksOf([step('step-n1', 'u1'), step('step-n2', 'u2')]);
+    m.answerAsk.mockResolvedValue({ ask: { ...ASK, status: 'answered', writes: [] }, plan: {} as never, ok: true, node: null });
+    render(<WaitingForYou mapId={MAP_ID} />);
+    const card = await screen.findByTestId('waiting-ask');
+    fireEvent.click(within(card).getByRole('button', { name: 'Done' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Answer' }));
+    await screen.findByText('✓ Answered: Step step-n1');
+    expect(m.answerAsk).toHaveBeenCalledWith(MAP_ID, 'step-n1', expect.objectContaining({ action: 'answered', decision: 'Done' }));
+  });
+
   it('an ask that was settled meanwhile leaves the list and says so, not "Answered"', async () => {
     asksOf([ask('a1', '2026-12-01T00:00:00Z')]);
     m.answerAsk.mockResolvedValue({ alreadyResolved: 'PR #791 is closed and the ticket is "Done"', ok: true, ask: null, plan: null, node: null });

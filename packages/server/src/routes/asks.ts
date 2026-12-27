@@ -9,8 +9,9 @@
  *   POST /api/maps/:id/asks/worker-ack      — the fleet delivered the worker notes
  *   GET  /api/maps/:id/asks/for-me          — "Can you help?": open asks routed to me or open to anyone (view)
  *   GET  /api/maps/:id/asks/:askId/suggest  — members who might know, from attribution (edit)
- *   PUT  /api/maps/:id/asks/:askId/route    — { userId } | { to: id/email/name } | { anyone: true } (+ whoKnows, urgent) (edit)
- *   DELETE /api/maps/:id/asks/:askId/route  — back to the owner (edit)
+ *   PUT  /api/maps/:id/asks/:askId/route    — { userId } | { to: id/email/name } | { anyone: true } (+ whoKnows, urgent) (edit);
+ *                                             a step-* ask: the member is assigned the ticket too, the ledger says delegate
+ *   DELETE /api/maps/:id/asks/:askId/route  — back to the owner; a step's assignment goes too (edit)
  *   PUT  /api/maps/:id/asks/:askId/check    — what a check found: { recommendation | moot: true, reason, evidence[], checkedAt, checkedBy } (edit)
  *   DELETE /api/maps/:id/asks/:askId/check  — take it back (edit)
  *   POST /api/maps/:id/asks/:askId/discuss  — Discuss (Questions 6): { messages } → SSE chat about this ask; whoever may
@@ -235,7 +236,7 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
 
   app.delete<{ Params: { id: string; askId: string } }>('/api/maps/:id/asks/:askId/route', async (req, reply) => {
     if (!(await requirePermission(req, reply, req.params.id, 'edit'))) return;
-    const removed = await unrouteAsk(req.params.id, req.params.askId);
+    const removed = await unrouteAsk(req.userId!, req.params.id, req.params.askId);
     if (removed) broadcast(req.params.id, { type: 'asks:updated', kind: 'route', askId: req.params.askId });
     return reply.send({ removed });
   });

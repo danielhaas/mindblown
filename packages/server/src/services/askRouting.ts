@@ -7,6 +7,10 @@
  *              included — or opens it to anyone on the map. The collector's
  *              item can name the person itself (`ask_to`) or give a "who
  *              knows" hint (`who_knows`); the push routes it then, once.
+ *              A person's step (`step-<node>`) routed to a member is a hand-off
+ *              (Delegate 1/3): they are assigned the ticket too, and the ledger
+ *              says `delegate` → their name. The step stays open for them
+ *              (derivedAsks openDerivedAsks); taking the route back undoes both.
  *   suggest  — when nobody is named: members who reported the related
  *              nodes, proposed or commented there, or whose "knows about"
  *              on the People page matches the ask (core suggestAnswerers).
@@ -20,13 +24,19 @@
  *              or routed as urgent) by mail right away, any other in their
  *              next digest (services/digestMail.ts).
  */
-import { isUrgentAsk, knowsAboutSignals, matchMember, mayAnswerRouted, suggestAnswerers, type Ask, type AskHelpItem, type AskRow, type AskSuggestResult, type RoutingMember } from '@mindblown/core';
+import { isUrgentAsk, knowsAboutSignals, matchMember, mayAnswerRouted, stepAskNodeId, suggestAnswerers, type Ask, type AskHelpItem, type AskRow, type AskSuggestResult, type RoutingMember } from '@mindblown/core';
+import { userAnswerer } from '../db/answerer.js';
 import * as routesDb from '../db/askRoutes.js';
+import { clearDeferral } from '../db/asks.js';
+import { recordFieldChanges } from '../db/events.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as permDb from '../db/permissions.js';
 import * as peopleDb from '../db/people.js';
 import * as nodeDb from '../db/nodes.js';
 import { emailConfigured, escapeHtml, sendEmail } from '../lib/email.js';
+import { syncNodeToGitHub } from '../routes/nodes.js';
+import { broadcast } from '../ws.js';
+import { answerAsk } from './asks.js';
 import { inbox } from './asksInbox.js';
 
 const FRONTEND_URL = process.env.FRONTEND_URL ?? 'http://localhost:5180';
@@ -77,6 +87,7 @@ export async function routeAsk(actorId: string, mapId: string, askId: string, in
   const found = await openAskOnMap(mapId, askId);
   if (!found) return err(404, 'ASK_NOT_FOUND', `No open ask ${askId} on this map`);
   let userId: string | null = null;
+  let name = '';
   if (named) {
     const members = await routesDb.listMapMembers(mapId);
     const m = input.userId ? members.find((x) => x.userId === input.userId) : matchMember(named, members);
@@ -84,7 +95,9 @@ export async function routeAsk(actorId: string, mapId: string, askId: string, in
       return err(400, 'NOT_A_MEMBER', `No single member of this map matches "${named}" — share the map with them first. Members: ${members.map((x) => x.name).join(', ')}`);
     }
     userId = m.userId;
+    name = m.name.trim() || m.email;
   }
+  const before = await routesDb.getRoute(mapId, askId);
   const route = await routesDb.setRoute({
     mapId,
     askId,
@@ -94,12 +107,43 @@ export async function routeAsk(actorId: string, mapId: string, askId: string, in
     source: 'member',
     routedBy: actorId,
   });
+  const nodeId = stepAskNodeId(askId);
+  if (nodeId) {
+    const key = { fleetId: found.fleetId, mapId, askId };
+    await reassign(actorId, mapId, nodeId, before?.userId ?? null, userId);
+    if (userId) await answerAsk(key, { action: 'delegate', by: await userAnswerer(actorId), delegateTo: name }, actorId);
+    // Open to anyone: nobody has it, so the ledger must not say someone does.
+    else await clearDeferral(key);
+  }
   if (route.userId && route.urgent && !route.notifiedAt) await notifyNow(route, found.row.ask);
   return (await routesDb.getRoute(mapId, askId)) ?? route;
 }
 
-export async function unrouteAsk(mapId: string, askId: string): Promise<boolean> {
-  return routesDb.clearRoute(mapId, askId);
+export async function unrouteAsk(actorId: string, mapId: string, askId: string): Promise<boolean> {
+  const before = await routesDb.getRoute(mapId, askId);
+  const removed = await routesDb.clearRoute(mapId, askId);
+  const nodeId = stepAskNodeId(askId);
+  if (removed && nodeId) {
+    // A `delegate` left in the ledger would hide the step from everyone, the owner included.
+    const fleetId = await fleetEntityDb.getMapFleetId(mapId);
+    if (fleetId) await clearDeferral({ fleetId, mapId, askId });
+    await reassign(actorId, mapId, nodeId, before?.userId ?? null, null);
+  }
+  return removed;
+}
+
+/** A handed step's ticket goes from one person to the other: first in the list (Workload and the schedule read that one), the rest stay. */
+async function reassign(actorId: string, mapId: string, nodeId: string, from: string | null, to: string | null): Promise<void> {
+  const before = await nodeDb.getNode(nodeId);
+  if (!before || before.mapId !== mapId) return;
+  const had = before.assigneeIds ?? [];
+  const assigneeIds = [...(to ? [to] : []), ...had.filter((id) => id !== from && id !== to)];
+  if (assigneeIds.join() === had.join()) return;
+  const updated = await nodeDb.updateNode(nodeId, { assigneeIds });
+  if (!updated) return;
+  await recordFieldChanges(mapId, nodeId, actorId, before, updated).catch(() => {});
+  broadcast(mapId, { type: 'node:updated', nodeId, fields: ['assigneeIds'], node: updated });
+  syncNodeToGitHub(updated, ['assigneeIds']).catch(() => {});
 }
 
 /** The nodes an ask is about: its node's area, its proposal, the proposals on its wiki page. */

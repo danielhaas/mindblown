@@ -4,7 +4,7 @@
  * `leidang-asks-apply` writes it, and sum a round up.
  */
 import { z } from 'zod';
-import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, planAskWrites, sortAsks } from '@mindblown/core';
+import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, planAskWrites, sortAsks, stepAskNodeId } from '@mindblown/core';
 import type { AskHelpItem, AskRouteView, AskRow, StepFollowUp } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListOptions, AskListResult, ToolBackend } from '../backend.js';
@@ -313,6 +313,10 @@ export const routeAskTool = defineTool({
     '(who reported the related tickets, proposed or commented there) and every',
     'member — suggestions are never applied on their own; route only who the',
     'asker or the owner confirmed. `clear: true` takes the route back.',
+    'A person\'s step (id "step-<nodeId>") with `to` is handed over: the member',
+    'is also assigned the ticket and the ledger records delegate → their name.',
+    'It stays open on their to-do list and My page until they answer it;',
+    '`clear` removes the assignment too.',
     'Needs edit on the map.',
   ].join('\n'),
   schema: {
@@ -342,7 +346,7 @@ export const routeAskTool = defineTool({
       return lines.join('\n');
     }
     const r = await backend.routeAsk(mapId, askId, { ...(to ? { to } : { anyone: true }), whoKnows: whoKnows ?? null, ...(urgent !== undefined ? { urgent } : {}) });
-    return `${askId}: routed ${routeLabel(r)}${r.notifiedAt ? ' — told by mail' : r.userId ? ' — they hear in their next digest' : ''}`;
+    return `${askId}: routed ${routeLabel(r)}${r.notifiedAt ? ' — told by mail' : r.userId ? ' — they hear in their next digest' : ''}${r.userId && stepAskNodeId(askId) ? '; the ticket is assigned to them' : ''}`;
   },
 });
 

@@ -23,6 +23,7 @@ const listAsksMock = vi.fn(async () => []);
 const findAsksMock = vi.fn(async () => [] as unknown[]);
 const getPushMetaMock = vi.fn(async () => null);
 const clearWorkerPendingMock = vi.fn(async () => 1);
+const clearDeferralMock = vi.fn(async (..._a: unknown[]) => {});
 const answerAskMock = vi.fn();
 const syncMock = vi.fn(async () => {});
 const broadcastMock = vi.fn();
@@ -40,7 +41,9 @@ vi.mock('../../db/asks.js', () => ({
   findAsks: (...a: unknown[]) => findAsksMock(...(a as [])),
   getPushMeta: (...a: unknown[]) => getPushMetaMock(...(a as [])),
   clearWorkerPending: (...a: unknown[]) => clearWorkerPendingMock(...(a as [])),
+  clearDeferral: (...a: unknown[]) => clearDeferralMock(...a),
 }));
+vi.mock('../../db/answerer.js', () => ({ userAnswerer: async () => 'Dan' }));
 vi.mock('../../db/fleet.js', () => ({}));
 vi.mock('../../db/fleets.js', () => ({
   getMapFleetId: async (id: string) => (id === LONE ? null : FLEET),
@@ -515,6 +518,20 @@ describe('Where we need you (Onboarding 3/6)', () => {
     expect(broadcastMock).toHaveBeenCalledWith(MAP_ID, expect.objectContaining({ type: 'asks:updated', kind: 'route', askId: 'q1' }));
     expect([stranger.statusCode, both.statusCode, gone.statusCode, reader.statusCode]).toEqual([400, 400, 404, 403]);
     expect(stranger.json().error.code).toBe('NOT_A_MEMBER');
+  });
+
+  it('a step-* ask routed to a member is recorded as delegated to them; DELETE clears that; a plain question records nothing', async () => {
+    listAsksMock.mockResolvedValue([openRow('step-n1'), openRow('q1')] as never);
+    const app = await buildApp();
+    const step = await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/step-n1/route`, payload: { userId: 'v1' } });
+    await app.inject({ method: 'PUT', url: `/api/maps/${MAP_ID}/asks/q1/route`, payload: { userId: 'v1' } });
+    const back = await app.inject({ method: 'DELETE', url: `/api/maps/${MAP_ID}/asks/step-n1/route` });
+    await app.close();
+    expect(step.json().route).toMatchObject({ userId: 'v1', userName: 'Vera Viewer' });
+    const key = { fleetId: FLEET, mapId: MAP_ID, askId: 'step-n1' };
+    expect(answerAskMock.mock.calls).toEqual([[key, { action: 'delegate', by: 'Dan', delegateTo: 'Vera Viewer' }, 'u1']]);
+    expect(back.json()).toEqual({ removed: true });
+    expect(clearDeferralMock.mock.calls).toEqual([[key]]);
   });
 
   it('suggestions come from attribution, are only members, leave the asker out — and route nothing', async () => {

@@ -349,6 +349,11 @@ export async function recordAnswer(k: AskKey, ask: Ask, patch: AskAnswerPatch): 
   return toRow(row);
 }
 
+/** Forget that a derived row was deferred or delegated: it is open again. An answer stays. */
+export async function clearDeferral(k: AskKey): Promise<void> {
+  await db.delete(asks).where(and(keyWhere(k), inArray(asks.status, ['later', 'delegated'])));
+}
+
 /**
  * The fleet acknowledges it delivered the worker notes (claudia-side
  * apply). `mapId` = only that map's rows (the map route); null = every row

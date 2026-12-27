@@ -17,19 +17,21 @@
  * listed: a check's verdict is a suggestion, they stay open on the card.
  *
  * Below the questions: "Your to-dos", the steps only a person can do, per
- * map, with Done, Later (Questions 8) and Discuss (Questions 9). They never count as questions, but
+ * map, with Done, Later (Questions 8), Discuss (Questions 9) and Hand to…
+ * (Delegate 1/3) — a handed step moves to the folded "Waiting on others"
+ * until its person did it, or it is taken back. They never count as questions, but
  * the line above the counter names them — the page is not empty while they wait.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { answerFollowUp, derivedAnswerPreview } from '@mindblown/core';
-import type { Ask, AskAnswerInput } from '@mindblown/core';
+import type { Ask, AskAnswerInput, AskRouteView } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import { answererName, Chip, QuestionText, ref, rowKey, title } from './AsksView.js';
 import { nodeHref, usePollTick } from './ApprovalsView.js';
 import { Muted } from './DigestView.js';
 import { formatAge } from './dispatch.js';
-import { loadQuestions, questionsHref } from './questions.js';
+import { loadQuestions, questionsHref, withRoutes } from './questions.js';
 import { AskDiscussion } from './AskDiscuss.js';
 import type { QuestionRow, Questions, QuestionScope } from './questions.js';
 
@@ -42,7 +44,7 @@ const LONG_STEP = 240;
 /** On a map the socket announces changes; the count polls only for what no socket tells. */
 const BADGE_POLL_MS = 5 * 60_000;
 
-function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions | null; error: string | null } {
+function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions | null; error: string | null; reroute: (routes: ReadonlyMap<string, AskRouteView | null>) => void } {
   const userId = useMindmapStore((s) => s.user?.id ?? '');
   const asksRev = useMindmapStore((s) => s.asksRev);
   const key = JSON.stringify(scope);
@@ -64,7 +66,8 @@ function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key is `scope` by value
   }, [key, userId, asksRev, poll]);
-  return { data: state?.key === key ? state.data : null, error };
+  const reroute = (routes: ReadonlyMap<string, AskRouteView | null>) => setState((s) => s && { ...s, data: withRoutes(s.data, routes, userId) });
+  return { data: state?.key === key ? state.data : null, error, reroute };
 }
 
 /** Header count: the questions the viewer can answer — a link to the page. Nothing while there are none. */
@@ -132,7 +135,7 @@ function afterAnswer(ask: Ask, decision: string): string | null {
 }
 
 export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope; mobile?: boolean }) {
-  const { data, error } = useQuestions(scope);
+  const { data, error, reroute } = useQuestions(scope);
   const user = useMindmapStore((s) => s.user);
   const [handled, setHandled] = useState<Handled[]>([]);
   // The question on screen stays there when a push brings a more urgent one.
@@ -175,6 +178,13 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
     const done = new Set(doneTodos.map((h) => h.key));
     return (data?.todos ?? []).filter((r) => !done.has(rowKey(r)));
   }, [data, doneTodos]);
+  const waiting = data?.waiting ?? [];
+  // What the last hand-off or take back did — and what of it failed.
+  const [moved, setMoved] = useState<Moved | null>(null);
+  const onMoved = (m: Moved) => {
+    reroute(m.routes);
+    setMoved(m);
+  };
   const todosRef = useRef<HTMLElement>(null);
 
   const body = (
@@ -246,8 +256,20 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
           mapName={mapName}
           by={answererName(user)}
           onHandled={(row, r) => setDoneTodos((h) => [...h, { key: rowKey(row), mapId: row.mapId ?? null, ...r }])}
+          onMoved={onMoved}
         />
       )}
+      {moved?.line && (
+        <div data-testid="handed-last" role="status" style={{ fontSize: 13, color: '#166534', marginTop: 12 }}>
+          ✓ {moved.line}
+        </div>
+      )}
+      {moved?.problem && (
+        <div role="alert" style={{ fontSize: 13, color: '#b91c1c', marginTop: 12 }}>
+          {moved.problem}
+        </div>
+      )}
+      {waiting.length > 0 && <WaitingOnOthers rows={waiting} mapName={mapName} onMoved={onMoved} />}
       {!!data?.moot.length && (
         <details data-testid="questions-moot" style={{ marginTop: 16, fontSize: 13, color: '#64748b' }}>
           <summary style={{ cursor: 'pointer' }}>{data.moot.length} not asked: moot</summary>
@@ -478,6 +500,7 @@ function TodoList({
   mapName,
   by,
   onHandled,
+  onMoved,
 }: {
   sectionRef: React.Ref<HTMLElement>;
   rows: QuestionRow[];
@@ -485,6 +508,7 @@ function TodoList({
   mapName: (id: string | null | undefined) => string;
   by: string;
   onHandled: (row: QuestionRow, r: { line: string; problem: string | null }) => void;
+  onMoved: (m: Moved) => void;
 }) {
   // A row that goes moves the next one under the finger: like a new card, the list takes no tap for a moment.
   const listed = rows.map(rowKey).join();
@@ -513,25 +537,175 @@ function TodoList({
       {rows.map((r, i) => (
         <React.Fragment key={rowKey(r)}>
           {(i === 0 || rows[i - 1].mapId !== r.mapId) && (
-            <h3 data-testid="todo-map" style={{ margin: '16px 0 6px', fontSize: 13, fontWeight: 700, color: '#475569' }}>
-              {mapName(r.mapId)} ({rows.filter((x) => x.mapId === r.mapId).length})
-            </h3>
+            <TodoGroupHead name={mapName(r.mapId)} rows={rows.filter((x) => x.mapId === r.mapId)} armed={armedFor === listed} onMoved={onMoved} />
           )}
-          <TodoRow row={r} by={by} armed={armedFor === listed} onHandled={(res) => onHandled(r, res)} />
+          <TodoRow row={r} by={by} armed={armedFor === listed} onHandled={(res) => onHandled(r, res)} onMoved={onMoved} />
         </React.Fragment>
       ))}
     </section>
   );
 }
 
-function TodoRow({ row, by, armed, onHandled }: { row: QuestionRow; by: string; armed: boolean; onHandled: (r: { line: string; problem: string | null }) => void }) {
+/** What a hand-off or take back did: the new routes, a line for the page, and what failed. */
+interface Moved {
+  /** By rowKey. */
+  routes: Map<string, AskRouteView | null>;
+  line: string | null;
+  problem: string | null;
+}
+
+const stepName = (r: QuestionRow) => title(r.ask) || ref(r.ask) || 'Open the ticket';
+
+/** A map's heading in the to-do list; from two steps on they can go to one person together. */
+function TodoGroupHead({ name, rows, armed, onMoved }: { name: string; rows: QuestionRow[]; armed: boolean; onMoved: (m: Moved) => void }) {
+  const [handing, setHanding] = useState(false);
+  const canHand = rows.length > 1 && !!rows[0].mapId && rows[0].canDefer;
+  return (
+    <div style={{ margin: '16px 0 6px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <h3 data-testid="todo-map" style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#475569' }}>
+          {name} ({rows.length})
+        </h3>
+        {canHand && (
+          <button aria-expanded={handing} disabled={!armed} style={{ ...small, ...plain }} onClick={() => setHanding((v) => !v)}>
+            Hand all {rows.length} to…
+          </button>
+        )}
+      </div>
+      {canHand && handing && <HandPicker mapId={rows[0].mapId!} rows={rows} onMoved={onMoved} onClose={() => setHanding(false)} />}
+    </div>
+  );
+}
+
+/** Pick a member of the map, confirm once: every row is routed to them, one after the other. */
+function HandPicker({ mapId, rows, onMoved, onClose }: { mapId: string; rows: QuestionRow[]; onMoved: (m: Moved) => void; onClose: () => void }) {
+  const me = useMindmapStore((s) => s.user?.id);
+  const [members, setMembers] = useState<api.MapMember[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [pick, setPick] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.fetchMapMembers(mapId).then(
+      (r) => live && setMembers(r.members.filter((m) => m.userId !== me && m.kind !== 'fleet')),
+      (e: unknown) => live && setError(`Members unavailable: ${e instanceof Error ? e.message : 'failed'}`),
+    );
+    return () => {
+      live = false;
+    };
+  }, [mapId, me]);
+  const nameOf = (m: api.MapMember) => m.name || m.email || 'a member';
+  const picked = members?.find((m) => m.userId === pick);
+
+  async function hand(to: api.MapMember) {
+    setBusy(true);
+    setError(null);
+    const routes: Moved['routes'] = new Map();
+    const failed: string[] = [];
+    for (const row of rows) {
+      try {
+        routes.set(rowKey(row), await api.routeAsk(mapId, row.ask.id, { userId: to.userId }));
+      } catch (e) {
+        failed.push(`${stepName(row)}: ${e instanceof Error ? e.message : 'failed'}`);
+      }
+    }
+    const what = rows.length === 1 ? stepName(rows[0]) : todoCount(routes.size);
+    onMoved({ routes, line: routes.size > 0 ? `${what} → ${nameOf(to)}` : null, problem: failed.length > 0 ? `Not handed over — ${failed.join(' · ')}` : null });
+    setBusy(false);
+    onClose();
+  }
+
+  return (
+    <div data-testid="hand-picker" style={{ marginTop: 8, padding: 10, borderRadius: 8, background: '#f1f5f9' }}>
+      {error && (
+        <div role="alert" style={{ fontSize: 13, color: '#b91c1c' }}>
+          {error}
+        </div>
+      )}
+      {!members && !error && <Muted>Loading…</Muted>}
+      {members?.length === 0 && <Muted>Nobody else is on this map — share it first.</Muted>}
+      {!!members?.length && (
+        <>
+          <select aria-label="Hand to" value={pick} disabled={busy} onChange={(e) => setPick(e.target.value)} style={{ width: '100%', boxSizing: 'border-box', minHeight: 44, fontSize: 16, fontFamily: 'inherit', border: '1px solid #cbd5e1', borderRadius: 8, background: '#fff' }}>
+            <option value="">Pick a person…</option>
+            {members.map((m) => (
+              <option key={m.userId} value={m.userId}>
+                {nameOf(m)}
+                {m.permission === 'view' ? ' (view access)' : ''}
+              </option>
+            ))}
+          </select>
+          <button disabled={busy || !picked} style={{ ...big, ...primary, minHeight: 44, fontSize: 14, marginTop: 8, opacity: busy || !picked ? 0.5 : 1 }} onClick={() => picked && void hand(picked)}>
+            {busy ? 'Handing over…' : `Hand ${rows.length === 1 ? 'it' : `all ${rows.length}`} to ${picked ? nameOf(picked) : '…'}`}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Steps handed to others, folded, per person. Each can be taken back. */
+function WaitingOnOthers({ rows, mapName, onMoved }: { rows: QuestionRow[]; mapName: (id: string | null | undefined) => string; onMoved: (m: Moved) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const people = new Map<string, QuestionRow[]>();
+  for (const r of rows) people.set(r.route!.userId!, [...(people.get(r.route!.userId!) ?? []), r]);
+  const severalMaps = new Set(rows.map((r) => r.mapId)).size > 1;
+
+  async function takeBack(row: QuestionRow) {
+    setBusy(rowKey(row));
+    try {
+      await api.unrouteAsk(row.mapId!, row.ask.id);
+      onMoved({ routes: new Map([[rowKey(row), null]]), line: `${stepName(row)}: yours again`, problem: null });
+    } catch (e) {
+      onMoved({ routes: new Map(), line: null, problem: `Not taken back — ${stepName(row)}: ${e instanceof Error ? e.message : 'failed'}` });
+    }
+    setBusy(null);
+  }
+
+  return (
+    <details data-testid="todos-waiting" style={{ marginTop: 20 }}>
+      <summary style={{ cursor: 'pointer', fontSize: 15, fontWeight: 700, color: '#475569', padding: '8px 0' }}>Waiting on others ({rows.length})</summary>
+      {[...people].map(([userId, theirs]) => (
+        <div key={userId} data-testid="waiting-person">
+          <h3 style={{ margin: '10px 0 6px', fontSize: 13, fontWeight: 700, color: '#475569' }}>
+            {theirs[0].route!.userName || 'A member'} ({theirs.length})
+          </h3>
+          {theirs.map((r) => (
+            <div key={rowKey(r)} data-testid="waiting-row" style={{ ...cardStyle, padding: 12, marginBottom: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ minWidth: 0 }}>
+                <StepLink row={r} />
+                <Muted>
+                  {severalMaps ? `${mapName(r.mapId)} · ` : ''}handed over {formatAge(r.route!.routedAt, new Date())} ago
+                </Muted>
+              </div>
+              <button disabled={busy !== null} style={{ ...small, ...plain }} onClick={() => void takeBack(r)}>
+                {busy === rowKey(r) ? 'Taking back…' : 'Take back'}
+              </button>
+            </div>
+          ))}
+        </div>
+      ))}
+    </details>
+  );
+}
+
+function StepLink({ row }: { row: QuestionRow }) {
+  const nodeId = row.ask.unblocks.node_id;
+  if (!row.mapId || !nodeId) return <b style={{ fontSize: 14 }}>{stepName(row)}</b>;
+  return (
+    <a href={nodeHref(row.mapId, nodeId)} style={{ display: 'inline-block', minHeight: 0, minWidth: 0, fontSize: 14, fontWeight: 700, color: '#1d4ed8' }}>
+      {stepName(row)}
+    </a>
+  );
+}
+
+function TodoRow({ row, by, armed, onHandled, onMoved }: { row: QuestionRow; by: string; armed: boolean; onHandled: (r: { line: string; problem: string | null }) => void; onMoved: (m: Moved) => void }) {
   const a = row.ask;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [discussing, setDiscussing] = useState(false);
+  const [handing, setHanding] = useState(false);
   const off = busy || !armed;
-  const nodeId = a.unblocks.node_id;
-  const name = title(a) || ref(a) || 'Open the ticket';
   async function send(input: AskAnswerInput, said: string) {
     setBusy(true);
     setError(null);
@@ -542,23 +716,16 @@ function TodoRow({ row, by, armed, onHandled }: { row: QuestionRow; by: string; 
       setBusy(false);
     }
   }
-  const small: React.CSSProperties = { ...big, flex: '0 0 auto', width: 'auto', minWidth: 88, minHeight: 44, fontSize: 14 };
   return (
     <div data-testid="todo-row" style={{ ...cardStyle, padding: 12, marginBottom: 8 }}>
-      {row.mapId && nodeId ? (
-        <a href={nodeHref(row.mapId, nodeId)} style={{ display: 'inline-block', minHeight: 0, minWidth: 0, fontSize: 14, fontWeight: 700, color: '#1d4ed8' }}>
-          {name}
-        </a>
-      ) : (
-        <b style={{ fontSize: 14 }}>{name}</b>
-      )}
+      <StepLink row={row} />
       <FoldedText ask={a} longFrom={LONG_STEP} maxHeight={90} />
       {error && (
         <div role="alert" style={{ marginTop: 8, fontSize: 13, color: '#b91c1c' }}>
           Not recorded: {error}
         </div>
       )}
-      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
         <button disabled={off} style={{ ...small, ...primary }} onClick={() => void send({ action: 'answered', decision: 'Done', by }, 'Done')}>
           {busy ? 'Recording…' : 'Done'}
         </button>
@@ -572,7 +739,13 @@ function TodoRow({ row, by, armed, onHandled }: { row: QuestionRow; by: string; 
             Discuss
           </button>
         )}
+        {row.mapId && row.canDefer && (
+          <button aria-expanded={handing} disabled={off} style={{ ...small, ...plain }} onClick={() => setHanding((v) => !v)}>
+            Hand to…
+          </button>
+        )}
       </div>
+      {handing && row.mapId && <HandPicker mapId={row.mapId} rows={[row]} onMoved={onMoved} onClose={() => setHanding(false)} />}
       {discussing && row.mapId && <AskDiscussion mapId={row.mapId} askId={a.id} by={by} busy={busy} onConfirm={(input, said) => void send(input, said)} />}
     </div>
   );
@@ -602,5 +775,6 @@ const big: React.CSSProperties = {
   fontFamily: 'inherit',
   cursor: 'pointer',
 };
+const small: React.CSSProperties = { ...big, flex: '0 0 auto', width: 'auto', minWidth: 68, minHeight: 44, padding: '8px 10px', fontSize: 14 };
 const primary: React.CSSProperties = { border: '1px solid #4f46e5', background: '#4f46e5', color: '#fff' };
 const plain: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', color: '#334155' };
