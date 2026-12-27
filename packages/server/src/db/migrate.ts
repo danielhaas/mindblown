@@ -1266,6 +1266,19 @@ export async function runDdl(db: DdlExecutor): Promise<void> {
     )
   `);
 
+  // ── AI drafts of a to-do's "Your step" / "Done means" (Questions 11) ──
+  await db.execute(sql`
+    CREATE TABLE IF NOT EXISTS step_drafts (
+      node_id UUID PRIMARY KEY REFERENCES nodes(id) ON DELETE CASCADE,
+      text_hash TEXT NOT NULL,
+      status_only BOOLEAN NOT NULL DEFAULT FALSE,
+      step TEXT,
+      done_means TEXT,
+      provider TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+
   // ── Public holidays (#110) ──────────────────────────────────────
   // NULL jurisdiction + empty overrides = no working calendar, so every
   // existing map schedules exactly as before.

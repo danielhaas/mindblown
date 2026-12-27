@@ -72,6 +72,17 @@ describe('list_asks: steps not due yet (Delegate 2/3)', () => {
   });
 });
 
+describe('list_asks: a step\'s two lines (Questions 11)', () => {
+  it('prints Your step and Done means instead of the question, a draft marked, and the unclear row', async () => {
+    const step = (over: object) => row(ask({ id: 'step-x', ticket: null, question: 'Next step: Open it', step: { yourStep: 'Open it', doneMeans: 'It opens', draft: { yourStep: false, doneMeans: true }, about: null, ...over } }));
+    const list = (r: AskRow) => listAsksTool.handler({ listAsks: async () => listResult([r]) } as unknown as ToolBackend, { mapId: 'm1' } as never);
+    const out = await list(step({}));
+    expect(out).toContain('  Your step: Open it\n  Done means (drafted by AI): It opens\n');
+    expect(out).not.toContain('Question (');
+    expect(await list(step({ yourStep: null, doneMeans: null, draft: { yourStep: false, doneMeans: false }, about: 'Built.' }))).toContain('Your step: Unclear what is left — Discuss or open the ticket\n  Done means: not written yet\n  The ticket says: Built.');
+  });
+});
+
 describe('list_asks: a review step (Delegate 3/3)', () => {
   const review = { idea: 'A lamp.', built: 'A dimmer.\nThree steps.', tested: null, source: 'ai' as const, text: 'We made it dim.' };
   const list = (items: AskRow[]) => listAsksTool.handler({ listAsks: async () => listResult(items) } as unknown as ToolBackend, { mapId: 'm1' } as never);
@@ -150,8 +161,8 @@ describe('answer_ask', () => {
     const calls: unknown[][] = [];
     const result: AskAnswerResult = { ask: row(ask({ id: 'step-n1' }), { status: 'answered', answeredBy: 'Dan' }), plan: { github: null, node: null, worker: null, skip: null }, ok: true, node: null };
     const backend = { answerAsk: async (...a: unknown[]) => { calls.push(a); return result; } } as unknown as ToolBackend;
-    await answerAskTool.handler(backend, { mapId: 'm1', askId: 'step-n1', action: 'answered', decision: 'yes', next: 'mine' } as never);
-    expect(calls[0][2]).toMatchObject({ decision: 'yes', next: 'mine' });
+    await answerAskTool.handler(backend, { mapId: 'm1', askId: 'step-n1', action: 'answered', decision: 'yes', next: 'mine', doneMeans: 'It opens' } as never);
+    expect(calls[0][2]).toMatchObject({ decision: 'yes', next: 'mine', doneMeans: 'It opens' });
     expect(answerAskTool.schema.next.safeParse('fleet').success).toBe(true);
     expect(answerAskTool.schema.next.safeParse('later').success).toBe(false);
   });

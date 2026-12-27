@@ -28,6 +28,7 @@ import type {
   AskAnswerInput,
   AskWritePlan,
   AskRouteView,
+  AskStep,
   AskSuggestResult,
   AskHelpItem,
   AskStatus,
@@ -1835,6 +1836,11 @@ export async function routeAsk(
 ): Promise<AskRouteView> {
   const r = await request<{ route: AskRouteView }>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/route`, { method: 'PUT', body: JSON.stringify(input) });
   return r.route;
+}
+
+/** Correct a to-do's two lines (Questions 11): they become the ticket's own. */
+export async function saveAskStep(mapId: string, askId: string, input: { step?: string; doneMeans?: string }): Promise<AskStep> {
+  return (await request<{ step: AskStep }>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/step`, { method: 'PUT', body: JSON.stringify(input) })).step;
 }
 
 export function unrouteAsk(mapId: string, askId: string): Promise<{ removed: boolean }> {

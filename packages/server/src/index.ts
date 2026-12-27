@@ -21,6 +21,7 @@ import { runSprintAutomation } from './sync/sprintAutomation.js';
 import { runBriefDrafts } from './services/briefDrafts.js';
 import { runScopeDrafts } from './services/scopeDrafts.js';
 import { runReviewDrafts } from './services/reviewDrafts.js';
+import { runStepDrafts } from './services/stepDrafts.js';
 import { runDocDriftSweep } from './services/docDrift.js';
 import { retryDocChangeMerges } from './services/askDocs.js';
 import { settleLandedEdits } from './services/docPrInbox.js';
@@ -697,6 +698,10 @@ async function main(): Promise<void> {
       const rv = await runReviewDrafts();
       if (rv.drafted > 0 || rv.errors.length > 0) console.log(`[brief-drafts] reviews=${rv.drafted} errors=${rv.errors.length}`);
       for (const err of rv.errors.slice(0, 5)) console.warn(`[brief-drafts] ${err}`);
+      // And the "Your step" / "Done means" lines a person's to-do misses (services/stepDrafts).
+      const st = await runStepDrafts();
+      if (st.drafted > 0 || st.unclear > 0 || st.errors.length > 0) console.log(`[brief-drafts] steps=${st.drafted} unclear=${st.unclear} errors=${st.errors.length}`);
+      for (const err of st.errors.slice(0, 5)) console.warn(`[brief-drafts] ${err}`);
     } catch (err) {
       console.error('[brief-drafts] tick caught unexpected error:', err);
     } finally {

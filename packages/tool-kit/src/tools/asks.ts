@@ -4,8 +4,8 @@
  * `leidang-asks-apply` writes it, and sum a round up.
  */
 import { z } from 'zod';
-import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isNotYetAsk, isReplacedAnswer, isVersionOnly, planAskWrites, REVIEW_SECTIONS, sortAsks, stepAskNodeId } from '@mindblown/core';
-import type { AskHelpItem, AskReview, AskRouteView, AskRow, StepFollowUp, StepWait } from '@mindblown/core';
+import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isNotYetAsk, isReplacedAnswer, isVersionOnly, planAskWrites, REVIEW_SECTIONS, sortAsks, stepAskNodeId, STEP_UNCLEAR, DONE_MEANS_MAX } from '@mindblown/core';
+import type { AskHelpItem, AskReview, AskRouteView, AskRow, AskStep, StepFollowUp, StepWait } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListOptions, AskListResult, ToolBackend } from '../backend.js';
 import { productIdSchema, productMaps } from './productScope.js';
@@ -58,6 +58,17 @@ function reviewLines(review: AskReview | undefined): string[] {
   return review.source === 'ai' ? ["  (drafted by AI from the description)", ...parts] : parts;
 }
 
+/** A person's step (core stepText.ts): its two lines, an AI draft marked. */
+function stepLines(step: AskStep | undefined): string[] {
+  if (!step) return [];
+  const by = (ai: boolean) => (ai ? ' (drafted by AI)' : '');
+  return [
+    `  Your step${by(step.draft.yourStep)}: ${step.yourStep ?? STEP_UNCLEAR}`,
+    `  Done means${by(step.draft.doneMeans)}: ${step.doneMeans ?? 'not written yet'}`,
+    ...(step.about ? [`  The ticket says: ${step.about.slice(0, 400)}`] : []),
+  ];
+}
+
 export function renderAskList(res: AskListResult, scopeLabel: string): string {
   const rows = sortAsks(res.items);
   const lines: string[] = [];
@@ -92,7 +103,8 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
     if (r.workerPending) bits.push('worker note pending');
     if (r.route) bits.push(routeLabel(r.route));
     lines.push(`- ${projectOf(r, names)}${ids(r)} ${title(r).slice(0, 80)} · ${bits.join(' · ')}`);
-    lines.push(`  Question (${a.question_author ?? '?'}): ${a.question.slice(0, 400)}`);
+    if (a.step) lines.push(...stepLines(a.step));
+    else lines.push(`  Question (${a.question_author ?? '?'}): ${a.question.slice(0, 400)}`);
     lines.push(...reviewLines(a.review));
     if (a.options.length > 0) lines.push(`  Options: ${optionsText(a.options, a.option_next)}`);
     // What a check found, as a suggestion: its text is untrusted, so no instruction sits next to it.
@@ -192,6 +204,9 @@ export const listAsksTool = defineTool({
     'A person\'s step whose predecessor ticket is not done yet is listed apart',
     'under "Not yet", with a "waiting for:" line naming that ticket — not in the',
     'counts and not to be put to the person until it is due.',
+    'A person\'s step prints "Your step" (the action) and "Done means" (when it is done)',
+    'instead of a question; "drafted by AI" = the ticket has no such line, the map\'s AI wrote it.',
+    'To write them on the ticket: answer_ask with next mine and doneMeans.',
     'A step tagged review (or parts-plan) is a review: the row carries Your idea /',
     'What we built / How it was tested, for the person to compare. After a',
     'correction it waits under "Not yet" ("correction in progress") and is asked again.',
@@ -242,7 +257,7 @@ export const answerAskTool = defineTool({
     'or free text = a decision — «Decision (by, date): …» in place of the next',
     'step and as a comment on the linked issue, then `next`: fleet (default —',
     'skip tags and blocked off, labels too, status todo), done, or mine (the',
-    'step stays a person\'s, the text its new next step).',
+    'step stays a person\'s, the text its new next step; add `doneMeans`).',
     'A review step (list_asks shows Your idea / What we built / How it was',
     'tested) takes "Confirm" — done, «Confirmed (by, date)» on the node — or',
     '"Correction: <what is wrong>" — a ticket under the step, tagged correction,',
@@ -269,10 +284,11 @@ export const answerAskTool = defineTool({
     noRequeue: z.boolean().optional().describe('Record the answer but keep the node status — a human step still precedes the fleet'),
     delegateTo: z.string().trim().min(1).max(100).optional().describe('For delegate: who takes it — a person on the map (name) or any name'),
     next: z.enum(['fleet', 'done', 'mine']).optional().describe('What happens to the ticket: fleet = back to the queue, done = close it, mine = it stays a person\'s. Collector asks and blocker questions: overrides the option\'s own mark (default: that mark, else fleet). Step rows: for a free-text decision (default fleet)'),
+    doneMeans: z.string().max(DONE_MEANS_MAX).optional().describe('Step rows with next mine and free text: when the new step is done, one short line ("Done means" on the to-do)'),
   },
-  handler: async (backend, { mapId, fleetId, askMapId, askId, action, decision, by, milestone, noRequeue, delegateTo, next }) => {
+  handler: async (backend, { mapId, fleetId, askMapId, askId, action, decision, by, milestone, noRequeue, delegateTo, next, doneMeans }) => {
     if (!mapId === !fleetId) throw new Error('Pass exactly one of mapId or fleetId');
-    const input = { action, decision, by, milestone, noRequeue, delegateTo, ...(next ? { next } : {}) };
+    const input = { action, decision, by, milestone, noRequeue, delegateTo, ...(next ? { next } : {}), ...(doneMeans ? { doneMeans } : {}) };
     const r = fleetId ? await backend.answerAskForFleet(fleetId, askId, input, askMapId) : await backend.answerAsk(mapId!, askId, input);
     if (r.alreadyResolved !== undefined) return `${askId}: already resolved: ${r.alreadyResolved}. Nothing was written.`;
     const lines: string[] = [];
@@ -441,7 +457,8 @@ export function renderHelpItems(items: AskHelpItem[]): string {
     const bits = [i.forMe ? 'asked of you' : `open to anyone${i.whoKnows ? ` — who knows: ${i.whoKnows}` : ''}`];
     if (i.urgent) bits.push('urgent');
     lines.push('', `- ${i.askId} ${i.title ?? ''} · ${bits.join(' · ')}`.replace(/\s+·/, ' ·'));
-    lines.push(`  Question (${i.askedBy ?? 'the team'}): ${i.question.slice(0, 400)}`);
+    if (i.step) lines.push(...stepLines(i.step));
+    else lines.push(`  Question (${i.askedBy ?? 'the team'}): ${i.question.slice(0, 400)}`);
     lines.push(...reviewLines(i.review));
     if (i.options.length > 0) lines.push(`  Options: ${i.options.join(' | ')}`);
     if (i.check) lines.push(...askCheckLines(i.check).map((l) => `  ${l}`));

@@ -184,7 +184,9 @@ import {
   reviewAnswer,
   confirmedLine,
   isStepOption,
+  stepLineText,
   type ReviewSections,
+  type StepDraft,
 } from '@mindblown/core';
 import type { AskAnswerInput, AskRow, AskWrite, ForeignStepPredecessor, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, StepFollowUp, Version } from '@mindblown/core';
 import { commentOnGitHubIssue } from '@mindblown/integrations';
@@ -207,6 +209,7 @@ import { syncNodeToGitHub } from '../routes/nodes.js';
 import { mapOwnerAnswerer } from './flagBlocker.js';
 import { briefRowState } from './briefDrafts.js';
 import { currentReviewDrafts } from './reviewDrafts.js';
+import { currentStepDrafts } from './stepDrafts.js';
 import { fileCorrection } from './reviewCorrection.js';
 import * as showcaseDb from '../db/showcase.js';
 import * as commentDb from '../db/comments.js';
@@ -270,6 +273,7 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
     // Another map's predecessors of this map's steps — read once, only when a step needs them.
     let foreign: Map<string, ForeignNode> | undefined;
     let reviewDrafts: Map<string, ReviewSections> | undefined;
+    let stepDrafts: Map<string, StepDraft> | undefined;
     for (const node of data.nodes) {
       if (isDone(node.status) || (node.childrenIds.length === 0 && (node.percentComplete ?? 0) >= 100)) continue;
       if (parked.has(node.id)) continue;
@@ -282,7 +286,9 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
           const waits = stepWaitingFor(node, byId, isDone, foreignStep(foreign));
           // What the AI drafted of a review's sections (Delegate 3/3); unread = the description as it is.
           if (isReviewStep(node)) reviewDrafts ??= await currentReviewDrafts(data.nodes.filter(isReviewStep)).catch(() => new Map<string, ReviewSections>());
-          out.push(openRow(buildStepAsk(node, mapId, waits, reviewDrafts?.get(node.id)), mapId, now, node.updatedAt));
+          // What it drafted of "Your step" / "Done means" (Questions 11).
+          stepDrafts ??= await currentStepDrafts(data.nodes.filter((n) => dispatchSkipTag(n) !== null)).catch(() => new Map<string, StepDraft>());
+          out.push(openRow(buildStepAsk(node, mapId, waits, reviewDrafts?.get(node.id), stepDrafts.get(node.id)), mapId, now, node.updatedAt));
         }
       }
       // A blocker with a kind reaches its person as a question — on a parent too.
@@ -538,7 +544,7 @@ function plannedFix(
   ask: AskRow['ask'],
   input: AskAnswerInput,
   decision: string,
-): { action: LintActionId; note: string | undefined; decided: boolean; text: string } | null {
+): { action: LintActionId; note: string | undefined; doneMeans?: string; decided: boolean; text: string } | null {
   const askId = ask.id;
   const lint = parseLintAskId(askId);
   if (lint) {
@@ -556,7 +562,8 @@ function plannedFix(
     const next = input.next ?? (input.noRequeue ? 'mine' : 'fleet');
     const action = stepAnswerAction(decision, next);
     const text = stepAnswerText(decision);
-    return { action, note: action === 'needs-human' && text ? text : undefined, decided: !!text && action !== 'needs-human', text };
+    const doneMeans = action === 'needs-human' && text && typeof input.doneMeans === 'string' ? stepLineText(input.doneMeans) : '';
+    return { action, note: action === 'needs-human' && text ? text : undefined, ...(doneMeans ? { doneMeans } : {}), decided: !!text && action !== 'needs-human', text };
   }
   let action: LintActionId = blockerAnswerAction(decision);
   if (action === 'fleet-fix') action = blockerFleetAction(ask);
@@ -764,13 +771,13 @@ export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput
   } else if (input.action === 'answered') {
     const decision = (input.decision ?? '').trim();
     // Confirm carries its own line; it is no decision for the issue.
-    const { action, note, decided, text } = review ? { action: 'mark-done' as const, note: undefined, decided: false, text: '' } : plannedFix(row.ask, input, decision)!;
+    const { action, note, doneMeans, decided, text } = review ? { action: 'mark-done' as const, note: undefined, doneMeans: undefined, decided: false, text: '' } : plannedFix(row.ask, input, decision)!;
     const line = review ? confirmedLine(by, date, review.note) : decisionLine(by, text || decision, date);
     const w: AskWrite = { kind: 'mb-put', target: nodeId.slice(0, 8), detail: `${action} — ${line}`, done: false };
     writes.push(w);
     const heldTags = stepAskNodeId(key.askId) ? ((await nodeDb.getNode(nodeId).catch(() => null))?.tags ?? []) : [];
     try {
-      const out = await applyLintFix(key.mapId, nodeId, action, userId, decided || review ? { note, decision: line } : { note });
+      const out = await applyLintFix(key.mapId, nodeId, action, userId, decided || review ? { note, decision: line } : { note, doneMeans });
       node = out.node;
       changedFields = out.changedFields;
       w.done = true;

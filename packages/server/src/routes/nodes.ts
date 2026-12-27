@@ -1125,6 +1125,10 @@ export function parseFlagBlockerBody(body: unknown): FlagBlockerInput | { error:
     if (typeof b.recheckDays !== 'number' || !Number.isFinite(b.recheckDays) || b.recheckDays < 0) return { error: 'recheckDays must be a number ≥ 0' };
     out.recheckDays = b.recheckDays;
   }
+  if (b.doneMeans != null) {
+    if (typeof b.doneMeans !== 'string') return { error: 'doneMeans must be a string' };
+    out.doneMeans = b.doneMeans;
+  }
   if (b.waitsOn != null) {
     if (typeof b.waitsOn !== 'string') return { error: 'waitsOn must be a string' };
     out.waitsOn = b.waitsOn;

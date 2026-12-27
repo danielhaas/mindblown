@@ -14,6 +14,7 @@
 import type { AskCheck } from './askCheck.js';
 import type { Ask } from './asks.js';
 import type { AskReview } from './review.js';
+import type { AskStep } from './stepText.js';
 
 /** How a routed ask shows on the card and in the wiki. */
 export interface AskRouteView {
@@ -152,6 +153,8 @@ export interface AskHelpItem {
   check?: AskCheck | null;
   /** A step that reviews what was built (review.ts). */
   review?: AskReview;
+  /** A person's step: its two lines (stepText.ts). */
+  step?: AskStep;
   context: {
     /** The ticket on the forge, when it has one. */
     ticketUrl: string | null;

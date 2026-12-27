@@ -51,6 +51,13 @@ async function serve(page: Page, asks: AskRow[] = ASKS, who = { me: KIM }, prs: 
       if (/^Correction: /.test(body.decision ?? '')) open = [...open, { ...row, ask: { ...row.ask, waitingFor: [{ nodeId: 'fix', title: body.decision, mapId: null, correction: true }] } }];
       return json({ ask: { ...row, status: 'answered', writes: [] }, plan: {}, ok: true, node: null });
     }
+    const stepped = path.match(new RegExp(`^${M}/asks/([\\w-]+)/step$`));
+    if (stepped) {
+      const body = route.request().postDataJSON() as { step: string; doneMeans: string };
+      const step = { yourStep: body.step, doneMeans: body.doneMeans, draft: { yourStep: false, doneMeans: false }, about: null };
+      open = open.map((r) => (r.ask.id === stepped[1] ? { ...r, ask: { ...r.ask, step } } : r));
+      return json({ step });
+    }
     const routed = path.match(new RegExp(`^${M}/asks/([\\w-]+)/route$`));
     if (routed) {
       const to = route.request().method() === 'PUT' ? [KIM, SAM].find((p) => p.id === route.request().postDataJSON().userId)! : null;
@@ -293,6 +300,41 @@ for (const s of [
       await row.getByRole('button', { name: 'Confirm' }).click();
       await expect(row).toHaveCount(0);
       expect([...answers, ...later].map((a) => (a.body as { decision: string }).decision)).toEqual(['Correction: It should fade over thirty minutes.', 'Confirm']);
+    });
+
+    test('a to-do says Your step and Done means; the AI draft is corrected in place, on the deck and My page (Questions 11)', async ({ page }) => {
+      const row = (id: string, title: string, step: AskRow['ask']['step']): AskRow => ({ ...ASKS[4], ask: { ...ASKS[4].ask, id: `step-${id}`, title, step, answerer: 'Kim', unblocks: { ...ASK.ask.unblocks, node_id: id } } });
+      const none = { yourStep: false, doneMeans: false };
+      await serve(page, [
+        row('a', 'Permission live test', { yourStep: "Open the desktop app, trigger a permission prompt, answer 'always', restart, check it is remembered.", doneMeans: 'The second start does not ask again.', draft: { yourStep: true, doneMeans: true }, about: null }),
+        row('b', 'Stage check', { yourStep: null, doneMeans: null, draft: none, about: 'Stage 1a, built as described.' }),
+      ]);
+      const overflow = () => page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth);
+      const shot = async (name: string) => {
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${s.name}-${name}.png`, fullPage: true });
+      };
+      await page.goto(`/e2e/harness.html?shell=${s.shell}&questions=${MAP_ID}`);
+      const [first, second] = [page.getByTestId('todo-row').nth(0), page.getByTestId('todo-row').nth(1)];
+      await expect(first.getByTestId('your-step')).toContainText('Open the desktop app');
+      await expect(first.getByTestId('done-means')).toContainText('does not ask again');
+      await expect(first.getByTestId('step-draft')).toHaveText('drafted by AI');
+      await expect(second.getByTestId('your-step')).toContainText('Unclear what is left');
+      expect(await overflow()).toBe(0);
+      await shot('step-lines');
+      await first.getByRole('button', { name: 'Edit your step' }).click();
+      await first.getByLabel('Your step').fill('Restart the app twice.');
+      const [box, field] = [(await first.boundingBox())!, (await first.getByLabel('Your step').boundingBox())!];
+      expect(field.x + field.width).toBeLessThanOrEqual(box.x + box.width);
+      await shot('step-edit');
+      await first.getByRole('button', { name: 'Save' }).click();
+      await expect(first.getByTestId('your-step')).toContainText('Restart the app twice.');
+      await expect(first.getByTestId('step-draft')).toHaveCount(0);
+
+      await page.goto(`/e2e/harness.html?shell=app&map=${MAP_ID}&view=me`);
+      await page.getByRole('button', { name: 'Answer', exact: true }).click();
+      await expect(page.getByTestId('waiting-ask').first().getByTestId('your-step')).toContainText('Restart the app twice.');
+      await expect(page.getByTestId('waiting-ask').first().getByTestId('done-means')).toBeVisible();
+      await shot('step-my-page');
     });
 
     test('a step waiting for an open ticket is "Not yet", outside the counts; back in the list once that ticket is done (Delegate 2/3)', async ({ page }) => {

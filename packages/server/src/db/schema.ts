@@ -1087,6 +1087,20 @@ export const reviewDrafts = pgTable('review_drafts', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+// ── AI drafts of a to-do's two lines ────────────────────────────────
+// One row per person's step the draft job read (services/stepDrafts.ts),
+// keyed by a hash of its description. Both lines null = the AI could not
+// tell what is left. `status_only`: its "Next step" line is no action.
+export const stepDrafts = pgTable('step_drafts', {
+  nodeId: uuid('node_id').primaryKey().references(() => nodes.id, { onDelete: 'cascade' }),
+  textHash: text('text_hash').notNull(),
+  statusOnly: boolean('status_only').notNull().default(false),
+  step: text('step'),
+  doneMeans: text('done_means'),
+  provider: text('provider'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ── The reporter's check ────────────────────────────────────────────
 // One row per ticket an outside reporter filed and a person approved: after
 // the merge and the next deploy the reporter is asked on the issue to check

@@ -20,6 +20,7 @@ import {
   isWorkerNote,
   parkedHolders,
   parseOptionNext,
+  stepLineText,
   unkindedDue,
   waitedOnNode,
   type BlockerInfo,
@@ -58,6 +59,8 @@ export interface FlagBlockerInput {
   options?: string[];
   /** question: what choosing an option does to the ticket, by option text — default back to the fleet. */
   optionNext?: Record<string, StepFollowUp>;
+  /** person-step: when the step is done — its "Done means" line. */
+  doneMeans?: string;
   /** external: days until it is asked again (default 7). */
   recheckDays?: number;
   /** waits-on: the ticket — a node id, or "#12" / "owner/repo#12" of its issue or PR. Default: the one the reason names. */
@@ -197,7 +200,7 @@ export async function flagBlocker(mapId: string, nodeId: string, input: FlagBloc
 
   if (kind === 'person-step') {
     // The step is the new text; an earlier blocker text would be put on top as a second step.
-    const out = await applyLintFix(mapId, nodeId, 'needs-human', userId, { note: reason });
+    const out = await applyLintFix(mapId, nodeId, 'needs-human', userId, { note: reason, doneMeans: stepLineText(input.doneMeans ?? '') });
     return { node: out.node, kind, changedFields: out.changedFields, ...held };
   }
 

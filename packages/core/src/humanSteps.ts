@@ -13,7 +13,7 @@
  */
 import { answerFollowUp, questionParts, splitOptionAnswer, type Ask, type QuestionParts, type StepFollowUp, type StepWait } from './asks.js';
 import { dispatchSkipTag, fleetFixAction, holdTagPerson, WORKER_WAIT_NOTE } from './dispatch.js';
-import { proseMirrorToPlainText } from './richtext.js';
+import { buildAskStep, STEP_UNCLEAR, type StepDraft } from './stepText.js';
 import { isForgeLink, type ExternalLink } from './types.js';
 import { stalledAnswerAction, stalledAnswerNote, stalledAskNodeId } from './stalled.js';
 import { DEPLOY_PROBE_NONE, deployProbeAskMapId, deployProbeFromAnswer } from './deployProbe.js';
@@ -133,36 +133,6 @@ export function isDerivedAsk(a: Pick<Ask, 'id'>): boolean {
  */
 export function isPersonStepAsk(a: Pick<Ask, 'id'>): boolean {
   return stepAskNodeId(a.id) !== null;
-}
-
-/** The step a needs-human node carries: "Next step (a person): …" at the top of its description. */
-export function nextStepOf(description: unknown): string | null {
-  const text = typeof description === 'string' ? description : description ? proseMirrorToPlainText(description) : '';
-  const m = /Next step \(a person\):\s*([^\n*]+)/.exec(text ?? '');
-  return m ? m[1].trim() : null;
-}
-
-const SUMMARY_MAX = 1000;
-
-/**
- * What the step row says when no "Next step (a person):" line is there: the
- * description's first paragraph, headings skipped. Most needs-human nodes
- * (audit findings, ops tickets) say what is left in it, and the bare
- * "Tagged needs-human" sent the reader into the node for every row.
- */
-export function stepSummaryOf(description: unknown): string | null {
-  const text = typeof description === 'string' ? description : description ? proseMirrorToPlainText(description) : '';
-  for (const para of (text ?? '').split(/\n\s*\n/)) {
-    const body = para
-      .split('\n')
-      .filter((l) => !/^\s*#/.test(l))
-      .join(' ')
-      .replace(/\*\*/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (body) return body.length > SUMMARY_MAX ? `${body.slice(0, SUMMARY_MAX - 1).trimEnd()}…` : body;
-  }
-  return null;
 }
 
 /** A step split for reading — `ordered` false when the items are separate points, not a sequence. */
@@ -303,18 +273,44 @@ export function isNotYetAsk(a: Pick<Ask, 'waitingFor'>): boolean {
   return (a.waitingFor?.length ?? 0) > 0;
 }
 
+interface StepNode {
+  id: string;
+  text: string;
+  tags: string[];
+  description?: unknown;
+  priority?: string | null;
+  externalLinks?: ExternalLink[];
+  percentComplete?: number | null;
+}
+
+/** A drafted step in the row's one-line text (Slack, mails): marked there too. */
+export const STEP_DRAFT_PREFIX = 'Next step (AI draft): ';
+
 export function buildStepAsk(
-  node: { id: string; text: string; tags: string[]; description?: unknown; priority?: string | null; externalLinks?: ExternalLink[]; percentComplete?: number | null },
+  node: StepNode,
   mapId: string,
   waitingFor: StepWait[] = [],
   /** The AI's draft of a review's sections (server reviewDrafts). */
   reviewDraft: ReviewSections | null = null,
+  /** The AI's draft of the step's two lines (server stepDrafts). */
+  stepDraft: StepDraft | null = null,
 ): Ask {
+  const review = isReviewStep(node);
+  const step = buildAskStep(node.description, stepDraft);
+  return {
+    ...personAsk(node, mapId),
+    question: step.yourStep ? `${step.draft.yourStep ? STEP_DRAFT_PREFIX : 'Next step: '}${step.yourStep}` : (step.about ?? STEP_UNCLEAR),
+    ...(review ? { options: [...REVIEW_ASK_OPTIONS] } : {}),
+    ...(waitingFor.length > 0 ? { waitingFor } : {}),
+    step,
+    ...(review ? { review: buildAskReview(node.description, reviewDraft) } : {}),
+  };
+}
+
+/** What every row about a node a person has to act on carries; the caller sets the question. */
+function personAsk(node: StepNode, mapId: string): Ask {
   const issue = (node.externalLinks ?? []).find((l) => isForgeLink(l) && !l.isPullRequest);
   const tag = dispatchSkipTag(node) ?? 'needs-human';
-  const step = nextStepOf(node.description);
-  const summary = step ? null : stepSummaryOf(node.description);
-  const review = isReviewStep(node);
   return {
     id: stepAskId(node.id),
     map_id: mapId,
@@ -323,13 +319,9 @@ export function buildStepAsk(
     title: node.text,
     url: issue?.url ?? null,
     sources: ['mindblown-step'],
-    question: step
-      ? `Next step: ${step}`
-      : summary
-        ? summary
-        : `Tagged ${tag} — the fleet leaves it to a person. Open the node for what is left.`,
+    question: '',
     question_author: 'MindBlown',
-    options: review ? [...REVIEW_ASK_OPTIONS] : [...STEP_ASK_OPTIONS],
+    options: [...STEP_ASK_OPTIONS],
     // `needs-<name>` holds the ticket for that person (needs-dan → Dan).
     answerer: holdTagPerson(tag) ?? 'Dan',
     hint: 'ops-task',
@@ -347,8 +339,6 @@ export function buildStepAsk(
       pr_state: null,
     },
     moot: false,
-    ...(waitingFor.length > 0 ? { waitingFor } : {}),
-    ...(review ? { review: buildAskReview(node.description, reviewDraft) } : {}),
   };
 }
 
@@ -364,7 +354,7 @@ export function buildBlockerAsk(
   const prNum = /\bPR #(\d+)/.exec(node.blockedReason ?? '')?.[1];
   const prRef = pr?.url ?? (prNum ? `#${prNum}` : null);
   return {
-    ...buildStepAsk({ ...node, tags: [], description: null }, mapId),
+    ...personAsk({ ...node, tags: [] }, mapId),
     id: blockerAskId(node.id),
     url: issue?.url ?? pr?.url ?? null,
     sources: ['mindblown-blocker'],
@@ -508,7 +498,7 @@ export function buildBriefAsk(
   mapId: string,
   aiQuestion?: string | null,
 ): Ask {
-  const step = buildStepAsk({ ...node, tags: [], description: null }, mapId);
+  const step = personAsk({ ...node, tags: [] }, mapId);
   return {
     ...step,
     id: briefAskId(node.id),

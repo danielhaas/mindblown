@@ -18,6 +18,9 @@
  *                                             answer it. Ends in a `proposal` the card sends to …/answer on the person's
  *                                             confirm — this route never answers (services/askDiscuss.ts)
  *
+ *   PUT  /api/maps/:id/asks/:askId/step     — { step?, doneMeans? }: correct a to-do's two lines (Questions 11); they become the
+ *                                             node's "Next step (a person): …" / "Done means: …"; whoever may answer it
+ *
  *   PUT  /api/fleets/:id/asks               — a fleet-wide collector's push (items carry map_id)
  *   GET  /api/fleets/:id/asks               — the fleet's inbox, every map the reader can view (?productId= — only that product's maps, Products 3/7)
  *   POST /api/fleets/:id/asks/:askId/answer — ?mapId= picks the map when two share an ask id
@@ -46,6 +49,7 @@ import { alreadyResolvedAnswer, answerAsk, AskAlreadyResolvedError, AskNotFoundE
 import { fleetCheckBlockers, fleetInbox, mapInbox, resolveFleetAnswer } from '../services/asksInbox.js';
 import { clearAskCheck, mapCheckKey, recommendAsk, resolveFleetCheck } from '../services/recommendAsk.js';
 import { parseDiscussTurns, prepareDiscussion, streamDiscussion } from '../services/askDiscuss.js';
+import { saveStepText, type StepTextInput } from '../services/stepText.js';
 import { authorizeTickPush } from '../services/fleetTelemetry.js';
 import { syncNodeToGitHub } from './nodes.js';
 import { broadcast } from '../ws.js';
@@ -274,6 +278,19 @@ export async function asksRoutes(app: FastifyInstance): Promise<void> {
     const prepared = await prepareDiscussion(req.userId, req.params.id, req.params.askId);
     if ('status' in prepared) return fail(reply, prepared.status, prepared.code, prepared.message);
     await streamDiscussion(reply, req.userId, prepared, turns);
+  });
+
+  app.put<{ Params: { id: string; askId: string }; Body: StepTextInput }>('/api/maps/:id/asks/:askId/step', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const access = await answerAccess(req.userId, req.params.id, req.params.askId, 'answered');
+    if ('status' in access) return fail(reply, access.status, access.code, access.message);
+    try {
+      return reply.send({ step: await saveStepText(req.params.id, req.params.askId, req.body ?? {}, req.userId) });
+    } catch (err) {
+      if (err instanceof AskNotFoundError) return fail(reply, 404, 'ASK_NOT_FOUND', err.message);
+      if (err instanceof AskValidationError) return fail(reply, 400, 'VALIDATION_ERROR', err.message);
+      throw err;
+    }
   });
 
   app.post<{ Params: { id: string }; Body: { askIds?: unknown } }>('/api/maps/:id/asks/worker-ack', async (req, reply) => {

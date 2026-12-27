@@ -20,15 +20,14 @@ import {
   isDerivedAsk,
   isPersonStepAsk,
   isStepOption,
-  nextStepOf,
   stepAnswerAction,
   stepAskNodeId,
   stepParts,
-  stepSummaryOf,
   stepNotYetDue,
   stepWaitingFor,
   isNotYetAsk,
 } from '../humanSteps.js';
+import { nextStepOf, stepSummaryOf } from '../stepText.js';
 import { dispatchHold, dispatchSkipTag, holdTagPerson } from '../dispatch.js';
 import { countAsks, splitOptionAnswer } from '../asks.js';
 
@@ -163,7 +162,7 @@ describe('a person\'s steps', () => {
       question: 'Next step: check on a real phone',
       unblocks: { node_id: 'n1', node_status: 'needs-human · 40 %' },
     });
-    expect(buildStepAsk({ id: 'n2', text: 'x', tags: ['kira-skip'] }, 'm').question).toBe('Tagged kira-skip — the fleet leaves it to a person. Open the node for what is left.');
+    expect(buildStepAsk({ id: 'n2', text: 'x', tags: ['kira-skip'] }, 'm').question).toBe('Unclear what is left — Discuss or open the ticket');
     expect(stepAskNodeId('step-n1')).toBe('n1');
     expect(stepAskNodeId('#12')).toBeNull();
   });

@@ -535,10 +535,9 @@ export {
   stepAskId,
   stepAskNodeId,
   isDerivedAsk,
-  nextStepOf,
-  stepSummaryOf,
   stepParts,
   buildStepAsk,
+  STEP_DRAFT_PREFIX,
   stepAnswerAction,
   isStepOption,
   stepAnswerText,
@@ -580,6 +579,23 @@ export {
   isNotYetAsk,
 } from './humanSteps.js';
 export type { ForeignStepPredecessor } from './humanSteps.js';
+// The two lines of a person's to-do: "Your step", "Done means"
+export {
+  nextStepOf,
+  doneMeansOf,
+  stepSummaryOf,
+  isActionStep,
+  needsStepDraft,
+  buildAskStep,
+  setStepLines,
+  stepLineText,
+  nextStepLine,
+  doneMeansLine,
+  STEP_UNCLEAR,
+  STEP_TEXT_MAX,
+  DONE_MEANS_MAX,
+} from './stepText.js';
+export type { AskStep, StepDraft } from './stepText.js';
 export {
   REVIEW_TAGS,
   REVIEW_CORRECTION_TAG,

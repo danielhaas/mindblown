@@ -24,6 +24,7 @@ import {
   stepAskNodeId,
 } from './humanSteps.js';
 import type { BlockerAnswer } from './humanSteps.js';
+import { STEP_UNCLEAR, stepLineText } from './stepText.js';
 import { REVIEW_ASK_OPTIONS, correctionDecision, reviewAnswer } from './review.js';
 
 /** The read-only MindBlown tools of a Discuss chat — it never writes through them. */
@@ -121,7 +122,7 @@ function stepProposal(decision: string, next: unknown): { text: string; next: St
   if (action === 'needs-human') {
     if (next === 'done' || next === 'fleet') return { refused: `free text is the person's new next step and stays theirs: leave next out — or propose "${next === 'done' ? done : fleet}", with the text after " — "` };
     // The row reads the step from one line, up to a "*" (nextStepOf), after its own "Next step" label.
-    const text = oneLine(decision.replace(/\*\*/g, '')).replace(/^next step(?: \(a person\))?:\s*/i, '');
+    const text = stepLineText(decision);
     return text ? { text, next: 'mine' } : { refused: 'decision is empty: say what the next step is' };
   }
   const option = action === 'mark-done' ? done : fleet;
@@ -233,6 +234,11 @@ export function discussSeed(row: AskRow, ctx: { mapId: string; mapName: string; 
   if (a.title) lines.push(`Title: ${a.title}`);
   lines.push(`Asked by: ${a.question_author ?? 'the fleet'} · to: ${a.answerer} · kind: ${a.hint}${a.priority ? ` · ${a.priority}` : ''}`);
   lines.push('Question:', a.question.slice(0, 4000));
+  if (a.step) {
+    const by = (ai: boolean) => (ai ? ' (drafted by AI — may be wrong)' : '');
+    lines.push(`Your step${by(a.step.draft.yourStep)}: ${a.step.yourStep ?? STEP_UNCLEAR}`);
+    lines.push(`Done means${by(a.step.draft.doneMeans)}: ${a.step.doneMeans ?? 'not written yet'}`);
+  }
   if (a.options.length > 0) lines.push(`Options: ${a.options.join(' | ')}`);
   if (row.check) lines.push('Last check:', ...askCheckLines(row.check).map((l) => `  ${l}`));
   else lines.push('Last check: none yet.');
@@ -266,7 +272,7 @@ const STEP_INTRO = `You help one person with one of their own to-dos: a step of 
 const STEP_PROPOSE_RULE = `When you and the person agree, call ${DISCUSS_PROPOSE_TOOL} once with one of these:
    - decision "${STEP_ASK_OPTIONS[0]}": nothing is left — it closes the ticket. Also when the to-do is no longer needed.
    - decision "${STEP_ASK_OPTIONS[1]}": it needs no person — the ticket goes to the fleet. Only when an agent with the repo can do all of it: no device, login, purchase or judgement of the person's.
-   - free text: the new next step, one line that says what is left. It replaces the step on the list and the ticket stays the person's.
+   - free text: the new next step, one line that says what is left. It replaces "Your step" on the list and the ticket stays the person's.
    - action later: put it off.
    A note after ${STEP_ASK_OPTIONS.map((o) => `"${o} — "`).join(' or ')} is fine. Leave next out; action obsolete is refused here.`;
 

@@ -17,6 +17,7 @@ import type { AskRouteView } from './askRouting.js';
 import type { AskCheck } from './askCheck.js';
 import type { AskRecheck } from './askDiscuss.js';
 import type { AskReview } from './review.js';
+import type { AskStep } from './stepText.js';
 import type { Node, StatusDef } from './types.js';
 
 export const ASK_ANSWERERS = ['Dan', 'Rita', 'Susi', 'Dana', 'Thomas', 'Kunde'] as const;
@@ -105,6 +106,8 @@ export interface Ask {
   waitingFor?: StepWait[];
   /** A step that reviews what was built (Delegate 3/3, review.ts): what its card shows. */
   review?: AskReview;
+  /** A person's step (Questions 11, stepText.ts): its "Your step" and "Done means" lines. */
+  step?: AskStep;
 }
 
 /** An open predecessor of a step (Ask.waitingFor). `mapId` set = another map's ticket; `title` null = a map the reader cannot view. */
@@ -147,6 +150,8 @@ export interface AskAnswerInput {
    * overrides noRequeue and the chosen option's own `option_next`.
    */
   next?: StepFollowUp;
+  /** With an answer that leaves the step a person's: the new step's "Done means" line. */
+  doneMeans?: string;
   /**
    * Set by MindBlown only, on an `obsolete` answer: the newer question
    * (its ask id) that replaced this one (core askObsolete.ts).
@@ -403,21 +408,24 @@ function pmParagraph(text: string, bold: boolean): unknown {
  * ProseMirror doc (older rich-text nodes); the apply script only knew the
  * string case and would have corrupted a doc.
  */
-export function prependDecision(description: unknown, line: string): unknown {
-  if (description == null || description === '') return `**${line}**`;
-  if (typeof description === 'string') return `**${line}**\n\n${description}`.trimEnd();
+export function prependDecision(description: unknown, line: string, bold = true): unknown {
+  const text = bold ? `**${line}**` : line;
+  if (description == null || description === '') return text;
+  if (typeof description === 'string') return `${text}\n\n${description}`.trimEnd();
   if (typeof description === 'object') {
     const doc = description as { type?: string; content?: unknown[] };
     if (doc.type === 'doc' && Array.isArray(doc.content)) {
-      return { ...doc, content: [pmParagraph(line, true), ...doc.content] };
+      return { ...doc, content: [pmParagraph(line, bold), ...doc.content] };
     }
   }
-  return `**${line}**`;
+  return text;
 }
 
 const NEXT_STEP_LINE = /^\*\*Next step \(a person\):[^\n]*\*\*[ \t]*(?:\n[ \t]*)*/;
+/** With its "Done means" line (stepText.ts), which goes with the step. */
+const STEP_LINE = /^\*\*(?:Next step \(a person\)|Done means):[^\n]*\*\*[ \t]*(?:\n[ \t]*)*/;
 
-function pmText(node: unknown): string {
+export function pmText(node: unknown): string {
   const n = node as { text?: unknown; content?: unknown[] };
   return typeof n?.text === 'string' ? n.text : Array.isArray(n?.content) ? n.content.map(pmText).join('') : '';
 }
@@ -430,14 +438,16 @@ function pmText(node: unknown): string {
 export function replaceNextStep(description: unknown, line: string): unknown {
   if (typeof description === 'string') {
     let rest = description;
-    while (NEXT_STEP_LINE.test(rest)) rest = rest.replace(NEXT_STEP_LINE, '');
+    if (NEXT_STEP_LINE.test(rest)) while (STEP_LINE.test(rest)) rest = rest.replace(STEP_LINE, '');
     return prependDecision(rest, line);
   }
   if (description && typeof description === 'object') {
     const doc = description as { type?: string; content?: unknown[] };
     if (doc.type === 'doc' && Array.isArray(doc.content)) {
       let i = 0;
-      while (i < doc.content.length && /^\s*Next step \(a person\):/.test(pmText(doc.content[i]))) i++;
+      if (/^\s*Next step \(a person\):/.test(pmText(doc.content[0]))) {
+        while (i < doc.content.length && /^\s*(?:Next step \(a person\)|Done means):/.test(pmText(doc.content[i]))) i++;
+      }
       return prependDecision({ ...doc, content: doc.content.slice(i) }, line);
     }
   }
