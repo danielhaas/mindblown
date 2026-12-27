@@ -641,6 +641,9 @@ export type { PendingApproval, PendingApprovalList, ApproveInput, RejectInput, A
 // A person merges a fleet PR through MindBlown (pr_summary / merge_pr / prs_waiting)
 export { PR_SUMMARY_FILES, WAITS_ON_PERSON, waitsOnPerson, ciResult, snapshotCi, waitLabel, NO_CI_GRACE_MS, mergeRefusal, approvalRefusal, noteRefusal, MERGE_APPROVAL_TTL_MS, BASE_MOVED_NOTE } from './prMerge.js';
 export type { NoteHoldInput } from './prMerge.js';
+// Discuss on a PR (Questions 10)
+export { PR_DISCUSS_DECISIONS, PR_DISCUSS_OPENING, parsePrDiscussProposal, prDiscussSeed, prDiscussSystemPrompt } from './prDiscuss.js';
+export type { PrDiscussDecision, PrDiscussProposal } from './prDiscuss.js';
 // A PR on hold for a note to the agent; a merge the note came too late for
 export {
   NOTE_HOLD_WAIT,

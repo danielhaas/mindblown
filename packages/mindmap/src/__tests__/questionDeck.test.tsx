@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { AskCheck, AskRow } from '@mindblown/core';
+import type { AskCheck, AskRow, MergeReview, PrSummary, PrWaiting } from '@mindblown/core';
 
 vi.mock('../api.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api.js')>()),
@@ -19,11 +19,16 @@ vi.mock('../api.js', async (importOriginal) => ({
   fetchMapMembers: vi.fn(),
   routeAsk: vi.fn(),
   unrouteAsk: vi.fn(),
+  fetchPrsWaiting: vi.fn(),
+  fetchPrSummary: vi.fn(),
+  fetchMergeReview: vi.fn(),
+  mergePr: vi.fn(),
+  discussPr: vi.fn(),
 }));
 
 import * as api from '../api.js';
 import { QuestionsBadge, QuestionsPage } from '../QuestionDeck.js';
-import { isQuestion, questionsHref, questionsPageScope } from '../questions.js';
+import { isQuestion, loadQuestions, questionsHref, questionsPageScope } from '../questions.js';
 import { useMindmapStore } from '../store.js';
 import { withoutGaps } from '../AskDiscuss.js';
 import { ASK, MAP_ID } from './needsYouFixtures.js';
@@ -64,6 +69,7 @@ beforeEach(() => {
   m.fetchMyMapAccess.mockResolvedValue(access('edit'));
   m.answerAsk.mockResolvedValue(answered(ask('a')));
   m.answerFleetAsk.mockResolvedValue(answered(ask('a')));
+  m.fetchPrsWaiting.mockResolvedValue({ items: [], now: ASK.pushedAt });
 });
 afterEach(cleanup);
 
@@ -227,7 +233,7 @@ describe('questions and to-dos (Questions 8)', () => {
     m.fetchAsks.mockResolvedValue(inbox([step('a'), step('b')]));
     render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
     expect((await screen.findByTestId('questions-done')).textContent).toContain('2 to-dos still waiting for you below');
-    expect(screen.getByTestId('question-summary').textContent).toBe('0 questions · 2 to-dos below');
+    expect(screen.getByTestId('question-summary').textContent).toBe('2 to-dos below');
     const button = (i: number, name: string) => [...screen.getAllByTestId('todo-row')[i].querySelectorAll('button')].find((b) => b.textContent === name)!;
     m.answerAsk.mockRejectedValueOnce(new Error('offline'));
     await waitFor(() => expect(button(0, 'Done').disabled).toBe(false));
@@ -382,7 +388,7 @@ describe('Hand to… (Delegate 1/3)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hand it to Vera Viewer' }));
     await waitFor(() => expect(rows()).toEqual(['Step b', 'Step c']));
     expect(m.routeAsk.mock.calls).toEqual([[MAP_ID, 'step-a', { userId: 'v1' }]]);
-    expect(screen.getByTestId('question-summary').textContent).toBe('0 questions · 2 to-dos below');
+    expect(screen.getByTestId('question-summary').textContent).toBe('2 to-dos below');
     expect(screen.getByTestId('todos-waiting').textContent).toContain('Waiting on others (1)');
     expect((screen.getByTestId('todos-waiting') as HTMLDetailsElement).open).toBe(false);
 
@@ -532,6 +538,178 @@ describe('Discuss (Questions 6)', () => {
         { role: 'user', content: 'b' },
       ]),
     ).toEqual([{ role: 'user', content: 'a\n\nb' }]);
+  });
+});
+
+describe('To merge (Questions 10)', () => {
+  const HEAD = 'abc1234def5678';
+  const pr = (extra: Partial<PrWaiting> = {}): PrWaiting => ({
+    mapId: MAP_ID,
+    mapName: 'Bike shop',
+    nodeId: 'n-pr',
+    ticket: 'Add the CSV export',
+    repo: 'o/r',
+    number: 12,
+    url: 'https://github.com/o/r/pull/12',
+    title: 'CSV export for the orders page',
+    ci: 'success',
+    waits: 'Needs a human merge',
+    risk: { tier: 'high', reasons: ['touches the database schema'], headSha: HEAD },
+    approval: null,
+    hold: null,
+    since: new Date(Date.now() - 3 * 3_600_000 - 1000).toISOString(),
+    canMerge: true,
+    ...extra,
+  });
+  const summary = (extra: Partial<PrSummary> = {}): PrSummary =>
+    ({ mapId: MAP_ID, nodeId: 'n-pr', ticket: 'Add the CSV export', repo: 'o/r', number: 12, url: 'https://github.com/o/r/pull/12', title: 'CSV export for the orders page', headSha: HEAD, ci: 'success', risk: null, approval: null, hold: null, ...extra }) as PrSummary;
+  const review = { tier: 'high', reasons: ['touches the database schema'], summary: 'Adds a column; the old rows get null.', headSha: HEAD } as MergeReview;
+  const row = () => screen.findByTestId('pr-row');
+  async function* events(list: api.PrDiscussEvent[]) {
+    for (const e of list) yield e;
+  }
+
+  beforeEach(() => {
+    m.fetchPrsWaiting.mockResolvedValue({ items: [pr()], now: ASK.pushedAt });
+    m.fetchPrSummary.mockResolvedValue(summary());
+    m.fetchMergeReview.mockResolvedValue(review);
+  });
+
+  it('reads the PRs of the page\'s scope with the questions', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([]));
+    m.listFleets.mockResolvedValue([{ id: 'f1' }] as never);
+    for (const scope of [{ mapId: MAP_ID }, { fleetId: 'f1' }, null]) {
+      const q = await loadQuestions(scope, 'u1');
+      expect(m.fetchPrsWaiting).toHaveBeenLastCalledWith(scope);
+      expect(q.prs.map((p) => p.number)).toEqual([12]);
+      expect(q.prsFailed).toBe(false);
+    }
+    // The header count does not read them.
+    m.fetchPrsWaiting.mockClear();
+    expect((await loadQuestions(null, 'u1', { prs: false })).prs).toEqual([]);
+    expect(m.fetchPrsWaiting).not.toHaveBeenCalled();
+  });
+
+  it('a PR read that fails hides nothing else, and says so', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a')]));
+    m.fetchPrsWaiting.mockRejectedValue(new Error('forge down'));
+    const q = await loadQuestions({ mapId: MAP_ID }, 'u1');
+    expect(q.open).toHaveLength(1);
+    expect(q).toMatchObject({ prs: [], prsFailed: true });
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    await card();
+    expect(screen.getByText(/PRs could not be read/)).toBeTruthy();
+    expect(screen.queryByTestId('prs-to-merge')).toBeNull();
+  });
+
+  it('on top: title, map, number, why it waits, CI, risk with reasons and summary, how long; the summary line counts it', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('a'), step('s')]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    const r = await row();
+    await waitFor(() => expect(r.textContent).toContain('Adds a column; the old rows get null.'));
+    for (const t of ['CSV export for the orders page', 'Bike shop · #12 · head abc1234 · waiting 3 h', 'Needs a human merge', 'CI green', 'Risk: high', 'Why high (1)', 'touches the database schema']) expect(r.textContent).toContain(t);
+    expect(screen.getByTestId('prs-to-merge').querySelector('h2')!.textContent).toBe('To merge (1)');
+    expect(screen.getByTestId('question-summary').textContent).toBe('1 PR to merge · 1 question · 1 to-do below');
+    // Above the deck.
+    expect(screen.getByTestId('prs-to-merge').compareDocumentPosition(await card()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(r).getByRole('link', { name: 'Open PR' }).getAttribute('href')).toBe('https://github.com/o/r/pull/12');
+  });
+
+  it('Merge with CI green merges the head the row shows, and the row leaves', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([]));
+    m.mergePr.mockResolvedValue({ merged: true, repo: 'o/r', number: 12, url: '', method: 'squash', mergeCommitSha: 'f00', nodeStatus: 'done', landedOnDefault: true });
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect((await screen.findByTestId('questions-done')).textContent).toContain('No open question');
+    expect(screen.getByTestId('question-summary').textContent).toBe('1 PR to merge');
+    fireEvent.click(await ready('Merge'));
+    await waitFor(() => expect(screen.queryByTestId('pr-row')).toBeNull());
+    expect(m.mergePr).toHaveBeenCalledWith(MAP_ID, 'n-pr', { expectedHeadSha: HEAD });
+    expect(screen.getByTestId('pr-last').textContent).toContain('#12 CSV export for the orders page: merged');
+  });
+
+  it('while CI runs, Merge approves it: the row says it merges when CI is green', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([]));
+    m.fetchPrsWaiting.mockResolvedValue({ items: [pr({ ci: 'pending' })], now: ASK.pushedAt });
+    m.fetchPrSummary.mockResolvedValue(summary({ ci: 'pending' }));
+    m.mergePr.mockResolvedValue({ merged: false, approved: true, repo: 'o/r', number: 12, url: '', headSha: HEAD, approvedAt: ASK.pushedAt, expiresAt: ASK.pushedAt });
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(await ready('Merge when green'));
+    expect((await screen.findByTestId('pr-approval')).textContent).toContain('Merges when CI is green');
+    expect(m.mergePr).toHaveBeenCalledWith(MAP_ID, 'n-pr', { expectedHeadSha: HEAD, whenCiPasses: true });
+    expect(screen.getByTestId('pr-row')).toBeTruthy();
+    expect(screen.queryByTestId('pr-merge')).toBeNull();
+  });
+
+  it('a refusal shows its message on the row and keeps it; after "head moved" the row shows the new head', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([]));
+    m.mergePr.mockRejectedValue(new api.ApiError(409, "PR #12's head is now 9999999999, not abc1234def — someone pushed since you read it.", 'HEAD_MOVED'));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    await waitFor(() => expect(screen.getByTestId('pr-row').textContent).toContain('head abc1234'));
+    m.fetchPrSummary.mockResolvedValue(summary({ headSha: '9999999999ff' }));
+    fireEvent.click(await ready('Merge'));
+    expect((await screen.findByTestId('pr-refusal')).textContent).toBe("Not merged: PR #12's head is now 9999999999, not abc1234def — someone pushed since you read it.");
+    expect(screen.getByTestId('pr-row')).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('pr-row').textContent).toContain('head 9999999'));
+    // The next tap decides on what is shown now.
+    fireEvent.click(await ready('Merge'));
+    await waitFor(() => expect(m.mergePr).toHaveBeenLastCalledWith(MAP_ID, 'n-pr', { expectedHeadSha: '9999999999ff' }));
+  });
+
+  it('who may not merge sees the row read-only; a standing approval and a hold show', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([]));
+    m.fetchPrsWaiting.mockResolvedValue({
+      items: [
+        pr({ canMerge: false }),
+        pr({ nodeId: 'n2', number: 13, approval: { userId: 'u1', by: 'Rita', headSha: HEAD, approvedAt: ASK.pushedAt, expiresAt: ASK.pushedAt, method: null } }),
+        pr({ nodeId: 'n3', number: 14, hold: { code: 'NOTE_PENDING', message: 'A note to the agent waits for a new commit.' } }),
+      ],
+      now: ASK.pushedAt,
+    });
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    await waitFor(() => expect(screen.getAllByTestId('pr-row')).toHaveLength(3));
+    const [ro, approved, held] = screen.getAllByTestId('pr-row');
+    expect(within(ro).queryByRole('button', { name: 'Merge' })).toBeNull();
+    expect(within(ro).queryByRole('button', { name: 'Discuss' })).toBeNull();
+    expect(within(ro).getByRole('link', { name: 'Open PR' })).toBeTruthy();
+    expect(within(approved).getByTestId('pr-approval').textContent).toBe('Merges when CI is green · approved by Rita');
+    expect(within(approved).queryByTestId('pr-merge')).toBeNull();
+    expect(within(held).getByTestId('pr-hold').textContent).toContain('A note to the agent waits for a new commit.');
+    expect(within(held).queryByTestId('pr-merge')).toBeNull();
+  });
+
+  it('Discuss streams on the PR; Confirm on a proposed Merge is the same merge', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([]));
+    m.discussPr.mockImplementationOnce(() =>
+      events([
+        { type: 'delta', content: 'It adds a nullable column; old rows stay readable.' },
+        { type: 'proposal', proposal: { decision: 'Merge', why: 'CI is green and the change is additive.' } },
+        { type: 'done' },
+      ]),
+    );
+    m.mergePr.mockResolvedValue({ merged: true, repo: 'o/r', number: 12, url: '', method: 'squash', mergeCommitSha: null, nodeStatus: 'done', landedOnDefault: true });
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    const r = await row();
+    fireEvent.click(within(r).getByRole('button', { name: 'Discuss' }));
+    await waitFor(() => expect(within(r).getByTestId('question-discuss').textContent).toContain('old rows stay readable'));
+    expect(m.discussPr).toHaveBeenCalledWith(MAP_ID, 'n-pr', [], expect.anything());
+    const proposal = await within(r).findByTestId('discuss-proposal');
+    expect(proposal.textContent).toContain('Merge');
+    expect(m.mergePr).not.toHaveBeenCalled();
+    await waitFor(() => expect((within(proposal).getByRole('button', { name: 'Confirm' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(proposal).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.queryByTestId('pr-row')).toBeNull());
+    expect(m.mergePr).toHaveBeenCalledWith(MAP_ID, 'n-pr', { expectedHeadSha: HEAD });
+  });
+
+  it('Leave it closes the talk; nothing is merged', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([]));
+    m.discussPr.mockImplementationOnce(() => events([{ type: 'proposal', proposal: { decision: 'Leave it', why: 'The migration is not reversible.' } }, { type: 'done' }]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(within(await row()).getByRole('button', { name: 'Discuss' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Leave it' }));
+    expect(screen.queryByTestId('question-discuss')).toBeNull();
+    expect(screen.getByTestId('pr-row')).toBeTruthy();
+    expect(m.mergePr).not.toHaveBeenCalled();
   });
 });
 

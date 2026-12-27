@@ -95,6 +95,7 @@ import type { MyIdeaRow, OutcomeDraft, OutcomeDraftRun } from '@mindblown/core';
 import type { ProductWiki, ProductWikiSearch, WikiBookmark, WikiOverlapDecision, WikiOverlapDraft, WikiOverlaps, WikiPageRef, WikiTopic, WikiTopicSuggestion } from '@mindblown/core';
 import type { DocPrDecision, WaitingDocChange, WaitingDocPrList, WaitingDocText } from '@mindblown/core';
 import type { AskDiscussProposal, AskRecheck } from '@mindblown/core';
+import type { MergePrResult, MergeReview, PrDiscussProposal, PrSummary, PrsWaitingList } from '@mindblown/core';
 import { cachedResponse, clearApiCache, markOffline, markOnline, saveResponse } from './offline.js';
 import { showToast } from './toast.js';
 import { exitViewAs, getViewAs, type ViewAsSession } from './viewAs.js';
@@ -3089,6 +3090,40 @@ export type DiscussEvent =
 /** One turn of talking an ask through with the AI. No turns yet: the AI opens. */
 export function discussAsk(mapId: string, askId: string, messages: DiscussTurn[], signal?: AbortSignal): AsyncGenerator<DiscussEvent> {
   return streamAnswer<DiscussEvent>(`/api/maps/${mapId}/asks/${encodeURIComponent(askId)}/discuss`, { messages }, signal);
+}
+
+/** What Discuss on a PR sends (Questions 10): the ask's events, with a Merge / Leave it proposal. */
+export type PrDiscussEvent = Exclude<DiscussEvent, { type: 'proposal' } | { type: 'recheck' }> | { type: 'proposal'; proposal: PrDiscussProposal };
+
+/** One turn of talking a waiting PR through with the AI. No turns yet: the AI opens. */
+export function discussPr(mapId: string, nodeId: string, messages: DiscussTurn[], signal?: AbortSignal): AsyncGenerator<PrDiscussEvent> {
+  return streamAnswer<PrDiscussEvent>(`/api/maps/${mapId}/nodes/${nodeId}/pr/discuss`, { messages }, signal);
+}
+
+// ── PRs that wait on a person (prs_waiting / pr_summary / merge_pr) ──
+
+/** The open PRs a person has to act on: one map, one fleet, or every map the reader can view. */
+export function fetchPrsWaiting(scope: { mapId: string } | { fleetId: string } | null): Promise<PrsWaitingList> {
+  const path = !scope ? '/api/prs/waiting' : 'mapId' in scope ? `/api/maps/${scope.mapId}/prs/waiting` : `/api/fleets/${scope.fleetId}/prs/waiting`;
+  return request<PrsWaitingList>(path);
+}
+
+/** pr_summary: the ticket's PR as the forge has it now — its head, CI and newest review. */
+export function fetchPrSummary(mapId: string, nodeId: string): Promise<PrSummary> {
+  return request<PrSummary>(`/api/maps/${mapId}/nodes/${nodeId}/pr`);
+}
+
+/** The newest merge-risk review of the ticket's PR (any head). */
+export function fetchMergeReview(mapId: string, nodeId: string): Promise<MergeReview> {
+  return request<MergeReview>(`/api/maps/${mapId}/nodes/${nodeId}/merge-review`);
+}
+
+/**
+ * merge_pr at the head the person saw. A refusal (409: head moved, CI red,
+ * conflicts …) throws an ApiError with its code and message.
+ */
+export function mergePr(mapId: string, nodeId: string, input: { expectedHeadSha: string; whenCiPasses?: boolean }): Promise<MergePrResult> {
+  return request<MergePrResult>(`/api/maps/${mapId}/nodes/${nodeId}/pr/merge`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 /** What an Ask in the product wiki sends while it runs; `answer` has the whole result. */

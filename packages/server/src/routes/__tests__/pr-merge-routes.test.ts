@@ -35,6 +35,12 @@ vi.mock('../../services/mergeRisk.js', async (importOriginal) => ({
   recordReview: (...a: unknown[]) => recordMock(...a),
   getReview: (...a: unknown[]) => getReviewMock(...a),
 }));
+const prepareMock = vi.fn();
+const streamMock = vi.fn();
+vi.mock('../../services/prDiscuss.js', () => ({
+  preparePrDiscussion: (...a: unknown[]) => prepareMock(...a),
+  streamPrDiscussion: (...a: unknown[]) => streamMock(...a),
+}));
 vi.mock('../../db/connection.js', () => ({ db: {} }));
 vi.mock('../../db/nodes.js', () => ({ getNodeMapId: async (id: string) => (id === 'foreign' ? OTHER : MAP) }));
 
@@ -176,3 +182,55 @@ describe('merge-review routes (#740)', () => {
   });
 });
 
+
+describe('Discuss on a PR (Questions 10)', () => {
+  const url = `/api/maps/${MAP}/nodes/n1/pr/discuss`;
+  const prepared = { mapId: MAP, pr: { number: 12 }, review: null, mapName: 'Support', canMerge: true };
+  beforeEach(() => {
+    prepareMock.mockReset().mockResolvedValue(prepared);
+    streamMock.mockReset().mockImplementation(async (reply: { send: (b: unknown) => unknown }) => reply.send({ streamed: true }));
+  });
+
+  it('needs edit, like a merge; a node of another map 404s', async () => {
+    state.perm = { [MAP]: 'view' };
+    const app = await buildApp();
+    expect((await app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(403);
+    state.perm = { [MAP]: 'edit' };
+    expect((await app.inject({ method: 'POST', url: `/api/maps/${MAP}/nodes/foreign/pr/discuss`, payload: {} })).statusCode).toBe(404);
+    expect(prepareMock).not.toHaveBeenCalled();
+    userId = undefined;
+    expect((await app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(401);
+  });
+
+  it('prepares for the user, map and node, then streams the checked turns', async () => {
+    const app = await buildApp();
+    const res = await app.inject({ method: 'POST', url, payload: { messages: [{ role: 'user', content: 'What could break?' }] } });
+    expect(res.statusCode).toBe(200);
+    expect(prepareMock).toHaveBeenCalledWith('u1', MAP, 'n1');
+    expect(streamMock).toHaveBeenCalledWith(expect.anything(), 'u1', prepared, [{ role: 'user', content: 'What could break?' }]);
+    // No turns yet: the AI opens.
+    await app.inject({ method: 'POST', url, payload: {} });
+    expect(streamMock.mock.calls[1][3]).toEqual([]);
+  });
+
+  it('bad turns are a 400 before anything is read', async () => {
+    const app = await buildApp();
+    for (const messages of ['hi', [{ role: 'system', content: 'x' }], [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }]]) {
+      const res = await app.inject({ method: 'POST', url, payload: { messages } });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error.code).toBe('VALIDATION_ERROR');
+    }
+    expect(prepareMock).not.toHaveBeenCalled();
+  });
+
+  it('a refusal before the stream keeps its status (no PR, AI off)', async () => {
+    const app = await buildApp();
+    for (const err of [{ status: 404, code: 'NO_PR', message: 'No open PR on record' }, { status: 503, code: 'AI_POLICY', message: 'AI is disabled for this map by its AI policy.' }]) {
+      prepareMock.mockResolvedValueOnce(err);
+      const res = await app.inject({ method: 'POST', url, payload: {} });
+      expect(res.statusCode).toBe(err.status);
+      expect(res.json()).toEqual({ error: { code: err.code, message: err.message } });
+    }
+    expect(streamMock).not.toHaveBeenCalled();
+  });
+});

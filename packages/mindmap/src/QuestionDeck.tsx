@@ -26,10 +26,18 @@
  * count, and comes back to "Your to-dos" once that ticket is done.
  * A review step (Delegate 3/3) shows ReviewCard.tsx instead of its text and
  * takes Confirm or Correct…; a corrected one waits under "Not yet" too.
+ *
+ * Above everything (Questions 10): "To merge (N)", the fleet PRs that wait on
+ * a person (prs_waiting) — why it waits, CI, the newest review's risk and
+ * summary, how long, a standing approval or a note hold. Merge (only for who
+ * may: edit and the trusted list) is merge_pr at the head the row shows —
+ * while CI runs, "merge when CI passes"; a refusal stays on the row. Open PR,
+ * and Discuss: Claude on what changed and what could break, proposing Merge
+ * or Leave it — Confirm on Merge is the same merge.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { answerFollowUp, derivedAnswerPreview } from '@mindblown/core';
-import type { Ask, AskAnswerInput, AskRouteView } from '@mindblown/core';
+import { answerFollowUp, BASE_MOVED_NOTE, derivedAnswerPreview } from '@mindblown/core';
+import type { Ask, AskAnswerInput, AskRouteView, MergeReview, PrDiscussProposal, PrMergeApproval, PrSummary, PrWaiting } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import { answererName, Chip, QuestionText, ref, rowKey, title, WaitingForLine } from './AsksView.js';
@@ -37,7 +45,7 @@ import { nodeHref, usePollTick } from './ApprovalsView.js';
 import { Muted } from './DigestView.js';
 import { formatAge } from './dispatch.js';
 import { loadQuestions, questionsHref, withRoutes } from './questions.js';
-import { AskDiscussion } from './AskDiscuss.js';
+import { AskDiscussion, Discussion } from './AskDiscuss.js';
 import { CORRECTION_FILED, filesCorrection, ReviewAnswer, ReviewBlocks } from './ReviewCard.js';
 import type { QuestionRow, Questions, QuestionScope } from './questions.js';
 
@@ -50,7 +58,7 @@ const LONG_STEP = 240;
 /** On a map the socket announces changes; the count polls only for what no socket tells. */
 const BADGE_POLL_MS = 5 * 60_000;
 
-function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions | null; error: string | null; reroute: (routes: ReadonlyMap<string, AskRouteView | null>) => void; reload: () => void } {
+function useQuestions(scope: QuestionScope, pollMs?: number, withPrs = true): { data: Questions | null; error: string | null; reroute: (routes: ReadonlyMap<string, AskRouteView | null>) => void; reload: () => void } {
   const userId = useMindmapStore((s) => s.user?.id ?? '');
   const asksRev = useMindmapStore((s) => s.asksRev);
   const key = JSON.stringify(scope);
@@ -59,7 +67,7 @@ function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions 
   const [poll, reload] = usePollTick(pollMs);
   useEffect(() => {
     let live = true;
-    loadQuestions(scope, userId).then(
+    loadQuestions(scope, userId, { prs: withPrs }).then(
       (data) => {
         if (!live) return;
         setState({ key, data });
@@ -71,14 +79,14 @@ function useQuestions(scope: QuestionScope, pollMs?: number): { data: Questions 
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- key is `scope` by value
-  }, [key, userId, asksRev, poll]);
+  }, [key, userId, asksRev, poll, withPrs]);
   const reroute = (routes: ReadonlyMap<string, AskRouteView | null>) => setState((s) => s && { ...s, data: withRoutes(s.data, routes, userId) });
   return { data: state?.key === key ? state.data : null, error, reroute, reload };
 }
 
 /** Header count: the questions the viewer can answer — a link to the page. Nothing while there are none. */
 export function QuestionsBadge({ scope, mobile = false }: { scope: QuestionScope; mobile?: boolean }) {
-  const { data } = useQuestions(scope, BADGE_POLL_MS);
+  const { data } = useQuestions(scope, BADGE_POLL_MS, false);
   const n = data?.open.length ?? 0;
   if (n === 0) return null;
   return (
@@ -129,6 +137,8 @@ async function record(row: QuestionRow, input: AskAnswerInput, said: string): Pr
 }
 
 const todoCount = (n: number) => (n === 1 ? '1 to-do' : `${n} to-dos`);
+const prCount = (n: number) => (n === 1 ? '1 PR to merge' : `${n} PRs to merge`);
+const prKey = (p: PrWaiting) => `${p.mapId}|${p.nodeId}`;
 
 /** The ticket is not simply handed back to the queue: say so before the tap. */
 function afterAnswer(ask: Ask, decision: string): string | null {
@@ -192,22 +202,21 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
     setMoved(m);
   };
   const todosRef = useRef<HTMLElement>(null);
+  // PRs merged from this page: gone until the next read no longer lists them.
+  const [merged, setMerged] = useState<Array<{ key: string; line: string }>>([]);
+  const prs = useMemo(() => {
+    const gone = new Set(merged.map((x) => x.key));
+    return (data?.prs ?? []).filter((p) => !gone.has(prKey(p)));
+  }, [data, merged]);
+  const summary = [prs.length > 0 ? prCount(prs.length) : null, queue.length > 0 ? (queue.length === 1 ? '1 question' : `${queue.length} questions`) : null].filter((x): x is string => !!x);
 
   const body = (
     <div data-testid="questions-page" style={{ width: '100%', maxWidth: 640, margin: '0 auto', boxSizing: 'border-box', overflowWrap: 'anywhere', overflowX: 'clip' }}>
       <style>{CSS}</style>
-      {groups.length > 1 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }} data-testid="question-maps">
-          {groups.map((g) => (
-            <Chip key={g.mapId ?? ''} active={g === group} onClick={() => setPinned(rowKey(g.rows[0]))}>
-              {mapName(g.mapId)} {g.rows.length}
-            </Chip>
-          ))}
-        </div>
-      )}
       {error && <Muted>{data ? `Could not refresh: ${error} — showing the last good read.` : `Questions unavailable: ${error} — retrying every minute.`}</Muted>}
       {!data && !error && <Muted>Loading…</Muted>}
       {!!data?.failed && <Muted>{data.failed === 1 ? 'One fleet' : `${data.failed} fleets`} could not be read — its questions are missing here.</Muted>}
+      {data?.prsFailed && <Muted>PRs could not be read — the ones waiting to merge are missing here.</Muted>}
       {handled
         .filter((h) => h.problem)
         .map((h) => (
@@ -220,12 +229,27 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
           ✓ {last.line}
         </div>
       )}
-      {data && todos.length > 0 && (
+      {data && (todos.length > 0 || prs.length > 0) && (
         <div data-testid="question-summary" style={{ fontSize: 13, color: '#475569', marginBottom: 8 }}>
-          {queue.length === 1 ? '1 question' : `${queue.length} questions`} ·{' '}
-          <button style={linkStyle} onClick={() => todosRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
-            {todoCount(todos.length)} below
-          </button>
+          {summary.join(' · ')}
+          {todos.length > 0 && (
+            <>
+              {summary.length > 0 ? ' · ' : ''}
+              <button style={linkStyle} onClick={() => todosRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>
+                {todoCount(todos.length)} below
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {(prs.length > 0 || merged.length > 0) && <PrsToMerge prs={prs} merged={merged} onMerged={(p, line) => setMerged((x) => [...x, { key: prKey(p), line }])} />}
+      {groups.length > 1 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }} data-testid="question-maps">
+          {groups.map((g) => (
+            <Chip key={g.mapId ?? ''} active={g === group} onClick={() => setPinned(rowKey(g.rows[0]))}>
+              {mapName(g.mapId)} {g.rows.length}
+            </Chip>
+          ))}
         </div>
       )}
       {current && group && (
@@ -249,7 +273,7 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
       )}
       {data && !current && (
         <div data-testid="questions-done" style={{ ...cardStyle, textAlign: 'center', padding: '32px 16px' }}>
-          <div style={{ fontSize: 18, fontWeight: 700, color: '#1e293b' }}>{todos.length > 0 ? 'No more questions' : handled.length > 0 ? 'All done 🎉' : 'No open question 🎉'}</div>
+          <div style={{ fontSize: 18, fontWeight: 700, color: '#1e293b' }}>{todos.length > 0 ? 'No more questions' : handled.length > 0 ? 'All done 🎉' : prs.length > 0 ? 'No open question' : 'No open question 🎉'}</div>
           {handled.length > 0 && <Muted>{handled.length === 1 ? 'One question' : `${handled.length} questions`} handled.</Muted>}
           {todos.length > 0 && <Muted>{todoCount(todos.length)} still waiting for you below.</Muted>}
         </div>
@@ -793,6 +817,199 @@ function TodoRow({ row, by, armed, onHandled, onMoved }: { row: QuestionRow; by:
   );
 }
 
+/** "3 h ago" in the words the card uses. */
+const ago = (iso: string) => formatAge(iso, new Date()).replace(/(?=[mhd]$)/, ' ').replace(/ m$/, ' min');
+
+/** "To merge (N)": the fleet PRs that wait on a person, oldest first. */
+function PrsToMerge({ prs, merged, onMerged }: { prs: PrWaiting[]; merged: Array<{ key: string; line: string }>; onMerged: (p: PrWaiting, line: string) => void }) {
+  const last = merged[merged.length - 1];
+  return (
+    <section data-testid="prs-to-merge" style={{ marginBottom: 20 }}>
+      <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#1e293b' }}>To merge ({prs.length})</h2>
+      <Muted>Fleet PRs that wait on a person.</Muted>
+      {last && (
+        <div data-testid="pr-last" role="status" style={{ fontSize: 13, color: '#166534', marginTop: 8 }}>
+          ✓ {last.line}
+        </div>
+      )}
+      {prs.map((p) => (
+        <PrRow key={prKey(p)} pr={p} onMerged={(line) => onMerged(p, line)} />
+      ))}
+    </section>
+  );
+}
+
+const CI_WORDS: Record<string, string> = { success: 'CI green', failure: 'CI red', pending: 'CI running', none: 'No CI', unknown: 'CI not known' };
+const RISK_COLOR: Record<string, string> = { safe: '#166534', low: '#92400e', high: '#b91c1c' };
+
+/**
+ * One waiting PR. Its head, CI and newest review come from pr_summary and
+ * merge-review on mount; Merge waits for the head, so it merges what is shown.
+ */
+function PrRow({ pr, onMerged }: { pr: PrWaiting; onMerged: (line: string) => void }) {
+  const by = answererName(useMindmapStore((s) => s.user));
+  const [summary, setSummary] = useState<PrSummary | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [review, setReview] = useState<MergeReview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [approved, setApproved] = useState<Pick<PrMergeApproval, 'headSha'> & { baseUpdated?: boolean } | null>(null);
+  const [discussing, setDiscussing] = useState(false);
+  // Bumped after a "head moved" refusal: the row reads the PR again and shows the new head.
+  const [reads, setReads] = useState(0);
+  useEffect(() => {
+    let live = true;
+    api.fetchPrSummary(pr.mapId, pr.nodeId).then(
+      (s) => {
+        if (!live) return;
+        setSummary(s);
+        setSummaryError(null);
+      },
+      (e: unknown) => live && setSummaryError(e instanceof Error ? e.message : 'failed'),
+    );
+    if (pr.risk) {
+      api.fetchMergeReview(pr.mapId, pr.nodeId).then(
+        (r) => live && setReview(r),
+        () => {},
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [pr.mapId, pr.nodeId, pr.risk, reads]);
+
+  const ci = summary?.ci ?? pr.ci;
+  const risk = review ?? summary?.risk ?? pr.risk ?? null;
+  const riskSummary = review?.summary ?? summary?.risk?.summary ?? null;
+  const olderHead = !!(summary && risk && risk.headSha.toLowerCase() !== summary.headSha.toLowerCase());
+  const approval = approved ?? summary?.approval ?? pr.approval ?? null;
+  const hold = summary?.hold ?? pr.hold ?? null;
+  const url = summary?.url ?? pr.url;
+  const name = summary?.title || pr.title || pr.ticket;
+  const whenGreen = ci === 'pending';
+  const mayMerge = !!pr.canMerge && !hold && !approval;
+
+  async function merge() {
+    if (!summary) return;
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const r = await api.mergePr(pr.mapId, pr.nodeId, { expectedHeadSha: summary.headSha, ...(whenGreen ? { whenCiPasses: true } : {}) });
+      if (r.merged) {
+        onMerged(`#${pr.number} ${name}: merged`);
+        return;
+      }
+      if (r.approved) setApproved({ headSha: r.headSha, ...(r.baseUpdated ? { baseUpdated: true } : {}) });
+      else setRefusal(r.message);
+    } catch (e) {
+      // A refusal (409: head moved, CI red, conflicts, not trusted …) says why; the row stays.
+      setRefusal(e instanceof Error ? e.message : 'failed');
+      if (e instanceof api.ApiError && e.code === 'HEAD_MOVED') setReads((n) => n + 1);
+    }
+    setBusy(false);
+  }
+
+  return (
+    <div data-testid="pr-row" style={{ ...cardStyle, padding: 12, marginTop: 8 }}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: '#1e293b' }}>{name}</div>
+      <Muted>
+        {pr.mapName} · #{pr.number}
+        {summary ? ` · head ${summary.headSha.slice(0, 7)}` : ''}
+        {pr.since ? ` · waiting ${ago(pr.since)}` : ''}
+      </Muted>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6, fontSize: 12 }}>
+        <span data-testid="pr-waits" style={{ ...tag, color: '#9a3412', background: '#fff7ed', borderColor: '#fed7aa' }}>
+          {pr.waits}
+        </span>
+        <span data-testid="pr-ci" style={tag}>
+          {CI_WORDS[ci] ?? ci}
+        </span>
+        {risk && (
+          <span data-testid="pr-risk" style={{ ...tag, color: RISK_COLOR[risk.tier] ?? '#334155' }}>
+            Risk: {risk.tier}
+            {olderHead ? ' (older head)' : ''}
+          </span>
+        )}
+      </div>
+      {riskSummary && <div style={{ marginTop: 6, fontSize: 13, color: '#334155' }}>{riskSummary}</div>}
+      {risk && risk.reasons.length > 0 && (
+        <details style={{ marginTop: 4, fontSize: 13, color: '#475569' }}>
+          <summary style={{ cursor: 'pointer', color: '#4f46e5', padding: '4px 0' }}>Why {risk.tier} ({risk.reasons.length})</summary>
+          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+            {risk.reasons.map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {approval && (
+        <div data-testid="pr-approval" style={{ marginTop: 6, fontSize: 13, color: '#1e40af' }}>
+          {('baseUpdatedAt' in approval && approval.baseUpdatedAt) || ('baseUpdated' in approval && approval.baseUpdated) ? `Merges when CI is green — ${BASE_MOVED_NOTE}` : 'Merges when CI is green'}
+          {'by' in approval && approval.by ? ` · approved by ${approval.by}` : ''}
+        </div>
+      )}
+      {hold && (
+        <div data-testid="pr-hold" style={{ marginTop: 6, fontSize: 13, color: '#92400e' }}>
+          On hold: {hold.message}
+        </div>
+      )}
+      {summaryError && <Muted>PR details could not be read: {summaryError}</Muted>}
+      {refusal && (
+        <div role="alert" data-testid="pr-refusal" style={{ marginTop: 8, fontSize: 13, color: '#b91c1c' }}>
+          Not merged: {refusal}
+        </div>
+      )}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+        {mayMerge && (
+          <button data-testid="pr-merge" disabled={busy || !summary} style={{ ...small, ...primary, opacity: busy || !summary ? 0.6 : 1 }} onClick={() => void merge()}>
+            {busy ? 'Merging…' : whenGreen ? 'Merge when green' : 'Merge'}
+          </button>
+        )}
+        {url && (
+          <a href={url} target="_blank" rel="noreferrer" style={{ ...small, ...plain, textDecoration: 'none' }}>
+            Open PR
+          </a>
+        )}
+        {pr.canMerge && (
+          <button aria-expanded={discussing} style={{ ...small, ...plain }} onClick={() => setDiscussing((v) => !v)}>
+            Discuss
+          </button>
+        )}
+      </div>
+      {mayMerge && whenGreen && summary && <div style={hint}>CI is still running: Merge approves this head, and it merges once CI is green.</div>}
+      {discussing && (
+        <Discussion<PrDiscussProposal>
+          start={(history, signal) => api.discussPr(pr.mapId, pr.nodeId, history, signal)}
+          opening="Let us talk this PR through."
+          intro={`Talk it through with Claude — what changed and what could break. Nothing is merged until you confirm${by ? `, ${by}` : ''}.`}
+          placeholder="What could break? / Is the test enough? / What did the review say?"
+          proposal={(p, clear) => (
+            <>
+              <div style={{ fontSize: 12, color: '#64748b' }}>Proposed</div>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>{p.decision === 'Merge' && whenGreen ? 'Merge — once CI is green' : p.decision}</div>
+              <div style={{ fontSize: 13, marginTop: 4 }}>{p.why}</div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                {p.decision === 'Merge' ? (
+                  <button disabled={busy || !mayMerge || !summary} style={{ ...small, ...primary, flex: 1 }} onClick={() => void merge()}>
+                    {busy ? 'Merging…' : 'Confirm'}
+                  </button>
+                ) : (
+                  <button style={{ ...small, ...primary, flex: 1 }} onClick={() => setDiscussing(false)}>
+                    Leave it
+                  </button>
+                )}
+                <button disabled={busy} style={{ ...small, ...plain, flex: 1 }} onClick={clear}>
+                  Not yet
+                </button>
+              </div>
+            </>
+          )}
+        />
+      )}
+    </div>
+  );
+}
+
 const CSS = `
 @keyframes mb-question-in { from { transform: translateX(32px); opacity: 0; } }
 .mb-question { animation: mb-question-in .22s ease-out; }
@@ -801,6 +1018,7 @@ const CSS = `
 const cardStyle: React.CSSProperties = { background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 16 };
 const linkStyle: React.CSSProperties = { background: 'none', border: 'none', padding: 0, color: '#4f46e5', fontSize: 13, cursor: 'pointer' };
 const hint: React.CSSProperties = { marginTop: 6, fontSize: 12, color: '#64748b' };
+const tag: React.CSSProperties = { border: '1px solid #e2e8f0', borderRadius: 999, padding: '2px 8px', background: '#f8fafc', color: '#334155', fontWeight: 600 };
 const big: React.CSSProperties = {
   flex: 1,
   width: '100%',
