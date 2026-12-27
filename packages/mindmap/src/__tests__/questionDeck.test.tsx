@@ -16,6 +16,9 @@ vi.mock('../api.js', async (importOriginal) => ({
   answerAsk: vi.fn(),
   answerFleetAsk: vi.fn(),
   discussAsk: vi.fn(),
+  fetchMapMembers: vi.fn(),
+  routeAsk: vi.fn(),
+  unrouteAsk: vi.fn(),
 }));
 
 import * as api from '../api.js';
@@ -203,7 +206,7 @@ describe('questions and to-dos (Questions 8)', () => {
     const row = screen.getAllByTestId('todo-row')[0];
     expect(row.textContent).toContain('test s0 live');
     expect(row.querySelector('a')!.getAttribute('href')).toBe('/?map=ma&node=s0');
-    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Done', 'Later', 'Discuss']);
+    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Done', 'Later', 'Discuss', 'Hand to…']);
   });
 
   it('a blocker and a brief are answered from the deck', async () => {
@@ -240,6 +243,89 @@ describe('questions and to-dos (Questions 8)', () => {
     await waitFor(() => expect(screen.queryAllByTestId('todo-row')).toHaveLength(0));
     expect(m.answerAsk).toHaveBeenLastCalledWith(MAP_ID, 'step-b', { action: 'later', by: 'Rita' });
     expect(screen.getByTestId('questions-done').textContent).not.toContain('waiting');
+  });
+});
+
+describe('Hand to… (Delegate 1/3)', () => {
+  const routeTo = (userId: string, userName: string) => ({ userId, userName, anyone: false, whoKnows: null, urgent: false, routedBy: 'u1', routedAt: ASK.pushedAt, source: 'member' as const, notifiedAt: null });
+  const VERA = routeTo('v1', 'Vera Viewer');
+  beforeEach(() => {
+    m.fetchMapMembers.mockResolvedValue({
+      members: [
+        { userId: 'u1', name: 'Rita Muster', permission: 'admin' },
+        { userId: 'v1', name: 'Vera Viewer', permission: 'view' },
+        { userId: 'bot', name: 'Fleet', permission: 'edit', kind: 'fleet' },
+      ],
+    });
+    m.routeAsk.mockResolvedValue(VERA);
+    m.unrouteAsk.mockResolvedValue({ removed: true });
+  });
+  const rows = () => screen.queryAllByTestId('todo-row').map((r) => r.querySelector('a')!.textContent);
+  const pickVera = async () => {
+    const select = (await screen.findByLabelText('Hand to')) as HTMLSelectElement;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Pick a person…', 'Vera Viewer (view access)']);
+    fireEvent.change(select, { target: { value: 'v1' } });
+  };
+
+  it('one row, then the rest of the map; they move to "Waiting on others"; Take back returns one', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([step('a'), step('b'), step('c')]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    await screen.findAllByTestId('todo-row');
+    await waitFor(() => expect((screen.getAllByRole('button', { name: 'Hand to…' })[0] as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Hand to…' })[0]);
+    await pickVera();
+    expect(m.routeAsk).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Hand it to Vera Viewer' }));
+    await waitFor(() => expect(rows()).toEqual(['Step b', 'Step c']));
+    expect(m.routeAsk.mock.calls).toEqual([[MAP_ID, 'step-a', { userId: 'v1' }]]);
+    expect(screen.getByTestId('question-summary').textContent).toBe('0 questions · 2 to-dos below');
+    expect(screen.getByTestId('todos-waiting').textContent).toContain('Waiting on others (1)');
+    expect((screen.getByTestId('todos-waiting') as HTMLDetailsElement).open).toBe(false);
+
+    fireEvent.click(await ready('Hand all 2 to…'));
+    await pickVera();
+    fireEvent.click(screen.getByRole('button', { name: 'Hand all 2 to Vera Viewer' }));
+    await waitFor(() => expect(rows()).toEqual([]));
+    expect(m.routeAsk.mock.calls.slice(1).map((c) => c[1])).toEqual(['step-b', 'step-c']);
+    expect(screen.getByTestId('handed-last').textContent).toContain('2 to-dos → Vera Viewer');
+    expect(screen.getByTestId('waiting-person').textContent).toContain('Vera Viewer (3)');
+    expect(m.answerAsk).not.toHaveBeenCalled();
+
+    fireEvent.click(within(screen.getAllByTestId('waiting-row')[1]).getByText('Take back'));
+    await waitFor(() => expect(rows()).toEqual(['Step c']));
+    expect(m.unrouteAsk).toHaveBeenCalledWith(MAP_ID, 'step-c');
+    expect(screen.getAllByTestId('waiting-row')).toHaveLength(2);
+  });
+
+  it('a row of a group that fails stays, with why; the others go', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([step('a'), step('b')]));
+    m.routeAsk.mockResolvedValueOnce(VERA).mockRejectedValueOnce(new Error('offline'));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(await ready('Hand all 2 to…'));
+    await pickVera();
+    fireEvent.click(screen.getByRole('button', { name: 'Hand all 2 to Vera Viewer' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Not handed over — Step b: offline');
+    expect(rows()).toEqual(['Step b']);
+    expect(screen.getByTestId('handed-last').textContent).toContain('1 to-do → Vera Viewer');
+  });
+
+  it('grouped per person; a step routed to me is my to-do, one routed to someone else is not', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([step('mine', { route: routeTo('u1', 'Rita Muster') }), step('v', { route: VERA }), step('o', { route: routeTo('o1', 'Otto Other') }), step('v2', { route: VERA })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    await screen.findByTestId('todos-waiting');
+    expect(rows()).toEqual(['Step mine']);
+    expect(screen.getAllByTestId('waiting-person').map((p) => p.querySelector('h3')!.textContent)).toEqual(['Vera Viewer (2)', 'Otto Other (1)']);
+  });
+
+  it('view access: Done and Discuss on what was handed to me, no handing on, nothing of others', async () => {
+    m.fetchMyMapAccess.mockResolvedValue(access('view'));
+    m.fetchAsks.mockResolvedValue(inbox([step('mine', { route: routeTo('u1', 'Rita Muster') }), step('mine2', { route: routeTo('u1', 'Rita Muster') }), step('v', { route: VERA })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    const [row] = await screen.findAllByTestId('todo-row');
+    expect(rows()).toEqual(['Step mine', 'Step mine2']);
+    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Done', 'Discuss']);
+    expect(screen.queryByText(/Hand all/)).toBeNull();
+    expect(screen.queryByTestId('todos-waiting')).toBeNull();
   });
 });
 

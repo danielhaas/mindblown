@@ -64,7 +64,9 @@
  * Every answer is recorded as an asks row anyway (answered / later /
  * delegated) so the answered fold and the digest show the round, and so
  * Later and Delegate snooze it: an open derived row is hidden while its
- * node has a later/delegated row younger than ANSWER_RETENTION_DAYS.
+ * node has a later/delegated row younger than ANSWER_RETENTION_DAYS — but
+ * not a step handed to a map member (delegated and routed to them,
+ * askRouting routeAsk): it stays open, on their list, until it is done.
  * Obsolete (the question no longer applies) closes the row in its current
  * state: hidden while the row's state time (firstSeenAt — the node's last
  * change, the finding's first sighting) is not later than the answer. A
@@ -177,6 +179,7 @@ import {
 import type { AskAnswerInput, AskRow, AskWrite, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, StepFollowUp, Version } from '@mindblown/core';
 import { commentOnGitHubIssue } from '@mindblown/integrations';
 import * as asksDb from '../db/asks.js';
+import * as routesDb from '../db/askRoutes.js';
 import * as lintRunsDb from '../db/lintRuns.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
@@ -416,6 +419,14 @@ export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], 
   if (derived.length === 0) return derived;
   const stored = await asksDb.listAsks(scope, { status: 'all' });
   const { snoozed, asked, obsolete } = storedFilters(stored, now);
+  // A step handed to a member waits on them: not snoozed.
+  const delegated = new Set(stored.filter((r) => r.status === 'delegated' && stepAskNodeId(r.ask.id)).map(rowKey));
+  if (delegated.size > 0) {
+    for (const r of await routesDb.listRoutes(mapIds)) {
+      const k = `${r.mapId}|${r.askId}`;
+      if (r.userId && delegated.has(k)) snoozed.delete(k);
+    }
+  }
   // A daily-check finding answered once stays answered while it reads the
   // same — "Leave it" must not bring it back with tomorrow's run.
   const settled = new Set(

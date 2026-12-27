@@ -4,7 +4,7 @@
  * the viewer may answer, and in what order they come.
  */
 import { isNoQuestion, isPersonStepAsk, isVersionOnly, mayAnswerRouted } from '@mindblown/core';
-import type { Ask, AskRow } from '@mindblown/core';
+import type { Ask, AskRouteView, AskRow } from '@mindblown/core';
 import * as api from './api.js';
 
 /** One map, one fleet, or every fleet of the viewer. */
@@ -56,6 +56,8 @@ export interface Questions {
   moot: QuestionRow[];
   /** The person's steps ("Your to-dos"), grouped per map — never counted as questions. */
   todos: QuestionRow[];
+  /** Steps handed to someone else (Delegate 1/3) on maps the viewer edits: theirs until done or taken back. */
+  waiting: QuestionRow[];
   mapNames: Map<string, string>;
   /** Fleets that could not be read, when others could. */
   failed: number;
@@ -69,6 +71,19 @@ export function groupRows<T extends { mapId?: string | null }>(rows: T[]): T[] {
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   return [...groups.values()].flat();
+}
+
+/** A step routed to another person is not the viewer's to-do; one open to anyone still is. */
+export function isWithOthers(row: AskRow, userId: string): boolean {
+  return !!row.route?.userId && row.route.userId !== userId;
+}
+
+const stepKey = (r: AskRow) => `${r.mapId ?? ''}|${r.ask.id}`;
+
+/** The page after a hand-off or a take back, without a new read (`routes` by AsksView rowKey): each row moves to the list its route says. */
+export function withRoutes(q: Questions, routes: ReadonlyMap<string, AskRouteView | null>, userId: string): Questions {
+  const steps = [...q.todos, ...q.waiting].map((r) => (routes.has(stepKey(r)) ? { ...r, route: routes.get(stepKey(r)) } : r));
+  return { ...q, todos: groupRows(steps.filter((r) => !isWithOthers(r, userId))), waiting: groupRows(steps.filter((r) => isWithOthers(r, userId))) };
 }
 
 /** The open questions of a scope that the viewer may answer. */
@@ -105,10 +120,12 @@ export async function loadQuestions(scope: QuestionScope, userId: string): Promi
     }),
   );
   const questions = mine.filter((r) => isQuestion(r.ask));
+  const steps = mine.filter((r) => isPersonStepAsk(r.ask));
   return {
     open: questions.filter((r) => !isMoot(r)),
     moot: questions.filter(isMoot),
-    todos: mine.filter((r) => isPersonStepAsk(r.ask)),
+    todos: steps.filter((r) => !isWithOthers(r, userId)),
+    waiting: steps.filter((r) => isWithOthers(r, userId)),
     mapNames,
     failed,
   };

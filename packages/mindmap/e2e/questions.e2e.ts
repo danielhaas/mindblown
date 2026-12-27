@@ -22,9 +22,13 @@ const ASKS = [
   { ...ASK, ask: { ...ASK.ask, id: 'blocker-b1', title: 'TPM test', question: 'Blocked: the test needs a TPM', options: ['Fleet can fix it', 'Unblocked', 'Done'], hint: 'ops-task' } },
 ];
 
-async function serve(page: Page) {
+const KIM = { id: 'u1', name: 'Kim', email: 'kim@example.com', permission: 'admin' };
+const SAM = { id: 'u2', name: 'Sam Reader', email: 'sam@example.com', permission: 'view' };
+
+/** `who.me` is the signed-in person; a spec may switch it between page loads. */
+async function serve(page: Page, asks: AskRow[] = ASKS, who = { me: KIM }) {
   const answers: Array<{ path: string; body: unknown }> = [];
-  let open = [...ASKS];
+  let open = [...asks];
   await page.addInitScript(() => localStorage.setItem('mindblown_token', 'x'));
   await page.routeWebSocket(/\/ws\//, () => {});
   await page.route('**/api/**', async (route) => {
@@ -38,6 +42,14 @@ async function serve(page: Page) {
       answers.push({ path, body });
       return json({ ask: { ...row, status: 'answered', writes: [] }, plan: {}, ok: true, node: null });
     }
+    const routed = path.match(new RegExp(`^${M}/asks/([\\w-]+)/route$`));
+    if (routed) {
+      const to = route.request().method() === 'PUT' ? [KIM, SAM].find((p) => p.id === route.request().postDataJSON().userId)! : null;
+      const view = to && { userId: to.id, userName: to.name, anyone: false, whoKnows: null, urgent: false, routedBy: who.me.id, routedAt: new Date().toISOString(), source: 'member' as const, notifiedAt: null };
+      open = open.map((r) => (r.ask.id === routed[1] ? { ...r, route: view } : r));
+      return json(view ? { route: view } : { removed: true });
+    }
+    if (path === `${M}/members`) return json({ members: [KIM, SAM].map((p) => ({ userId: p.id, name: p.name, permission: p.permission })) });
     if (path === `${M}/asks/step-s0/discuss`) {
       const events = [
         ['delta', { content: 'The bench test is merged; only the run with the watch is left.' }],
@@ -46,14 +58,14 @@ async function serve(page: Page) {
       ];
       return route.fulfill({ contentType: 'text/event-stream', body: events.map(([type, data]) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`).join('') });
     }
-    if (path === '/api/auth/me') return json({ id: 'u1', name: 'Kim', email: 'kim@example.com' });
+    if (path === '/api/auth/me') return json({ id: who.me.id, name: who.me.name, email: who.me.email });
     if (path === '/api/maps') return json([{ id: MAP_ID, name: 'Harbour', computedProgress: 0, healthSignal: 'on_track' }]);
     if (path === M)
       return json({
         map: { id: MAP_ID, workspaceId: 'w1', name: 'Harbour', description: '', rootNodeId: 'root', createdBy: 'u1', effortUnit: 'days', statusWorkflow: WORKFLOW, customFieldDefs: [], healthThreshold: 0.2, phases: [], baselines: [], dispatchGate: [], aiPolicy: 'any', setupCompletedAt: '2026-01-01T00:00:00Z' },
         nodes: [{ ...makeNode('root', { parentId: null, text: 'Harbour', approval: null }), computedEffort: 0, computedProgress: 0, healthSignal: 'on_track' }],
       });
-    if (path === `${M}/access`) return json({ permission: 'edit', roleLabel: null, invitedByName: null, welcome: false });
+    if (path === `${M}/access`) return json({ permission: who.me.permission, roleLabel: null, invitedByName: null, welcome: false });
     if (path === `${M}/asks`) return json({ items: open, counts: {}, pushedAt: ASK.pushedAt, meta: null, now: ASK.pushedAt });
     if (path === '/api/approvals') return json({ items: [{ mapId: MAP_ID, canApprove: true }] });
     if (path === '/api/cycles' || path === '/api/versions') return json([]);
@@ -119,11 +131,12 @@ for (const s of [
       await page.getByRole('button', { name: '2 to-dos below' }).click();
       await expect(page.getByTestId('todo-row')).toHaveCount(2);
       await shot('todos');
-      // Discuss sits beside Done and Later; its panel opens below them, as wide as the row.
+      // Hand to… and Discuss sit beside Done and Later; its panel opens below them, as wide as the row.
       const todo = page.getByTestId('todo-row').first();
       const box = async (name: string) => (await todo.getByRole('button', { name, exact: true }).boundingBox())!;
-      expect((await box('Discuss')).y).toBe((await box('Done')).y);
-      expect((await box('Later')).y).toBe((await box('Done')).y);
+      // Read in one go: the page is still scrolling to the list.
+      const tops = await todo.getByRole('button').evaluateAll((bs) => bs.map((b) => `${b.textContent} ${b.getBoundingClientRect().y - bs[0].getBoundingClientRect().y}`));
+      expect(tops).toEqual(['Done 0', 'Later 0', 'Discuss 0', 'Hand to… 0']);
       await todo.getByRole('button', { name: 'Discuss' }).click();
       const panel = todo.getByTestId('question-discuss');
       await expect(panel).toContainText('only the run with the watch is left');
@@ -148,6 +161,59 @@ for (const s of [
         { action: 'answered', decision: 'Run it once with the watch', by: 'Kim', next: 'mine' },
         { action: 'answered', decision: 'Done', by: 'Kim' },
       ]);
+    });
+
+    test('hand one step, then a group of two; the member does one; take one back', async ({ page }) => {
+      const steps = ['Bench test', 'Sign the form', 'Order parts'].map((t, i): AskRow => ({ ...ASKS[4], ask: { ...ASKS[4].ask, id: `step-h${i}`, title: t, question: `Next step: ${t}`, unblocks: { ...ASK.ask.unblocks, node_id: `h${i}` } } }));
+      const who = { me: KIM };
+      const answers = await serve(page, steps, who);
+      const deck = `/e2e/harness.html?shell=${s.shell}&questions=${MAP_ID}`;
+      const rows = page.getByTestId('todo-row');
+      const waiting = page.getByTestId('todos-waiting');
+      const overflow = () => page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth);
+      const shot = async (name: string) => {
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${s.name}-${name}.png`, fullPage: true });
+      };
+      await page.goto(deck);
+      await expect(rows).toHaveCount(3);
+      await rows.first().getByRole('button', { name: 'Hand to…' }).click();
+      await page.getByLabel('Hand to').selectOption('u2');
+      expect(await overflow()).toBe(0);
+      await shot('hand-one');
+      await page.getByRole('button', { name: 'Hand it to Sam Reader' }).click();
+      await expect(rows).toHaveCount(2);
+      await expect(page.getByTestId('question-summary')).toHaveText('0 questions · 2 to-dos below');
+      await page.getByRole('button', { name: 'Hand all 2 to…' }).click();
+      await page.getByLabel('Hand to').selectOption('u2');
+      await shot('hand-group');
+      await page.getByRole('button', { name: 'Hand all 2 to Sam Reader' }).click();
+      await expect(rows).toHaveCount(0);
+      await expect(waiting.locator('summary')).toHaveText('Waiting on others (3)');
+      await expect(page.getByTestId('waiting-row').first()).toBeHidden();
+
+      // Sam, view access: all three on the deck and on My page; Done works.
+      who.me = SAM;
+      await page.goto(`/e2e/harness.html?shell=app&map=${MAP_ID}&view=me`);
+      await page.getByRole('button', { name: 'Answer', exact: true }).click();
+      await expect(page.getByTestId('waiting-ask')).toHaveCount(3);
+      await page.goto(deck);
+      await expect(rows).toHaveCount(3);
+      await expect(waiting).toHaveCount(0);
+      await expect(rows.first().getByRole('button', { name: 'Hand to…' })).toHaveCount(0);
+      await rows.first().getByRole('button', { name: 'Done' }).click();
+      await expect(rows).toHaveCount(2);
+      expect(answers.map((a) => a.path)).toEqual([`${M}/asks/step-h0/answer`]);
+
+      who.me = KIM;
+      await page.goto(deck);
+      await waiting.locator('summary').click();
+      await expect(page.getByTestId('waiting-person')).toContainText('Sam Reader (2)');
+      expect(await overflow()).toBe(0);
+      await shot('waiting');
+      await page.getByTestId('waiting-row').first().getByRole('button', { name: 'Take back' }).click();
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText('Sign the form');
+      await expect(waiting.locator('summary')).toHaveText('Waiting on others (1)');
     });
   });
 }

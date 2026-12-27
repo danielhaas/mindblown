@@ -228,6 +228,16 @@ describe('route_ask (Onboarding 3/6)', () => {
     expect(out).toContain('next digest');
   });
 
+  it('a step-* id is handed over: the reply says the ticket is assigned too', async () => {
+    const calls: unknown[][] = [];
+    const backend = { routeAsk: async (...a: unknown[]) => { calls.push(a); return route; } } as unknown as ToolBackend;
+    const out = await routeAskTool.handler(backend, { mapId: 'm1', askId: 'step-n1', to: 'Vera Viewer' } as never);
+    expect(calls).toEqual([['m1', 'step-n1', { to: 'Vera Viewer', whoKnows: null }]]);
+    expect(out).toContain('step-n1: routed → Vera Viewer');
+    expect(out).toContain('assigned to them');
+    expect(await routeAskTool.handler(backend, { mapId: 'm1', askId: 'q', to: 'Vera Viewer' } as never)).not.toContain('assigned');
+  });
+
   it('anyone opens it to the map; clear takes it back', async () => {
     const calls: unknown[][] = [];
     const backend = {

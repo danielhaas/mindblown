@@ -732,7 +732,7 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       return view;
     },
     async unrouteAsk(mapId, askId) {
-      const removed = await askRouting.unrouteAsk(mapId, askId);
+      const removed = await askRouting.unrouteAsk(userId, mapId, askId);
       if (removed) broadcast(mapId, { type: 'asks:updated', kind: 'route', askId });
       return { removed };
     },

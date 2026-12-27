@@ -29,6 +29,7 @@ vi.mock('../../db/events.js', () => ({}));
 vi.mock('../../db/fleet.js', () => ({}));
 vi.mock('../../db/asks.js', () => ({}));
 vi.mock('../../ws.js', () => ({ broadcast: vi.fn() }));
+vi.mock('../../routes/nodes.js', () => ({ syncNodeToGitHub: vi.fn(async () => {}) }));
 vi.mock('../embeddings.js', () => ({ scheduleEmbedNode: vi.fn() }));
 const pullFleetTicket = vi.hoisted(() => vi.fn(async () => ({ granted: false, reason: 'empty', active: 0, cap: 2, skipped: [] })));
 vi.mock('../../services/orchestration.js', () => ({ pullFleetTicket }));
