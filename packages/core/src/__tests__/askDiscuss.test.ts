@@ -10,6 +10,7 @@ import {
   parseRecheckQuestion,
 } from '../askDiscuss.js';
 import type { Ask, AskRow } from '../asks.js';
+import { stepAnswerAction } from '../humanSteps.js';
 
 const ask = (over: Partial<Ask> = {}): Ask => ({
   id: '#42',
@@ -97,6 +98,43 @@ describe('parseDiscussProposal', () => {
     expect(parseDiscussProposal({ decision: 'List the issues', next: 'done', why: 'x' }, brief)).toMatch(/next has no effect/);
   });
 
+  describe('a to-do (step-*)', () => {
+    const step = ask({ id: 'step-n1', options: ['Done', 'Fleet can do it'] });
+    const propose = (o: Record<string, unknown>) => parseDiscussProposal({ why: 'x', ...o }, step);
+    /** What the route does with the confirmed proposal (derivedAsks plannedFix). */
+    const routed = (o: Record<string, unknown>) => {
+      const p = propose(o);
+      if (typeof p === 'string') throw new Error(p);
+      const input = discussAnswerInput(p, 'Dan');
+      return { decision: input.decision, does: stepAnswerAction(input.decision!, input.next) };
+    };
+
+    it('Done and Fleet can do it, with a note', () => {
+      expect(routed({ decision: 'done' })).toEqual({ decision: 'Done', does: 'mark-done' });
+      expect(routed({ decision: 'mark done: tested on the bench', next: 'done' })).toEqual({ decision: 'Done — tested on the bench', does: 'mark-done' });
+      expect(routed({ decision: 'fleet can do it - only the docs are left', next: 'fleet' })).toEqual({ decision: 'Fleet can do it — only the docs are left', does: 'to-fleet' });
+      expect(propose({ decision: 'Done', next: 'done' })).toMatchObject({ next: null });
+    });
+
+    it('free text is the new next step and stays the person\'s, on one line as the row reads it', () => {
+      expect(routed({ decision: 'Read section 4 and sign it off' })).toEqual({ decision: 'Read section 4 and sign it off', does: 'needs-human' });
+      expect(routed({ decision: 'Next step (a person): **Read** section 4\n\nand sign it off', next: 'mine' })).toEqual({ decision: 'Read section 4 and sign it off', does: 'needs-human' });
+      expect(propose({ decision: '**' })).toMatch(/decision is empty/);
+    });
+
+    it('later is taken; obsolete would leave the ticket open and unseen', () => {
+      expect(propose({ action: 'later' })).toMatchObject({ action: 'later', decision: null, next: null });
+      expect(propose({ action: 'obsolete' })).toMatch(/propose "Done"/);
+    });
+
+    it('refuses a next the answer does not carry', () => {
+      expect(propose({ decision: 'Done', next: 'mine' })).toMatch(/next has no effect on "Done"/);
+      expect(propose({ decision: 'Fleet can do it', next: 'done' })).toMatch(/next has no effect on "Fleet can do it"/);
+      expect(propose({ decision: 'Read section 4', next: 'fleet' })).toMatch(/propose "Fleet can do it"/);
+      expect(propose({ decision: 'Read section 4', next: 'done' })).toMatch(/propose "Done"/);
+    });
+  });
+
   it('later and obsolete need no decision and carry no next', () => {
     expect(parseDiscussProposal({ action: 'later', why: 'Waiting on Dennis.', next: 'done' }, ask())).toEqual({ action: 'later', decision: null, next: null, why: 'Waiting on Dennis.' });
     expect(parseDiscussProposal({ action: 'obsolete', decision: 'PR merged', why: 'Done already.' }, ask())).toMatchObject({ action: 'obsolete', decision: 'PR merged' });
@@ -154,6 +192,12 @@ describe('discussSeed', () => {
 
   it('says when there is no check', () => {
     expect(discussSeed(row(), { mapId: 'm1', mapName: 'S', ticket: null })).toContain('Last check: none yet.');
+  });
+
+  it('on a to-do the prompt asks what is left and names the answers a to-do takes', () => {
+    const prompt = discussSystemPrompt('SEED', { canRecheck: true, step: true });
+    for (const t of ['one of their own to-dos', 'what is actually left', 'decision "Done"', 'decision "Fleet can do it"', 'the new next step', 'nothing is recorded until they press it']) expect(prompt).toContain(t);
+    expect(discussSystemPrompt('SEED', { canRecheck: true })).not.toContain('to-do');
   });
 
   it('the prompt frames the ask as data and offers the re-check only when allowed', () => {

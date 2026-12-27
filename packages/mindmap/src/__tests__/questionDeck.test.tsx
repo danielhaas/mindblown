@@ -4,7 +4,7 @@
  * module is mocked; the components are the real ones.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { AskCheck, AskRow } from '@mindblown/core';
 
 vi.mock('../api.js', async (importOriginal) => ({
@@ -203,7 +203,7 @@ describe('questions and to-dos (Questions 8)', () => {
     const row = screen.getAllByTestId('todo-row')[0];
     expect(row.textContent).toContain('test s0 live');
     expect(row.querySelector('a')!.getAttribute('href')).toBe('/?map=ma&node=s0');
-    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Done', 'Later']);
+    expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Done', 'Later', 'Discuss']);
   });
 
   it('a blocker and a brief are answered from the deck', async () => {
@@ -301,6 +301,31 @@ describe('Discuss (Questions 6)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Not yet' }));
     expect(screen.queryByTestId('discuss-proposal')).toBeNull();
     expect(m.answerAsk).not.toHaveBeenCalled();
+  });
+
+  it('opens under a to-do row; Confirm records the new next step and the row goes', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([step('a'), step('b')]));
+    m.discussAsk.mockImplementationOnce(() =>
+      events([
+        { type: 'delta', content: 'Only the sign-off is left.' },
+        { type: 'proposal', proposal: { action: 'answered', decision: 'Sign off section 4', next: 'mine', why: 'The rest is merged.' } },
+        { type: 'done' },
+      ]),
+    );
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    const row = (await screen.findAllByTestId('todo-row'))[1];
+    const button = (name: string) => within(row).getByRole('button', { name }) as HTMLButtonElement;
+    await waitFor(() => expect(button('Discuss').disabled).toBe(false));
+    fireEvent.click(button('Discuss'));
+    const panel = await within(row).findByTestId('question-discuss');
+    await waitFor(() => expect(panel.textContent).toContain('Only the sign-off is left.'));
+    expect(m.discussAsk).toHaveBeenCalledWith(MAP_ID, 'step-b', [], expect.anything());
+    expect(screen.getAllByTestId('question-discuss')).toHaveLength(1);
+    expect(m.answerAsk).not.toHaveBeenCalled();
+    fireEvent.click(button('Confirm'));
+    await waitFor(() => expect(screen.getAllByTestId('todo-row')).toHaveLength(1));
+    expect(m.answerAsk).toHaveBeenCalledWith(MAP_ID, 'step-b', { action: 'answered', decision: 'Sign off section 4', by: 'Rita', next: 'mine' });
+    expect(screen.getByTestId('todo-last').textContent).toContain('Sign off section 4');
   });
 
   it('a re-check asked earlier shows on the card', async () => {

@@ -38,6 +38,14 @@ async function serve(page: Page) {
       answers.push({ path, body });
       return json({ ask: { ...row, status: 'answered', writes: [] }, plan: {}, ok: true, node: null });
     }
+    if (path === `${M}/asks/step-s0/discuss`) {
+      const events = [
+        ['delta', { content: 'The bench test is merged; only the run with the watch is left.' }],
+        ['proposal', { proposal: { action: 'answered', decision: 'Run it once with the watch', next: 'mine', why: 'It needs the device.' } }],
+        ['done', {}],
+      ];
+      return route.fulfill({ contentType: 'text/event-stream', body: events.map(([type, data]) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`).join('') });
+    }
     if (path === '/api/auth/me') return json({ id: 'u1', name: 'Kim', email: 'kim@example.com' });
     if (path === '/api/maps') return json([{ id: MAP_ID, name: 'Harbour', computedProgress: 0, healthSignal: 'on_track' }]);
     if (path === M)
@@ -111,8 +119,24 @@ for (const s of [
       await page.getByRole('button', { name: '2 to-dos below' }).click();
       await expect(page.getByTestId('todo-row')).toHaveCount(2);
       await shot('todos');
-      await page.getByTestId('todo-row').first().getByRole('button', { name: 'Done' }).click();
+      // Discuss sits beside Done and Later; its panel opens below them, as wide as the row.
+      const todo = page.getByTestId('todo-row').first();
+      const box = async (name: string) => (await todo.getByRole('button', { name, exact: true }).boundingBox())!;
+      expect((await box('Discuss')).y).toBe((await box('Done')).y);
+      expect((await box('Later')).y).toBe((await box('Done')).y);
+      await todo.getByRole('button', { name: 'Discuss' }).click();
+      const panel = todo.getByTestId('question-discuss');
+      await expect(panel).toContainText('only the run with the watch is left');
+      const [p, r] = [(await panel.boundingBox())!, (await todo.boundingBox())!];
+      expect(p.y).toBeGreaterThanOrEqual((await box('Done')).y + (await box('Done')).height);
+      expect(p.width).toBeGreaterThan(r.width - 40);
+      expect(await overflow()).toBe(0);
+      await shot('todo-discuss');
+      await panel.getByRole('button', { name: 'Confirm' }).click();
       await expect(page.getByTestId('todo-row')).toHaveCount(1);
+      await expect(page.getByTestId('todo-last')).toContainText('Run it once with the watch');
+      await page.getByTestId('todo-row').first().getByRole('button', { name: 'Done' }).click();
+      await expect(page.getByTestId('todo-row')).toHaveCount(0);
       await page.getByText('1 not asked: moot').click();
       await expect(page.getByText('The chart page was dropped.')).toBeVisible();
       await shot('done');
@@ -121,6 +145,7 @@ for (const s of [
         { action: 'answered', decision: 'visx', by: 'Kim' },
         { action: 'later', by: 'Kim' },
         { action: 'answered', decision: 'Unblocked', by: 'Kim' },
+        { action: 'answered', decision: 'Run it once with the watch', by: 'Kim', next: 'mine' },
         { action: 'answered', decision: 'Done', by: 'Kim' },
       ]);
     });
