@@ -291,6 +291,65 @@ describe('Not yet (Delegate 2/3)', () => {
   });
 });
 
+describe('a review step (Delegate 3/3)', () => {
+  const review = (over: Partial<NonNullable<AskRow['ask']['review']>> = {}, askOver: Partial<AskRow['ask']> = {}) => {
+    const r = step('r');
+    return { ...r, ask: { ...r.ask, options: ['Confirm', 'Correction'], review: { idea: 'A lamp that dims.', built: `A dimmer. ${'It has three steps. '.repeat(20)}`, tested: 'On the bench.', source: 'text' as const, text: null, ...over }, ...askOver } };
+  };
+  const row = () => screen.findByTestId('todo-row');
+
+  it('shows the three blocks, a long one folded; Confirm closes it', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([review()]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    const r = await row();
+    expect(within(r).getByTestId('review-idea').textContent).toBe('Your ideaA lamp that dims.');
+    expect(within(r).getByTestId('review-tested').textContent).toBe('How it was testedOn the bench.');
+    expect(within(r).queryByTestId('review-draft')).toBeNull();
+    fireEvent.click(within(within(r).getByTestId('review-built')).getByRole('button', { name: 'Read all' }));
+    expect(within(r).queryByRole('button', { name: 'Read all' })).toBeNull();
+    expect([...r.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Confirm', 'Correct…', 'Later', 'Discuss', 'Hand to…']);
+    fireEvent.click(await ready('Confirm'));
+    await waitFor(() => expect(screen.queryByTestId('todo-row')).toBeNull());
+    expect(m.answerAsk).toHaveBeenCalledWith(MAP_ID, 'step-r', { action: 'answered', decision: 'Confirm', by: 'Rita' });
+  });
+
+  it('Correct… sends the text; the step moves to "Not yet" as correction in progress, and comes back after it', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([review()]));
+    const { rerender } = render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    fireEvent.click(await ready('Correct…'));
+    expect((screen.getByRole('button', { name: 'Send correction' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('What is wrong'), { target: { value: 'It must be red.' } });
+    m.answerAsk.mockResolvedValueOnce(answered(review(), false, 'no access'));
+    fireEvent.click(screen.getByRole('button', { name: 'Send correction' }));
+    await screen.findByText('Not recorded: #7: no access');
+    expect((screen.getByLabelText('What is wrong') as HTMLTextAreaElement).value).toBe('It must be red.');
+
+    m.fetchAsks.mockResolvedValue(inbox([review({}, { waitingFor: [{ nodeId: 'c1', title: 'Correction: It must be red.', mapId: null, correction: true }] })]));
+    fireEvent.click(screen.getByRole('button', { name: 'Send correction' }));
+    await waitFor(() => expect(screen.getByTestId('todos-not-yet').textContent).toContain('correction in progress: Correction: It must be red.'));
+    expect(m.answerAsk).toHaveBeenLastCalledWith(MAP_ID, 'step-r', { action: 'answered', decision: 'Correction: It must be red.', by: 'Rita' });
+    expect(screen.queryByTestId('todo-row')).toBeNull();
+
+    m.fetchAsks.mockResolvedValue(inbox([review()]));
+    useMindmapStore.setState((s) => ({ asksRev: s.asksRev + 1 }));
+    rerender(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect(await row()).toBeTruthy();
+    expect(screen.queryByTestId('todos-not-yet')).toBeNull();
+  });
+
+  it('an AI draft says so and keeps the description a tap away; with nothing drafted the description shows', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([review({ idea: null, built: 'The lamp dims.', tested: null, source: 'ai', text: 'We made it dim.' })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect(within(await row()).getByTestId('review-draft').textContent).toContain('Draft by AI');
+    expect(screen.getByText('The description as written')).toBeTruthy();
+    expect(screen.queryByTestId('review-idea')).toBeNull();
+    cleanup();
+    m.fetchAsks.mockResolvedValue(inbox([review({ idea: null, built: null, tested: null, source: null, text: 'See the folder.' })]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect(within(await row()).getByTestId('review-blocks').textContent).toBe('See the folder.');
+  });
+});
+
 describe('Hand to… (Delegate 1/3)', () => {
   const routeTo = (userId: string, userName: string) => ({ userId, userName, anyone: false, whoKnows: null, urgent: false, routedBy: 'u1', routedAt: ASK.pushedAt, source: 'member' as const, notifiedAt: null });
   const VERA = routeTo('v1', 'Vera Viewer');

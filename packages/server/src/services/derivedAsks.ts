@@ -81,7 +81,10 @@
  * mark-done, or needs-human with the text as the new next step ("Still
  * mine", which writes no decision). A hand-back takes the hold labels
  * (blocked, the skip tags) off the linked issue too. Blocker: Unblocked =
- * clear-blocker, Done = mark-done, free text = needs-human. Brief: Done =
+ * clear-blocker, Done = mark-done, free text = needs-human. Review step
+ * (core review.ts): Confirm = mark-done with «Confirmed (by, date)»,
+ * Correction: <text> = a ticket under the step (services/reviewCorrection)
+ * the step then waits for. Brief: Done =
  * mark-done, free text = write-brief. Gate: Version them = the unversioned
  * ones get the map's active version, Widen the gate = the gate's version
  * entries also let in the gated-out tickets' versions, Leave it = nothing.
@@ -177,6 +180,11 @@ import {
   stuckNoteAskCommentId,
   buildClaudeRefusalAsk,
   isClaudeRefusalAskId,
+  isReviewStep,
+  reviewAnswer,
+  confirmedLine,
+  isStepOption,
+  type ReviewSections,
 } from '@mindblown/core';
 import type { AskAnswerInput, AskRow, AskWrite, ForeignStepPredecessor, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, StepFollowUp, Version } from '@mindblown/core';
 import { commentOnGitHubIssue } from '@mindblown/integrations';
@@ -198,6 +206,8 @@ import { latestDeployDrift } from './deployDrift.js';
 import { syncNodeToGitHub } from '../routes/nodes.js';
 import { mapOwnerAnswerer } from './flagBlocker.js';
 import { briefRowState } from './briefDrafts.js';
+import { currentReviewDrafts } from './reviewDrafts.js';
+import { fileCorrection } from './reviewCorrection.js';
 import * as showcaseDb from '../db/showcase.js';
 import * as commentDb from '../db/comments.js';
 import { userAnswerer } from '../db/answerer.js';
@@ -259,6 +269,7 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
     const answerer = async () => (owner ??= await mapOwnerAnswerer(data.map));
     // Another map's predecessors of this map's steps — read once, only when a step needs them.
     let foreign: Map<string, ForeignNode> | undefined;
+    let reviewDrafts: Map<string, ReviewSections> | undefined;
     for (const node of data.nodes) {
       if (isDone(node.status) || (node.childrenIds.length === 0 && (node.percentComplete ?? 0) >= 100)) continue;
       if (parked.has(node.id)) continue;
@@ -269,7 +280,9 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
         if (!stepStartAhead(node, now)) {
           foreign ??= await loadForeignPredecessors(data.nodes).catch(() => new Map<string, ForeignNode>());
           const waits = stepWaitingFor(node, byId, isDone, foreignStep(foreign));
-          out.push(openRow(buildStepAsk(node, mapId, waits), mapId, now, node.updatedAt));
+          // What the AI drafted of a review's sections (Delegate 3/3); unread = the description as it is.
+          if (isReviewStep(node)) reviewDrafts ??= await currentReviewDrafts(data.nodes.filter(isReviewStep)).catch(() => new Map<string, ReviewSections>());
+          out.push(openRow(buildStepAsk(node, mapId, waits, reviewDrafts?.get(node.id)), mapId, now, node.updatedAt));
         }
       }
       // A blocker with a kind reaches its person as a question — on a parent too.
@@ -555,6 +568,26 @@ function plannedFix(
   return { action, note: undefined, decided: !!text, text };
 }
 
+/**
+ * A review step's own answer, or null when the row is no review or the
+ * answer is one every step takes (Fleet can do it, or text with a `next`).
+ * Bare text is refused: "Correct, all good" must not become a ticket, nor
+ * go to the fleet as a decision.
+ */
+function reviewAnswerFor(ask: AskRow['ask'], input: AskAnswerInput): ReturnType<typeof reviewAnswer> {
+  if (!ask.review || input.action !== 'answered') return null;
+  const decision = (input.decision ?? '').trim();
+  const answer = reviewAnswer(decision);
+  if (!answer) {
+    if (input.next || input.noRequeue || isStepOption(decision)) return null;
+    throw new AskValidationError('This is a review: answer "Confirm", or "Correction: " and what is wrong.');
+  }
+  if (answer.kind === 'correction' && !answer.text) throw new AskValidationError('Say what is wrong: "Correction: " and your text.');
+  const open = ask.waitingFor?.find((w) => w.correction);
+  if (answer.kind === 'confirm' && open) throw new AskValidationError(`A correction is still in progress: "${open.title ?? open.nodeId}". Confirm once it is done.`);
+  return answer;
+}
+
 /** The stored status of a derived row's answer: obsolete is an answer (isObsoleteAnswer tells it apart). */
 function answeredStatus(input: AskAnswerInput): 'answered' | 'later' | 'delegated' {
   return input.action === 'answered' || input.action === 'obsolete' ? 'answered' : input.action === 'later' ? 'later' : 'delegated';
@@ -708,8 +741,11 @@ export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput
   const writes: AskWrite[] = [];
   let node: AnswerAskOutcome['node'] = null;
   let changedFields: string[] = [];
+  const review = reviewAnswerFor(row.ask, input);
 
-  if (input.action === 'obsolete' && (questionAskNodeId(key.askId) || externalAskNodeId(key.askId) || blockerAskNodeId(key.askId))) {
+  if (review?.kind === 'correction') {
+    writes.push(await fileCorrection(key.mapId, nodeId, review.text, { userId, by }));
+  } else if (input.action === 'obsolete' && (questionAskNodeId(key.askId) || externalAskNodeId(key.askId) || blockerAskNodeId(key.askId))) {
     // A blocker on the node: cleared, the status stays.
     const out = await answerBlockerQuestion(key.mapId, nodeId, key.askId, { by, decision: '', date, now, obsolete: true }, userId, writes);
     node = out.node;
@@ -727,13 +763,14 @@ export async function answerDerivedAsk(key: asksDb.AskKey, input: AskAnswerInput
     writes.push({ kind: 'ledger-only', target: row.ask.id, detail: (input.decision ?? '').trim() || 'answered', done: true });
   } else if (input.action === 'answered') {
     const decision = (input.decision ?? '').trim();
-    const { action, note, decided, text } = plannedFix(row.ask, input, decision)!;
-    const line = decisionLine(by, text || decision, date);
+    // Confirm carries its own line; it is no decision for the issue.
+    const { action, note, decided, text } = review ? { action: 'mark-done' as const, note: undefined, decided: false, text: '' } : plannedFix(row.ask, input, decision)!;
+    const line = review ? confirmedLine(by, date, review.note) : decisionLine(by, text || decision, date);
     const w: AskWrite = { kind: 'mb-put', target: nodeId.slice(0, 8), detail: `${action} — ${line}`, done: false };
     writes.push(w);
     const heldTags = stepAskNodeId(key.askId) ? ((await nodeDb.getNode(nodeId).catch(() => null))?.tags ?? []) : [];
     try {
-      const out = await applyLintFix(key.mapId, nodeId, action, userId, decided ? { note, decision: line } : { note });
+      const out = await applyLintFix(key.mapId, nodeId, action, userId, decided || review ? { note, decision: line } : { note });
       node = out.node;
       changedFields = out.changedFields;
       w.done = true;

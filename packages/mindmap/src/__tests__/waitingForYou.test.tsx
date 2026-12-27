@@ -213,6 +213,29 @@ describe('WaitingForYou', () => {
     expect(screen.queryByTestId('waiting-proposal')).toBeNull();
   });
 
+  it('a review shows the three blocks; a correction leaves the list for "Not yet" and the review comes back', async () => {
+    const row = (waitingFor?: AskRow['ask']['waitingFor']) => {
+      const a = ask('step-r', '2026-12-01T00:00:00Z');
+      return { ...a, ask: { ...a.ask, options: ['Confirm', 'Correction'], review: { idea: 'A lamp.', built: 'A dimmer.', tested: 'On the bench.', source: 'text' as const, text: null }, ...(waitingFor ? { waitingFor } : {}) } };
+    };
+    asksOf([row()]);
+    m.answerAsk.mockResolvedValue({ ask: { ...row(), status: 'answered', writes: [] }, plan: {}, ok: true, node: null } as never);
+    render(<WaitingForYou mapId={MAP_ID} />);
+    const card = await screen.findByTestId('waiting-ask');
+    expect(within(card).getByTestId('review-built').textContent).toContain('A dimmer.');
+    expect(within(card).queryByRole('button', { name: 'Answer' })).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Correct…' }));
+    fireEvent.change(screen.getByLabelText('What is wrong'), { target: { value: 'Red, please' } });
+    asksOf([row([{ nodeId: 'c1', title: 'Correction: Red, please', mapId: null, correction: true }])]);
+    fireEvent.click(screen.getByRole('button', { name: 'Send correction' }));
+    expect((await screen.findByTestId('waiting-not-yet')).textContent).toContain('correction in progress: Correction: Red, please');
+    expect(m.answerAsk).toHaveBeenCalledWith(MAP_ID, 'step-r', { action: 'answered', decision: 'Correction: Red, please', by: 'Rita' });
+    expect(screen.queryByTestId('waiting-ask')).toBeNull();
+    asksOf([row()]);
+    useMindmapStore.setState((s) => ({ asksRev: s.asksRev + 1 }));
+    expect(await screen.findByTestId('waiting-ask')).toBeTruthy();
+  });
+
   it('sits on My page: "Answer" opens it', async () => {
     asksOf([ask('a1', '2026-12-01T00:00:00Z')]);
     render(<MyPage />);

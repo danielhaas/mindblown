@@ -19,6 +19,7 @@ import { isForgeLink } from './types.js';
 import { effectiveVersionId } from './versions.js';
 import { isReady, type ForeignDone } from './dependencies.js';
 import { MISFILED_TAG } from './misfiled.js';
+import { isReviewCorrection, isReviewStep } from './review.js';
 import { buildIsDonePredicate, buildInProgressIds, buildTodoIds } from './statusWorkflow.js';
 import { proseMirrorToPlainText } from './richtext.js';
 import { fileOverlap } from './fileScopes.js';
@@ -536,6 +537,9 @@ function ownHold(node: HoldFields, self: boolean): Omit<DispatchHold, 'heldBy'> 
  * on the ticket itself: an epic ancestor with children is the normal tree
  * shape, and its sub-tickets are the work.
  *
+ * A review step's own skip tag does not hold the corrections its reviewer
+ * filed under it (review.ts): the step waits for them, not they for it.
+ *
  * The approval gate (#492): the ticket runs only with an `approved` stamp,
  * and a proposed or rejected open ancestor holds its subtree.
  */
@@ -549,14 +553,17 @@ export function dispatchHold(
   if (own) return { ...own, heldBy: null };
   if (!ancestors) return null;
   const seen = new Set<string>();
+  let below: Pick<Node, 'tags'> = node;
   for (let id = node.parentId ?? null; id !== null && !seen.has(id); ) {
     seen.add(id);
     const a = ancestors.nodeMap.get(id);
     if (!a) break;
     if (!ancestors.isDone(a.status)) {
-      const hold = ownHold(a, false);
+      const waitsForIt = isReviewStep(a) && isReviewCorrection(below);
+      const hold = ownHold(waitsForIt ? { ...a, tags: a.tags.filter((t) => !isDispatchSkipTag(t)) } : a, false);
       if (hold) return { ...hold, heldBy: { id: a.id, text: a.text } };
     }
+    below = a;
     id = a.parentId;
   }
   return null;

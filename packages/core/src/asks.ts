@@ -16,6 +16,7 @@
 import type { AskRouteView } from './askRouting.js';
 import type { AskCheck } from './askCheck.js';
 import type { AskRecheck } from './askDiscuss.js';
+import type { AskReview } from './review.js';
 import type { Node, StatusDef } from './types.js';
 
 export const ASK_ANSWERERS = ['Dan', 'Rita', 'Susi', 'Dana', 'Thomas', 'Kunde'] as const;
@@ -102,6 +103,8 @@ export interface Ask {
    * every count, and nobody is told about it until it is due.
    */
   waitingFor?: StepWait[];
+  /** A step that reviews what was built (Delegate 3/3, review.ts): what its card shows. */
+  review?: AskReview;
 }
 
 /** An open predecessor of a step (Ask.waitingFor). `mapId` set = another map's ticket; `title` null = a map the reader cannot view. */
@@ -109,6 +112,8 @@ export interface StepWait {
   nodeId: string;
   title: string | null;
   mapId: string | null;
+  /** The ticket a reviewer's correction became (review.ts): "correction in progress", not a predecessor. */
+  correction?: true;
 }
 
 export interface AskDocumentMeta {

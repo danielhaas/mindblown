@@ -40,6 +40,8 @@ async function serve(page: Page, asks: AskRow[] = ASKS, who = { me: KIM }) {
       open = open.filter((r) => r !== row);
       const body = route.request().postDataJSON();
       answers.push({ path, body });
+      // A review's correction (Delegate 3/3): the step stays open and waits for the new ticket.
+      if (/^Correction: /.test(body.decision ?? '')) open = [...open, { ...row, ask: { ...row.ask, waitingFor: [{ nodeId: 'fix', title: body.decision, mapId: null, correction: true }] } }];
       return json({ ask: { ...row, status: 'answered', writes: [] }, plan: {}, ok: true, node: null });
     }
     const routed = path.match(new RegExp(`^${M}/asks/([\\w-]+)/route$`));
@@ -214,6 +216,56 @@ for (const s of [
       await expect(rows).toHaveCount(1);
       await expect(rows).toContainText('Sign the form');
       await expect(waiting.locator('summary')).toHaveText('Waiting on others (1)');
+    });
+
+    test('a review: the reviewer reads the three blocks on My page, corrects, and confirms once the correction is done (Delegate 3/3)', async ({ page }) => {
+      const review: AskRow = {
+        ...ASKS[4],
+        route: { userId: SAM.id, userName: SAM.name, anyone: false, whoKnows: null, urgent: false, routedBy: KIM.id, routedAt: ASK.pushedAt, source: 'member', notifiedAt: null },
+        ask: {
+          ...ASKS[4].ask,
+          id: 'step-r',
+          title: 'Check the lamp',
+          question: 'Compare it',
+          options: ['Confirm', 'Correction'],
+          unblocks: { ...ASK.ask.unblocks, node_id: 'r' },
+          review: { idea: 'A lamp that dims in the evening.', built: `A dimmer. ${'It fades over ten minutes and remembers the last level. '.repeat(8)}`, tested: 'Three evenings on the bench.', source: 'text', text: null },
+        },
+      };
+      const answers = await serve(page, [review], { me: SAM });
+      const overflow = () => page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth);
+      const shot = async (name: string) => {
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${s.name}-${name}.png`, fullPage: true });
+      };
+      await page.goto(`/e2e/harness.html?shell=app&map=${MAP_ID}&view=me`);
+      await page.getByRole('button', { name: 'Answer', exact: true }).click();
+      const card = page.getByTestId('waiting-ask');
+      for (const [block, text] of [['idea', 'A lamp that dims'], ['built', 'A dimmer.'], ['tested', 'Three evenings']]) await expect(card.getByTestId(`review-${block}`)).toContainText(text);
+      await shot('review-my-page');
+      await card.getByRole('button', { name: 'Read all' }).click();
+      await card.getByRole('button', { name: 'Correct…' }).click();
+      await card.getByLabel('What is wrong').fill('It should fade over thirty minutes.');
+      const [box, field] = [(await card.boundingBox())!, (await card.getByLabel('What is wrong').boundingBox())!];
+      expect(field.x + field.width).toBeLessThanOrEqual(box.x + box.width);
+      await shot('review-correct');
+      await card.getByRole('button', { name: 'Send correction' }).click();
+      await expect(card).toHaveCount(0);
+      const fold = page.getByTestId('waiting-not-yet');
+      await fold.locator('summary').click();
+      await expect(fold).toContainText('correction in progress: Correction: It should fade over thirty minutes.');
+      await shot('review-in-progress');
+
+      // The correction is done: asked again, here on the deck.
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+      const later = await serve(page, [review], { me: SAM });
+      await page.goto(`/e2e/harness.html?shell=${s.shell}&questions=${MAP_ID}`);
+      const row = page.getByTestId('todo-row');
+      await expect(row.getByTestId('review-tested')).toContainText('Three evenings');
+      expect(await overflow()).toBe(0);
+      await shot('review-deck');
+      await row.getByRole('button', { name: 'Confirm' }).click();
+      await expect(row).toHaveCount(0);
+      expect([...answers, ...later].map((a) => (a.body as { decision: string }).decision)).toEqual(['Correction: It should fade over thirty minutes.', 'Confirm']);
     });
 
     test('a step waiting for an open ticket is "Not yet", outside the counts; back in the list once that ticket is done (Delegate 2/3)', async ({ page }) => {

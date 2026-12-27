@@ -197,6 +197,7 @@ export async function asksForMe(userId: string, mapId: string): Promise<AskHelpI
       urgent: route.urgent,
       since: row.firstSeenAt,
       check: row.check ?? null,
+      ...(a.review ? { review: a.review } : {}),
       context: {
         ticketUrl: a.url,
         ticketLabel: a.ticket != null ? `#${a.ticket}` : a.requirement,

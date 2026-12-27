@@ -55,6 +55,8 @@ const TURN_MAX_CHARS = 8000;
 export const DISCUSS_OPENING = 'Let us talk this question through. What do you make of it — is the recommendation right?';
 /** The same for one of the person's to-dos (Questions 9). */
 export const DISCUSS_STEP_OPENING = 'Let us talk this to-do through. What is actually left for me to do — and could the fleet do it instead?';
+/** The same for a review of what was built (Delegate 3/3). */
+export const DISCUSS_REVIEW_OPENING = 'Let us talk this review through. Does what was built match the idea — what is the same, and what is different?';
 
 const proposeSpec = defineTool({
   name: DISCUSS_PROPOSE_TOOL,
@@ -154,9 +156,10 @@ export async function streamDiscussion(
     }
     const seed = discussSeed(row, { mapId, mapName: detail.map.name, ticket: ticketOf(row, detail.nodes) });
     const step = isPersonStepAsk(row.ask);
-    const system = discussSystemPrompt(seed, { canRecheck, step });
+    const review = !!row.ask.review;
+    const system = discussSystemPrompt(seed, { canRecheck, step, review });
     const own: ToolSpec[] = [proposeSpec as unknown as ToolSpec, ...(canRecheck ? [recheckSpec as unknown as ToolSpec] : [])];
-    const messages = priorMessages(turns.length > 0 ? turns : [{ role: 'user', content: step ? DISCUSS_STEP_OPENING : DISCUSS_OPENING }]);
+    const messages = priorMessages(turns.length > 0 ? turns : [{ role: 'user', content: review ? DISCUSS_REVIEW_OPENING : step ? DISCUSS_STEP_OPENING : DISCUSS_OPENING }]);
     let proposed = false;
     await runChatSteps(run, {
       stream,
