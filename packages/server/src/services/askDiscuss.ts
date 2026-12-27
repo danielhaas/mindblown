@@ -31,6 +31,7 @@ import {
   ASK_RECHECK_MAX,
   discussSeed,
   discussSystemPrompt,
+  isPersonStepAsk,
   parseDiscussProposal,
 } from '@mindblown/core';
 import type { AskRow, DiscussTicket, Node as CoreNode } from '@mindblown/core';
@@ -52,6 +53,8 @@ const TURN_MAX_CHARS = 8000;
 
 /** Opens the conversation when the person has not said anything yet. */
 export const DISCUSS_OPENING = 'Let us talk this question through. What do you make of it — is the recommendation right?';
+/** The same for one of the person's to-dos (Questions 9). */
+export const DISCUSS_STEP_OPENING = 'Let us talk this to-do through. What is actually left for me to do — and could the fleet do it instead?';
 
 const proposeSpec = defineTool({
   name: DISCUSS_PROPOSE_TOOL,
@@ -150,9 +153,10 @@ export async function streamDiscussion(
       return;
     }
     const seed = discussSeed(row, { mapId, mapName: detail.map.name, ticket: ticketOf(row, detail.nodes) });
-    const system = discussSystemPrompt(seed, { canRecheck });
+    const step = isPersonStepAsk(row.ask);
+    const system = discussSystemPrompt(seed, { canRecheck, step });
     const own: ToolSpec[] = [proposeSpec as unknown as ToolSpec, ...(canRecheck ? [recheckSpec as unknown as ToolSpec] : [])];
-    const messages = priorMessages(turns.length > 0 ? turns : [{ role: 'user', content: DISCUSS_OPENING }]);
+    const messages = priorMessages(turns.length > 0 ? turns : [{ role: 'user', content: step ? DISCUSS_STEP_OPENING : DISCUSS_OPENING }]);
     let proposed = false;
     await runChatSteps(run, {
       stream,

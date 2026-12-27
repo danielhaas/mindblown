@@ -116,13 +116,13 @@ const call = (name: string, args: Record<string, unknown>, id = 't1'): ProviderE
 ];
 const say = (text: string): ProviderEvent[] => [{ type: 'text_delta', text }, { type: 'turn_end', reason: 'stop' }];
 
-async function discuss(payload: Record<string, unknown> = {}) {
+async function discuss(payload: Record<string, unknown> = {}, askId = '#42') {
   const app = Fastify();
   app.addHook('preHandler', async (req) => {
     req.userId = userId;
   });
   await app.register(asksRoutes);
-  const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/asks/${encodeURIComponent('#42')}/discuss`, payload });
+  const res = await app.inject({ method: 'POST', url: `/api/maps/${MAP}/asks/${encodeURIComponent(askId)}/discuss`, payload });
   await app.close();
   const events = res.body
     .split('\n\n')
@@ -174,6 +174,19 @@ describe('POST /api/maps/:id/asks/:askId/discuss', () => {
     const { events } = await discuss({});
     expect((fake.turn.mock.calls[0][0] as RunTurnOptions).messages[0]).toEqual({ role: 'user', content: expect.stringContaining('talk this question through') });
     expect(events.filter((e) => e.type === 'delta').map((e) => e.content).join('')).toContain('remove it');
+  });
+
+  it('a to-do: the opening and the prompt ask what is left, free text is proposed as the new next step', async () => {
+    const r = row();
+    state.row = { ...r, check: null, ask: { ...r.ask, id: `step-${NODE}`, question: 'Next step: review part 4', options: ['Done', 'Fleet can do it'], hint: 'ops-task' } };
+    fake.turn
+      .mockImplementationOnce(() => turn(call('propose_answer', { decision: 'Sign off section 4', why: 'The rest is merged.' })))
+      .mockImplementationOnce(() => turn(say('Proposed.')));
+    const { events } = await discuss({}, `step-${NODE}`);
+    const first = fake.turn.mock.calls[0][0] as RunTurnOptions;
+    expect(first.messages[0]).toEqual({ role: 'user', content: expect.stringContaining('talk this to-do through') });
+    expect(first.systemPrompt).toContain('one of their own to-dos');
+    expect(events.find((e) => e.type === 'proposal')?.proposal).toEqual({ action: 'answered', decision: 'Sign off section 4', next: 'mine', why: 'The rest is merged.' });
   });
 
   it('a model that looks things up as long as it may still ends the turn with an answer, not step_limit', async () => {

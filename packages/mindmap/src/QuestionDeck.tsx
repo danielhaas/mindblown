@@ -17,7 +17,7 @@
  * listed: a check's verdict is a suggestion, they stay open on the card.
  *
  * Below the questions: "Your to-dos", the steps only a person can do, per
- * map, with Done and Later (Questions 8). They never count as questions, but
+ * map, with Done, Later (Questions 8) and Discuss (Questions 9). They never count as questions, but
  * the line above the counter names them — the page is not empty while they wait.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -470,7 +470,7 @@ function FoldedText({ ask, longFrom, maxHeight }: { ask: Ask; longFrom: number; 
   );
 }
 
-/** "Your to-dos": the steps only a person can do, per map. No recommendation, no Discuss — they are work, not decisions. */
+/** "Your to-dos": the steps only a person can do, per map. No recommendation — they are work, not decisions. */
 function TodoList({
   sectionRef,
   rows,
@@ -528,6 +528,7 @@ function TodoRow({ row, by, armed, onHandled }: { row: QuestionRow; by: string; 
   const a = row.ask;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [discussing, setDiscussing] = useState(false);
   const off = busy || !armed;
   const nodeId = a.unblocks.node_id;
   const name = title(a) || ref(a) || 'Open the ticket';
@@ -566,7 +567,13 @@ function TodoRow({ row, by, armed, onHandled }: { row: QuestionRow; by: string; 
             Later
           </button>
         )}
+        {row.mapId && (
+          <button aria-expanded={discussing} disabled={off} style={{ ...small, ...plain }} onClick={() => setDiscussing((v) => !v)}>
+            Discuss
+          </button>
+        )}
       </div>
+      {discussing && row.mapId && <AskDiscussion mapId={row.mapId} askId={a.id} by={by} busy={busy} onConfirm={(input, said) => void send(input, said)} />}
     </div>
   );
 }

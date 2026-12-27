@@ -1,13 +1,13 @@
 /**
- * Discuss (Questions 6): one question talked through with the AI, under its
- * card. The server seeds the conversation with the question, its last check
+ * Discuss (Questions 6): one question — or one to-do (Questions 9) — talked
+ * through with the AI, under its card or row. The server seeds the conversation with the question, its last check
  * and its ticket; the AI looks things up (map, PR, repo, docs) and may ask
  * the fleet's check pass to look again at what needs a host. It ends with a
  * proposed answer: Confirm sends it as the person's answer (the card's own
  * answer path) — nothing is recorded before that.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { discussAnswerInput, discussProposalText } from '@mindblown/core';
+import { discussAnswerInput, discussProposalText, isPersonStepAsk } from '@mindblown/core';
 import type { AskAnswerInput, AskDiscussProposal, AskRecheck } from '@mindblown/core';
 import * as api from './api.js';
 import type { DiscussTurn } from './api.js';
@@ -59,6 +59,7 @@ export function AskDiscussion({
   busy: boolean;
   onConfirm: (input: AskAnswerInput, said: string) => void;
 }) {
+  const todo = isPersonStepAsk({ id: askId });
   const [turns, setTurns] = useState<DiscussTurn[]>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,13 +118,13 @@ export function AskDiscussion({
     setDraft('');
     setProposal(null);
     // The AI's opening came from a turn the person did not type: the server's opening line stands in for it.
-    const history = turns[0]?.role === 'assistant' ? [{ role: 'user' as const, content: 'Let us talk this question through.' }, ...turns] : turns;
+    const history = turns[0]?.role === 'assistant' ? [{ role: 'user' as const, content: `Let us talk this ${todo ? 'to-do' : 'question'} through.` }, ...turns] : turns;
     void run(withoutGaps([...history, { role: 'user', content: text }]));
   }
 
   return (
     <div data-testid="question-discuss" style={{ marginTop: 12, borderTop: '1px solid #e2e8f0', paddingTop: 12 }}>
-      <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>Talk it through with Claude — it can look at the map, the PR and the repo. Nothing is answered until you confirm.</div>
+      <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>Talk it through with Claude — it can look at the map, the PR and the repo. {todo ? 'Nothing changes until you confirm.' : 'Nothing is answered until you confirm.'}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {turns.map((t, i) => (
           <div key={i} data-testid={`discuss-${t.role}`} style={t.role === 'user' ? bubbleMine : bubbleAi}>
@@ -146,7 +147,7 @@ export function AskDiscussion({
       </div>
       {rechecks.map((r, i) => (
         <div key={i} data-testid="discuss-recheck" role="status" style={{ marginTop: 8, fontSize: 13, color: '#1e40af', background: '#eff6ff', borderRadius: 8, padding: '6px 10px' }}>
-          Asked the fleet's check pass to look again: {r.question} — its new check shows on this question.
+          Asked the fleet's check pass to look again: {r.question} — {todo ? 'open Discuss again later for what it found.' : 'its new check shows on this question.'}
         </div>
       ))}
       {proposal && (
@@ -180,7 +181,7 @@ export function AskDiscussion({
               say();
             }
           }}
-          placeholder="Are you sure? / Draft the message to … / Rewrite it as …"
+          placeholder={todo ? 'What is left? / Could the fleet do it? / Rewrite it as …' : 'Are you sure? / Draft the message to … / Rewrite it as …'}
           rows={2}
           style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', fontSize: 16, fontFamily: 'inherit', padding: 8, border: '1px solid #cbd5e1', borderRadius: 8 }}
         />
