@@ -209,6 +209,13 @@ describe('merge_pr on PGlite', () => {
     expect(await prSummary(s.map.id, n.id)).toMatchObject({ ci: 'none', waits: 'No CI' });
   });
 
+  it('prs_waiting says whether the reader may merge: the trusted owner yes, an editor off the trusted list no (Questions 10)', async () => {
+    const s = await seed();
+    const n = await leaf(s, { linkedPr: snapshot() });
+    expect(await prsWaiting(s.owner.id, { mapId: s.map.id })).toMatchObject({ items: [{ nodeId: n.id, canMerge: true }] });
+    expect(await prsWaiting(s.editor.id, { mapId: s.map.id })).toMatchObject({ items: [{ nodeId: n.id, canMerge: false }] });
+  });
+
   describe('refusals — nothing reaches the forge merge', () => {
     const noMerge = (calls: Call[]) => expect(calls.some((c) => c.path.endsWith('/merge'))).toBe(false);
 

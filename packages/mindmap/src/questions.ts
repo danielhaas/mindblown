@@ -4,7 +4,7 @@
  * the viewer may answer, and in what order they come.
  */
 import { isNoQuestion, isNotYetAsk, isPersonStepAsk, isVersionOnly, mayAnswerRouted } from '@mindblown/core';
-import type { Ask, AskRouteView, AskRow } from '@mindblown/core';
+import type { Ask, AskRouteView, AskRow, PrWaiting } from '@mindblown/core';
 import * as api from './api.js';
 
 /** One map, one fleet, or every fleet of the viewer. */
@@ -63,6 +63,10 @@ export interface Questions {
   mapNames: Map<string, string>;
   /** Fleets that could not be read, when others could. */
   failed: number;
+  /** Fleet PRs that wait on a person (Questions 10), oldest first — "To merge", above the questions. */
+  prs: PrWaiting[];
+  /** The PRs could not be read: nothing else is hidden for it. */
+  prsFailed: boolean;
 }
 
 /** Rows of one map together, maps in the order their first question comes. */
@@ -102,8 +106,13 @@ export function withRoutes(q: Questions, routes: ReadonlyMap<string, AskRouteVie
   return { ...q, ...splitSteps(steps, userId) };
 }
 
-/** The open questions of a scope that the viewer may answer. */
-export async function loadQuestions(scope: QuestionScope, userId: string): Promise<Questions> {
+/** The open questions of a scope that the viewer may answer, and the PRs waiting on a person there. */
+export async function loadQuestions(scope: QuestionScope, userId: string, opts: { prs?: boolean } = {}): Promise<Questions> {
+  // Read alongside the questions; a failure only says so. The header count needs none.
+  const prs = (opts.prs === false ? Promise.resolve({ items: [] as PrWaiting[] }) : api.fetchPrsWaiting(scope)).then(
+    (r) => ({ prs: r.items, prsFailed: false }),
+    () => ({ prs: [] as PrWaiting[], prsFailed: true }),
+  );
   const mapNames = new Map<string, string>();
   const rows: Array<{ row: AskRow; fleetId: string | null }> = [];
   let failed = 0;
@@ -143,5 +152,6 @@ export async function loadQuestions(scope: QuestionScope, userId: string): Promi
     ...splitSteps(steps, userId),
     mapNames,
     failed,
+    ...(await prs),
   };
 }

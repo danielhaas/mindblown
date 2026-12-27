@@ -4,7 +4,7 @@
  * SHOTS=<dir> also writes screenshots.
  */
 import { expect, test, type Page } from '@playwright/test';
-import type { AskRow } from '@mindblown/core';
+import type { AskRow, PrWaiting } from '@mindblown/core';
 import { ASK, MAP_ID, WORKFLOW, makeNode } from '../src/__tests__/needsYouFixtures.js';
 
 const M = `/api/maps/${MAP_ID}`;
@@ -25,8 +25,15 @@ const ASKS = [
 const KIM = { id: 'u1', name: 'Kim', email: 'kim@example.com', permission: 'admin' };
 const SAM = { id: 'u2', name: 'Sam Reader', email: 'sam@example.com', permission: 'view' };
 
+/** A PR waiting to merge (Questions 10); `merge` answers its POST …/pr/merge, one reply per call. */
+interface ServedPr {
+  row: PrWaiting;
+  headSha: string;
+  merge: Array<{ status: number; body: unknown }>;
+}
+
 /** `who.me` is the signed-in person; a spec may switch it between page loads. */
-async function serve(page: Page, asks: AskRow[] = ASKS, who = { me: KIM }) {
+async function serve(page: Page, asks: AskRow[] = ASKS, who = { me: KIM }, prs: ServedPr[] = []) {
   const answers: Array<{ path: string; body: unknown }> = [];
   let open = [...asks];
   await page.addInitScript(() => localStorage.setItem('mindblown_token', 'x'));
@@ -56,6 +63,26 @@ async function serve(page: Page, asks: AskRow[] = ASKS, who = { me: KIM }) {
       const events = [
         ['delta', { content: 'The bench test is merged; only the run with the watch is left.' }],
         ['proposal', { proposal: { action: 'answered', decision: 'Run it once with the watch', next: 'mine', why: 'It needs the device.' } }],
+        ['done', {}],
+      ];
+      return route.fulfill({ contentType: 'text/event-stream', body: events.map(([type, data]) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`).join('') });
+    }
+    if (path === `${M}/prs/waiting`) return json({ items: prs.map((p) => p.row), now: ASK.pushedAt });
+    const prHit = path.match(new RegExp(`^${M}/nodes/([\\w-]+)/(pr|pr/merge|pr/discuss|merge-review)$`));
+    const pr = prHit && prs.find((p) => p.row.nodeId === prHit[1]);
+    if (pr && prHit[2] === 'pr') return json({ ...pr.row, headSha: pr.headSha, title: pr.row.title, risk: null, approval: null, hold: null, checks: [], files: [] });
+    if (pr && prHit[2] === 'merge-review') return json({ ...pr.row.risk, summary: 'Adds one column; old rows read as empty.' });
+    if (pr && prHit[2] === 'pr/merge') {
+      const body = route.request().postDataJSON();
+      answers.push({ path, body });
+      const reply = pr.merge.shift()!;
+      if ((reply.body as { merged?: boolean }).merged) prs.splice(prs.indexOf(pr), 1);
+      return json(reply.body, reply.status);
+    }
+    if (pr && prHit[2] === 'pr/discuss') {
+      const events = [
+        ['delta', { content: 'It adds a nullable column; nothing reads it yet.' }],
+        ['proposal', { proposal: { decision: 'Merge', why: 'CI is green and the change is additive.' } }],
         ['done', {}],
       ];
       return route.fulfill({ contentType: 'text/event-stream', body: events.map(([type, data]) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`).join('') });
@@ -184,7 +211,7 @@ for (const s of [
       await shot('hand-one');
       await page.getByRole('button', { name: 'Hand it to Sam Reader' }).click();
       await expect(rows).toHaveCount(2);
-      await expect(page.getByTestId('question-summary')).toHaveText('0 questions · 2 to-dos below');
+      await expect(page.getByTestId('question-summary')).toHaveText('2 to-dos below');
       await page.getByRole('button', { name: 'Hand all 2 to…' }).click();
       await page.getByLabel('Hand to').selectOption('u2');
       await shot('hand-group');
@@ -279,7 +306,7 @@ for (const s of [
       const overflow = () => page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth);
       await page.goto(deck);
       await expect(page.getByTestId('todo-row')).toHaveCount(1);
-      await expect(page.getByTestId('question-summary')).toHaveText('0 questions · 1 to-do below');
+      await expect(page.getByTestId('question-summary')).toHaveText('1 to-do below');
       const fold = page.getByTestId('todos-not-yet');
       await expect(fold.locator('summary')).toHaveText('Not yet (1)');
       await expect(page.getByTestId('not-yet-row')).toBeHidden();
@@ -295,8 +322,63 @@ for (const s of [
       await serve(page, [step('a', 'Order parts'), step('b', 'Confirm stage B')]);
       await page.goto(deck);
       await expect(page.getByTestId('todo-row')).toHaveCount(2);
-      await expect(page.getByTestId('question-summary')).toHaveText('0 questions · 2 to-dos below');
+      await expect(page.getByTestId('question-summary')).toHaveText('2 to-dos below');
       await expect(page.getByTestId('todos-not-yet')).toHaveCount(0);
+    });
+
+    test('PRs to merge on top: a refusal stays on the row, Merge merges, while CI runs it merges when green; Discuss proposes Merge (Questions 10)', async ({ page }) => {
+      const since = new Date(Date.now() - 5 * 3_600_000).toISOString();
+      const row = (nodeId: string, number: number, title: string, ci: PrWaiting['ci']): PrWaiting => ({
+        mapId: MAP_ID, mapName: 'Harbour', nodeId, ticket: title, repo: 'o/r', number, url: `https://github.com/o/r/pull/${number}`, title, ci,
+        waits: 'Needs a human merge', risk: { tier: 'high', reasons: ['touches the database schema', 'changes the migration runner'], headSha: 'abc1234def' }, approval: null, hold: null, since, canMerge: true,
+      });
+      const refused = { merged: false, code: 'HEAD_MOVED', message: "PR #21's head is now 9999999999, not abc1234def — someone pushed since you read it." };
+      const prs: ServedPr[] = [
+        { row: row('pr-a', 21, `Export the harbour schedule as CSV ${'with every berth, every tide window and the pilot roster '.repeat(2)}`, 'success'), headSha: 'abc1234def', merge: [{ status: 409, body: { ...refused, error: { code: 'HEAD_MOVED', message: refused.message } } }, { status: 200, body: { merged: true, repo: 'o/r', number: 21 } }] },
+        { row: row('pr-b', 22, 'Pilot roster sync', 'pending'), headSha: 'bbb2222eee', merge: [{ status: 200, body: { merged: false, approved: true, repo: 'o/r', number: 22, headSha: 'bbb2222eee', approvedAt: since, expiresAt: since } }] },
+      ];
+      const answers = await serve(page, [ASKS[0]], { me: KIM }, prs);
+      const overflow = () => page.evaluate(() => document.scrollingElement!.scrollWidth - document.scrollingElement!.clientWidth);
+      const shot = async (name: string) => {
+        if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${s.name}-${name}.png`, fullPage: true });
+      };
+      await page.goto(`/e2e/harness.html?shell=${s.shell}&questions=${MAP_ID}`);
+      const section = page.getByTestId('prs-to-merge');
+      const rows = page.getByTestId('pr-row');
+      await expect(section.locator('h2')).toHaveText('To merge (2)');
+      await expect(page.getByTestId('question-summary')).toHaveText('2 PRs to merge · 1 question');
+      const [top, deck] = [(await section.boundingBox())!, (await page.getByTestId('question-card').boundingBox())!];
+      expect(top.y).toBeLessThan(deck.y);
+      const a = rows.first();
+      await expect(a).toContainText('Adds one column; old rows read as empty.');
+      for (const t of ['Harbour · #21', 'waiting 5 h', 'Needs a human merge', 'CI green', 'Risk: high', 'Why high (2)']) await expect(a).toContainText(t);
+      expect(await overflow()).toBe(0);
+      for (const name of ['Merge', 'Open PR', 'Discuss']) expect((await a.getByRole(name === 'Open PR' ? 'link' : 'button', { name, exact: true }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await shot('prs');
+
+      await a.getByRole('button', { name: 'Merge', exact: true }).click();
+      await expect(a.getByTestId('pr-refusal')).toHaveText(`Not merged: ${refused.message}`);
+      await expect(rows).toHaveCount(2);
+      expect(await overflow()).toBe(0);
+      await shot('pr-refused');
+
+      const b = rows.nth(1);
+      await b.getByRole('button', { name: 'Merge when green' }).click();
+      await expect(b.getByTestId('pr-approval')).toHaveText('Merges when CI is green');
+
+      await a.getByRole('button', { name: 'Discuss' }).click();
+      const panel = a.getByTestId('question-discuss');
+      await expect(panel).toContainText('nothing reads it yet');
+      expect(await overflow()).toBe(0);
+      await shot('pr-discuss');
+      await panel.getByRole('button', { name: 'Confirm' }).click();
+      await expect(rows).toHaveCount(1);
+      await expect(page.getByTestId('pr-last')).toContainText('#21');
+      expect(answers.map((x) => [x.path, x.body])).toEqual([
+        [`${M}/nodes/pr-a/pr/merge`, { expectedHeadSha: 'abc1234def' }],
+        [`${M}/nodes/pr-b/pr/merge`, { expectedHeadSha: 'bbb2222eee', whenCiPasses: true }],
+        [`${M}/nodes/pr-a/pr/merge`, { expectedHeadSha: 'abc1234def' }],
+      ]);
     });
   });
 }

@@ -8,6 +8,9 @@
  *   GET  /api/fleets/:id/prs/waiting           — a fleet's maps the reader can view
  *   POST /api/maps/:id/nodes/:nodeId/merge-review — the reviewer's level for a head (#740) { headSha, tier, reasons?, summary? } (edit)
  *   GET  /api/maps/:id/nodes/:nodeId/merge-review — the newest review of the ticket's PR (view)
+ *   POST /api/maps/:id/nodes/:nodeId/pr/discuss — Discuss on a PR (Questions 10): { messages } → SSE chat that may
+ *                                             propose Merge or Leave it (edit, like a merge). It never merges: Confirm
+ *                                             on the page is the merge route (services/prDiscuss.ts)
  *
  * The merge takes a person's API key — Tracer, the voice avatar, calls it
  * with one after the person said yes. A fleet key is refused in the
@@ -25,6 +28,8 @@ import { guardMapRoutes } from '../lib/mapAccess.js';
 import { mergePr, prSummary, prsWaiting, type PrMergeError } from '../services/prMerge.js';
 import type { MergeMethod } from '@mindblown/integrations';
 import { checkReviewInput, getReview, recordReview, type MergeRiskError } from '../services/mergeRisk.js';
+import { parseDiscussTurns } from '../services/askDiscuss.js';
+import { preparePrDiscussion, streamPrDiscussion } from '../services/prDiscuss.js';
 
 const fail = (reply: FastifyReply, e: PrMergeError) => reply.status(e.status).send({ error: { code: e.code, message: e.message } });
 const failRisk = (reply: FastifyReply, e: MergeRiskError) => reply.status(e.status).send({ error: { code: e.code, message: e.message } });
@@ -60,6 +65,15 @@ export async function prMergeRoutes(app: FastifyInstance): Promise<void> {
       return fail(reply, out);
     },
   );
+
+  app.post<{ Params: { id: string; nodeId: string }; Body: { messages?: unknown } }>('/api/maps/:id/nodes/:nodeId/pr/discuss', async (req, reply) => {
+    if (!req.userId) return unauthorized(reply);
+    const turns = parseDiscussTurns(req.body?.messages);
+    if (typeof turns === 'string') return reply.status(400).send({ error: { code: 'VALIDATION_ERROR', message: turns } });
+    const prepared = await preparePrDiscussion(req.userId, req.params.id, req.params.nodeId);
+    if ('status' in prepared) return reply.status(prepared.status).send({ error: { code: prepared.code, message: prepared.message } });
+    await streamPrDiscussion(reply, req.userId, prepared, turns);
+  });
 
   // Merge risk (#740): the answer carries the decision the worker acts on.
   app.post<{ Params: { id: string; nodeId: string }; Body: unknown }>('/api/maps/:id/nodes/:nodeId/merge-review', async (req, reply) => {

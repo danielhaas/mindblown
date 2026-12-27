@@ -638,6 +638,10 @@ export async function prsWaiting(userId: string, scope: { mapId?: string; fleetI
     const a = approvals.get(item.nodeId);
     item.approval = a && a.prNumber === item.number ? withoutNumber(a) : null;
   }
+  // Whether the reader may merge (the Questions page shows Merge only then) — once per map.
+  const mayMerge = new Map<string, boolean>();
+  for (const mapId of new Set(items.map((i) => i.mapId))) mayMerge.set(mapId, !(await mergerRefusal(userId, mapId)));
+  for (const item of items) item.canMerge = mayMerge.get(item.mapId) ?? false;
   items.sort((a, b) => (a.since ?? '').localeCompare(b.since ?? ''));
   return { items, now: new Date().toISOString() };
 }

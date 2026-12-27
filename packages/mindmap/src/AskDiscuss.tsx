@@ -5,6 +5,8 @@
  * the fleet's check pass to look again at what needs a host. It ends with a
  * proposed answer: Confirm sends it as the person's answer (the card's own
  * answer path) — nothing is recorded before that.
+ * The conversation itself (Discussion) also runs Discuss on a PR (Questions
+ * 10, QuestionDeck.tsx), whose proposal is Merge or Leave it.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { discussAnswerInput, discussProposalText, isPersonStepAsk } from '@mindblown/core';
@@ -60,11 +62,63 @@ export function AskDiscussion({
   onConfirm: (input: AskAnswerInput, said: string) => void;
 }) {
   const todo = isPersonStepAsk({ id: askId });
+  return (
+    <Discussion<AskDiscussProposal>
+      key={`${mapId}|${askId}`}
+      start={(history, signal) => api.discussAsk(mapId, askId, history, signal)}
+      opening={`Let us talk this ${todo ? 'to-do' : 'question'} through.`}
+      intro={`Talk it through with Claude — it can look at the map, the PR and the repo. ${todo ? 'Nothing changes until you confirm.' : 'Nothing is answered until you confirm.'}`}
+      placeholder={todo ? 'What is left? / Could the fleet do it? / Rewrite it as …' : 'Are you sure? / Draft the message to … / Rewrite it as …'}
+      recheckAfter={todo ? 'open Discuss again later for what it found.' : 'its new check shows on this question.'}
+      proposal={(proposal, clear) => (
+        <>
+          <div style={{ fontSize: 12, color: '#64748b' }}>Proposed answer</div>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>{discussProposalText(proposal)}</div>
+          <div style={{ fontSize: 13, marginTop: 4 }}>{proposal.why}</div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <button disabled={busy} style={{ ...btn, ...primary }} onClick={() => onConfirm(discussAnswerInput(proposal, by), discussProposalText(proposal))}>
+              {busy ? 'Recording…' : 'Confirm'}
+            </button>
+            <button disabled={busy} style={{ ...btn, ...plain }} onClick={clear}>
+              Not yet
+            </button>
+          </div>
+        </>
+      )}
+    />
+  );
+}
+
+/** What a Discuss stream sends: the chat's events, a proposal of its own kind, and (for an ask) a re-check. */
+export type DiscussStreamEvent<P> =
+  | Exclude<api.DiscussEvent, { type: 'proposal' }>
+  | { type: 'proposal'; proposal: P };
+
+/**
+ * The conversation under a card or row: the AI opens, the person replies,
+ * a proposal shows with what `proposal` renders. Mounted anew per subject.
+ */
+export function Discussion<P>({
+  start,
+  opening,
+  intro,
+  placeholder,
+  recheckAfter = '',
+  proposal: renderProposal,
+}: {
+  start: (history: DiscussTurn[], signal: AbortSignal) => AsyncGenerator<DiscussStreamEvent<P>>;
+  /** Stands in for the person's first turn, which they did not type. */
+  opening: string;
+  intro: string;
+  placeholder: string;
+  recheckAfter?: string;
+  proposal: (p: P, clear: () => void) => React.ReactNode;
+}) {
   const [turns, setTurns] = useState<DiscussTurn[]>([]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [proposal, setProposal] = useState<AskDiscussProposal | null>(null);
+  const [proposal, setProposal] = useState<P | null>(null);
   const [rechecks, setRechecks] = useState<AskRecheck[]>([]);
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement | null>(null);
@@ -79,7 +133,7 @@ export function AskDiscussion({
     const show = () => setTurns([...history, { ...reply, toolCalls: [...(reply.toolCalls ?? [])] }]);
     show();
     try {
-      for await (const ev of api.discussAsk(mapId, askId, history, ctrl.signal)) {
+      for await (const ev of start(history, ctrl.signal)) {
         if (ev.type === 'delta') reply.content += ev.content;
         else if (ev.type === 'tool_call') reply.toolCalls!.push({ id: ev.id, name: ev.name, args: ev.args ?? {} });
         else if (ev.type === 'tool_result') {
@@ -105,8 +159,8 @@ export function AskDiscussion({
   useEffect(() => {
     void run([]);
     return () => abort.current?.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per question
-  }, [mapId, askId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per subject: the caller keys it
+  }, []);
   // Block body: Chrome's scrollIntoView now returns a Promise, and an effect's return value is its cleanup.
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'nearest' });
@@ -118,13 +172,13 @@ export function AskDiscussion({
     setDraft('');
     setProposal(null);
     // The AI's opening came from a turn the person did not type: the server's opening line stands in for it.
-    const history = turns[0]?.role === 'assistant' ? [{ role: 'user' as const, content: `Let us talk this ${todo ? 'to-do' : 'question'} through.` }, ...turns] : turns;
+    const history = turns[0]?.role === 'assistant' ? [{ role: 'user' as const, content: opening }, ...turns] : turns;
     void run(withoutGaps([...history, { role: 'user', content: text }]));
   }
 
   return (
     <div data-testid="question-discuss" style={{ marginTop: 12, borderTop: '1px solid #e2e8f0', paddingTop: 12 }}>
-      <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>Talk it through with Claude — it can look at the map, the PR and the repo. {todo ? 'Nothing changes until you confirm.' : 'Nothing is answered until you confirm.'}</div>
+      <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8 }}>{intro}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {turns.map((t, i) => (
           <div key={i} data-testid={`discuss-${t.role}`} style={t.role === 'user' ? bubbleMine : bubbleAi}>
@@ -147,22 +201,12 @@ export function AskDiscussion({
       </div>
       {rechecks.map((r, i) => (
         <div key={i} data-testid="discuss-recheck" role="status" style={{ marginTop: 8, fontSize: 13, color: '#1e40af', background: '#eff6ff', borderRadius: 8, padding: '6px 10px' }}>
-          Asked the fleet's check pass to look again: {r.question} — {todo ? 'open Discuss again later for what it found.' : 'its new check shows on this question.'}
+          Asked the fleet's check pass to look again: {r.question} — {recheckAfter}
         </div>
       ))}
       {proposal && (
         <div data-testid="discuss-proposal" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, border: '1px solid #a5b4fc', background: '#eef2ff' }}>
-          <div style={{ fontSize: 12, color: '#64748b' }}>Proposed answer</div>
-          <div style={{ fontWeight: 700, fontSize: 15 }}>{discussProposalText(proposal)}</div>
-          <div style={{ fontSize: 13, marginTop: 4 }}>{proposal.why}</div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-            <button disabled={busy} style={{ ...btn, ...primary }} onClick={() => onConfirm(discussAnswerInput(proposal, by), discussProposalText(proposal))}>
-              {busy ? 'Recording…' : 'Confirm'}
-            </button>
-            <button disabled={busy} style={{ ...btn, ...plain }} onClick={() => setProposal(null)}>
-              Not yet
-            </button>
-          </div>
+          {renderProposal(proposal, () => setProposal(null))}
         </div>
       )}
       {error && (
@@ -181,7 +225,7 @@ export function AskDiscussion({
               say();
             }
           }}
-          placeholder={todo ? 'What is left? / Could the fleet do it? / Rewrite it as …' : 'Are you sure? / Draft the message to … / Rewrite it as …'}
+          placeholder={placeholder}
           rows={2}
           style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', fontSize: 16, fontFamily: 'inherit', padding: 8, border: '1px solid #cbd5e1', borderRadius: 8 }}
         />

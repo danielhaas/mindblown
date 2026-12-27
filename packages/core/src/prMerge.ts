@@ -189,6 +189,8 @@ export interface PrWaiting {
   hold?: MergeRefusal | null;
   /** Since when it waits: the fleet's phase start, else the PR's last activity MindBlown saw. */
   since: string | null;
+  /** The reader may merge it (a person with edit on the map, on its trusted list); absent = not known. */
+  canMerge?: boolean;
 }
 
 export interface PrsWaitingList {
