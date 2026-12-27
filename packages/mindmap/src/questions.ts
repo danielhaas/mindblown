@@ -3,7 +3,7 @@
  * count read: which open asks are questions, which of them are moot, which
  * the viewer may answer, and in what order they come.
  */
-import { isNoQuestion, isPersonStepAsk, isVersionOnly, mayAnswerRouted } from '@mindblown/core';
+import { isNoQuestion, isNotYetAsk, isPersonStepAsk, isVersionOnly, mayAnswerRouted } from '@mindblown/core';
 import type { Ask, AskRouteView, AskRow } from '@mindblown/core';
 import * as api from './api.js';
 
@@ -58,6 +58,8 @@ export interface Questions {
   todos: QuestionRow[];
   /** Steps handed to someone else (Delegate 1/3) on maps the viewer edits: theirs until done or taken back. */
   waiting: QuestionRow[];
+  /** The viewer's steps not due yet (Delegate 2/3): a predecessor is open — folded, never counted. */
+  notYet: QuestionRow[];
   mapNames: Map<string, string>;
   /** Fleets that could not be read, when others could. */
   failed: number;
@@ -80,10 +82,24 @@ export function isWithOthers(row: AskRow, userId: string): boolean {
 
 const stepKey = (r: AskRow) => `${r.mapId ?? ''}|${r.ask.id}`;
 
+/**
+ * The person's steps into their lists: handed to someone else → waiting
+ * (whether due or not — it is theirs now); the viewer's own with an open
+ * predecessor → notYet; the rest → todos.
+ */
+function splitSteps(steps: QuestionRow[], userId: string): Pick<Questions, 'todos' | 'waiting' | 'notYet'> {
+  const mine = steps.filter((r) => !isWithOthers(r, userId));
+  return {
+    todos: groupRows(mine.filter((r) => !isNotYetAsk(r.ask))),
+    waiting: groupRows(steps.filter((r) => isWithOthers(r, userId))),
+    notYet: groupRows(mine.filter((r) => isNotYetAsk(r.ask))),
+  };
+}
+
 /** The page after a hand-off or a take back, without a new read (`routes` by AsksView rowKey): each row moves to the list its route says. */
 export function withRoutes(q: Questions, routes: ReadonlyMap<string, AskRouteView | null>, userId: string): Questions {
-  const steps = [...q.todos, ...q.waiting].map((r) => (routes.has(stepKey(r)) ? { ...r, route: routes.get(stepKey(r)) } : r));
-  return { ...q, todos: groupRows(steps.filter((r) => !isWithOthers(r, userId))), waiting: groupRows(steps.filter((r) => isWithOthers(r, userId))) };
+  const steps = [...q.todos, ...q.waiting, ...q.notYet].map((r) => (routes.has(stepKey(r)) ? { ...r, route: routes.get(stepKey(r)) } : r));
+  return { ...q, ...splitSteps(steps, userId) };
 }
 
 /** The open questions of a scope that the viewer may answer. */
@@ -92,12 +108,12 @@ export async function loadQuestions(scope: QuestionScope, userId: string): Promi
   const rows: Array<{ row: AskRow; fleetId: string | null }> = [];
   let failed = 0;
   if (scope && 'mapId' in scope) {
-    const r = await api.fetchAsks(scope);
+    const r = await api.fetchAsks(scope, { notYet: true });
     // A row that doesn't name its map is this map's.
     rows.push(...r.items.map((row) => ({ row: { ...row, mapId: scope.mapId }, fleetId: null })));
   } else {
     const fleetIds = scope ? [scope.fleetId] : (await api.listFleets()).map((f) => f.id);
-    const reads = await Promise.allSettled(fleetIds.map((fleetId) => api.fetchAsks({ fleetId })));
+    const reads = await Promise.allSettled(fleetIds.map((fleetId) => api.fetchAsks({ fleetId }, { notYet: true })));
     const refused = reads.filter((r) => r.status === 'rejected');
     if (refused.length > 0 && refused.length === reads.length) throw refused[0].reason;
     failed = refused.length;
@@ -124,8 +140,7 @@ export async function loadQuestions(scope: QuestionScope, userId: string): Promi
   return {
     open: questions.filter((r) => !isMoot(r)),
     moot: questions.filter(isMoot),
-    todos: steps.filter((r) => !isWithOthers(r, userId)),
-    waiting: steps.filter((r) => isWithOthers(r, userId)),
+    ...splitSteps(steps, userId),
     mapNames,
     failed,
   };

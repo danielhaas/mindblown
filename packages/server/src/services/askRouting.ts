@@ -24,7 +24,7 @@
  *              or routed as urgent) by mail right away, any other in their
  *              next digest (services/digestMail.ts).
  */
-import { isUrgentAsk, knowsAboutSignals, matchMember, mayAnswerRouted, stepAskNodeId, suggestAnswerers, type Ask, type AskHelpItem, type AskRow, type AskSuggestResult, type RoutingMember } from '@mindblown/core';
+import { isNotYetAsk, isUrgentAsk, knowsAboutSignals, matchMember, mayAnswerRouted, stepAskNodeId, suggestAnswerers, type Ask, type AskHelpItem, type AskRow, type AskSuggestResult, type RoutingMember } from '@mindblown/core';
 import { userAnswerer } from '../db/answerer.js';
 import * as routesDb from '../db/askRoutes.js';
 import { clearDeferral } from '../db/asks.js';
@@ -54,11 +54,11 @@ export const WHO_KNOWS_MAX = 300;
 /** The wiki of a map — where "Can you help?" lives. */
 export const wikiUrl = (mapId: string) => `${FRONTEND_URL}/?map=${mapId}&view=wiki`;
 
-/** The open ask on this map with this id (stored or derived), with its fleet. */
+/** The open ask on this map with this id (stored or derived, a step not due yet included), with its fleet. */
 export async function openAskOnMap(mapId: string, askId: string): Promise<{ fleetId: string; row: AskRow } | null> {
   const fleetId = await fleetEntityDb.getMapFleetId(mapId);
   if (!fleetId) return null;
-  const { items } = await inbox({ fleetId, mapId }, { status: 'open' }, false);
+  const { items } = await inbox({ fleetId, mapId }, { status: 'open', notYet: true }, false);
   const row = items.find((r) => r.ask.id === askId);
   return row ? { fleetId, row } : null;
 }
@@ -115,7 +115,8 @@ export async function routeAsk(actorId: string, mapId: string, askId: string, in
     // Open to anyone: nobody has it, so the ledger must not say someone does.
     else await clearDeferral(key);
   }
-  if (route.userId && route.urgent && !route.notifiedAt) await notifyNow(route, found.row.ask);
+  // A step not due yet (Delegate 2/3) can be handed already; its person hears of it once it is due — their digest (pendingRoutedAsks).
+  if (route.userId && route.urgent && !route.notifiedAt && !isNotYetAsk(found.row.ask)) await notifyNow(route, found.row.ask);
   return (await routesDb.getRoute(mapId, askId)) ?? route;
 }
 

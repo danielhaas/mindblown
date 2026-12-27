@@ -21,13 +21,16 @@
  * (Delegate 1/3) — a handed step moves to the folded "Waiting on others"
  * until its person did it, or it is taken back. They never count as questions, but
  * the line above the counter names them — the page is not empty while they wait.
+ * A step whose predecessor ticket is open (Delegate 2/3) is not due yet: it
+ * sits in the folded "Not yet (N)", "waiting for: <ticket>", outside every
+ * count, and comes back to "Your to-dos" once that ticket is done.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { answerFollowUp, derivedAnswerPreview } from '@mindblown/core';
 import type { Ask, AskAnswerInput, AskRouteView } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
-import { answererName, Chip, QuestionText, ref, rowKey, title } from './AsksView.js';
+import { answererName, Chip, QuestionText, ref, rowKey, title, WaitingForLine } from './AsksView.js';
 import { nodeHref, usePollTick } from './ApprovalsView.js';
 import { Muted } from './DigestView.js';
 import { formatAge } from './dispatch.js';
@@ -270,6 +273,7 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
         </div>
       )}
       {waiting.length > 0 && <WaitingOnOthers rows={waiting} mapName={mapName} onMoved={onMoved} />}
+      {!!data?.notYet.length && <NotYet rows={data.notYet} mapName={mapName} />}
       {!!data?.moot.length && (
         <details data-testid="questions-moot" style={{ marginTop: 16, fontSize: 13, color: '#64748b' }}>
           <summary style={{ cursor: 'pointer' }}>{data.moot.length} not asked: moot</summary>
@@ -683,6 +687,22 @@ function WaitingOnOthers({ rows, mapName, onMoved }: { rows: QuestionRow[]; mapN
               </button>
             </div>
           ))}
+        </div>
+      ))}
+    </details>
+  );
+}
+
+/** The viewer's steps not due yet, folded: each names the open ticket it waits for, a link to it. */
+function NotYet({ rows, mapName }: { rows: QuestionRow[]; mapName: (id: string | null | undefined) => string }) {
+  const severalMaps = new Set(rows.map((r) => r.mapId)).size > 1;
+  return (
+    <details data-testid="todos-not-yet" style={{ marginTop: 20 }}>
+      <summary style={{ cursor: 'pointer', fontSize: 15, fontWeight: 700, color: '#475569', padding: '8px 0' }}>Not yet ({rows.length})</summary>
+      {rows.map((r) => (
+        <div key={rowKey(r)} data-testid="not-yet-row" style={{ ...cardStyle, padding: 12, marginBottom: 8 }}>
+          <StepLink row={r} />
+          <WaitingForLine row={r} prefix={severalMaps ? `${mapName(r.mapId)} · ` : ''} />
         </div>
       ))}
     </details>

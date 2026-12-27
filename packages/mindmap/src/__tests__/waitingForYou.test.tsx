@@ -114,7 +114,7 @@ describe('WaitingForYou', () => {
   it('empty: says so plainly', async () => {
     render(<WaitingForYou mapId={MAP_ID} />);
     expect(await screen.findByText('Nothing waiting for you.')).toBeTruthy();
-    expect(m.fetchAsks).toHaveBeenCalledWith({ mapId: MAP_ID }, { status: 'open' });
+    expect(m.fetchAsks).toHaveBeenCalledWith({ mapId: MAP_ID }, { status: 'open', notYet: true });
   });
 
   it('shows three, oldest first; "N more" shows the rest', async () => {
@@ -161,6 +161,23 @@ describe('WaitingForYou', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Answer' }));
     await screen.findByText('✓ Answered: Step step-n1');
     expect(m.answerAsk).toHaveBeenCalledWith(MAP_ID, 'step-n1', expect.objectContaining({ action: 'answered', decision: 'Done' }));
+  });
+
+  it('a step handed to me whose predecessor is open: folded under "Not yet", not in the list or the count (Delegate 2/3)', async () => {
+    const step = (id: string, waitingFor?: NonNullable<AskRow['ask']['waitingFor']>) =>
+      ask(id, '2026-12-01T00:00:00Z', { route: route('u1'), ask: { ...ASK.ask, id, title: `Step ${id}`, options: ['Done', 'Fleet can do it'], unblocks: { ...ASK.ask.unblocks, node_id: id.slice(5) }, waitingFor } });
+    const rows = [step('step-due'), step('step-later', [{ nodeId: 'lab-a', title: 'Lab check stage A', mapId: null }])];
+    expect(waitingItems(rows, [], MAP_ID, ME).map((i) => i.key)).toEqual([`ask|${MAP_ID}|step-due`]);
+    asksOf(rows);
+    render(<WaitingForYou mapId={MAP_ID} />);
+    expect(await screen.findAllByTestId('waiting-ask')).toHaveLength(1);
+    const fold = screen.getByTestId('waiting-not-yet') as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector('summary')!.textContent).toBe('Not yet (1)');
+    const row = within(fold).getByTestId('not-yet-row');
+    expect(row.querySelector('a')!.getAttribute('href')).toBe(`/?map=${MAP_ID}&node=later`);
+    expect(within(row).getByTestId('waiting-for').textContent).toBe('waiting for: Lab check stage A');
+    expect(within(row).getByText('Lab check stage A').getAttribute('href')).toBe(`/?map=${MAP_ID}&node=lab-a`);
   });
 
   it('an ask that was settled meanwhile leaves the list and says so, not "Answered"', async () => {

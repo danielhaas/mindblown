@@ -239,7 +239,7 @@ describe('GET /api/maps/:id/asks', () => {
     expect(res.statusCode).toBe(200);
     expect(listAsksMock).toHaveBeenCalledWith({ fleetId: FLEET, mapId: MAP_ID }, { status: 'open', hint: undefined, answerer: 'Rita', since: undefined, limit: 5 });
     const body = JSON.parse(res.body);
-    expect(body.counts).toEqual({ total: 1, byAnswerer: { Rita: 1 }, byHint: { decision: 1 }, byStatus: { open: 1 } });
+    expect(body.counts).toEqual({ total: 1, notYet: 0, byAnswerer: { Rita: 1 }, byHint: { decision: 1 }, byStatus: { open: 1 } });
     expect(body.pushedAt).toBe('2026-09-03T08:01:00.000Z');
     expect(body.meta).toEqual({ tick: 't' });
     await app.close();
@@ -252,6 +252,32 @@ describe('GET /api/maps/:id/asks', () => {
     const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/asks` });
     expect(res.json().meta).toEqual({ generated_at: 'g', tick: 't' });
     await app.close();
+  });
+
+  it('?notYet=1 also reads the steps not due yet: outside the counts, another map\'s ticket named only to who may view it (Delegate 2/3)', async () => {
+    state.perm[MAP_ID] = 'view';
+    const step = (id: string, waitingFor: unknown) => ({
+      ask: { id, question: 'Next step: confirm', answerer: 'Dan', hint: 'ops-task', options: ['Done'], unblocks: { node_id: id.slice(5) }, waitingFor },
+      mapId: MAP_ID, status: 'open', pushedAt: 'p', firstSeenAt: 'f',
+    });
+    openDerivedAsksMock.mockResolvedValue([
+      step('step-b', [{ nodeId: 'a', title: 'Lab check A', mapId: null }]),
+      step('step-c', [{ nodeId: 'x', title: 'Secret map ticket', mapId: 'hidden-map' }]),
+      step('step-d', undefined),
+    ]);
+    const app = await buildApp();
+    const res = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/asks?notYet=1` });
+    const plain = await app.inject({ method: 'GET', url: `/api/maps/${MAP_ID}/asks` });
+    await app.close();
+    openDerivedAsksMock.mockResolvedValue([]);
+    expect(openDerivedAsksMock.mock.calls[0][3]).toEqual({ notYet: true });
+    expect(openDerivedAsksMock.mock.calls[1][3]).toEqual({ notYet: undefined });
+    expect(plain.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.counts).toMatchObject({ total: 1, notYet: 2 });
+    const waits = Object.fromEntries(body.items.map((r: { ask: { id: string; waitingFor?: unknown } }) => [r.ask.id, r.ask.waitingFor]));
+    expect(waits['step-b']).toEqual([{ nodeId: 'a', title: 'Lab check A', mapId: null }]);
+    expect(waits['step-c']).toEqual([{ nodeId: 'x', title: null, mapId: null }]);
   });
 
   it('is empty for a map without a fleet, and rejects an unknown status', async () => {

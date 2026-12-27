@@ -33,6 +33,8 @@ import {
   sameFilesText,
   stepNotYetDue,
   type BlockedBy,
+  type ForeignPredecessor,
+  type ForeignStepPredecessor,
   type Node,
   type NodeMap,
   type StatusDef,
@@ -315,10 +317,12 @@ interface BlockableNode {
  * stamp at all (the root, an optimistic stub before the server answers).
  * Nor is a person's step that cannot be done yet (core `stepNotYetDue`,
  * the rule the Questions card asks by): the card says Waiting or Later.
+ * `foreign`: the map's predecessors in other maps (the map read's
+ * foreignPredecessors) — a step waiting for an open one is not due either.
  */
-export function personHolds(nodes: Node[], workflow: StatusDef[], now: Date = new Date()): Map<string, string> {
+export function personHolds(nodes: Node[], workflow: StatusDef[], now: Date = new Date(), foreign: ForeignPredecessor[] = []): Map<string, string> {
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-  const ancestors = { nodeMap, isDone: buildIsDonePredicate(workflow) };
+  const ancestors = { nodeMap, isDone: buildIsDonePredicate(workflow), foreign: foreignStepOf(foreign) };
   const holds = new Map<string, string>();
   for (const n of nodes) {
     const text = personHold(n, ancestors, now)?.detail;
@@ -327,10 +331,19 @@ export function personHolds(nodes: Node[], workflow: StatusDef[], now: Date = ne
   return holds;
 }
 
+/** Another map's predecessors as core stepWaitingFor reads them. */
+function foreignStepOf(foreign: ForeignPredecessor[]): ForeignStepPredecessor {
+  const byId = new Map(foreign.map((f) => [f.id, f]));
+  return (id) => {
+    const f = byId.get(id);
+    return f && { title: f.text, mapId: f.mapId, done: f.done };
+  };
+}
+
 /** One node's `personHolds` entry, with the open ancestor that carries it (null = the ticket itself). */
 function personHold(
   n: Node,
-  ancestors: { nodeMap: NodeMap; isDone: (status: string | null) => boolean },
+  ancestors: { nodeMap: NodeMap; isDone: (status: string | null) => boolean; foreign?: ForeignStepPredecessor },
   now: Date = new Date(),
 ): { detail: string; heldBy: { id: string; text: string } | null } | null {
   const hold = dispatchHold(n, ancestors);
@@ -349,7 +362,7 @@ function personHold(
     // Only a real skip tag (not a park) and only with no approval hold of its own:
     // a proposed or rejected step still needs a person now.
     const notDue =
-      dispatchSkipTag(n) !== null && !(hold.approval && n.approval) && stepNotYetDue(n, ancestors.nodeMap, now, ancestors.isDone);
+      dispatchSkipTag(n) !== null && !(hold.approval && n.approval) && stepNotYetDue(n, ancestors.nodeMap, now, ancestors.isDone, ancestors.foreign);
     if (notDue) return null;
     return { detail: `Needs a person: tagged ${hold.tag}`, heldBy: null };
   }

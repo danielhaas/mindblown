@@ -26,22 +26,24 @@ import {
   stepParts,
   stepSummaryOf,
   stepNotYetDue,
+  stepWaitingFor,
+  isNotYetAsk,
 } from '../humanSteps.js';
 import { dispatchHold, dispatchSkipTag, holdTagPerson } from '../dispatch.js';
-import { splitOptionAnswer } from '../asks.js';
+import { countAsks, splitOptionAnswer } from '../asks.js';
 
 describe('stepNotYetDue', () => {
   const now = new Date('2026-12-01T12:00:00Z');
   const n = (id: string, extra: Record<string, unknown> = {}) =>
     ({ id, parentId: 'r', childrenIds: [], dependencies: [], percentComplete: 0, effortEstimate: 1, ...extra }) as never;
   const map = (...nodes: Array<{ id: string }>) => new Map(nodes.map((x) => [x.id, x])) as never;
-  const fs = (targetNodeId: string, type: 'FS' | 'SS' = 'FS') => [{ targetNodeId, type, lag: 0 }];
+  const fs = (targetNodeId: string, type: 'FS' | 'SS' | 'FF' | 'SF' = 'FS') => [{ targetNodeId, type, lag: 0 }];
 
-  it('waits on an open FS predecessor, not on a done one, an SS one or a missing one', () => {
+  it('waits on an open predecessor of any dependency type, not on a done one or a missing one', () => {
     const nodes = map(n('open', { percentComplete: 40 }), n('done', { percentComplete: 100 }));
     expect(stepNotYetDue({ dependencies: fs('open'), startDate: null }, nodes, now)).toBe(true);
     expect(stepNotYetDue({ dependencies: fs('done'), startDate: null }, nodes, now)).toBe(false);
-    expect(stepNotYetDue({ dependencies: fs('open', 'SS'), startDate: null }, nodes, now)).toBe(false);
+    for (const t of ['SS', 'FF', 'SF'] as const) expect(stepNotYetDue({ dependencies: fs('open', t), startDate: null }, nodes, now)).toBe(true);
     expect(stepNotYetDue({ dependencies: fs('gone'), startDate: null }, nodes, now)).toBe(false);
   });
 
@@ -49,6 +51,40 @@ describe('stepNotYetDue', () => {
     expect(stepNotYetDue({ dependencies: [], startDate: '2026-12-08' }, map(), now)).toBe(true);
     expect(stepNotYetDue({ dependencies: [], startDate: '2026-12-01' }, map(), now)).toBe(false);
     expect(stepNotYetDue({ dependencies: [], startDate: null }, map(), now)).toBe(false);
+  });
+});
+
+describe('stepWaitingFor (Delegate 2/3)', () => {
+  const n = (id: string, extra: Record<string, unknown> = {}) =>
+    ({ id, text: `Ticket ${id}`, status: null, parentId: 'r', childrenIds: [], dependencies: [], percentComplete: 0, effortEstimate: 1, ...extra }) as never;
+  const map = (...nodes: Array<{ id: string }>) => new Map(nodes.map((x) => [x.id, x])) as never;
+  const dep = (targetNodeId: string, type: 'FS' | 'SS' | 'FF' | 'SF' = 'FS') => ({ targetNodeId, type, lag: 0 });
+  const isDone = (s: string | null) => s === 'shipped';
+
+  it('names each open predecessor once, by title — done by status or at 100 % is not waited for', () => {
+    const nodes = map(n('a'), n('b', { status: 'shipped' }), n('c', { percentComplete: 100 }));
+    const waits = stepWaitingFor({ dependencies: [dep('a'), dep('a', 'SS'), dep('b'), dep('c')] }, nodes, isDone);
+    expect(waits).toEqual([{ nodeId: 'a', title: 'Ticket a', mapId: null }]);
+  });
+
+  it('asks `foreign` about another map\'s ticket: open = waited for, done or gone = not; without it, skipped', () => {
+    const foreign = (id: string) => (id === 'x' ? { title: 'Lab check', mapId: 'm2', done: false } : id === 'y' ? { title: 'Old', mapId: 'm2', done: true } : undefined);
+    const step = { dependencies: [dep('x', 'FF'), dep('y'), dep('z')] };
+    expect(stepWaitingFor(step, map(), isDone, foreign)).toEqual([{ nodeId: 'x', title: 'Lab check', mapId: 'm2' }]);
+    expect(stepWaitingFor(step, map(), isDone)).toEqual([]);
+    expect(stepNotYetDue({ ...step, startDate: null }, map(), new Date(), isDone, foreign)).toBe(true);
+  });
+
+  it('a step ask carries what it waits for, is "not yet" and stays out of the counts', () => {
+    const waits = [{ nodeId: 'a', title: 'Ticket a', mapId: null }];
+    const notYet = buildStepAsk({ id: 'b', text: 'Confirm B', tags: ['needs-human'] }, 'm', waits);
+    const due = buildStepAsk({ id: 'c', text: 'Confirm C', tags: ['needs-human'] }, 'm');
+    expect(notYet.waitingFor).toEqual(waits);
+    expect(isNotYetAsk(notYet)).toBe(true);
+    expect(due.waitingFor).toBeUndefined();
+    expect(isNotYetAsk(due)).toBe(false);
+    const c = countAsks([notYet, due].map((ask) => ({ ask, status: 'open' as const })));
+    expect(c).toMatchObject({ total: 1, notYet: 1, byAnswerer: { Dan: 1 } });
   });
 });
 

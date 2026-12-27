@@ -23,6 +23,7 @@ import {
   briefAskNodeId,
   isDerivedAsk,
   isNoQuestion,
+  isNotYetAsk,
   isPersonStepAsk,
   isReplacedAnswer,
   isStepOption,
@@ -46,6 +47,7 @@ import { Card, Muted } from './DigestView.js';
 import { answerRoute, projectLabel, scopeTarget, useFleetScope } from './fleetScope.js';
 import type { FleetScope } from './fleetScope.js';
 import { isQuestion, questionsHref } from './questions.js';
+import { nodeHref } from './ApprovalsView.js';
 import { projectTag } from './FleetTelemetry.js';
 
 /**
@@ -62,6 +64,35 @@ export function answererName(user: { name?: string | null } | null | undefined):
 
 /** A row's key: two projects of one fleet may carry the same ask id (#480). */
 export const rowKey = (r: { mapId?: string | null; ask: { id: string } }) => `${r.mapId ?? ''}|${r.ask.id}`;
+
+/**
+ * A step not due yet (Delegate 2/3): "waiting for: <ticket>", each a link to
+ * that ticket; another map's the reader cannot view is only named so.
+ */
+export function WaitingForLine({ row, prefix = '' }: { row: { mapId?: string | null; ask: Ask }; prefix?: string }) {
+  const waits = row.ask.waitingFor ?? [];
+  return (
+    <div data-testid="waiting-for" style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
+      {prefix}waiting for:{' '}
+      {waits.map((w, i) => {
+        const mapId = w.mapId ?? row.mapId;
+        const name = w.title ?? 'a ticket in another map';
+        return (
+          <React.Fragment key={w.nodeId}>
+            {i > 0 && ', '}
+            {mapId && w.title !== null ? (
+              <a href={nodeHref(mapId, w.nodeId)} style={{ color: '#1d4ed8' }}>
+                {name}
+              </a>
+            ) : (
+              name
+            )}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
 
 function ProjectTag({ scope, mapId }: { scope: FleetScope | null; mapId: string | null | undefined }) {
   const label = projectLabel(scope, mapId);
@@ -180,7 +211,7 @@ export function AsksSection() {
     if (!target) return;
     let cancelled = false;
     api
-      .fetchAsks(target, { status: 'all', productId })
+      .fetchAsks(target, { status: 'all', productId, notYet: true })
       .then((r) => {
         if (cancelled) return;
         const now = new Map(r.items.map((x) => [rowKey(x), x.ask] as const));
@@ -219,7 +250,9 @@ export function AsksSection() {
     const allOpen = rows.filter((r) => r.status === 'open' || results[rowKey(r)]);
     const done = rows.filter((r) => r.status !== 'open' && !results[rowKey(r)]);
     // A person's steps (needs-human tickets) get their own card below; blockers and missing briefs are questions.
-    const steps = allOpen.filter((r) => isPersonStepAsk(r.ask));
+    // A step whose predecessor is open (Delegate 2/3) folds under "Not yet", outside the count.
+    const steps = allOpen.filter((r) => isPersonStepAsk(r.ask) && !isNotYetAsk(r.ask));
+    const notYet = allOpen.filter((r) => isPersonStepAsk(r.ask) && isNotYetAsk(r.ask));
     const open = allOpen.filter((r) => !isPersonStepAsk(r.ask));
     const questions = open.filter((r) => isQuestion(r.ask));
     const noQuestion = open.filter((r) => isNoQuestion(r.ask));
@@ -233,7 +266,7 @@ export function AsksSection() {
     const visible = questions.filter(
       (r) => (!filter.answerer || r.ask.answerer === filter.answerer) && (!filter.hint || r.ask.hint === filter.hint),
     );
-    return { questions, visible, noQuestion, versionOnly, done, steps, byAnswerer, byHint };
+    return { questions, visible, noQuestion, versionOnly, done, steps, notYet, byAnswerer, byHint };
   }, [data, filter, results]);
 
   const onResult = (id: string, r: AnswerResult) => setResults((m) => ({ ...m, [id]: r }));
@@ -302,6 +335,28 @@ export function AsksSection() {
         {groups.steps.map((r) => (
           <AskCard key={rowKey(r)} row={r} mapId={currentMapId} scope={scope} by={by} readOnly={readOnly} result={results[rowKey(r)] ?? null} onResult={onResult} />
         ))}
+        {groups.notYet.length > 0 && (
+          <details data-testid="steps-not-yet" style={{ marginTop: 12 }}>
+            <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 600, color: '#475569', padding: '6px 0' }}>Not yet ({groups.notYet.length})</summary>
+            {groups.notYet.map((r) => {
+              const mapId = r.mapId ?? currentMapId;
+              const nodeId = r.ask.unblocks.node_id;
+              const name = r.ask.title || r.ask.unblocks.node_title || 'A step';
+              return (
+                <div key={rowKey(r)} data-testid="not-yet-row" style={{ padding: '6px 0', borderTop: '1px solid #f1f5f9' }}>
+                  {mapId && nodeId ? (
+                    <a href={nodeHref(mapId, nodeId)} style={{ fontSize: 14, fontWeight: 600, color: '#1d4ed8' }}>
+                      {name}
+                    </a>
+                  ) : (
+                    <b style={{ fontSize: 14 }}>{name}</b>
+                  )}
+                  <WaitingForLine row={{ mapId, ask: r.ask }} />
+                </div>
+              );
+            })}
+          </details>
+        )}
       </div>
     </Card>
     </div>

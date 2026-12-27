@@ -166,7 +166,9 @@ import {
   lintDailyOptedIn,
   isUnkindedBlocker,
   parkedNodeIds,
-  stepNotYetDue,
+  stepStartAhead,
+  stepWaitingFor,
+  isNotYetAsk,
   buildMissedNoteAsk,
   missedNoteAskCommentId,
   hasBrief,
@@ -176,7 +178,7 @@ import {
   buildClaudeRefusalAsk,
   isClaudeRefusalAskId,
 } from '@mindblown/core';
-import type { AskAnswerInput, AskRow, AskWrite, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, StepFollowUp, Version } from '@mindblown/core';
+import type { AskAnswerInput, AskRow, AskWrite, ForeignStepPredecessor, LintActionId, LintRun, LintRunAsk, MindMap, Node as CoreNode, StepFollowUp, Version } from '@mindblown/core';
 import { commentOnGitHubIssue } from '@mindblown/integrations';
 import * as asksDb from '../db/asks.js';
 import * as routesDb from '../db/askRoutes.js';
@@ -184,6 +186,7 @@ import * as lintRunsDb from '../db/lintRuns.js';
 import * as mapDb from '../db/maps.js';
 import * as nodeDb from '../db/nodes.js';
 import * as versionDb from '../db/versions.js';
+import { loadForeignPredecessors, type ForeignNode } from '../db/foreignDeps.js';
 import { recordClaimTransition, recordFieldChanges } from '../db/events.js';
 import { broadcast } from '../ws.js';
 import { getGitHubContextForMap } from '../lib/githubContext.js';
@@ -218,6 +221,14 @@ function openRow(ask: AskRow['ask'], mapId: string | null, now: Date, firstSeenA
   };
 }
 
+/** Another map's predecessors as stepWaitingFor reads them: the title and map are redacted per reader later (asksInbox). */
+function foreignStep(foreign: Map<string, ForeignNode>): ForeignStepPredecessor {
+  return (id) => {
+    const f = foreign.get(id);
+    return f && { title: f.text, mapId: f.mapId, done: f.done };
+  };
+}
+
 /** The derived rows of these maps. A map whose change log can't be read still gets its steps. */
 export async function derivedAskRows(mapIds: string[], now: Date = new Date()): Promise<AskRow[]> {
   const out: AskRow[] = [];
@@ -246,13 +257,20 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
     const isDone = buildIsDonePredicate(data.map.statusWorkflow ?? []);
     let owner: string | null = null;
     const answerer = async () => (owner ??= await mapOwnerAnswerer(data.map));
+    // Another map's predecessors of this map's steps — read once, only when a step needs them.
+    let foreign: Map<string, ForeignNode> | undefined;
     for (const node of data.nodes) {
       if (isDone(node.status) || (node.childrenIds.length === 0 && (node.percentComplete ?? 0) >= 100)) continue;
       if (parked.has(node.id)) continue;
       const kind = node.blockedReason?.trim() ? node.blockerInfo?.kind : undefined;
-      // A step that cannot be done yet (open predecessor, start date ahead) is planned, not asked.
+      // A step whose start date is ahead is planned, not asked. One with an
+      // open predecessor is listed "not yet" (Delegate 2/3): waitingFor, outside the counts.
       if (dispatchSkipTag(node) !== null) {
-        if (!stepNotYetDue(node, byId, now, isDone)) out.push(openRow(buildStepAsk(node, mapId), mapId, now, node.updatedAt));
+        if (!stepStartAhead(node, now)) {
+          foreign ??= await loadForeignPredecessors(data.nodes).catch(() => new Map<string, ForeignNode>());
+          const waits = stepWaitingFor(node, byId, isDone, foreignStep(foreign));
+          out.push(openRow(buildStepAsk(node, mapId, waits), mapId, now, node.updatedAt));
+        }
       }
       // A blocker with a kind reaches its person as a question — on a parent too.
       else if (kind === 'question') out.push(openRow(buildQuestionAsk(node, mapId, await answerer()), mapId, now, node.blockedAt ?? node.updatedAt));
@@ -283,7 +301,8 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
     // (or never opted in) keeps no lint asks from an old run.
     const run = lintDailyOptedIn(data.map.lintAutoFix) ? lintRuns.get(mapId) : undefined;
     if (run && run.asked.length > 0) {
-      const covered = new Set(out.slice(mapStart).map((r) => r.ask.unblocks.node_id));
+      // A step not due yet asks nothing now, so it covers no finding.
+      const covered = new Set(out.slice(mapStart).filter((r) => !isNotYetAsk(r.ask)).map((r) => r.ask.unblocks.node_id));
       const seen = new Set<string>();
       const stalledIds = new Set(stalled.map((s) => s.nodeId));
       for (const a of run.asked) {
@@ -409,13 +428,15 @@ function activeVersionOf(versions: Version[]): Version | null {
 }
 
 /**
- * The scope's open derived rows: minus snoozed ones, minus steps a
+ * The scope's open derived rows (`notYet`: with the steps not due yet): minus snoozed ones, minus steps a
  * collector's open question already covers, minus a row a newer one of the
  * same kind on the same ticket replaces (derived rows of one kind are keyed
  * per node or map, so this only guards the merge — two never stand at once).
  */
-export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], now: Date = new Date()): Promise<AskRow[]> {
-  const derived = [...(await derivedAskRows(mapIds, now)), ...(await claudeRefusalRows(scope, now))];
+export async function openDerivedAsks(scope: asksDb.AskScope, mapIds: string[], now: Date = new Date(), opts: { notYet?: boolean } = {}): Promise<AskRow[]> {
+  // Steps not due yet (Delegate 2/3) only for a reader that lists them folded:
+  // a webhook, a digest, Slack or a routed person's notice hears of a step once it is due.
+  const derived = [...(await derivedAskRows(mapIds, now)).filter((r) => opts.notYet || !isNotYetAsk(r.ask)), ...(await claudeRefusalRows(scope, now))];
   if (derived.length === 0) return derived;
   const stored = await asksDb.listAsks(scope, { status: 'all' });
   const { snoozed, asked, obsolete } = storedFilters(stored, now);
@@ -619,7 +640,6 @@ async function goneReason(askId: string, mapId: string, now: Date): Promise<stri
 async function nodeGoneReason(askId: string, node: CoreNode, map: MindMap, nodes: CoreNode[], now: Date): Promise<string | null> {
   const workflow = map.statusWorkflow ?? [];
   const isDone = buildIsDonePredicate(workflow);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
   const blocked = !!node.blockedReason?.trim();
   const aboutBlocker = !!(blockerAskNodeId(askId) ?? questionAskNodeId(askId) ?? externalAskNodeId(askId));
   const pr = aboutBlocker ? closedPrOf(node) : null;
@@ -638,7 +658,7 @@ async function nodeGoneReason(askId: string, node: CoreNode, map: MindMap, nodes
   const current = (await derivedAskRows([map.id], now)).find((r) => derivedAskNodeId(r.ask.id) === node.id);
   if (current) return `the ticket now has a different question, ${current.ask.id}`;
 
-  if (stepAskNodeId(askId)) return stepNotYetDue(node, byId, now, isDone) ? 'the step is not due yet' : null;
+  if (stepAskNodeId(askId)) return stepStartAhead(node, now) ? 'the step is not due yet' : null;
   if (aboutBlocker) {
     if (node.tags.includes(FLEET_CHECK_TAG)) return 'the fleet is checking the blocker';
     if (node.blockerInfo?.kind === 'external' && !externalRecheckDue(node.blockerInfo, now)) return 'the wait is not due for another check yet';

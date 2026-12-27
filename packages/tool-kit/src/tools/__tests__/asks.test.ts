@@ -21,7 +21,7 @@ function row(a: Ask, over: Partial<AskRow> = {}): AskRow {
   return { ask: a, status: 'open', pushedAt: '2026-09-03T10:00:00Z', firstSeenAt: '2026-09-03T10:00:00Z', answer: null, answeredBy: null, answeredAt: null, writes: [], workerPending: false, ...over };
 }
 function listResult(items: AskRow[]): AskListResult {
-  return { items, counts: { total: items.length, byAnswerer: {}, byHint: {}, byStatus: {} }, pushedAt: '2026-09-03T10:00:00Z', meta: { tick: '20260903T1000Z' }, now: '2026-09-03T10:05:00Z' };
+  return { items, counts: { total: items.length, notYet: 0, byAnswerer: {}, byHint: {}, byStatus: {} }, pushedAt: '2026-09-03T10:00:00Z', meta: { tick: '20260903T1000Z' }, now: '2026-09-03T10:05:00Z' };
 }
 
 describe('list_asks', () => {
@@ -41,7 +41,7 @@ describe('list_asks', () => {
     ];
     const backend = { listAsks: async (...a: unknown[]) => { calls.push(a); return listResult(items); } } as unknown as ToolBackend;
     const out = await listAsksTool.handler(backend, { mapId: 'm1', answerer: 'Dan', status: 'all' } as never);
-    expect(calls).toEqual([['m1', { status: 'all', hint: undefined, answerer: 'Dan', limit: undefined }]]);
+    expect(calls).toEqual([['m1', { status: 'all', hint: undefined, answerer: 'Dan', limit: undefined, notYet: true }]]);
     expect(out).toContain('Asks: 4');
     expect(out.indexOf('## Dan')).toBeLessThan(out.indexOf('## Rita'));
     expect(out).toContain('#6823 Avione Migrationsskript · P1 · idle 30h · [decision]');
@@ -51,6 +51,24 @@ describe('list_asks', () => {
     expect(out).toContain('- #8 [parked-plan] Wochenplan');
     expect(out).toContain('## Only the version is missing');
     expect(out).toContain('- #9 Version?');
+  });
+});
+
+describe('list_asks: steps not due yet (Delegate 2/3)', () => {
+  it('lists a step waiting for an open predecessor apart, with "waiting for", outside the counts', async () => {
+    const step = ask({
+      id: 'step-b1', ticket: null, title: 'Confirm stage B', hint: 'ops-task', sources: ['mindblown-step'],
+      waitingFor: [{ nodeId: 'a1', title: 'Lab check stage A', mapId: null }, { nodeId: 'x9', title: null, mapId: null }],
+    });
+    const items = [row(ask()), row(step)];
+    const backend = { listAsks: async () => ({ ...listResult(items), counts: { total: 1, notYet: 1, byAnswerer: { Dan: 1 }, byHint: { decision: 1 }, byStatus: { open: 1 } } }) } as unknown as ToolBackend;
+    const out = await listAsksTool.handler(backend, { mapId: 'm1' } as never);
+    expect(out).toContain('Asks: 1 + 1 not yet due');
+    expect(out).toContain('## Not yet (1)');
+    expect(out).toContain('- step-b1 Confirm stage B');
+    expect(out).toContain('waiting for: Lab check stage A (node a1); a ticket in another map (node x9)');
+    // Not among the questions to put to a person.
+    expect(out.indexOf('step-b1')).toBeGreaterThan(out.indexOf('## Not yet'));
   });
 });
 

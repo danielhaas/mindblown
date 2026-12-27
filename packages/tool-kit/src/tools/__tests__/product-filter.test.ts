@@ -79,7 +79,7 @@ describe('list_asks with productId', () => {
   it('with fleetId: one fleet read, the server cuts it to the product', async () => {
     const { b, calls } = backend();
     const out = await listAsksTool.handler(b, { fleetId: 'f1', productId: 'pA' } as never);
-    expect(calls).toEqual([['listAsksForFleet', 'f1', { status: undefined, hint: undefined, answerer: undefined, limit: undefined, productId: 'pA' }]]);
+    expect(calls).toEqual([['listAsksForFleet', 'f1', { status: undefined, hint: undefined, answerer: undefined, limit: undefined, notYet: true, productId: 'pA' }]]);
     expect(out).toContain('[Shop Web] #1');
   });
 

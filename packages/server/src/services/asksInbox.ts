@@ -45,7 +45,7 @@ async function derivedRows(scope: asksDb.AskScope, mapIds: string[], f: asksDb.A
   const status = f.status ?? 'open';
   if ((status !== 'open' && status !== 'all') || f.since) return [];
   // A side signal: a failed read leaves the collector's questions standing.
-  const rows = await openDerivedAsks(scope, mapIds).catch((err) => {
+  const rows = await openDerivedAsks(scope, mapIds, new Date(), { notYet: f.notYet }).catch((err) => {
     console.error('[asks] derived asks unavailable', err);
     return [];
   });
@@ -95,7 +95,29 @@ export async function mapInbox(userId: string, mapId: string, filters: asksDb.As
   if (!fleetId) return { items: [], counts: countAsks([]), pushedAt: null, meta: null, now: new Date().toISOString() };
   const view = await getFleetForUser(userId, fleetId);
   const full = !('status' in view) && (view.isOwner || view.hiddenMapCount === 0);
-  return inbox({ fleetId, mapId }, filters, full);
+  return redactWaits(await inbox({ fleetId, mapId }, filters, full), userId);
+}
+
+/**
+ * A step waiting for another map's ticket names it only to a reader who
+ * may view that map (as the map read's foreignPredecessors do) — else it
+ * is "a ticket in another map".
+ */
+async function redactWaits(out: AskInbox, userId: string): Promise<AskInbox> {
+  const visible = new Map<string, boolean>();
+  for (const r of out.items) {
+    for (const w of r.ask.waitingFor ?? []) {
+      if (!w.mapId || visible.has(w.mapId)) continue;
+      visible.set(w.mapId, !!(await permDb.getPermission(w.mapId, userId).catch(() => null)));
+    }
+  }
+  if (![...visible.values()].includes(false)) return out;
+  const items = out.items.map((r) =>
+    r.ask.waitingFor?.some((w) => w.mapId && !visible.get(w.mapId))
+      ? { ...r, ask: { ...r.ask, waitingFor: r.ask.waitingFor.map((w) => (w.mapId && !visible.get(w.mapId) ? { nodeId: w.nodeId, title: null, mapId: null } : w)) } }
+      : r,
+  );
+  return { ...out, items };
 }
 
 /** The fleet's asks as this reader may see them — or why not (404 hides the fleet). */
@@ -113,7 +135,7 @@ export async function fleetInbox(userId: string, fleetId: string, filters: asksD
     full = false;
   }
   const scope = { fleetId: view.id, visibleMapIds: live.map((m) => m.id), fleetLevel: full };
-  return { ...(await inbox(scope, filters, full)), maps: live.map((m) => ({ id: m.id, name: m.name })) };
+  return { ...(await redactWaits(await inbox(scope, filters, full), userId)), maps: live.map((m) => ({ id: m.id, name: m.name })) };
 }
 
 /**

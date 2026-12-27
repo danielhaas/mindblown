@@ -313,6 +313,7 @@ export type {
   AskNodeState,
   AskWritePlan,
   AskCounts,
+  StepWait,
   AskDigest,
   QuestionParts,
 } from './asks.js';
@@ -574,7 +575,11 @@ export {
   buildGateAsk,
   gateAnswerAction,
   stepNotYetDue,
+  stepWaitingFor,
+  stepStartAhead,
+  isNotYetAsk,
 } from './humanSteps.js';
+export type { ForeignStepPredecessor } from './humanSteps.js';
 export type { StepAnswer, StepParts, BlockerAnswer, BriefAnswer, GateAnswer } from './humanSteps.js';
 
 // Every blocker reaches a person or resolves itself: flag_blocker's kinds

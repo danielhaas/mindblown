@@ -4,8 +4,8 @@
  * `leidang-asks-apply` writes it, and sum a round up.
  */
 import { z } from 'zod';
-import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isReplacedAnswer, isVersionOnly, planAskWrites, sortAsks, stepAskNodeId } from '@mindblown/core';
-import type { AskHelpItem, AskRouteView, AskRow, StepFollowUp } from '@mindblown/core';
+import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isNotYetAsk, isReplacedAnswer, isVersionOnly, planAskWrites, sortAsks, stepAskNodeId } from '@mindblown/core';
+import type { AskHelpItem, AskRouteView, AskRow, StepFollowUp, StepWait } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListOptions, AskListResult, ToolBackend } from '../backend.js';
 import { productIdSchema, productMaps } from './productScope.js';
@@ -62,9 +62,10 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
   const c = res.counts;
   const byA = Object.entries(c.byAnswerer).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${v}`).join(', ');
   const byH = Object.entries(c.byHint).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k} ${v}`).join(', ');
-  lines.push(`Asks: ${c.total} (pushed ${res.pushedAt}${res.meta?.tick ? `, tick ${res.meta.tick}` : ''})`);
+  const notYet = rows.filter((r) => isNotYetAsk(r.ask));
+  lines.push(`Asks: ${c.total}${notYet.length > 0 ? ` + ${notYet.length} not yet due` : ''} (pushed ${res.pushedAt}${res.meta?.tick ? `, tick ${res.meta.tick}` : ''})`);
   if (c.total > 0) lines.push(`  by answerer: ${byA}`, `  by hint: ${byH}`);
-  const questions = rows.filter((r) => !isNoQuestion(r.ask) && !isVersionOnly(r.ask));
+  const questions = rows.filter((r) => !isNotYetAsk(r.ask) && !isNoQuestion(r.ask) && !isVersionOnly(r.ask));
   const noQuestion = rows.filter((r) => isNoQuestion(r.ask));
   const versionOnly = rows.filter((r) => isVersionOnly(r.ask) && !isNoQuestion(r.ask));
   let who = '';
@@ -105,7 +106,20 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
     lines.push('', `## Only the version is missing — NEEDS-VERSION (${versionOnly.length}, answer = milestone)`);
     for (const r of versionOnly) lines.push(`- ${projectOf(r, names)}${ids(r)} ${title(r).slice(0, 90)}${r.ask.priority ? ` · ${r.ask.priority}` : ''}`);
   }
+  if (notYet.length > 0) {
+    lines.push('', `## Not yet (${notYet.length}) — steps whose predecessor is open; not counted, nobody is asked until it is done`);
+    for (const r of notYet) {
+      lines.push(`- ${projectOf(r, names)}${ids(r)} ${title(r).slice(0, 90)}${r.route ? ` · ${routeLabel(r.route)}` : ''}`);
+      lines.push(`  waiting for: ${(r.ask.waitingFor ?? []).map(waitLabel).join('; ')}`);
+    }
+  }
   return lines.join('\n');
+}
+
+/** "Lab check (node …)" — another map's ticket names its map; one the reader cannot view is only "a ticket in another map". */
+function waitLabel(w: StepWait): string {
+  const name = w.title ?? 'a ticket in another map';
+  return `${name} (node ${w.nodeId}${w.mapId ? `, map ${w.mapId}` : ''})`;
 }
 
 /**
@@ -167,6 +181,9 @@ export const listAsksTool = defineTool({
     '(each row then names its map; [fleet] = a fleet-level ask), or `productId`',
     'for every map of a product you can view, across fleets (with `fleetId`:',
     'that fleet\'s maps of the product; no fleet-level asks).',
+    'A person\'s step whose predecessor ticket is not done yet is listed apart',
+    'under "Not yet", with a "waiting for:" line naming that ticket — not in the',
+    'counts and not to be put to the person until it is due.',
   ].join('\n'),
   schema: {
     mapId: z.string().optional().describe('The map ID the fleet pulls from — or fleetId / productId'),
@@ -178,7 +195,7 @@ export const listAsksTool = defineTool({
     limit: z.number().int().min(1).max(500).optional(),
   },
   handler: async (backend, { mapId, fleetId, productId, status, hint, answerer, limit }) => {
-    const { res, label } = await readAsks(backend, { mapId, fleetId, productId }, { status, hint, answerer, limit });
+    const { res, label } = await readAsks(backend, { mapId, fleetId, productId }, { status, hint, answerer, limit, notYet: true });
     return renderAskList(res, label);
   },
 });

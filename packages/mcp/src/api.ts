@@ -2195,6 +2195,7 @@ function askQuery(opts: AskListOptions): string {
   if (opts.since) params.set('since', opts.since);
   if (opts.limit !== undefined) params.set('limit', String(opts.limit));
   if (opts.productId) params.set('productId', opts.productId);
+  if (opts.notYet) params.set('notYet', '1');
   const qs = params.toString();
   return qs ? `?${qs}` : '';
 }

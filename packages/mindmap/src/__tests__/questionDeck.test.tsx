@@ -246,6 +246,51 @@ describe('questions and to-dos (Questions 8)', () => {
   });
 });
 
+describe('Not yet (Delegate 2/3)', () => {
+  const waiting = (id: string, waitingFor: NonNullable<AskRow['ask']['waitingFor']>) => {
+    const r = step(id);
+    return { ...r, ask: { ...r.ask, waitingFor } };
+  };
+
+  it('a step whose predecessor is open folds into "Not yet (N)", outside the counts, "waiting for" a link to that ticket', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([ask('q'), step('a'), waiting('b', [{ nodeId: 'lab-a', title: 'Lab check stage A', mapId: null }]), waiting('c', [{ nodeId: 'x', title: null, mapId: null }])]));
+    render(<><QuestionsBadge scope={{ mapId: MAP_ID }} /><QuestionsPage scope={{ mapId: MAP_ID }} /></>);
+    await card();
+    // The page asked for the not-yet rows; they count nowhere.
+    expect(m.fetchAsks).toHaveBeenCalledWith({ mapId: MAP_ID }, { notYet: true });
+    expect(screen.getByTestId('question-summary').textContent).toBe('1 question · 1 to-do below');
+    expect(screen.getByTestId('questions-badge').textContent).toBe('1 question');
+    expect(screen.getAllByTestId('todo-row')).toHaveLength(1);
+    const fold = screen.getByTestId('todos-not-yet') as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector('summary')!.textContent).toBe('Not yet (2)');
+    const [b, c] = screen.getAllByTestId('not-yet-row');
+    expect(b.querySelector('a')!.getAttribute('href')).toBe(`/?map=${MAP_ID}&node=b`);
+    expect(within(b).getByTestId('waiting-for').textContent).toBe('waiting for: Lab check stage A');
+    expect(within(b).getByText('Lab check stage A').getAttribute('href')).toBe(`/?map=${MAP_ID}&node=lab-a`);
+    // Another map's ticket the reader cannot view: named so, no link.
+    expect(within(c).getByTestId('waiting-for').textContent).toBe('waiting for: a ticket in another map');
+    expect(within(c).getByTestId('waiting-for').querySelector('a')).toBeNull();
+  });
+
+  it('only not-yet steps: no to-do line, no "still waiting" — the fold alone', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([waiting('b', [{ nodeId: 'lab-a', title: 'Lab check', mapId: null }])]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect((await screen.findByTestId('questions-done')).textContent).toBe('No open question 🎉');
+    expect(screen.queryByTestId('question-summary')).toBeNull();
+    expect(screen.queryByTestId('todos')).toBeNull();
+    expect(screen.getByTestId('todos-not-yet').textContent).toContain('Not yet (1)');
+  });
+
+  it('a not-yet step handed to someone else is under "Waiting on others", not "Not yet"', async () => {
+    const route = { userId: 'v1', userName: 'Vera Viewer', anyone: false, whoKnows: null, urgent: false, routedBy: 'u1', routedAt: ASK.pushedAt, source: 'member' as const, notifiedAt: null };
+    m.fetchAsks.mockResolvedValue(inbox([{ ...waiting('b', [{ nodeId: 'lab-a', title: 'Lab check', mapId: null }]), route }]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    expect((await screen.findByTestId('todos-waiting')).textContent).toContain('Waiting on others (1)');
+    expect(screen.queryByTestId('todos-not-yet')).toBeNull();
+  });
+});
+
 describe('Hand to… (Delegate 1/3)', () => {
   const routeTo = (userId: string, userName: string) => ({ userId, userName, anyone: false, whoKnows: null, urgent: false, routedBy: 'u1', routedAt: ASK.pushedAt, source: 'member' as const, notifiedAt: null });
   const VERA = routeTo('v1', 'Vera Viewer');

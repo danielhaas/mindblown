@@ -822,7 +822,8 @@ export function KanbanView() {
   const workflow = currentMap?.statusWorkflow;
   // The clock too: a step whose start date passes turns from Later to "Needs you" on an open board.
   const now = useClock();
-  const holds = useMemo(() => personHolds(Object.values(nodes), workflow ?? [], new Date(now)), [nodes, workflow, now]);
+  const foreign = useMindmapStore((s) => s.foreignPredecessors);
+  const holds = useMemo(() => personHolds(Object.values(nodes), workflow ?? [], new Date(now), foreign), [nodes, workflow, now, foreign]);
   // Who each hold waits on (PM round, 03.12.2026): a needs-<name> tag names
   // them; otherwise the map owner — the map's one admin, when there is just one.
   const viewer = useMindmapStore((s) => s.user);
