@@ -5,7 +5,7 @@
  * questions, while loading, and when the asks cannot be read.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('../api.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../api.js')>()), fetchAsks: vi.fn() }));
 
@@ -51,6 +51,17 @@ describe('Your steps on the Fleet tab', () => {
     expect(fold.querySelector('summary')!.textContent).toBe('Not yet (1)');
     expect(screen.getByTestId('waiting-for').textContent).toBe('waiting for: Lab check stage A');
     expect(screen.getByText('Lab check stage A').getAttribute('href')).toBe(`/?map=${ASK.mapId}&node=lab-a`);
+  });
+
+  it('every card has Discuss, a question and a step alike — an unclear step says "Discuss or open the ticket"', async () => {
+    const row = (id: string) => ({ ...ASK, ask: { ...ASK.ask, id } });
+    m.fetchAsks.mockResolvedValue({ items: ['q1', 'step-c'].map(row), counts: {} as never, pushedAt: ASK.pushedAt, meta: null, now: '' });
+    render(<AsksSection />);
+    const buttons = await screen.findAllByRole('button', { name: 'Discuss' });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[1]);
+    expect(buttons[1].getAttribute('aria-expanded')).toBe('true');
+    expect(buttons[0].getAttribute('aria-expanded')).toBe('false');
   });
 
   it('while loading and when the asks cannot be read, the card keeps its place', async () => {
