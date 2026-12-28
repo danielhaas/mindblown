@@ -5,7 +5,7 @@
  * ticket, and it is theirs from then on.
  */
 import React, { useState } from 'react';
-import { DONE_MEANS_MAX, STEP_TEXT_MAX, STEP_UNCLEAR, stepParts } from '@mindblown/core';
+import { DONE_MEANS_MAX, doneMeansOf, nextStepOf, STEP_TEXT_MAX, STEP_UNCLEAR, stepAskId, stepParts } from '@mindblown/core';
 import type { AskStep } from '@mindblown/core';
 import * as api from './api.js';
 
@@ -49,13 +49,83 @@ function Fold({ text }: { text: string }) {
   );
 }
 
+/** The two lines as a person types them. */
+export interface StepText {
+  step: string;
+  doneMeans: string;
+}
+
+/** The two fields, wherever a person writes a step: a to-do's Edit, a hold tag just added, a blocker that is a person's step. */
+export function StepFields({ value: { step, doneMeans }, onChange, autoFocus = false }: { value: StepText; onChange: (v: StepText) => void; autoFocus?: boolean }) {
+  return (
+    <>
+      <label style={label}>
+        Your step
+        <textarea value={step} maxLength={STEP_TEXT_MAX} rows={3} autoFocus={autoFocus} onChange={(e) => onChange({ step: e.target.value, doneMeans })} onKeyDown={(e) => e.stopPropagation()} placeholder="What is to be done, in one sentence" style={field} />
+      </label>
+      <label style={label}>
+        Done means
+        <textarea value={doneMeans} maxLength={DONE_MEANS_MAX} rows={2} onChange={(e) => onChange({ step, doneMeans: e.target.value })} onKeyDown={(e) => e.stopPropagation()} placeholder="When is it done?" style={field} />
+      </label>
+    </>
+  );
+}
+
+/**
+ * Under a Tags field where a person just added a hold tag (needs-human,
+ * needs-<name>): what is that person to do? Nothing here is required — the
+ * tag is saved either way, and the map's AI drafts what stays empty.
+ */
+export function TagStepForm({ mapId, nodeId, description, onSaved }: { mapId: string; nodeId: string; description: unknown; onSaved: () => void | Promise<void> }) {
+  const [value, setValue] = useState<StepText>(() => ({ step: nextStepOf(description) ?? '', doneMeans: doneMeansOf(description) ?? '' }));
+  const [state, setState] = useState<'open' | 'busy' | 'saved'>('open');
+  const [error, setError] = useState<string | null>(null);
+  const step = value.step.trim();
+  const doneMeans = value.doneMeans.trim();
+
+  async function save() {
+    setState('busy');
+    setError(null);
+    try {
+      await api.saveAskStep(mapId, stepAskId(nodeId), { ...(step ? { step } : {}), ...(doneMeans ? { doneMeans } : {}) });
+      await onSaved();
+      setState('saved');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'failed');
+      setState('open');
+    }
+  }
+
+  if (state === 'saved') {
+    return (
+      <div data-testid="tag-step-saved" style={{ marginTop: 6, fontSize: 12, color: '#166534' }}>
+        Saved: the to-do says what to do.
+      </div>
+    );
+  }
+  return (
+    <div data-testid="tag-step-form" style={{ marginTop: 8 }}>
+      <div style={{ fontSize: 12, color: '#64748b', marginBottom: 6 }}>This tag puts the ticket on a person's to-do list. What are they to do? What you leave empty, the AI drafts.</div>
+      <StepFields value={value} onChange={setValue} />
+      {error && (
+        <div role="alert" style={{ fontSize: 13, color: '#b91c1c', marginBottom: 6 }}>
+          Not saved: {error}
+        </div>
+      )}
+      <button type="button" disabled={state === 'busy' || (!step && !doneMeans)} style={{ ...button, opacity: state === 'busy' || (!step && !doneMeans) ? 0.5 : 1 }} onClick={() => void save()}>
+        {state === 'busy' ? 'Saving…' : 'Save step'}
+      </button>
+    </div>
+  );
+}
+
 /** `mapId` null: nowhere to save, so no Edit. */
 export function StepLines({ step: given, mapId, askId, readOnly = false }: { step: AskStep; mapId: string | null; askId: string; readOnly?: boolean }) {
   // What was saved here shows at once; the next read of the row replaces it.
   const [saved, setSaved] = useState<{ over: string; step: AskStep } | null>(null);
   const over = JSON.stringify(given);
   const step = saved?.over === over ? saved.step : given;
-  const [draft, setDraft] = useState<{ step: string; doneMeans: string } | null>(null);
+  const [draft, setDraft] = useState<StepText | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -76,14 +146,7 @@ export function StepLines({ step: given, mapId, askId, readOnly = false }: { ste
   if (draft) {
     return (
       <div data-testid="step-edit" style={{ marginTop: 8 }}>
-        <label style={label}>
-          Your step
-          <textarea value={draft.step} maxLength={STEP_TEXT_MAX} rows={3} autoFocus onChange={(e) => setDraft({ ...draft, step: e.target.value })} onKeyDown={(e) => e.stopPropagation()} placeholder="What is to be done, in one sentence" style={field} />
-        </label>
-        <label style={label}>
-          Done means
-          <textarea value={draft.doneMeans} maxLength={DONE_MEANS_MAX} rows={2} onChange={(e) => setDraft({ ...draft, doneMeans: e.target.value })} onKeyDown={(e) => e.stopPropagation()} placeholder="When is it done?" style={field} />
-        </label>
+        <StepFields value={draft} onChange={setDraft} autoFocus />
         {error && (
           <div role="alert" style={{ fontSize: 13, color: '#b91c1c', marginBottom: 6 }}>
             Not saved: {error}

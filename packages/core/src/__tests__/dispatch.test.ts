@@ -467,6 +467,12 @@ describe('human-only tickets in the dispatch snapshot (#266)', () => {
     expect(isSessionHeld({ tags: ['session-notes'] })).toBe(false);
   });
 
+  it('a person tag asks for a step; the housekeeping needs-<field> tags do not', async () => {
+    const { isPersonStepTag } = await import('../dispatch.js');
+    expect(['needs-human', 'Needs-Dan', 'needs-mia-review', 'kira-skip'].every(isPersonStepTag)).toBe(true);
+    expect(['NEEDS-VERSION', 'needs-priority', 'needs-brief', 'session', 'ui'].some(isPersonStepTag)).toBe(false);
+  });
+
   it('an epic leaf is held under `epic`; an epic parent does not hold its sub-tickets', async () => {
     const { dispatchQueueSnapshot, dispatchHold, isEpicLeaf } = await import('../dispatch.js');
     const n = (id: string, text: string, parentId: string | null, extra: Record<string, unknown> = {}) =>

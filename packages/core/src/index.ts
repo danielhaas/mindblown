@@ -178,6 +178,7 @@ export {
   dispatchQueueSnapshot,
   dispatchSkipTag,
   isDispatchSkipTag,
+  isPersonStepTag,
   holdTagPerson,
   dispatchHold,
   approvalHold,

@@ -14,10 +14,12 @@ import {
   toAcceptPayload,
   answersToMessage,
   parseTags,
+  asksForStep,
   verdictHeadline,
   existingStateLine,
   type DraftEdits,
 } from '../intakeDraft.js';
+import { StepFields } from '../StepLines.js';
 import { showToast } from '../toast.js';
 import { showMisfiledToast } from '../misfiledToast.js';
 import { showVersionDefaultToast } from '../versionDefaultToast.js';
@@ -338,6 +340,11 @@ export function MobileTicketIntakeSheet({ map, nodes, versions, onClose, onCreat
                 placeholder="comma-separated"
                 onChange={(e) => setTagsRaw(e.target.value)}
               />
+              {asksForStep(parseTags(tagsRaw)) && (
+                <div style={{ marginTop: 10 }}>
+                  <StepFields value={edits} onChange={(v) => setEdits({ ...edits, ...v })} />
+                </div>
+              )}
 
               {draft.estimate ? (
                 <label style={checkRow}>

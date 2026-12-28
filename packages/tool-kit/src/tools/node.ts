@@ -1,8 +1,9 @@
 import { z } from 'zod';
 import { defineTool } from '../spec.js';
-import { DONE_MEANS_MAX, misfiledHint } from '@mindblown/core';
+import { DONE_MEANS_MAX, misfiledHint, stepLineText } from '@mindblown/core';
 import { formatApproval, formatClaim, formatReporter } from '../formatters.js';
 import { optionsText } from './asks.js';
+import { doneMeansField, nextStepField, PERSON_STEP_RULE, withPersonStep } from './personStep.js';
 
 /** An ETA given as minutes from now, as the ISO timestamp the server stores. */
 export function etaFromMinutes(minutes: number, now: Date = new Date()): string {
@@ -22,7 +23,7 @@ export function versionDefaultHint(v: { id: string; name: string }): string {
 
 export const createNodeTool = defineTool({
   name: 'create_node',
-  description: 'Create a new node (task/idea) in a map under a parent node',
+  description: `Create a new node (task/idea) in a map under a parent node. ${PERSON_STEP_RULE}`,
   schema: {
     mapId: z.string().describe('The map ID'),
     parentId: z.string().describe('Parent node ID to create under'),
@@ -32,6 +33,8 @@ export const createNodeTool = defineTool({
       .describe("Your session ID, as in claim_node. Pass it when you add children under a ticket you hold: a fleet worker's claim on a leaf is released when someone else gives it its first child (it became a container), but not when the claimer does."),
     text: z.string().describe('Node title/label'),
     description: z.string().optional().describe('Rich text description'),
+    nextStep: nextStepField,
+    doneMeans: doneMeansField,
     effortEstimate: z.number().optional().describe('Effort estimate (leaf nodes only)'),
     estimateSource: z
       .enum(['ai'])
@@ -86,7 +89,7 @@ export const createNodeTool = defineTool({
       .nullable()
       .optional()
       .describe("Version ID to assign this node to. Omitted in a map whose dispatchGate names versions: the map's active version (the answer says so). null keeps it unversioned — outside such a gate, invisible to the fleet."),
-    tags: z.array(z.string()).optional().describe('Tags to set on the new node'),
+    tags: z.array(z.string()).optional().describe('Tags to set on the new node. needs-human or needs-<name> puts it on a person\'s to-do list: pass nextStep and doneMeans too.'),
     scopes: z
       .array(z.string())
       .optional()
@@ -177,7 +180,7 @@ export const createNodeTool = defineTool({
       if (v !== undefined) cleanFields[k] = v;
     }
     if (etaMinutes !== undefined) cleanFields.expectedDoneAt = etaFromMinutes(etaMinutes);
-    const node = await backend.createNode(mapId, parentId, text, cleanFields);
+    const node = await backend.createNode(mapId, parentId, text, await withPersonStep(cleanFields, async () => ({})));
     let out = `Created node "${text}" (id: ${node.id}) under parent ${parentId}`;
     // Flag missing estimate so agents/users don't forget to size new work —
     // unestimated leaves under-count forecasts and "ready node" picks.
@@ -193,12 +196,14 @@ export const createNodeTool = defineTool({
 
 export const updateNodeTool = defineTool({
   name: 'update_node',
-  description: 'Update any field on a node',
+  description: `Update any field on a node. ${PERSON_STEP_RULE} A ticket that already carries the tag is not checked again.`,
   schema: {
     mapId: z.string().describe('The map ID'),
     nodeId: z.string().describe('The node ID to update'),
     text: z.string().optional().describe('New title/label'),
     description: z.string().optional().describe('Rich text description'),
+    nextStep: nextStepField,
+    doneMeans: doneMeansField,
     effortEstimate: z.number().nullable().optional().describe('Effort estimate'),
     estimateSource: z
       .enum(['ai'])
@@ -380,8 +385,9 @@ export const updateNodeTool = defineTool({
     if (clearLinkedPr) cleanFields.linkedPr = null;
     if (etaMinutes !== undefined) cleanFields.expectedDoneAt = etaFromMinutes(etaMinutes);
     if (Object.keys(cleanFields).length === 0) return 'No fields to update.';
-    await backend.updateNode(mapId, nodeId, cleanFields);
-    return `Updated node ${nodeId}: ${Object.keys(cleanFields).join(', ')}`;
+    const written = await withPersonStep(cleanFields, () => backend.getNode(mapId, nodeId));
+    await backend.updateNode(mapId, nodeId, written);
+    return `Updated node ${nodeId}: ${Object.keys(written).join(', ')}`;
   },
 });
 
@@ -491,7 +497,7 @@ export const flagBlockerTool = defineTool({
   description:
     'Mark a node as blocked and route the blocker to whoever can lift it — every blocker reaches a person or resolves itself. Pick a `kind`: ' +
     '"question" — a decision someone has to make: the reason becomes an ask on the Questions card (answerer default the map owner; pass `options` to offer answers); answering it (answer_ask) writes the decision into the description, clears the blocker and requeues the ticket — unless the chosen option says otherwise: give every option that ends the fleet\'s work an `optionNext` ("I\'ll test it myself, close" → done). ' +
-    '"person-step" — something only a person can do (a phone check, a store upload, a key): no blocker; the node is tagged needs-human and the reason becomes "Next step (a person)" on Your steps — write it as one concrete action, and pass `doneMeans`: when it is done. ' +
+    '"person-step" — something only a person can do (a phone check, a store upload, a key): no blocker; the node is tagged needs-human and the reason becomes "Next step (a person)" on Your steps — write it as one concrete action, and pass `doneMeans` (required): when it is done. ' +
     '"external" — waiting on a party outside (vendor, client, another team): the blocker stays with a re-check date (`recheckDays`, default 7); on that date the owner is asked "Still waiting?" again. ' +
     '"waits-on" — waiting on another ticket: adds a dependency on it (`waitsOn`: its node id or the #number of its issue / PR; default the one the reason names) and sets NO blocker — it clears itself when that ticket is done. ' +
     'Without a kind the reason is free text and is classified after an hour: a dependency when it names an open ticket/PR of the same map or a map of the same product ("owner/repo#12", "repo#12", "repo PR #12" — the repo bound to that map); a question to the map owner when it reads as one (a "?", a choice); else a person-step (plan_lint blocker-without-question lists it until then). ' +
@@ -516,11 +522,14 @@ export const flagBlockerTool = defineTool({
       .optional()
       .describe('question: what choosing an option does to the ticket, keyed by the exact option text — done = close it, mine = it stays a person\'s (needs-human), fleet = back to the queue (default for options not listed). E.g. {"I\'ll test it myself, close": "done"}.'),
     recheckDays: z.number().min(0).optional().describe('external: days until the owner is asked again whether the wait is over. Default 7.'),
-    doneMeans: z.string().max(DONE_MEANS_MAX).optional().describe('person-step: one short line, when the step is done (e.g. "The second start does not ask again"). Shown as "Done means" on the to-do; without it the map\'s AI drafts one.'),
+    doneMeans: z.string().max(DONE_MEANS_MAX).optional().describe('person-step: one short line, when the step is done (e.g. "The second start does not ask again"). Shown as "Done means" on the to-do. Required for a person-step.'),
     waitsOn: z.string().optional().describe('waits-on: the ticket it waits on — its node id, or "#12" / "owner/repo#12" of its linked issue or PR. Default: the open ticket the reason names.'),
   },
   handler: async (backend, { mapId, nodeId, reason, kind, answerer, options, optionNext, recheckDays, doneMeans, waitsOn }) => {
     if (kind !== 'waits-on' && !reason.trim()) throw new Error('reason must not be empty');
+    if (kind === 'person-step' && !stepLineText(doneMeans ?? '')) {
+      throw new Error('Refused, nothing written: a person-step needs doneMeans — when the step is done, one short line, e.g. doneMeans: "The second start does not ask again".');
+    }
     const r = await backend.flagBlocker(mapId, nodeId, {
       reason,
       ...(kind ? { kind } : {}),

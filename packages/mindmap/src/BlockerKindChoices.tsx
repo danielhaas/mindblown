@@ -4,7 +4,8 @@
  * no kind; a blocker left without one is classified after an hour.
  *
  *   Question          → an ask on the Questions card (answerer: map owner)
- *   A person's step   → needs-human, the text becomes the next step
+ *   A person's step   → needs-human, the text becomes the next step; asks
+ *                       for "Done means", which may stay empty
  *   External          → kept, the owner is asked again in 7 days
  *   Waits on a ticket → a dependency on the picked ticket, no blocker
  *
@@ -14,6 +15,7 @@
 import { useMemo, useState, type CSSProperties } from 'react';
 import { parkedHolders, type Node } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
+import { StepFields, type StepText } from './StepLines.js';
 
 const rowStyle: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6, alignItems: 'center' };
 const chipStyle: CSSProperties = {
@@ -60,6 +62,7 @@ export function BlockerKindChoices({
   const allNodes = useMindmapStore((s) => s.nodes);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [step, setStep] = useState<StepText | null>(null);
   const text = reason.trim();
 
   const candidates = useMemo(
@@ -98,6 +101,7 @@ export function BlockerKindChoices({
     await flagBlocker(node.id, body);
     setBusy(false);
     setPicking(false);
+    setStep(null);
   };
 
   return (
@@ -121,7 +125,7 @@ export function BlockerKindChoices({
           style={chipStyle}
           disabled={busy}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => void flag({ kind: 'person-step', reason: text })}
+          onClick={() => (setPicking(false), setStep((s) => (s ? null : { step: text, doneMeans: '' })))}
           title={'Something a person has to do: tagged needs-human, the text becomes "Next step (a person)" on Your steps. No blocker.'}
         >
           A person's step
@@ -143,12 +147,27 @@ export function BlockerKindChoices({
           style={chipStyle}
           disabled={busy}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => setPicking((p) => !p)}
+          onClick={() => (setStep(null), setPicking((p) => !p))}
           title="Waiting on another ticket: a dependency on it, no blocker — it clears itself when that ticket is done."
         >
           Waits on a ticket…
         </button>
       </div>
+      {step && (
+        <div data-testid="blocker-kind-step" style={{ marginTop: 6 }}>
+          <StepFields value={step} onChange={setStep} />
+          <button
+            type="button"
+            data-testid="blocker-kind-step-save"
+            style={chipStyle}
+            disabled={busy}
+            onClick={() => void flag({ kind: 'person-step', reason: step.step.trim() || text, ...(step.doneMeans.trim() ? { doneMeans: step.doneMeans.trim() } : {}) })}
+          >
+            Put it on Your steps
+          </button>
+          <div style={noteStyle}>“Done means” may stay empty: the AI drafts it.</div>
+        </div>
+      )}
       {picking && (
         <select
           data-testid="blocker-kind-waits-on-target"

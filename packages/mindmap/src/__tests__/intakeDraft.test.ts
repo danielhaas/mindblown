@@ -77,6 +77,15 @@ describe('toAcceptPayload', () => {
     const off = toAcceptPayload(d, { ...e, keepEstimate: false });
     expect('effortEstimate' in off).toBe(false);
   });
+
+  it('a hold tag: the step typed next to it goes on top of the description; empty is allowed', () => {
+    const d = draft();
+    const e = { ...editsFromDraft(d), tags: ['needs-dan'], step: 'Open the app', doneMeans: 'It opens' };
+    expect(toAcceptPayload(d, e).description).toBe('**Next step (a person): Open the app**\n\n**Done means: It opens**\n\nD');
+    expect(toAcceptPayload(d, { ...e, step: '', doneMeans: '' }).description).toBe('D');
+    // The tag was taken off again: no step.
+    expect(toAcceptPayload(d, { ...e, tags: [] }).description).toBe('D');
+  });
 });
 
 describe('answersToMessage', () => {

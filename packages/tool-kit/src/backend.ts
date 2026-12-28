@@ -818,6 +818,8 @@ export interface ToolBackend {
     text: string,
     fields?: Record<string, unknown>,
   ): Promise<NodeWithComputed>;
+  /** One node with its description as stored — read before a step line is written into it. */
+  getNode(mapId: string, nodeId: string): Promise<NodeWithComputed>;
   updateNode(
     mapId: string,
     nodeId: string,
