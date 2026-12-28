@@ -556,6 +556,17 @@ function TodoList({
     return () => clearTimeout(t);
   }, [listed]);
   const last = handled[handled.length - 1];
+  // Quick select: one chip per project; a tap shows only that project's to-dos, All shows them all again.
+  const [only, setOnly] = useState<string | null>(null);
+  const groups: { key: string; mapId: string | null; n: number }[] = [];
+  for (const r of rows) {
+    const key = r.mapId ?? '';
+    const g = groups.find((x) => x.key === key);
+    if (g) g.n++;
+    else groups.push({ key, mapId: r.mapId ?? null, n: 1 });
+  }
+  const picked = only !== null && groups.some((g) => g.key === only) ? only : null;
+  const shown = picked === null ? rows : rows.filter((r) => (r.mapId ?? '') === picked);
   return (
     <section ref={sectionRef} data-testid="todos" style={{ marginTop: 28 }}>
       <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#1e293b' }}>Your to-dos ({rows.length})</h2>
@@ -572,9 +583,23 @@ function TodoList({
           ✓ {last.line}
         </div>
       )}
-      {rows.map((r, i) => (
+      {groups.length > 1 && (
+        <div data-testid="todo-chips" role="group" aria-label="Show to-dos of" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+          {[{ key: null as string | null, label: `All ${rows.length}` }, ...groups.map((g) => ({ key: g.key as string | null, label: `${mapName(g.mapId)} ${g.n}` }))].map((c) => (
+            <button
+              key={c.key ?? '*'}
+              aria-pressed={picked === c.key}
+              onClick={() => setOnly(c.key)}
+              style={{ ...chip, ...(picked === c.key ? chipOn : null) }}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown.map((r, i) => (
         <React.Fragment key={rowKey(r)}>
-          {(i === 0 || rows[i - 1].mapId !== r.mapId) && (
+          {(i === 0 || shown[i - 1].mapId !== r.mapId) && (
             <TodoGroupHead name={mapName(r.mapId)} rows={rows.filter((x) => x.mapId === r.mapId)} armed={armedFor === listed} onMoved={onMoved} />
           )}
           <TodoRow row={r} by={by} armed={armedFor === listed} onHandled={(res, stays) => onHandled(r, res, stays)} onMoved={onMoved} />
@@ -1042,3 +1067,5 @@ const big: React.CSSProperties = {
 const small: React.CSSProperties = { ...big, flex: '0 0 auto', width: 'auto', minWidth: 68, minHeight: 44, padding: '8px 10px', fontSize: 14 };
 const primary: React.CSSProperties = { border: '1px solid #4f46e5', background: '#4f46e5', color: '#fff' };
 const plain: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', color: '#334155' };
+const chip: React.CSSProperties = { minHeight: 36, padding: '6px 12px', borderRadius: 18, borderWidth: 1, borderStyle: 'solid', borderColor: '#cbd5e1', background: '#fff', color: '#334155', fontSize: 13, fontWeight: 600, cursor: 'pointer' };
+const chipOn: React.CSSProperties = { background: '#1e293b', borderColor: '#1e293b', color: '#fff' };
