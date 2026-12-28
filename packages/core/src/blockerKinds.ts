@@ -294,12 +294,21 @@ export interface SessionWork {
   question: string | null;
 }
 
-const HOST = '(?:imac|mac(?:book| mini| studio)?|hosts?|servers?|machines?|simulators?|devices?|network|vpn)';
+/** Longer than this is no note about missing access: a person reads it. Also bounds the matching, which runs in the API process. */
+const SESSION_TEXT_MAX = 2000;
+
+/** "The fleet can't reach the iMac": all four in one sentence. Tested one by one — a single pattern over them backtracks for seconds on a long text. */
+const FLEET_LACKS = [
+  /\bfleet\b/i,
+  /\b(?:can['’]?t|cannot|can not|no|not|lacks?)\b/i,
+  /\b(?:reach|access|connect|log ?in)/i,
+  /\b(?:imac|mac(?:book| mini| studio)?|hosts?|servers?|machines?|simulators?|devices?|network|vpn)\b/i,
+];
+
 /** The access the fleet lacks and a session has. */
 const SESSION_ACCESS = [
   /\bssh\b/i,
   /\b(?:in|from|with|on) (?:your|a|the) (?:own )?(?:shell|terminal)\b/i,
-  new RegExp(`\\bfleet\\b[^.\\n]*\\b(?:can['’]?t|cannot|can not|no|not|lacks?)\\b[^.\\n]*\\b(?:reach|access|connect|log ?in)[^.\\n]*\\b${HOST}\\b`, 'i'),
   /\b(?:signed|logged)[- ]in browser\b/i,
   /\b(?:on|via|needs?|requires?) (?:the |an? )?(?:imac|mac(?:book| mini| studio)?)\b/i,
   /\b(?:ios|iphone|ipad|xcode|android)\b[^.\n]*\bsimulators?\b|\bxcodebuild\b|\bxcrun\b/i,
@@ -312,8 +321,13 @@ const PERSON_ONLY = [
   /\bapp ?store ?connect\b|\b(?:play|store|developer) console\b|\bgoogle play\b|\bplay\.google\b|\bdeveloper\.apple\b|\bapple developer\b/i,
   /\b(?:real|physical|actual)\b[^.\n]{0,20}\b(?:i?phones?|ipads?|androids?|handsets?|tablets?|devices?)\b/i,
   /\b(?:on|with) (?:your|an?|the|my) (?:\w+ )?(?:i?phone|ipad|android|handset|tablet)\b(?![^.\n]{0,20}\bsimulator)/i,
+  // Somebody has to agree, or is waited for: nobody would be asked if a session took it.
+  /\bconfirm(?:s|ation)?\b|\bpermission\b|\bgo-ahead\b|\bsign-?off\b|\b(?:wait(?:s|ing)?|blocked) (?:for|on)\b/i,
   /\bplug\b|\bunplug\b|\bpower (?:on|off|cycle)\b|\b(?:turn|switch) (?:it |the \w+ )?(?:on|off)\b/i,
 ];
+
+/** Live systems and data that would be gone: a person says yes first. Read in the work only — "Should the old ones be deleted?" next to it is the question. */
+const NEEDS_YES = /\bprod(?:uction)?\b|\blive (?:server|site|system|database|db|data)\b|\b(?:drop|delete|wipe|erase|truncate|purge|overwrite|destroy)\b|\brm -/i;
 
 /** Sentences, lines and numbered items ("1. … 2. …"), each on its own. */
 function segments(text: string): string[] {
@@ -339,6 +353,7 @@ function isDecision(segment: string): boolean {
  */
 export function sessionWork(text: string | null | undefined): SessionWork | null {
   const t = (text ?? '').trim();
+  if (t.length > SESSION_TEXT_MAX) return null;
   // "No ssh key for the iMac" is the missing access, not a secret to hand over.
   const said = t.replace(/\bssh (?:keys?|credentials?|logins?|access)\b/gi, 'ssh');
   if (PERSON_ONLY.some((re) => re.test(said))) return null;
@@ -346,7 +361,8 @@ export function sessionWork(text: string | null | undefined): SessionWork | null
   const decisions = all.filter(isDecision);
   const options = all.filter((s) => /^options:/i.test(s) && !decisions.includes(s));
   const work = all.filter((s) => !decisions.includes(s) && !options.includes(s)).join(' ');
-  if (!SESSION_ACCESS.some((re) => re.test(work))) return null;
+  const lacksAccess = SESSION_ACCESS.some((re) => re.test(work)) || segments(work).some((s) => FLEET_LACKS.every((re) => re.test(s)));
+  if (!lacksAccess || NEEDS_YES.test(work)) return null;
   if (decisions.length === 0) return options.length === 0 ? { work, question: null } : null;
   return isActionStep(work) ? { work, question: [...decisions, ...options].join('\n') } : null;
 }

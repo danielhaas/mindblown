@@ -218,9 +218,30 @@ describe('sessionWork — an agent can do it, with access the fleet lacks', () =
       'Upload the build to the store',
       "The fleet can't reach the vendor",
       'Still needs AWS: 1. bucket 2. restore test',
+      // Somebody has to agree, or is waited for.
+      'Dan has to confirm the migration; run it over ssh',
+      'Waiting for the vendor to open ssh',
+      // Live systems, and data that would be gone.
+      'Deploy to production over ssh and drop the old table',
+      'Delete the old backups over ssh on support1',
     ])
       expect(sessionWork(t), t).toBeNull();
     expect(classifyUnkinded({ id: 'me', blockedReason: 'Tick Associated Domains on developer.apple.com' }, [], () => false)).toEqual({ kind: 'person-step' });
+  });
+
+  it('the missing access in plain words, without naming ssh', () => {
+    expect(sessionWork("The fleet can't reach the build server. Restart the importer there.")).not.toBeNull();
+    // The four words spread over two sentences say something else.
+    expect(sessionWork('The fleet built it. No access log on the server yet.')).toBeNull();
+  });
+
+  it('a long text is quick to read and stays with a person', () => {
+    const repeat = (n: number) => "fleet can't reach ".repeat(n).trim();
+    const start = performance.now();
+    expect(sessionWork(repeat(110))).toBeNull(); // just under the limit
+    expect(sessionWork(repeat(20_000))).toBeNull();
+    expect(sessionWork(`Run it over ssh. ${'x'.repeat(2000)}`)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(200);
   });
 
   it('a decision mixed in comes back apart from the work; without separate work it is only a question', () => {
