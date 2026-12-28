@@ -1559,6 +1559,8 @@ export interface FlagBlockerBody {
   answerer?: string;
   options?: string[];
   recheckDays?: number;
+  /** person-step: when the step is done. */
+  doneMeans?: string;
   waitsOn?: string;
 }
 

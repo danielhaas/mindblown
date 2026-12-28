@@ -469,6 +469,16 @@ describe('POST /api/maps/:id/lint/fix', () => {
     expect(applyLintFix).toHaveBeenCalledWith('map-1', 'leaf-1', 'park', 'user-1', { note: '715 pickups' });
   });
 
+  it('passes doneMeans on, without a label typed again; 400 when it is no text', async () => {
+    const app = await buildApp();
+    const fix = (doneMeans: unknown) =>
+      app.inject({ method: 'POST', url: '/api/maps/map-1/lint/fix', payload: { ruleId: 'claim-churn', nodeId: 'leaf-1', action: 'park', note: 'Upload it', doneMeans } });
+    expect((await fix('Done means: The store lists it')).statusCode).toBe(200);
+    expect(applyLintFix).toHaveBeenCalledWith('map-1', 'leaf-1', 'park', 'user-1', { note: 'Upload it', doneMeans: 'The store lists it' });
+    expect((await fix(7)).statusCode).toBe(400);
+    await app.close();
+  });
+
   it('400 for an action the rule does not offer, a rule with no fixes, or a missing node', async () => {
     const app = await buildApp();
     const bad = (payload: Record<string, string>) =>

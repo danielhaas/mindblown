@@ -14,10 +14,12 @@ import {
   toAcceptPayload,
   answersToMessage,
   parseTags,
+  asksForStep,
   verdictHeadline,
   existingStateLine,
   type DraftEdits,
 } from './intakeDraft.js';
+import { StepFields } from './StepLines.js';
 import { showToast } from './toast.js';
 import { showMisfiledToast } from './misfiledToast.js';
 import { showVersionDefaultToast } from './versionDefaultToast.js';
@@ -365,6 +367,11 @@ export function TicketIntakeModal({ mapId, parentId, parentText, onClose }: Prop
                   />
                 </div>
               </div>
+              {asksForStep(parseTags(tagsRaw)) && (
+                <div style={{ marginTop: 8 }}>
+                  <StepFields value={edits} onChange={(v) => setEdits({ ...edits, ...v })} />
+                </div>
+              )}
 
               {draft.estimate ? (
                 <label style={checkRowStyle}>

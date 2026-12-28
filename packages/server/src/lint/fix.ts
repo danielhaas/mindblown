@@ -217,7 +217,8 @@ export async function applyLintFix(
       changedFields = ['tags', 'claimedBySession'];
       let description: unknown = before.description;
       const reason = before.blockedReason?.trim();
-      const steps = [reason, opts.note?.trim()].filter((s): s is string => !!s);
+      // The Block choices send the blocker text itself as the step: one line, not two.
+      const steps = [...new Set([reason, opts.note?.trim()])].filter((s): s is string => !!s);
       steps.forEach((s, i) => {
         // "Done means" belongs to the current step, the one on top.
         if (i === steps.length - 1 && opts.doneMeans?.trim()) description = prependDecision(description, doneMeansLine(opts.doneMeans.trim()));

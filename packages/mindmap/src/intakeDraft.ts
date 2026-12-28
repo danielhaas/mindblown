@@ -9,6 +9,7 @@
  *     question and answer side by side.
  */
 
+import { isPersonStepTag, setStepLines, stepLineText } from '@mindblown/core';
 import type { IntakeDraft, IntakeAcceptDraft, IntakeQuestion } from './api.js';
 
 export interface DraftEdits {
@@ -18,6 +19,9 @@ export interface DraftEdits {
   versionId: string | null;
   phaseId: string | null;
   tags: string[];
+  /** With a hold tag (needs-human, needs-<name>): the person's two lines. Both may stay empty. */
+  step: string;
+  doneMeans: string;
   /** Write the server's estimate on accept. Default: medium/high only. */
   keepEstimate: boolean;
   /** Dependency node ids the user kept. */
@@ -32,15 +36,30 @@ export function editsFromDraft(d: IntakeDraft): DraftEdits {
     versionId: d.versionId,
     phaseId: d.phaseId,
     tags: [...d.tags],
+    step: '',
+    doneMeans: '',
     keepEstimate: d.estimate != null && d.estimate.confidence !== 'low',
     keptDependencies: d.dependencies.map((x) => x.nodeId),
   };
 }
 
+/** Whether these tags put the ticket on a person's to-do list — then the card asks for the step. */
+export function asksForStep(tags: string[]): boolean {
+  return tags.some(isPersonStepTag);
+}
+
+function withStep(e: DraftEdits): string {
+  const step = stepLineText(e.step);
+  const doneMeans = stepLineText(e.doneMeans);
+  const description = e.description.trim();
+  if (!asksForStep(e.tags) || (!step && !doneMeans)) return description;
+  return setStepLines(description, { ...(step ? { step } : {}), ...(doneMeans ? { doneMeans } : {}) }) as string;
+}
+
 export function toAcceptPayload(d: IntakeDraft, e: DraftEdits): IntakeAcceptDraft {
   const payload: IntakeAcceptDraft = {
     title: e.title.trim(),
-    description: e.description.trim(),
+    description: withStep(e),
     parentId: d.parentId,
     priority: e.priority,
     versionId: e.versionId,

@@ -111,6 +111,7 @@ function makeRecorder(): Recorder {
     exportMarkdown: async () => { throw new Error('not used'); },
     publishToWiki: async () => { throw new Error('not used'); },
     createNode: async () => { throw new Error('not used'); },
+    getNode: async () => { throw new Error('not used'); },
     updateNode: async () => { throw new Error('not used'); },
     deleteNode: async () => { throw new Error('not used'); },
     moveNode: async () => { throw new Error('not used'); },

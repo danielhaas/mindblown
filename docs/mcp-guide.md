@@ -211,12 +211,14 @@ Once connected, the AI can fully manage your projects through natural conversati
 
 | Tool | Description | Parameters |
 |------|-------------|------------|
-| `create_node` | Create a node under a parent | `mapId`, `parentId`, `text`, `effortEstimate?`, `priority?`, `status?`, `dueDate?`, `startDate?`, `versionId?` |
-| `update_node` | Update any field on a node | `mapId`, `nodeId`, `text?`, `description?`, `effortEstimate?`, `percentComplete?`, `status?`, `priority?`, `dueDate?`, `startDate?`, `tags?`, `assigneeIds?`, `versionId?`, `isMilestone?` |
+| `create_node` | Create a node under a parent. A `needs-human` / `needs-<name>` tag needs `nextStep` and `doneMeans` (below) | `mapId`, `parentId`, `text`, `description?`, `tags?`, `nextStep?`, `doneMeans?`, `effortEstimate?`, `priority?`, `status?`, `dueDate?`, `startDate?`, `versionId?` |
+| `update_node` | Update any field on a node. Adding a `needs-human` / `needs-<name>` tag needs `nextStep` and `doneMeans` (below) | `mapId`, `nodeId`, `text?`, `description?`, `nextStep?`, `doneMeans?`, `effortEstimate?`, `percentComplete?`, `status?`, `priority?`, `dueDate?`, `startDate?`, `tags?`, `assigneeIds?`, `versionId?`, `isMilestone?` |
 | `delete_node` | Delete a node and its descendants | `mapId`, `nodeId` |
 | `move_node` | Move a node to a new parent | `mapId`, `nodeId`, `newParentId`, `index?` |
 | `search_nodes` | Search by text with optional structured filters | `mapId`, `query`, `status?`, `priority?`, `tag?` |
 | `change_history` | Read the append-only change log for a map | `mapId`, `nodeId?`, `eventType?`, `fieldName?`, `sinceDays?`, `limit?` |
+
+**A ticket for a person says what to do.** A tag that holds a ticket for a person (`needs-human`, `needs-<name>`, `kira-skip` …) puts it on that person's to-do list. `create_node`, `update_node`, `bulk_create_nodes` and `bulk_update_nodes` refuse to add one to a leaf unless the description then has both "Next step (a person): …" and "Done means: …". Pass `nextStep` (one concrete action) and `doneMeans` (when it is done); the tool writes the lines. A ticket that already has the tag is not checked, nor is a parent. `flag_blocker` with kind `person-step` needs `doneMeans` too. The web app and the REST API do not refuse: what is missing there, the map's AI drafts.
 
 ### Attachment Tools
 

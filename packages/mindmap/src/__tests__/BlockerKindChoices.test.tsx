@@ -36,6 +36,25 @@ describe('BlockerKindChoices', () => {
     expect(sent().body).toEqual({ kind: 'question', reason: 'Stripe or Adyen?' });
   });
 
+  it("a person's step asks for the two lines first", async () => {
+    render(<BlockerKindChoices node={node} reason="Upload the build" />);
+    fireEvent.click(screen.getByTestId('blocker-kind-person-step'));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((screen.getByLabelText('Your step') as HTMLTextAreaElement).value).toBe('Upload the build');
+    fireEvent.change(screen.getByLabelText('Done means'), { target: { value: 'The store lists it' } });
+    fireEvent.click(screen.getByTestId('blocker-kind-step-save'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(sent().body).toEqual({ kind: 'person-step', reason: 'Upload the build', doneMeans: 'The store lists it' });
+  });
+
+  it("a person's step without Done means is not blocked", async () => {
+    render(<BlockerKindChoices node={node} reason="Upload the build" />);
+    fireEvent.click(screen.getByTestId('blocker-kind-person-step'));
+    fireEvent.click(screen.getByTestId('blocker-kind-step-save'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(sent().body).toEqual({ kind: 'person-step', reason: 'Upload the build' });
+  });
+
   it('waits on a ticket: pick it, a dependency is asked for', async () => {
     render(<BlockerKindChoices node={node} reason="after the API PR" />);
     fireEvent.click(screen.getByTestId('blocker-kind-waits-on'));

@@ -25,7 +25,7 @@ import { z } from 'zod';
 import { allTools as sharedTools, type ToolSpec } from '@mindblown/tool-kit';
 import { clampFocusFactor, scopedCapacityDays, assessCalibration, assessForecastConfidence, calibrationSamplesFromNodes, requirementStage, stageCounts, BUILT_THRESHOLD, STAGE_ORDER, CLAIM_EVENT_TYPES, describeClaimEvent, effectiveVersionId, ownCompletionStats, assessForecastEvidence, chooseTicketRate, forecastHeadline, groupBlockers, summarisePace, makeDayMapper, dependencyTargetText } from '@mindblown/core';
 import type { RequirementStage } from '@mindblown/core';
-import { isForgeLink, forgeLabel, LINT_RULE_IDS, LINT_ACTION_IDS, lintDigestLine } from '@mindblown/core';
+import { DONE_MEANS_MAX, isForgeLink, forgeLabel, LINT_RULE_IDS, LINT_ACTION_IDS, lintDigestLine } from '@mindblown/core';
 import type { LintRun } from '@mindblown/core';
 import * as api from './api.js';
 import { scopedLeaves } from './scope.js';
@@ -125,6 +125,8 @@ const server = new McpServer(
 
 **Working on a task — always update progress as you go:**
 When you start working on a leaf node (writing code, drafting content, investigating a bug — anything the node represents), call set_progress with a non-zero value (10–25% is a reasonable "just started") and etaMinutes — your honest guess of when you will be done. When you finish the work, call set_progress(100). The node's status is auto-derived from progress: 0 → todo, 1–99 → in_progress, 100 → done. This keeps the Kanban and sprint board accurate without you having to call set_status separately. If a node is blocked or in a special state, call set_status explicitly — that override is preserved.
+
+**Handing a ticket to a person:** a tag needs-human or needs-<name> on a leaf puts it on that person's to-do list. A title alone ("Test live: …") does not tell them what to do, so create_node, update_node, bulk_create_nodes and bulk_update_nodes refuse to add the tag unless the ticket says both: pass nextStep (the one action) and doneMeans (when it is done). flag_blocker kind "person-step" needs doneMeans too.
 
 **Release planning (versions):**
 1. create_version to define a release (e.g. "V1", "V2")
@@ -1630,17 +1632,18 @@ server.tool(
 
 server.tool(
   'plan_fix',
-  'Apply one of the fixes a plan_lint finding offers (the [fix: …] ids in its output). The write goes through the normal node path — change history, live update, outbound issue sync — exactly like an edit by hand; issue-side fixes write to the forge and stamp the link state. Actions: mark-done (status to the done state + 100 %), reopen (status to todo, 0 %, the linked issue reopens via sync), close-issue / reopen-issue (on the forge directly), clear-blocker (blockedReason + blocked tag, status back to todo if it was blocked), park (status blocked + tag, claim released — for a ticket a broken worker keeps bouncing), requeue (back to the pull queue: todo, progress kept, claim released), needs-human (the next step is for a person: needs-human tag, the blocker text — and the note — go to the top of the description as "Next step (a person)", blocker cleared), move-to-map (misfiled-repo: the ticket moves to the map that plans the repo it names — as move_node_to_map). The server refuses an action the rule does not offer. Nothing is applied without this explicit call; run plan_lint first and pick per finding.',
+  'Apply one of the fixes a plan_lint finding offers (the [fix: …] ids in its output). The write goes through the normal node path — change history, live update, outbound issue sync — exactly like an edit by hand; issue-side fixes write to the forge and stamp the link state. Actions: mark-done (status to the done state + 100 %), reopen (status to todo, 0 %, the linked issue reopens via sync), close-issue / reopen-issue (on the forge directly), clear-blocker (blockedReason + blocked tag, status back to todo if it was blocked), park (status blocked + tag, claim released — for a ticket a broken worker keeps bouncing), requeue (back to the pull queue: todo, progress kept, claim released), needs-human (the next step is for a person: needs-human tag, the blocker text — and the note — go to the top of the description as "Next step (a person)", blocker cleared; pass `note` = the one action, unless the blocker text already says it, and `doneMeans` = when it is done), move-to-map (misfiled-repo: the ticket moves to the map that plans the repo it names — as move_node_to_map). The server refuses an action the rule does not offer. Nothing is applied without this explicit call; run plan_lint first and pick per finding.',
   {
     mapId: z.string().describe('The map ID'),
     ruleId: z.enum(LINT_RULES).describe('The rule the finding belongs to (validates that the action fits)'),
     nodeId: z.string().describe('The node the finding points at'),
     action: z.enum(LINT_ACTION_IDS).describe("One of the ids listed in the finding's [fix: …]"),
     note: z.string().optional().describe('For park: appended to the blocker reason when the node has none yet. For needs-human: the person\'s next step, written at the top of the description'),
+    doneMeans: z.string().max(DONE_MEANS_MAX).optional().describe('For needs-human: when that step is done, one short line (e.g. "The store lists the build"), so the person knows when to press Done. Written with the step (the note or the blocker text)'),
   },
-  async ({ mapId, ruleId, nodeId, action, note }) => {
+  async ({ mapId, ruleId, nodeId, action, note, doneMeans }) => {
     try {
-      const r = await api.applyLintFix(mapId, { ruleId, nodeId, action, note });
+      const r = await api.applyLintFix(mapId, { ruleId, nodeId, action, note, doneMeans });
       const lines = [`Applied ${r.action} to "${r.node.text}" (${r.node.id})`];
       if (r.changedFields.length > 0) {
         lines.push(`Changed: ${r.changedFields.join(', ')} → status ${r.node.status ?? 'unset'}, ${r.node.percentComplete ?? 0}%`);

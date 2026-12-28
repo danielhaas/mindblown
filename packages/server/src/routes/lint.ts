@@ -15,7 +15,7 @@
  * the daily self-check (../lint/daily.ts, routes/lintRuns.ts).
  */
 import type { FastifyInstance } from 'fastify';
-import { computeTree } from '@mindblown/core';
+import { computeTree, stepLineText } from '@mindblown/core';
 import { requireMapAccess } from '../lib/mapAccess.js';
 import * as mapDb from '../db/maps.js';
 import * as lintDb from '../db/lint.js';
@@ -135,16 +135,16 @@ export async function lintRoutes(app: FastifyInstance) {
   });
 
   // ── POST /api/maps/:id/lint/fix ────────────────────────────────
-  // Body: { ruleId, nodeId, action, note? } — the action must be one the
+  // Body: { ruleId, nodeId, action, note?, doneMeans? } — the action must be one the
   // rule offers (engine LINT_FIX_ACTIONS), so a stale panel cannot apply
   // a fix the current finding would not show.
   app.post<{
     Params: { id: string };
-    Body: { ruleId?: unknown; nodeId?: unknown; action?: unknown; note?: unknown };
+    Body: { ruleId?: unknown; nodeId?: unknown; action?: unknown; note?: unknown; doneMeans?: unknown };
   }>('/api/maps/:id/lint/fix', async (req, reply) => {
     if (!(await requireMapAccess(req, reply, req.params.id, 'edit'))) return reply;
 
-    const { ruleId, nodeId, action, note } = req.body ?? {};
+    const { ruleId, nodeId, action, note, doneMeans } = req.body ?? {};
     if (typeof ruleId !== 'string' || !LINT_RULE_IDS.includes(ruleId as LintRuleId)) {
       return reply.status(400).send({
         error: { code: 'VALIDATION_ERROR', message: `ruleId must be one of: ${LINT_RULE_IDS.join(', ')}` },
@@ -170,6 +170,11 @@ export async function lintRoutes(app: FastifyInstance) {
     if (note != null && typeof note !== 'string') {
       return reply.status(400).send({
         error: { code: 'VALIDATION_ERROR', message: 'note must be a string' },
+      });
+    }
+    if (doneMeans != null && typeof doneMeans !== 'string') {
+      return reply.status(400).send({
+        error: { code: 'VALIDATION_ERROR', message: 'doneMeans must be a string' },
       });
     }
 
@@ -232,6 +237,7 @@ export async function lintRoutes(app: FastifyInstance) {
     try {
       const outcome = await applyLintFix(req.params.id, nodeId, action as LintActionId, req.userId ?? null, {
         note: note as string | undefined,
+        ...(doneMeans ? { doneMeans: stepLineText(doneMeans) } : {}),
       });
       return reply.send(outcome);
     } catch (err) {

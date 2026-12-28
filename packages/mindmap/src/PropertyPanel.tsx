@@ -17,6 +17,8 @@ import { AgentOutputSection } from './AgentOutputSection.js';
 import { NeedsYouSection } from './NeedsYouSection.js';
 import { BlockedParentSection } from './BlockedParentSection.js';
 import { BlockerKindChoices } from './BlockerKindChoices.js';
+import { TagStepForm } from './StepLines.js';
+import { asksForStep, parseTags } from './intakeDraft.js';
 import { parentStepWaitsOn } from './kanban.js';
 import { useIsViewOnly } from './useCanEditMap.js';
 import { PriorArtSection } from './PriorArtSection.js';
@@ -312,6 +314,9 @@ function PropertyPanelInner({
   const [effort, setEffort] = useState(node.effortEstimate?.toString() ?? '');
   const [percent, setPercent] = useState(node.percentComplete ?? 0);
   const [tags, setTags] = useState(node.tags.join(', '));
+  // A hold tag added here (needs-human, needs-<name>) asks for the person's step; one the ticket came with does not.
+  const [hadHoldTag] = useState(() => asksForStep(node.tags));
+  const asksStep = !hadHoldTag && !hasChildren && asksForStep(parseTags(tags));
   const [dueDate, setDueDate] = useState(node.dueDate ?? '');
   const [startDate, setStartDate] = useState(node.startDate ?? '');
   const [blockedReason, setBlockedReason] = useState(node.blockedReason ?? '');
@@ -1073,6 +1078,14 @@ function PropertyPanelInner({
             style={inputStyle}
             placeholder="tag1, tag2, ..."
           />
+          {asksStep && (
+            <TagStepForm
+              mapId={node.mapId}
+              nodeId={nodeId}
+              description={node.description}
+              onSaved={async () => applyServerNode(await api.fetchNode(node.mapId, nodeId))}
+            />
+          )}
         </Field>
 
         {/* Assignees */}

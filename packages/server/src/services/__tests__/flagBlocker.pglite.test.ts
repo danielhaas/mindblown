@@ -115,6 +115,21 @@ describe('flag_blocker with a kind', () => {
     expect(rows.find((r) => r.ask.id === `step-${ticket.id}`)?.ask.question).toBe('Next step: Upload the build to the store');
   });
 
+  it('person-step without doneMeans still tags here: only the agent tools ask for it (fleet worker, web app)', async () => {
+    const { user, map, ticket } = await seed();
+    await flagBlocker(map.id, ticket.id, { kind: 'person-step', reason: 'Upload the build to the store' }, user.id);
+    const after = await row(ticket.id);
+    expect(after.tags).toContain('needs-human');
+    expect(String(after.description)).toBe('**Next step (a person): Upload the build to the store**\n\nBuild it.');
+  });
+
+  it('person-step with the blocker text itself: one step line, not two', async () => {
+    const { user, map, ticket } = await seed();
+    await flagBlocker(map.id, ticket.id, { reason: 'Upload the build' }, user.id);
+    await flagBlocker(map.id, ticket.id, { kind: 'person-step', reason: 'Upload the build', doneMeans: 'The store lists it' }, user.id);
+    expect(String((await row(ticket.id)).description)).toBe('**Next step (a person): Upload the build**\n\n**Done means: The store lists it**\n\nBuild it.');
+  });
+
   it('external → kept with a re-check date; asked again once it has come; "Still waiting" moves it on', async () => {
     const { user, fleet, map, ticket } = await seed();
     const now = new Date();
