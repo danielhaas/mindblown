@@ -216,6 +216,28 @@ describe('questions and to-dos (Questions 8)', () => {
     expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Done', 'Later', 'Discuss', 'Hand to…']);
   });
 
+  it('quick select: a project chip shows only that project\'s to-dos, All shows them all again', async () => {
+    m.listFleets.mockResolvedValue([{ id: 'f1' }] as never);
+    const steps = Array.from({ length: 5 }, (_, i) => step(`s${i}`, { mapId: i % 2 ? 'mb' : 'ma' }));
+    m.fetchAsks.mockResolvedValue(inbox(steps, [{ id: 'ma', name: 'Alpha' }, { id: 'mb', name: 'Beta' }]));
+    render(<QuestionsPage scope={null} />);
+    const chips = await screen.findByTestId('todo-chips');
+    expect([...chips.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['All 5', 'Alpha 3', 'Beta 2']);
+    fireEvent.click(screen.getByRole('button', { name: 'Beta 2' }));
+    expect(screen.getAllByTestId('todo-map').map((e) => e.textContent)).toEqual(['Beta (2)']);
+    expect(screen.getAllByTestId('todo-row')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Beta 2' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'All 5' }));
+    expect(screen.getAllByTestId('todo-row')).toHaveLength(5);
+  });
+
+  it('one project: no chips', async () => {
+    m.fetchAsks.mockResolvedValue(inbox([step('s1'), step('s2')]));
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    await screen.findAllByTestId('todo-row');
+    expect(screen.queryByTestId('todo-chips')).toBeNull();
+  });
+
   it('a blocker and a brief are answered from the deck', async () => {
     m.fetchAsks.mockResolvedValue(inbox([blocker('tpm'), brief('gitea')]));
     render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
