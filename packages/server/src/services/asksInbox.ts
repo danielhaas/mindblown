@@ -10,7 +10,7 @@
  * projects) is cut the same way.
  */
 import { countAsks, deployProbeAskMapId, isClaudeRefusalAskId, mayAnswerRouted, derivedAskNodeId, gateAskMapId, sortAsks } from '@mindblown/core';
-import type { AskDocumentMeta, AskRow } from '@mindblown/core';
+import type { AskDocumentMeta, AskRow, SessionTicket } from '@mindblown/core';
 import * as asksDb from '../db/asks.js';
 import * as routesDb from '../db/askRoutes.js';
 import * as fleetEntityDb from '../db/fleets.js';
@@ -22,6 +22,7 @@ import { authorizeTickPush, type TelemetryError } from './fleetTelemetry.js';
 import { autoCheckBlockers, openDerivedAsks, requeueOrphans, sendBlockersToFleet, type FleetCheckOutcome } from './derivedAsks.js';
 import * as nodeDb from '../db/nodes.js';
 import { attachChecks } from './askChecks.js';
+import { sessionTickets } from './sessionTickets.js';
 import { obsoleteHints } from './askObsoleteCheck.js';
 
 export interface AskInbox {
@@ -34,6 +35,8 @@ export interface AskInbox {
   now: string;
   /** Fleet reads: the maps covered — rows name theirs by `mapId`. */
   maps?: { id: string; name: string }[];
+  /** With `notYet` (a list that folds): the tickets that wait for a session — nobody's to-do, in no count. */
+  sessions?: SessionTicket[];
 }
 
 /**
@@ -57,10 +60,17 @@ async function derivedRows(scope: asksDb.AskScope, mapIds: string[], f: asksDb.A
 /** Exported for services/waitingOnHumans — a scope it built itself. */
 export async function inbox(scope: asksDb.AskScope, filters: asksDb.AskListFilters, full: boolean): Promise<AskInbox> {
   const mapIds = 'mapId' in scope ? [scope.mapId] : scope.visibleMapIds;
-  const [rows, push, derived] = await Promise.all([
+  const [rows, push, derived, sessions] = await Promise.all([
     asksDb.listAsks(scope, filters),
     asksDb.getPushMeta(scope),
     derivedRows(scope, mapIds, filters),
+    // A side signal: a failed read leaves the asks standing.
+    filters.notYet
+      ? sessionTickets(mapIds).catch((err) => {
+          console.error('[asks] session tickets unavailable', err);
+          return [];
+        })
+      : null,
   ]);
   // A derived row answered once and open again shows its open row, not the old answer's.
   const open = new Set(derived.map((r) => `${r.mapId ?? ''}|${r.ask.id}`));
@@ -86,7 +96,7 @@ export async function inbox(scope: asksDb.AskScope, filters: asksDb.AskListFilte
       ? { generated_at: push.meta.generated_at, tick: push.meta.tick }
       : push.meta
     : null;
-  return { items, counts: countAsks(items), pushedAt: push?.pushedAt ?? null, meta, pushedFor: push ? push.mapId : null, now: new Date().toISOString() };
+  return { items, counts: countAsks(items), pushedAt: push?.pushedAt ?? null, meta, pushedFor: push ? push.mapId : null, now: new Date().toISOString(), ...(sessions ? { sessions } : {}) };
 }
 
 /** The map's asks (the caller checked view on the map). A map without a fleet has none. */

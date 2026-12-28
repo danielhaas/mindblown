@@ -3,8 +3,9 @@
  * the hourly run classifies new ones (services/flagBlocker.ts) — a
  * dependency when the text names an open ticket/PR of the same map or a map of the same product, a
  * question to the map owner on the Questions card when the text reads as
- * one, else a person-step on Your steps. Fleet workers' own
- * notes are left alone.
+ * one, a session's work when only the access is missing, else a person-step
+ * on Your steps. Fleet workers' own notes are left alone, unless they ask
+ * for a session's work.
  *
  * The hourly run skips blockers from before `blocked_at` existed (no
  * clock); this script takes them. Dry run first — it lists per map what
@@ -37,6 +38,8 @@ async function main(): Promise<void> {
           ? `→ depends on "${it.plan.targetText}" (${it.plan.targetNodeId.slice(0, 8)}), blocker cleared`
           : it.plan.kind === 'question'
             ? `→ question to ${it.plan.answerer}`
+            : it.plan.kind === 'session'
+            ? `→ work for a session (tag session), blocker ${it.plan.question ? `stays as a question: "${it.plan.question}"` : 'cleared'}`
             : it.plan.kind === 'wait-over'
             ? '→ the ticket it waited for is done, blocker cleared'
             : it.plan.kind === 'waits-elsewhere'

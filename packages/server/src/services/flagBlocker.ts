@@ -6,11 +6,19 @@
  *   question     blockedReason + blockerInfo {question, answerer, options}
  *                → a question row on the Questions card (derivedAsks)
  *   person-step  the needs-human fix: tag, "Next step (a person): …"
+ *   session      the `session` tag (the fleet stays off), "Next step (a
+ *                session): …", no blocker — a question on it stays
  *   external     blockedReason + blockerInfo {external, recheckAt}
  *                → a re-check row on the card once the date has come
  *   waits-on     a finish-to-start dependency, no blocker
  */
 import {
+  BLOCKED_TAG,
+  buildTodoIds,
+  isDispatchSkipTag,
+  SESSION_HOLD_TAG,
+  setSessionStep,
+  workerSessionWork,
   answererName,
   blockerRefs,
   buildIsDonePredicate,
@@ -30,7 +38,9 @@ import {
   type FlagBlockerKind,
   type MindMap,
   type Node as CoreNode,
+  type SessionWork,
   type SiblingMap,
+  type StatusDef,
   type StepFollowUp,
 } from '@mindblown/core';
 import * as nodeDb from '../db/nodes.js';
@@ -189,6 +199,50 @@ async function dependOn(
   return { node, kind: 'waits-on', changedFields, dependsOn: { id: target.id, text: target.text } };
 }
 
+/**
+ * Work for a session: the `session` tag, the work on top of the description,
+ * the blocker and the claim gone. `question`: the decision that was mixed
+ * into the text — it takes the blocker's place and stays a person's. A
+ * question already asked on the ticket stays too. `replacePerson`: the
+ * ticket is no person's step any more (skip tags and step lines off).
+ */
+async function toSession(
+  mapId: string,
+  before: CoreNode,
+  work: string,
+  opts: { question?: { reason: string; info: BlockerInfo } | null; replacePerson: boolean },
+  workflow: StatusDef[],
+  userId: string | null,
+): Promise<{ node: CoreNode; changedFields: string[] }> {
+  const input: nodeDb.UpdateNodeInput = {
+    tagsAppend: [SESSION_HOLD_TAG],
+    claimedBySession: null,
+    description: setSessionStep(before.description, work, { replacePerson: opts.replacePerson }) as nodeDb.UpdateNodeInput['description'],
+  };
+  const changedFields = ['tags', 'claimedBySession', 'description'];
+  const off = opts.replacePerson ? before.tags.filter(isDispatchSkipTag) : [];
+  if (opts.question) {
+    input.blockedReason = opts.question.reason;
+    input.blockerInfo = opts.question.info;
+    changedFields.push('blockedReason', 'blockerInfo');
+  } else if (before.blockerInfo?.kind !== 'question') {
+    if (before.blockedReason) {
+      input.blockedReason = null;
+      changedFields.push('blockedReason');
+    }
+    off.push(BLOCKED_TAG);
+    if ((before.status ?? '').toLowerCase() === BLOCKED_TAG) {
+      input.status = [...buildTodoIds(workflow)][0] ?? 'todo';
+      changedFields.push('status');
+    }
+  }
+  if (off.length) input.tagsRemove = off;
+  const updated = await nodeDb.updateNode(before.id, input);
+  if (!updated) throw new FlagBlockerError('NODE_NOT_FOUND', `Node ${before.id} vanished`);
+  await fanOut(mapId, userId, before, updated, changedFields);
+  return { node: updated, changedFields };
+}
+
 export async function flagBlocker(mapId: string, nodeId: string, input: FlagBlockerInput, userId: string | null, now: Date = new Date()): Promise<FlagBlockerOutcome> {
   const data = await mapDb.getMap(mapId);
   const before = data?.nodes.find((n) => n.id === nodeId);
@@ -214,6 +268,11 @@ export async function flagBlocker(mapId: string, nodeId: string, input: FlagBloc
   }
 
   if (!reason) throw new FlagBlockerError('BAD_INPUT', 'reason must not be empty');
+
+  if (kind === 'session') {
+    const out = await toSession(mapId, before, reason, { replacePerson: true }, data.map.statusWorkflow ?? [], userId);
+    return { ...out, kind };
+  }
 
   // A parked branch is "later": derived asks skip it — say so, or the person waits for an ask that never comes (#701).
   const holders = parkedHolders(before, new Map(data.nodes.map((n) => [n.id, n])));
@@ -244,7 +303,7 @@ export async function flagBlocker(mapId: string, nodeId: string, input: FlagBloc
     if (days !== undefined && (!Number.isFinite(days) || days < 0)) throw new FlagBlockerError('BAD_INPUT', 'recheckDays must be a number ≥ 0');
     blockerInfo = { kind: 'external', recheckAt: externalRecheckAt(now, days) };
   } else if (kind !== null) {
-    throw new FlagBlockerError('BAD_INPUT', `Unknown kind "${String(kind)}" — question, person-step, external or waits-on`);
+    throw new FlagBlockerError('BAD_INPUT', `Unknown kind "${String(kind)}" — question, person-step, session, external or waits-on`);
   }
 
   const patch: nodeDb.UpdateNodeInput = { blockedReason: reason, ...(kind ? { blockerInfo } : {}) };
@@ -266,8 +325,8 @@ export interface BlockerTriageItem {
   nodeId: string;
   text: string;
   reason: string;
-  /** wait-over: every ticket a pure wait names is done, the blocker goes; waits-elsewhere: one is open on a map no dependency reaches; waits-on: the open ticket the text names; question: an ask to `answerer`; person-step: the text the next step (needs-human). */
-  plan: { kind: 'waits-on'; targetNodeId: string; targetText: string } | { kind: 'question'; answerer: string } | { kind: 'person-step' } | { kind: 'waits-elsewhere' } | { kind: 'wait-over' };
+  /** wait-over: every ticket a pure wait names is done, the blocker goes; waits-elsewhere: one is open on a map no dependency reaches; waits-on: the open ticket the text names; question: an ask to `answerer`; session: work the fleet has no access for, and the decision mixed into it; person-step: the text the next step (needs-human). */
+  plan: { kind: 'waits-on'; targetNodeId: string; targetText: string } | { kind: 'question'; answerer: string } | ({ kind: 'session' } & SessionWork) | { kind: 'person-step' } | { kind: 'waits-elsewhere' } | { kind: 'wait-over' };
   error?: string;
 }
 
@@ -281,11 +340,12 @@ export interface BlockerTriageMap {
  * Classify the unkinded blockers of these maps (default: every live map)
  * that have sat UNKINDED_GRACE_MINUTES: a dependency when the text names
  * an open ticket/PR of the same map or of a map of the same product
- * (Products 7/7); else a question to the map owner when
+ * (Products 7/7); else a session's work when only the access is missing
+ * (core sessionWork); else a question to the map owner when
  * the text reads as one; else a person-step (needs-human, the text the next
  * step — #853). A text that only waits for a ticket on another map of the
  * owner becomes an external wait, and its blocker goes on the run after
- * that ticket is done — a person is not asked. Fleet workers' notes are left alone. `dryRun` lists without writing —
+ * that ticket is done — a person is not asked. Fleet workers' notes are left alone, unless they ask for a session's work. `dryRun` lists without writing —
  * the one-time run over today's blockers goes through it first.
  */
 export async function classifyUnkindedBlockers(
@@ -329,7 +389,8 @@ export async function classifyUnkindedBlockers(
       }
     }
     for (const node of due) {
-      const byText = classifyUnkinded(node, data.nodes, isDone, siblings);
+      const ofWorker = workerSessionWork(node);
+      const byText = ofWorker ? { kind: 'session' as const, ...ofWorker } : classifyUnkinded(node, data.nodes, isDone, siblings);
       const state = byText.kind === 'person-step' ? stateOf(node) : null;
       const plan = state === 'over' ? { kind: 'wait-over' as const } : state === 'open' ? { kind: 'waits-elsewhere' as const } : byText;
       const item: BlockerTriageItem = {
@@ -352,6 +413,9 @@ export async function classifyUnkindedBlockers(
           await applyLintFix(mapId, node.id, 'clear-blocker', opts.userId ?? null);
         } else if (plan.kind === 'waits-elsewhere') {
           await setExternal(mapId, node, now);
+        } else if (plan.kind === 'session') {
+          const question = plan.question ? { reason: plan.question, info: { kind: 'question' as const, answerer, auto: true } } : null;
+          await toSession(mapId, node, plan.work, { question, replacePerson: false }, data.map.statusWorkflow ?? [], opts.userId ?? null);
         } else if (plan.kind === 'person-step') {
           // The blocker text becomes "Next step (a person)", the blocker goes — as flag_blocker person-step.
           await applyLintFix(mapId, node.id, 'needs-human', opts.userId ?? null);

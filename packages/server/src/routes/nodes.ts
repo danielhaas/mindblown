@@ -1002,9 +1002,10 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
 
   // ── POST /api/maps/:id/nodes/:nodeId/flag-blocker — a blocker with a kind ──
   // Every blocker reaches a person or resolves itself: question → an ask on
-  // the Questions card, person-step → needs-human, external → re-checked on
-  // a date, waits-on → a dependency (services/flagBlocker.ts). No kind = a
-  // plain blockedReason, classified after an hour.
+  // the Questions card, person-step → needs-human, session → the session
+  // tag, external → re-checked on a date, waits-on → a dependency
+  // (services/flagBlocker.ts). No kind = a plain blockedReason, classified
+  // after an hour.
   app.post<{ Params: { id: string; nodeId: string }; Body: Record<string, unknown> | null }>(
     '/api/maps/:id/nodes/:nodeId/flag-blocker',
     async (req, reply) => {
@@ -1095,7 +1096,7 @@ function isValidExpectedDoneAt(v: unknown): boolean {
  * calendar date (YYYY-MM-DD), waitingOn text — each may be null (clear) or
  * omitted. Returns the problem, or null when they are fine.
  */
-/** flag-blocker's body, checked: kind one of the four (or none), reason text, the kind's own fields. */
+/** flag-blocker's body, checked: kind one of FLAG_BLOCKER_KINDS (or none), reason text, the kind's own fields. */
 export function parseFlagBlockerBody(body: unknown): FlagBlockerInput | { error: string } {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const out: FlagBlockerInput = { reason: typeof b.reason === 'string' ? b.reason : '' };

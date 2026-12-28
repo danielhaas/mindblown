@@ -11,6 +11,7 @@ import type {
   CommentKind,
   LeaveRange,
   FlagBlockerKind,
+  SessionTicket,
   Node,
   MindMap,
   Cycle,
@@ -1566,7 +1567,8 @@ export interface FlagBlockerBody {
 
 /**
  * Flag a blocker with a kind: question → an ask on the Questions card,
- * person-step → needs-human with the text as the next step, external →
+ * person-step → needs-human with the text as the next step, session → the
+ * session tag with the text as a session's next step, external →
  * re-checked on a date, waits-on → a dependency, no blocker.
  */
 export function flagBlocker(
@@ -1789,6 +1791,8 @@ export interface AsksResponse {
   now: string;
   /** Fleet read (#480): the maps covered — rows name theirs by `mapId` (null = fleet-level). */
   maps?: { id: string; name: string }[];
+  /** With `notYet`: the tickets that wait for a session. */
+  sessions?: SessionTicket[];
 }
 
 export type AnswerAskResponse = AnswerAskWritten | AnswerAskResolved;

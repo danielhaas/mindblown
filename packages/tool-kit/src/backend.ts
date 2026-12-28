@@ -11,7 +11,7 @@
 import type { WikiAnswerDecision, WikiAnswerDecisionInput, WikiQuestion, WikiQuestionAnswerInput, WikiQuestionForMe, WikiQuestionList } from '@mindblown/core';
 import type { MapDetail, MapSummary, MoveNodeToMapResult, NodeWithComputed, PhaseDef, ProfilePolicy } from './types.js';
 import type { AskCheck, AskCheckInput, AskHelpItem, AskRouteView, AskSuggestResult, DecideProposalInput, DecisionEntry, IdeaCreditProposals, IdeaCreditResult, OutcomeDraft, OutcomeDraftRun, PeoplePage, PersonProfile, PersonProfileInput, Proposal, ProposalDetail, ProposeInput } from '@mindblown/core';
-import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion, WikiOverlaps, WikiOverlapDraft, WikiPageRef } from '@mindblown/core';
+import type { CommentKind, NodeComment, AskAnswerInput, AskCounts, AskDocumentMeta, AskRow, SessionTicket, AskStatus, AskWritePlan, FleetJournal, FleetRollup, FleetTickPayload, FleetWithMaps, ProductWithMaps, ProductOverview, PendingApprovalList, ReporterCheckList, WaitingOnHumansResult, DeployedResult, PrSummary, MergePrResult, PrsWaitingList, TrustPolicy, MergeRiskPolicy, WebhookEvent, WebhookEventStat, WebhookSubscription, LeaveRange, AnswererSetting, SlackSettings, MapSetupView, PersonSetupView, SuggestionList, SuggestionDismissal, Showcase, ShowcaseView, ShowcaseChapter, ShowcaseChapterInput, ShowcaseSuggestion, ShowcaseSuggestionStatus, DocDriftRun, DocChange, ReaderAsk, DocsFillReadiness, DocsFillStart, ReaderVisibility, WikiSetupStatus, WikiCitationHit, WikiBookmark, WikiTopic, ProductWiki, ProductWikiSearch, WikiTopicSuggestion, WikiOverlaps, WikiOverlapDraft, WikiPageRef } from '@mindblown/core';
 
 /** What MindBlown last received from the Leidang fleet (GET /api/maps/:id/fleet, /api/fleets/:id/fleet). */
 export interface FleetStatusResult {
@@ -87,6 +87,8 @@ export interface AskListResult {
   now: string;
   /** Fleet read (#479): the maps covered — rows name theirs by `mapId` (null = fleet-level). */
   maps?: { id: string; name: string }[];
+  /** With `notYet`: the tickets that wait for a session (flag_blocker kind session). */
+  sessions?: SessionTicket[];
 }
 
 /** POST /api/maps/:id/asks/:askId/answer */
@@ -311,7 +313,7 @@ export interface ReleaseNodeResult {
 /** flag_blocker's input (`POST /api/maps/:id/nodes/:nodeId/flag-blocker`). */
 export interface FlagBlockerInput {
   /** Omitted = unkinded free text: classified after an hour. */
-  kind?: 'question' | 'person-step' | 'external' | 'waits-on';
+  kind?: 'question' | 'person-step' | 'session' | 'external' | 'waits-on';
   reason: string;
   answerer?: string;
   options?: string[];
@@ -908,7 +910,7 @@ export interface ToolBackend {
   unblockNode(mapId: string, nodeId: string): Promise<UnblockNodeResult>;
   /**
    * Flag a blocker with a kind — question (an ask on the Questions card),
-   * person-step (needs-human), external (re-checked on a date) or waits-on
+   * person-step (needs-human), session (the session tag), external (re-checked on a date) or waits-on
    * (a dependency, no blocker).
    */
   flagBlocker(mapId: string, nodeId: string, input: FlagBlockerInput): Promise<FlagBlockerResult>;

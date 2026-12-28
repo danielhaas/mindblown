@@ -26,6 +26,9 @@
  * A step whose predecessor ticket is open (Delegate 2/3) is not due yet: it
  * sits in the folded "Not yet (N)", "waiting for: <ticket>", outside every
  * count, and comes back to "Your to-dos" once that ticket is done.
+ * "For a session (N)", folded below them: tickets whose work an agent
+ * session can do and the fleet cannot (ssh to a host, a signed-in browser) —
+ * nobody's to-do, listed so that they are not forgotten.
  * A review step (Delegate 3/3) shows ReviewCard.tsx instead of its text and
  * takes Confirm or Correct…; a corrected one waits under "Not yet" too.
  *
@@ -39,7 +42,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { answerFollowUp, BASE_MOVED_NOTE, derivedAnswerPreview } from '@mindblown/core';
-import type { Ask, AskAnswerInput, AskRouteView, MergeReview, PrDiscussProposal, PrMergeApproval, PrSummary, PrWaiting } from '@mindblown/core';
+import type { Ask, AskAnswerInput, AskRouteView, MergeReview, PrDiscussProposal, PrMergeApproval, PrSummary, PrWaiting, SessionTicket } from '@mindblown/core';
 import { useMindmapStore } from './store.js';
 import * as api from './api.js';
 import { answererName, Chip, QuestionText, ref, rowKey, title, WaitingForLine } from './AsksView.js';
@@ -308,6 +311,7 @@ export function QuestionsPage({ scope, mobile = false }: { scope: QuestionScope;
       )}
       {waiting.length > 0 && <WaitingOnOthers rows={waiting} mapName={mapName} onMoved={onMoved} />}
       {!!data?.notYet.length && <NotYet rows={data.notYet} mapName={mapName} />}
+      {!!data?.sessions.length && <ForSession rows={data.sessions} mapName={mapName} />}
       {!!data?.moot.length && (
         <details data-testid="questions-moot" style={{ marginTop: 16, fontSize: 13, color: '#64748b' }}>
           <summary style={{ cursor: 'pointer' }}>{data.moot.length} not asked: moot</summary>
@@ -762,6 +766,28 @@ function NotYet({ rows, mapName }: { rows: QuestionRow[]; mapName: (id: string |
         <div key={rowKey(r)} data-testid="not-yet-row" style={{ ...cardStyle, padding: 12, marginBottom: 8 }}>
           <StepLink row={r} />
           <WaitingForLine row={r} prefix={severalMaps ? `${mapName(r.mapId)} · ` : ''} />
+        </div>
+      ))}
+    </details>
+  );
+}
+
+function ForSession({ rows, mapName }: { rows: SessionTicket[]; mapName: (id: string | null | undefined) => string }) {
+  const severalMaps = new Set(rows.map((r) => r.mapId)).size > 1;
+  return (
+    <details data-testid="for-session" style={{ marginTop: 20 }}>
+      <summary style={{ cursor: 'pointer', fontSize: 15, fontWeight: 700, color: '#475569', padding: '8px 0' }}>For a session ({rows.length})</summary>
+      <Muted>A Claude session with the right access (ssh, a signed-in browser) does these — nothing for you to do.</Muted>
+      {rows.map((r) => (
+        <div key={r.nodeId} data-testid="for-session-row" style={{ ...cardStyle, padding: 12, marginBottom: 8 }}>
+          <a href={nodeHref(r.mapId, r.nodeId)} style={{ display: 'inline-block', minHeight: 0, minWidth: 0, fontSize: 14, fontWeight: 700, color: '#1d4ed8' }}>
+            {r.title}
+          </a>
+          <div style={{ fontSize: 13, color: '#475569', marginTop: 4 }}>
+            {severalMaps ? `${mapName(r.mapId)} · ` : ''}
+            {r.claimedBy ? 'in work · ' : ''}
+            {r.step}
+          </div>
         </div>
       ))}
     </details>

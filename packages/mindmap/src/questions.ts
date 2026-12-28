@@ -4,7 +4,7 @@
  * the viewer may answer, and in what order they come.
  */
 import { isNoQuestion, isNotYetAsk, isPersonStepAsk, isVersionOnly, mayAnswerRouted } from '@mindblown/core';
-import type { Ask, AskRouteView, AskRow, PrWaiting } from '@mindblown/core';
+import type { Ask, AskRouteView, AskRow, PrWaiting, SessionTicket } from '@mindblown/core';
 import * as api from './api.js';
 
 /** One map, one fleet, or every fleet of the viewer. */
@@ -60,6 +60,8 @@ export interface Questions {
   waiting: QuestionRow[];
   /** The viewer's steps not due yet (Delegate 2/3): a predecessor is open — folded, never counted. */
   notYet: QuestionRow[];
+  /** Tickets only a session can do (flag_blocker kind session): nobody's to-do — folded, never counted. */
+  sessions: SessionTicket[];
   mapNames: Map<string, string>;
   /** Fleets that could not be read, when others could. */
   failed: number;
@@ -116,8 +118,10 @@ export async function loadQuestions(scope: QuestionScope, userId: string, opts: 
   const mapNames = new Map<string, string>();
   const rows: Array<{ row: AskRow; fleetId: string | null }> = [];
   let failed = 0;
+  const sessions: SessionTicket[] = [];
   if (scope && 'mapId' in scope) {
     const r = await api.fetchAsks(scope, { notYet: true });
+    sessions.push(...(r.sessions ?? []));
     // A row that doesn't name its map is this map's.
     rows.push(...r.items.map((row) => ({ row: { ...row, mapId: scope.mapId }, fleetId: null })));
   } else {
@@ -129,6 +133,7 @@ export async function loadQuestions(scope: QuestionScope, userId: string, opts: 
     reads.forEach((r, i) => {
       if (r.status === 'rejected') return;
       for (const m of r.value.maps ?? []) mapNames.set(m.id, m.name);
+      sessions.push(...(r.value.sessions ?? []));
       rows.push(...r.value.items.map((row) => ({ row, fleetId: fleetIds[i] })));
     });
   }
@@ -150,6 +155,7 @@ export async function loadQuestions(scope: QuestionScope, userId: string, opts: 
     open: questions.filter((r) => !isMoot(r)),
     moot: questions.filter(isMoot),
     ...splitSteps(steps, userId),
+    sessions: groupRows(sessions),
     mapNames,
     failed,
     ...(await prs),

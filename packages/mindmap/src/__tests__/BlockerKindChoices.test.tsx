@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * The Block choices: the four kinds under the blocker text, each one a
+ * The Block choices: the kinds under the blocker text, each one a
  * flag-blocker POST with its kind; a kinded blocker says where it went.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -27,9 +27,9 @@ const sent = () => {
 };
 
 describe('BlockerKindChoices', () => {
-  it('offers the four choices and sends the picked kind with the text', async () => {
+  it('offers the choices and sends the picked kind with the text', async () => {
     render(<BlockerKindChoices node={node} reason="Stripe or Adyen?" />);
-    for (const k of ['question', 'person-step', 'external', 'waits-on']) expect(screen.getByTestId(`blocker-kind-${k}`)).toBeTruthy();
+    for (const k of ['question', 'person-step', 'session', 'external', 'waits-on']) expect(screen.getByTestId(`blocker-kind-${k}`)).toBeTruthy();
     fireEvent.click(screen.getByTestId('blocker-kind-question'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(sent().url).toContain('/api/maps/m1/nodes/a/flag-blocker');

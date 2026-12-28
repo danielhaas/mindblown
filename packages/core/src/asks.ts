@@ -456,6 +456,17 @@ export function replaceNextStep(description: unknown, line: string): unknown {
 
 // ── the write plan ─────────────────────────────────────────────────
 
+/** A ticket that waits for a session (flag_blocker's kind `session`): "For a session (N)" below the to-dos. */
+export interface SessionTicket {
+  mapId: string;
+  nodeId: string;
+  title: string;
+  /** What the session has to do. */
+  step: string;
+  /** Set while somebody works on it. */
+  claimedBy: string | null;
+}
+
 export interface AskNodeState {
   status: string | null;
   claimedBySession: string | null;

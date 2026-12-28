@@ -6,6 +6,7 @@
  *   Question          → an ask on the Questions card (answerer: map owner)
  *   A person's step   → needs-human, the text becomes the next step; asks
  *                       for "Done means", which may stay empty
+ *   A session's work  → the session tag: an agent with access the fleet lacks
  *   External          → kept, the owner is asked again in 7 days
  *   Waits on a ticket → a dependency on the picked ticket, no blocker
  *
@@ -132,6 +133,17 @@ export function BlockerKindChoices({
         </button>
         <button
           type="button"
+          data-testid="blocker-kind-session"
+          style={chipStyle}
+          disabled={busy}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void flag({ kind: 'session', reason: text })}
+          title={'Work a Claude session can do but the fleet cannot (ssh to a host, a signed-in browser): tagged session, the text becomes "Next step (a session)". No blocker, no to-do for a person.'}
+        >
+          A session's work
+        </button>
+        <button
+          type="button"
           data-testid="blocker-kind-external"
           style={chipStyle}
           disabled={busy}
@@ -187,7 +199,7 @@ export function BlockerKindChoices({
           ))}
         </select>
       )}
-      <div style={noteStyle}>Left without a choice, it is sorted in an hour: a wait on a ticket it names, a question to the map owner if it asks one, else a step for a person.</div>
+      <div style={noteStyle}>Left without a choice, it is sorted in an hour: a wait on a ticket it names, work for a session if only the access is missing, a question to the map owner if it asks one, else a step for a person.</div>
       {hold}
     </div>
   );

@@ -2,7 +2,7 @@
  * POST /api/maps/:id/nodes/:nodeId/flag-blocker — a blocker with a kind.
  *
  * The real node routes, the service mocked: what the route owns is the
- * body check (the four kinds, the kind's own fields), which service call
+ * body check (the kinds, the kind's own fields), which service call
  * it makes and the error → status mapping. Where each kind lands is the
  * service's (services/__tests__/flagBlocker.pglite.test.ts).
  */
@@ -58,6 +58,14 @@ describe('POST /api/maps/:id/nodes/:nodeId/flag-blocker', () => {
     expect(res.statusCode).toBe(200);
     expect(flagBlockerMock).toHaveBeenCalledWith(MAP_ID, NODE_ID, { kind: 'question', reason: 'Stripe or Adyen?', options: ['Stripe', 'Adyen'], optionNext: { Stripe: 'done' }, answerer: 'Dan' }, USER_ID);
     expect(res.json()).toEqual({ node, kind: 'question' });
+  });
+
+  it('session goes to the service like any kind', async () => {
+    flagBlockerMock.mockResolvedValueOnce({ node: { id: NODE_ID, tags: ['session'] }, kind: 'session', changedFields: ['tags'] });
+    const res = await post({ kind: 'session', reason: 'Run the iOS build on the iMac' });
+    expect(res.statusCode).toBe(200);
+    expect(flagBlockerMock).toHaveBeenCalledWith(MAP_ID, NODE_ID, { kind: 'session', reason: 'Run the iOS build on the iMac' }, USER_ID);
+    expect(res.json().kind).toBe('session');
   });
 
   it('waits-on needs no reason and returns the ticket it depends on', async () => {

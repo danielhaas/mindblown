@@ -1,3 +1,4 @@
+import { sessionStepOf, setSessionStep } from '../stepText.js';
 import { describe, expect, it } from 'vitest';
 import { buildAskStep, doneMeansOf, isActionStep, needsStepDraft, nextStepOf, setStepLines, STEP_UNCLEAR, stepLineText } from '../stepText.js';
 import { buildBlockerAsk, buildStepAsk } from '../humanSteps.js';
@@ -94,5 +95,22 @@ describe('writing the lines', () => {
 
   it('a line is one line, without bold or its label', () => {
     expect(stepLineText(' Done means:  it\n**works** ')).toBe('it works');
+  });
+});
+
+describe('setSessionStep', () => {
+  it("takes the place of an older session line, and of the person's step only when told so", () => {
+    const person = '**Next step (a person): x**\n\n**Done means: y**\n\nBody.';
+    expect(setSessionStep(person, 'Run\nit', { replacePerson: true })).toBe('**Next step (a session): Run it**\n\nBody.');
+    expect(setSessionStep(person, 'Run it', { replacePerson: false })).toBe(`**Next step (a session): Run it**\n\n${person}`);
+    const again = setSessionStep('**Next step (a session): old**\n\nBody.', 'new', { replacePerson: false });
+    expect(again).toBe('**Next step (a session): new**\n\nBody.');
+    expect(sessionStepOf(again)).toBe('new');
+    expect(sessionStepOf(person)).toBeNull();
+    expect(setSessionStep(null, 'a', { replacePerson: true })).toBe('**Next step (a session): a**');
+    const doc = { type: 'doc', content: [p('Next step (a person): x'), p('Body')] };
+    const out = setSessionStep(doc, 'a', { replacePerson: true }) as { content: unknown[] };
+    expect(out.content).toHaveLength(2);
+    expect(sessionStepOf(out)).toBe('a');
   });
 });

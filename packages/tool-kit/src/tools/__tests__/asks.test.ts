@@ -31,6 +31,16 @@ describe('list_asks', () => {
     expect(out).toContain('No asks pushed yet');
   });
 
+  it('lists the tickets that wait for a session, also before any push', async () => {
+    const sessions = [{ mapId: 'm1', nodeId: 'n9', title: 'iPhone screenshots', step: 'Run it on the iMac', claimedBy: null }];
+    for (const pushedAt of ['2026-09-03T10:00:00Z', null]) {
+      const backend = { listAsks: async () => ({ ...listResult([]), pushedAt, sessions }) } as unknown as ToolBackend;
+      const out = await listAsksTool.handler(backend, { mapId: 'm1' } as never);
+      expect(out).toContain('## For a session (1)');
+      expect(out).toContain('- iPhone screenshots (node n9)\n  Next step: Run it on the iMac');
+    }
+  });
+
   it('forwards the filters and renders grouped by answerer with the folds', async () => {
     const calls: unknown[][] = [];
     const items = [
