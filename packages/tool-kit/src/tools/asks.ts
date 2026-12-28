@@ -5,7 +5,7 @@
  */
 import { z } from 'zod';
 import { ASK_CHECK_BY_MAX, ASK_CHECK_EVIDENCE_LINE_MAX, ASK_CHECK_EVIDENCE_MAX, ASK_CHECK_REASON_MAX, ASK_CHECK_STALE_HOURS, ASK_CHECK_TEXT_MAX, askCheckLines, askRecheckLine, countAsks, digestAsks, formatAskDigest, isNoQuestion, isNotYetAsk, isReplacedAnswer, isVersionOnly, planAskWrites, REVIEW_SECTIONS, sortAsks, stepAskNodeId, STEP_UNCLEAR, DONE_MEANS_MAX } from '@mindblown/core';
-import type { AskHelpItem, AskReview, AskRouteView, AskRow, AskStep, StepFollowUp, StepWait } from '@mindblown/core';
+import type { AskHelpItem, AskReview, AskRouteView, AskRow, AskStep, SessionTicket, StepFollowUp, StepWait } from '@mindblown/core';
 import { defineTool } from '../spec.js';
 import type { AskListOptions, AskListResult, ToolBackend } from '../backend.js';
 import { productIdSchema, productMaps } from './productScope.js';
@@ -74,7 +74,7 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
   const lines: string[] = [];
   const names = res.maps ? new Map(res.maps.map((m) => [m.id, m.name])) : null;
   if (!res.pushedAt) {
-    lines.push(`No asks pushed yet for ${scopeLabel} — the orchestrator's asks push is not wired, or the fleet is off.`);
+    lines.push(`No asks pushed yet for ${scopeLabel} — the orchestrator's asks push is not wired, or the fleet is off.`, ...sessionLines(res.sessions, names));
     return lines.join('\n');
   }
   const c = res.counts;
@@ -133,7 +133,21 @@ export function renderAskList(res: AskListResult, scopeLabel: string): string {
       lines.push(`  waiting for: ${(r.ask.waitingFor ?? []).map(waitLabel).join('; ')}`);
     }
   }
+  lines.push(...sessionLines(res.sessions, names));
   return lines.join('\n');
+}
+
+/** The tickets that wait for a session (flag_blocker kind session): an agent with the access takes one. */
+function sessionLines(sessions: SessionTicket[] | undefined, names: Map<string, string> | null): string[] {
+  if (!sessions?.length) return [];
+  return [
+    '',
+    `## For a session (${sessions.length}) — work the fleet has no access for (ssh, a signed-in browser, a local device); not for a person, not counted`,
+    ...sessions.flatMap((s) => [
+      `- ${names ? `[${names.get(s.mapId) ?? s.mapId.slice(0, 8)}] ` : ''}${s.title.slice(0, 90)} (node ${s.nodeId})${s.claimedBy ? ` · claimed by ${s.claimedBy}` : ''}`,
+      `  Next step: ${s.step.slice(0, 400)}`,
+    ]),
+  ];
 }
 
 /** "Lab check (node …)" — another map's ticket names its map; one the reader cannot view is only "a ticket in another map". */
@@ -160,6 +174,7 @@ export async function productAsks(backend: ToolBackend, productId: string, opts:
     meta: null,
     now: new Date().toISOString(),
     maps,
+    sessions: reads.flatMap(({ res }) => res.sessions ?? []),
   };
 }
 
@@ -204,6 +219,8 @@ export const listAsksTool = defineTool({
     'A person\'s step whose predecessor ticket is not done yet is listed apart',
     'under "Not yet", with a "waiting for:" line naming that ticket — not in the',
     'counts and not to be put to the person until it is due.',
+    '"For a session (N)" lists tickets an agent session with the right access (ssh to a',
+    'host, a signed-in browser, a local device) can do and the fleet cannot: take one if you have it.',
     'A person\'s step prints "Your step" (the action) and "Done means" (when it is done)',
     'instead of a question; "drafted by AI" = the ticket has no such line, the map\'s AI wrote it.',
     'To write them on the ticket: answer_ask with next mine and doneMeans.',

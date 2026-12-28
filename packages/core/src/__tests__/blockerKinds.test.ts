@@ -12,6 +12,8 @@ import {
   isUnkindedBlocker,
   pureWaitRefs,
   unkindedDue,
+  sessionWork,
+  workerSessionWork,
 } from '../blockerKinds.js';
 import { derivedAskNodeId, derivedAnswerPreview, isPersonStepAsk } from '../humanSteps.js';
 import type { BlockerInfo, ExternalLink } from '../types.js';
@@ -181,5 +183,60 @@ describe('the derived rows', () => {
     expect(validateAnswererName(null)).toBeNull();
     expect(validateAnswererName('Dan Haas')).toMatch(/one word/);
     expect(validateAnswererName(3)).toMatch(/string/);
+  });
+});
+
+describe('sessionWork — an agent can do it, with access the fleet lacks', () => {
+  // Navy fe23acda, 28.12.2026.
+  const IMAC = "The fleet can't reach the iMac (`ssh imac`), so the iPhone screenshots are not made yet. Run `deploy/store-screenshots.sh ios` in your own shell.";
+
+  it('the iMac screenshots of fe23acda', () => {
+    expect(sessionWork(IMAC)).toEqual({ work: IMAC, question: null });
+    expect(classifyUnkinded({ id: 'me', blockedReason: IMAC }, [], () => false)).toMatchObject({ kind: 'session', question: null });
+  });
+
+  it('other access the fleet lacks', () => {
+    for (const t of [
+      'Needs ssh to support1: restart the importer and read its log',
+      'There is no SSH key for the iMac here; build the app on the iMac',
+      'Take the screenshots in the iPhone 16 simulator',
+      'Export the board from a signed-in browser',
+      'Can you run `make ios` on the iMac?',
+    ])
+      expect(sessionWork(t), t).not.toBeNull();
+  });
+
+  it("a person's things stay a person's", () => {
+    for (const t of [
+      'Tick Associated Domains on developer.apple.com',
+      'Upload the build in App Store Connect from the iMac',
+      'Enter the password on the iMac over ssh',
+      'Pay the invoice',
+      'Build on the iMac (ssh imac), then check it on a real phone',
+      'Open the app on your iPhone and tap Scan',
+      'Turn on the iMac, then ssh works again',
+      'Upload the build to the store',
+      "The fleet can't reach the vendor",
+      'Still needs AWS: 1. bucket 2. restore test',
+    ])
+      expect(sessionWork(t), t).toBeNull();
+    expect(classifyUnkinded({ id: 'me', blockedReason: 'Tick Associated Domains on developer.apple.com' }, [], () => false)).toEqual({ kind: 'person-step' });
+  });
+
+  it('a decision mixed in comes back apart from the work; without separate work it is only a question', () => {
+    expect(sessionWork(`${IMAC} Should the old screenshots be deleted?\nOptions: Yes | No`)).toEqual({ work: IMAC, question: 'Should the old screenshots be deleted?\nOptions: Yes | No' });
+    expect(sessionWork('1. Run `make ios` over ssh on the iMac. 2. Which icon — blue or red?')).toEqual({ work: '1. Run `make ios` over ssh on the iMac.', question: '2. Which icon — blue or red?' });
+    expect(sessionWork('Should the build run on the iMac or on support1 (ssh)?')).toBeNull();
+    expect(sessionWork('ssh is not there. Which host should it run on?')).toBeNull();
+    // Answers offered, but what they answer is not said: a person reads it.
+    expect(sessionWork('The build needs ssh. Options: Stripe | Adyen')).toBeNull();
+  });
+
+  it("a fleet worker's note only when it asks for that and the ticket is free", () => {
+    const note = `Fleet worker claudia:slot1: needs a decision: ${IMAC}`;
+    expect(workerSessionWork({ blockedReason: note })).toEqual({ work: IMAC, question: null });
+    expect(workerSessionWork({ blockedReason: note, claimedBySession: 'claudia:slot1' })).toBeNull();
+    expect(workerSessionWork({ blockedReason: 'Fleet worker claudia:slot1: needs a decision: which API version?' })).toBeNull();
+    expect(workerSessionWork({ blockedReason: 'Fleet worker claudia:slot1: CI failed on PR #3; see it over ssh on the iMac' })).toBeNull();
   });
 });

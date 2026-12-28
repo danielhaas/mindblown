@@ -281,6 +281,19 @@ describe('Not yet (Delegate 2/3)', () => {
     return { ...r, ask: { ...r.ask, waitingFor } };
   };
 
+  it('tickets for a session: one folded line "For a session (N)" below the to-dos, in no count', async () => {
+    const sessions = [{ mapId: MAP_ID, nodeId: 'ios', title: 'iPhone screenshots', step: 'Run deploy/store-screenshots.sh ios on the iMac', claimedBy: null }];
+    m.fetchAsks.mockResolvedValue({ ...inbox([step('a')]), sessions });
+    render(<QuestionsPage scope={{ mapId: MAP_ID }} />);
+    const fold = (await screen.findByTestId('for-session')) as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector('summary')!.textContent).toBe('For a session (1)');
+    expect(within(fold).getByText('iPhone screenshots').getAttribute('href')).toBe(`/?map=${MAP_ID}&node=ios`);
+    expect(fold.textContent).toContain('Run deploy/store-screenshots.sh ios on the iMac');
+    expect(screen.getByTestId('question-summary').textContent).toBe('1 to-do below');
+    expect(screen.getAllByTestId('todo-row')[0].compareDocumentPosition(fold) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('a step whose predecessor is open folds into "Not yet (N)", outside the counts, "waiting for" a link to that ticket', async () => {
     m.fetchAsks.mockResolvedValue(inbox([ask('q'), step('a'), waiting('b', [{ nodeId: 'lab-a', title: 'Lab check stage A', mapId: null }]), waiting('c', [{ nodeId: 'x', title: null, mapId: null }])]));
     render(<><QuestionsBadge scope={{ mapId: MAP_ID }} /><QuestionsPage scope={{ mapId: MAP_ID }} /></>);

@@ -45,11 +45,12 @@ export type CustomFieldValue =
  * "This node depends on `targetNodeId`."
  */
 /**
- * flag_blocker's four kinds. Only `question` and `external` leave a
- * blocker on the node; `person-step` becomes needs-human with the text as
- * the next step, `waits-on` a dependency (it clears itself).
+ * flag_blocker's kinds. Only `question` and `external` leave a blocker on
+ * the node; `person-step` becomes needs-human with the text as the next
+ * step, `session` the `session` tag with the text as a session's next step,
+ * `waits-on` a dependency (it clears itself).
  */
-export const FLAG_BLOCKER_KINDS = ['question', 'person-step', 'external', 'waits-on'] as const;
+export const FLAG_BLOCKER_KINDS = ['question', 'person-step', 'session', 'external', 'waits-on'] as const;
 export type FlagBlockerKind = (typeof FLAG_BLOCKER_KINDS)[number];
 
 /** The kind a blocker carries on the node (Node.blockerInfo). */

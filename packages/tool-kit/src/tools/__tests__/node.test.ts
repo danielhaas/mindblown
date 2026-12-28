@@ -131,7 +131,7 @@ function makeRecordingBackend(): {
             ? { kind: 'external' as const, recheckAt: '2026-11-26T08:00:00.000Z' }
             : null;
       return {
-        node: { ...stubNode, id: nodeId, blockedReason: input.reason, blockerInfo },
+        node: { ...stubNode, id: nodeId, blockedReason: input.kind === 'session' ? null : input.reason, blockerInfo },
         kind: input.kind ?? null,
         ...(input.kind === 'waits-on' ? { dependsOn: { id: 'dep-1', text: 'Merge the API PR' } } : {}),
       };
@@ -1563,6 +1563,16 @@ describe('flag_blocker tool', () => {
     expect(out).toContain('Next step (a person): Upload the build to the store');
   });
 
+  it('session: the session tag, no to-do for a person; the description names the kind and its limits', async () => {
+    const rec = makeRecordingBackend();
+    const out = await flagBlockerTool.handler(rec.backend, { mapId: 'm1', nodeId: 'leaf', reason: 'Run deploy/store-screenshots.sh ios on the iMac', kind: 'session' } as never);
+    expect(rec.lastFlag?.input).toEqual({ reason: 'Run deploy/store-screenshots.sh ios on the iMac', kind: 'session' });
+    expect(out).toContain('Next step (a session): Run deploy/store-screenshots.sh ios on the iMac');
+    expect(out).toContain('no person gets a to-do');
+    expect(flagBlockerTool.description).toContain('"session" — work an agent can do, but only one with access the fleet lacks');
+    expect(flagBlockerTool.description).toContain('NOT for accounts, payments, passwords, store consoles');
+  });
+
   it('external: passes recheckDays and names the re-check date', async () => {
     const rec = makeRecordingBackend();
     const out = await flagBlockerTool.handler(rec.backend, { mapId: 'm1', nodeId: 'leaf', reason: 'LOKE sends the keys', kind: 'external', recheckDays: 7 } as never);
@@ -1584,9 +1594,9 @@ describe('flag_blocker tool', () => {
     expect(rec.lastFlag).toBeNull();
   });
 
-  it('the zod schema takes the four kinds and nothing else', () => {
+  it('the zod schema takes the kinds and nothing else', () => {
     const kind = flagBlockerTool.schema.kind;
-    for (const k of ['question', 'person-step', 'external', 'waits-on']) expect(kind.safeParse(k).success).toBe(true);
+    for (const k of ['question', 'person-step', 'session', 'external', 'waits-on']) expect(kind.safeParse(k).success).toBe(true);
     expect(kind.safeParse('vendor').success).toBe(false);
     expect(kind.safeParse(undefined).success).toBe(true);
   });

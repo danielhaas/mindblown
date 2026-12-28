@@ -826,7 +826,7 @@ export function computePlanLint(opts: LintOptions): LintReport | { error: string
     severity: 'warn',
     title: 'Blocked, but nobody is asked',
     why: 'A blocker holds the ticket (and everything below it) out of the queue, but only an ask on the Questions card reaches a person — the text alone waits until someone happens to open the node.',
-    fix: 'Give it a kind (flag_blocker, or the Block choices in the panel): a question → an ask on the card; a person\'s step → "For a person" (needs-human, the text becomes the next step); waiting on a party outside → external, re-checked on a date; waiting on another ticket → a dependency, no blocker. Left alone it is classified an hour after it was set.',
+    fix: 'Give it a kind (flag_blocker, or the Block choices in the panel): a question → an ask on the card; a person\'s step → "For a person" (needs-human, the text becomes the next step); work only a session has the access for (ssh, a signed-in browser) → session; waiting on a party outside → external, re-checked on a date; waiting on another ticket → a dependency, no blocker. Left alone it is classified an hour after it was set.',
     findings: opts.openAskNodeIds
       ? scopedNodes
           .filter((n) => isUnkindedBlocker(n) && !isDone(n) && !opts.openAskNodeIds!.has(n.id))

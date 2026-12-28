@@ -10,6 +10,10 @@
  *                Questions card (answerer default the map owner)
  *   person-step  something a person has to do → needs-human, the text the
  *                "Next step (a person)" on Your steps (no blocker)
+ *   session      work an agent can do, but only one with access the fleet
+ *                lacks (ssh to a host, a signed-in browser, a local device)
+ *                → the `session` tag, the text the "Next step (a session)";
+ *                no blocker, no to-do for a person (28.12.2026)
  *   external     a party outside (vendor, client) → kept as a blocker with
  *                a re-check date; on that date the owner is asked again
  *   waits-on     another ticket → a dependency, no blocker (clears itself)
@@ -17,7 +21,9 @@
  * A blocker set without a kind (old clients, update_node blockedReason) is
  * classified after UNKINDED_GRACE_MINUTES: a dependency when its text names
  * an open ticket/PR of the same map or of a map of the same product (its
- * repo named: "owner/name#N", "name#N", "name PR #N"); else a question to the map owner when
+ * repo named: "owner/name#N", "name#N", "name PR #N"); else a session's
+ * work when the text says so (sessionWork — a decision mixed in stays a
+ * question); else a question to the map owner when
  * the text reads as one (a "?", a choice); else a person-step (#853 — a
  * status note "Still needs AWS: 1. bucket 2. restore test" became an empty
  * "Question for you" with nothing asked in it).
@@ -26,7 +32,9 @@
  * reach it), is an external wait that ends by itself: the blocker goes
  * once that ticket is done (waitState).
  * Fleet workers' own notes ("Fleet worker <host>: …") keep their path —
- * the blocker row on Your steps and the worker's own asks.
+ * the blocker row on Your steps and the worker's own asks. The one
+ * exception: "needs a decision: …" on a ticket it let go of, when what it
+ * asks for is a session's work (workerSessionWork).
  *
  * The question and re-check rows are derived on read like the other
  * MindBlown rows (humanSteps.ts): the node's blockerInfo is the truth, and
@@ -34,6 +42,7 @@
  */
 import type { Ask } from './asks.js';
 import { WORKER_WAIT_NOTE } from './dispatch.js';
+import { isActionStep } from './stepText.js';
 import { isForgeLink, type BlockerInfo, type ExternalLink } from './types.js';
 
 /** How long an unkinded blocker waits before it is classified — its author can still pick a kind. */
@@ -129,7 +138,7 @@ export function isUnkindedBlocker(n: Pick<BlockerNode, 'blockedReason' | 'blocke
  * the one-time run takes it (`legacy`), after its dry run was read.
  */
 export function unkindedDue(n: BlockerNode, now: Date, opts: { legacy?: boolean } = {}): boolean {
-  if (!isUnkindedBlocker(n)) return false;
+  if (!isUnkindedBlocker(n) && !workerSessionWork(n)) return false;
   const since = Date.parse(n.blockedAt ?? '');
   if (Number.isNaN(since)) return opts.legacy === true;
   return now.getTime() - since >= UNKINDED_GRACE_MINUTES * 60_000;
@@ -279,8 +288,83 @@ export function readsAsQuestion(text: string | null | undefined): boolean {
   return t.split('\n').some((line) => /^\s*(\S+\s+){1,3}or\s+\S+(\s+\S+){0,3}\s*$/i.test(line));
 }
 
+/** Work only a session can do, and the decision that was mixed into its text, if any. */
+export interface SessionWork {
+  work: string;
+  question: string | null;
+}
+
+const HOST = '(?:imac|mac(?:book| mini| studio)?|hosts?|servers?|machines?|simulators?|devices?|network|vpn)';
+/** The access the fleet lacks and a session has. */
+const SESSION_ACCESS = [
+  /\bssh\b/i,
+  /\b(?:in|from|with|on) (?:your|a|the) (?:own )?(?:shell|terminal)\b/i,
+  new RegExp(`\\bfleet\\b[^.\\n]*\\b(?:can['’]?t|cannot|can not|no|not|lacks?)\\b[^.\\n]*\\b(?:reach|access|connect|log ?in)[^.\\n]*\\b${HOST}\\b`, 'i'),
+  /\b(?:signed|logged)[- ]in browser\b/i,
+  /\b(?:on|via|needs?|requires?) (?:the |an? )?(?:imac|mac(?:book| mini| studio)?)\b/i,
+  /\b(?:ios|iphone|ipad|xcode|android)\b[^.\n]*\bsimulators?\b|\bxcodebuild\b|\bxcrun\b/i,
+];
+/** What stays a person's whatever else the text says: accounts, money, secrets, store consoles, a real phone, hands on hardware, an approval. */
+const PERSON_ONLY = [
+  /\baccounts?\b|\bsign(?:ing)? (?:up|off)\b|\bsign in to\b|\bapprov(?:e|al)\b/i,
+  /\bpass(?:word|phrase|code)s?\b|\b(?:2fa|mfa|captcha)\b|\b(?:one-time|verification) codes?\b|\b(?:api|secret|access|license|recovery|signing)[- ]keys?\b|\bcredentials?\b|\btokens?\b|\bsecrets?\b/i,
+  /\bpay(?:ing|ments?)?\b|\bbilling\b|\binvoices?\b|\bbuy\b|\bpurchase\b|\bsubscri(?:be|ption)\b|\bcredit card\b/i,
+  /\bapp ?store ?connect\b|\b(?:play|store|developer) console\b|\bgoogle play\b|\bplay\.google\b|\bdeveloper\.apple\b|\bapple developer\b/i,
+  /\b(?:real|physical|actual)\b[^.\n]{0,20}\b(?:i?phones?|ipads?|androids?|handsets?|tablets?|devices?)\b/i,
+  /\b(?:on|with) (?:your|an?|the|my) (?:\w+ )?(?:i?phone|ipad|android|handset|tablet)\b(?![^.\n]{0,20}\bsimulator)/i,
+  /\bplug\b|\bunplug\b|\bpower (?:on|off|cycle)\b|\b(?:turn|switch) (?:it |the \w+ )?(?:on|off)\b/i,
+];
+
+/** Sentences, lines and numbered items ("1. … 2. …"), each on its own. */
+function segments(text: string): string[] {
+  return text
+    .split(/\n+|(?<=[^\d\s][.!?])\s+|\s+(?=\d+\.\s)/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/** "Can you run it on the iMac?" asks for work, not for a decision. */
+const REQUEST = /^(?:\d+\.\s*)?(?:please\s+)?(?:can|could|would|will) you\b/i;
+
+function isDecision(segment: string): boolean {
+  return readsAsQuestion(REQUEST.test(segment) ? segment.replace(/\?/g, '') : segment);
+}
+
+/**
+ * Whether a blocker's text is work for a session: an agent can do it, given
+ * access the fleet lacks. Null when it is not, or when any of it is
+ * something only a person can do — in doubt the person keeps it. A decision
+ * in the text comes back as `question`, apart from the work; a text whose
+ * work is not said apart from the decision is only a question (null).
+ */
+export function sessionWork(text: string | null | undefined): SessionWork | null {
+  const t = (text ?? '').trim();
+  // "No ssh key for the iMac" is the missing access, not a secret to hand over.
+  const said = t.replace(/\bssh (?:keys?|credentials?|logins?|access)\b/gi, 'ssh');
+  if (PERSON_ONLY.some((re) => re.test(said))) return null;
+  const all = segments(t);
+  const decisions = all.filter(isDecision);
+  const options = all.filter((s) => /^options:/i.test(s) && !decisions.includes(s));
+  const work = all.filter((s) => !decisions.includes(s) && !options.includes(s)).join(' ');
+  if (!SESSION_ACCESS.some((re) => re.test(work))) return null;
+  if (decisions.length === 0) return options.length === 0 ? { work, question: null } : null;
+  return isActionStep(work) ? { work, question: [...decisions, ...options].join('\n') } : null;
+}
+
+/**
+ * The session's work in a fleet worker's own note ("Fleet worker <host>:
+ * needs a decision: the fleet can't reach the iMac … run it in your own
+ * shell"), once the worker let go of the ticket. Null for every other note:
+ * a held claim, red CI, a conflict, a real question.
+ */
+export function workerSessionWork(n: Pick<BlockerNode, 'blockedReason' | 'blockerInfo' | 'claimedBySession'>): SessionWork | null {
+  if (n.blockerInfo || n.claimedBySession || !isWorkerNote(n.blockedReason)) return null;
+  const said = /^needs a decision:?\s*([\s\S]+)$/i.exec((n.blockedReason ?? '').trim().replace(WORKER_WAIT_NOTE, ''));
+  return said && sessionWork(said[1]);
+}
+
 /** What the classification makes of an unkinded blocker. */
-export type UnkindedPlan = { kind: 'waits-on'; targetNodeId: string } | { kind: 'question' } | { kind: 'person-step' };
+export type UnkindedPlan = ({ kind: 'session' } & SessionWork) | { kind: 'waits-on'; targetNodeId: string } | { kind: 'question' } | { kind: 'person-step' };
 
 export function classifyUnkinded<N extends RefNode>(
   node: { id: string; blockedReason?: string | null },
@@ -290,6 +374,8 @@ export function classifyUnkinded<N extends RefNode>(
 ): UnkindedPlan {
   const target = waitedOnNode(node, nodes, isDone, siblings);
   if (target) return { kind: 'waits-on', targetNodeId: target.id };
+  const session = sessionWork(node.blockedReason);
+  if (session) return { kind: 'session', ...session };
   return readsAsQuestion(node.blockedReason) ? { kind: 'question' } : { kind: 'person-step' };
 }
 

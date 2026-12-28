@@ -492,9 +492,10 @@ export const flagBlockerTool = defineTool({
     'Mark a node as blocked and route the blocker to whoever can lift it — every blocker reaches a person or resolves itself. Pick a `kind`: ' +
     '"question" — a decision someone has to make: the reason becomes an ask on the Questions card (answerer default the map owner; pass `options` to offer answers); answering it (answer_ask) writes the decision into the description, clears the blocker and requeues the ticket — unless the chosen option says otherwise: give every option that ends the fleet\'s work an `optionNext` ("I\'ll test it myself, close" → done). ' +
     '"person-step" — something only a person can do (a phone check, a store upload, a key): no blocker; the node is tagged needs-human and the reason becomes "Next step (a person)" on Your steps — write it as one concrete action, and pass `doneMeans`: when it is done. ' +
+    '"session" — work an agent can do, but only one with access the fleet lacks (ssh to a host such as the iMac for iPhone builds, simulators or TestFlight; a signed-in browser; a local device): the node is tagged `session` (the fleet stays off), the reason goes to the top of the description as "Next step (a session)", the blocker is cleared, and no person gets a to-do; it is listed under "For a session" on the Questions page and in list_asks. NOT for accounts, payments, passwords, store consoles, anything on a real phone, or a decision — those are a person-step or a question. When a decision is mixed in, call twice: "session" with only the work, then "question" with only the decision. ' +
     '"external" — waiting on a party outside (vendor, client, another team): the blocker stays with a re-check date (`recheckDays`, default 7); on that date the owner is asked "Still waiting?" again. ' +
     '"waits-on" — waiting on another ticket: adds a dependency on it (`waitsOn`: its node id or the #number of its issue / PR; default the one the reason names) and sets NO blocker — it clears itself when that ticket is done. ' +
-    'Without a kind the reason is free text and is classified after an hour: a dependency when it names an open ticket/PR of the same map or a map of the same product ("owner/repo#12", "repo#12", "repo PR #12" — the repo bound to that map); a question to the map owner when it reads as one (a "?", a choice); else a person-step (plan_lint blocker-without-question lists it until then). ' +
+    'Without a kind the reason is free text and is classified after an hour: a dependency when it names an open ticket/PR of the same map or a map of the same product ("owner/repo#12", "repo#12", "repo PR #12" — the repo bound to that map); a session\'s work when only the access is missing; a question to the map owner when it reads as one (a "?", a choice); else a person-step (plan_lint blocker-without-question lists it until then). ' +
     'In a parked branch (the node or an ancestor parked) the ask is held — no Questions card row, DM or Slack message — until it is un-parked; the answer says so and names the update_node parked:false call. ' +
     'A blocker sets `blockedReason` (status left alone): the node shows in blocked_digest and risk_scan, and a blocker on a parent holds every ticket below it out of the queue. ' +
     'On a ticket a fleet worker is running right now (get_wip_status shows "Agent working" / "Fixing"), a blocker is also the Stop: the worker stops its agent within about a minute, releases the claim and keeps your blocker; the partial work is discarded, and clearing the blocker requeues the ticket with its description as it is then — so to change a running ticket, flag_blocker, edit the description, then clear_blocker. ' +
@@ -504,11 +505,11 @@ export const flagBlockerTool = defineTool({
     nodeId: z.string().describe('The node ID to flag as blocked'),
     reason: z
       .string()
-      .describe('What blocks it, for a person to read (e.g. "Which payment provider — Stripe or Adyen?", "waiting on legal review"). For a question: the question. For a person-step: the step. Required except for waits-on.'),
+      .describe('What blocks it, for a person to read (e.g. "Which payment provider — Stripe or Adyen?", "waiting on legal review"). For a question: the question. For a person-step: the step. For a session: the work, with the command and the host. Required except for waits-on.'),
     kind: z
-      .enum(['question', 'person-step', 'external', 'waits-on'])
+      .enum(['question', 'person-step', 'session', 'external', 'waits-on'])
       .optional()
-      .describe('Where the blocker goes: question → an ask on the Questions card; person-step → needs-human, the reason as the next step; external → re-checked on a date; waits-on → a dependency, no blocker. Omit only when you cannot tell — it is classified after an hour.'),
+      .describe('Where the blocker goes: question → an ask on the Questions card; person-step → needs-human, the reason as the next step; session → tagged session, for an agent with access the fleet lacks (ssh, a signed-in browser, a local device), no to-do for a person; external → re-checked on a date; waits-on → a dependency, no blocker. Omit only when you cannot tell — it is classified after an hour.'),
     answerer: z.string().optional().describe('question: who answers (a first name, e.g. "Dan"). Default: the map owner.'),
     options: z.array(z.string()).optional().describe('question: the answers to offer (short, up to five), e.g. ["Stripe", "Adyen"].'),
     optionNext: z
@@ -541,13 +542,21 @@ export const flagBlockerTool = defineTool({
       case 'person-step':
         done = `Tagged ${nodeId} needs-human — "Next step (a person): ${reason}" ${held ? 'goes' : 'is'} on Your steps. No blocker set; the fleet leaves it until a person does the step.`;
         return held ? `${done}\n${heldWhileParked(held)}` : done;
+      case 'session': {
+        const below = node.childrenIds?.length ?? 0;
+        return (
+          `Tagged ${nodeId} session — "Next step (a session): ${reason}". The fleet leaves it and no person gets a to-do; it is listed under "For a session" until a session does it.` +
+          (node.blockedReason ? `\nThe question on it stays open for ${node.blockerInfo?.answerer ?? 'the map owner'}: "${node.blockedReason}".` : '') +
+          (below > 0 ? `\nWarning: this node has ${below} child node(s) — the tag holds every ticket below it out of the queue. If only one child needs a session, take the tag off here and flag that child instead.` : '')
+        );
+      }
       case 'external':
         done = `Flagged ${nodeId} as waiting on a party outside: "${reason}" — the owner is asked again on ${(node.blockerInfo?.recheckAt ?? '').slice(0, 10) || 'the re-check date'}.`;
         break;
       case 'waits-on':
         return `${nodeId} now depends on "${r.dependsOn?.text}" (${r.dependsOn?.id}) — no blocker; it is ready again once that ticket is done.`;
       default:
-        done = `Flagged ${nodeId} as blocked: "${reason}". No kind given: unless you pick one (call again with kind), it is classified in an hour — a dependency if it names an open ticket of this map, a question to the map owner if it reads as one (a "?", a choice), else a person-step.`;
+        done = `Flagged ${nodeId} as blocked: "${reason}". No kind given: unless you pick one (call again with kind), it is classified in an hour — a dependency if it names an open ticket of this map, a session's work if only the access is missing, a question to the map owner if it reads as one (a "?", a choice), else a person-step.`;
     }
     // A parked branch is "later" (#655): its asks are held — say so, or the answerer is waited on in vain (#701).
     if (held) done += `\n${heldWhileParked(held)}`;

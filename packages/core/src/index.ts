@@ -311,6 +311,7 @@ export type {
   AskWrite,
   AskRow,
   AskNodeState,
+  SessionTicket,
   AskWritePlan,
   AskCounts,
   StepWait,
@@ -588,6 +589,8 @@ export {
   needsStepDraft,
   buildAskStep,
   setStepLines,
+  sessionStepOf,
+  setSessionStep,
   stepLineText,
   nextStepLine,
   doneMeansLine,
@@ -638,11 +641,13 @@ export {
   waitState,
   classifyUnkinded,
   readsAsQuestion,
+  sessionWork,
+  workerSessionWork,
   buildQuestionAsk,
   buildExternalAsk,
   externalAnswerAction,
 } from './blockerKinds.js';
-export type { BlockerRef, SiblingMap, UnkindedPlan, ExternalAnswer, AnswererSetting } from './blockerKinds.js';
+export type { SessionWork, BlockerRef, SiblingMap, UnkindedPlan, ExternalAnswer, AnswererSetting } from './blockerKinds.js';
 
 // Which uploaded files stay public capability URLs (#292, decision D)
 export { PUBLIC_MEDIA_EXTENSIONS, isPublicMediaFileName } from './media.js';

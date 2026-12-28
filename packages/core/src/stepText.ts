@@ -15,6 +15,7 @@ import { prependDecision, pmText } from './asks.js';
 import { proseMirrorToPlainText } from './richtext.js';
 
 const NEXT_LABEL = 'Next step (a person)';
+const SESSION_LABEL = 'Next step (a session)';
 const DONE_LABEL = 'Done means';
 /** What the row says when nobody, the AI included, can tell what is left. */
 export const STEP_UNCLEAR = 'Unclear what is left — Discuss or open the ticket';
@@ -45,11 +46,17 @@ const plain = (description: unknown): string => (typeof description === 'string'
 // Up to the end of the line or its bold: "**Next step (a person): x**", "**Next step (a person):** x".
 const VALUE = ':\\**\\s*([^\\n]+?)\\s*(?:\\*\\*|\\*?(?=\\n|$))';
 const NEXT_RE = new RegExp(`Next step \\(a person\\)${VALUE}`);
+const SESSION_RE = new RegExp(`Next step \\(a session\\)${VALUE}`);
 const DONE_RE = new RegExp(`(?:^|\\n)[ \\t]*\\**${DONE_LABEL}${VALUE}`, 'i');
 
 /** The step a needs-human node carries: "Next step (a person): …" at the top of its description. */
 export function nextStepOf(description: unknown): string | null {
   return NEXT_RE.exec(plain(description))?.[1].trim() || null;
+}
+
+/** The work a ticket holds for a session (flag_blocker's kind `session`): "Next step (a session): …". */
+export function sessionStepOf(description: unknown): string | null {
+  return SESSION_RE.exec(plain(description))?.[1].trim() || null;
 }
 
 /** Its sibling, "Done means: …". One below an older "Next step" line belongs to that step, not to the current one. */
@@ -127,7 +134,7 @@ export function stepLineText(raw: string): string {
     .replace(/\*\*/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/^(?:next step(?: \(a person\))?|your step|done means):\s*/i, '');
+    .replace(/^(?:next step(?: \(a (?:person|session)\))?|your step|done means):\s*/i, '');
 }
 
 export const nextStepLine = (text: string) => `${NEXT_LABEL}: ${text}`;
@@ -181,4 +188,27 @@ export function setStepLines(description: unknown, input: { step?: string; doneM
   if (doneMeans) out = prependDecision(out, doneMeansLine(doneMeans));
   if (step) out = prependDecision(out, nextStepLine(step));
   return out;
+}
+
+const SESSION_LINE = /^\s*(?:\*\*)?Next step \(a session\):[^\n]*(?:\n[ \t]*)*/;
+const ANY_STEP_LINE = /^\s*(?:\*\*)?(?:Next step \(a (?:person|session)\)|Done means):[^\n]*(?:\n[ \t]*)*/;
+
+/**
+ * Put a session's work at the top of a description, in place of the
+ * session line there. `replacePerson`: the person's step lines there go
+ * too — the work is a session's now.
+ */
+export function setSessionStep(description: unknown, step: string, opts: { replacePerson: boolean }): unknown {
+  const drop = opts.replacePerson ? ANY_STEP_LINE : SESSION_LINE;
+  const line = `${SESSION_LABEL}: ${stepLineText(step)}`;
+  const doc = description as { type?: string; content?: unknown[] } | null;
+  if (doc && typeof doc === 'object' && doc.type === 'doc' && Array.isArray(doc.content)) {
+    let i = 0;
+    while (i < doc.content.length && drop.test(pmText(doc.content[i]))) i++;
+    return prependDecision({ ...doc, content: doc.content.slice(i) }, line);
+  }
+  if (typeof description !== 'string') return prependDecision(description, line);
+  let rest = description;
+  while (drop.test(rest)) rest = rest.replace(drop, '');
+  return prependDecision(rest, line);
 }

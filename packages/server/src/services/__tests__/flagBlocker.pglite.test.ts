@@ -21,6 +21,8 @@ import * as nodeDb from '../../db/nodes.js';
 import { flagBlocker, classifyUnkindedBlockers, FlagBlockerError, mapOwnerAnswerer } from '../flagBlocker.js';
 import { setAnswerer } from '../../db/answerer.js';
 import { derivedAskRows } from '../derivedAsks.js';
+import { mapInbox } from '../asksInbox.js';
+import { sessionTickets } from '../sessionTickets.js';
 import { answerAsk } from '../asks.js';
 
 const HOUR = 3_600_000;
@@ -113,6 +115,43 @@ describe('flag_blocker with a kind', () => {
     expect(String(after.description)).toMatch(/^\*\*Next step \(a person\): Upload the build to the store\*\*\n\n\*\*Done means: The store lists it\*\*/);
     const rows = await derivedAskRows([map.id]);
     expect(rows.find((r) => r.ask.id === `step-${ticket.id}`)?.ask.question).toBe('Next step: Upload the build to the store');
+  });
+
+  it('session → the session tag, the work on top, no blocker and no to-do; a needs-human ticket is no person\'s step any more', async () => {
+    const { user, fleet, map, ticket } = await seed();
+    await db.update(maps).set({ fleetId: fleet.id }).where(eq(maps.id, map.id));
+    await flagBlocker(map.id, ticket.id, { kind: 'person-step', reason: 'Make the screenshots' }, user.id);
+    await nodeDb.updateNode(ticket.id, { blockedReason: 'needs the iMac', status: 'blocked', tagsAppend: ['blocked'] });
+    const out = await flagBlocker(map.id, ticket.id, { kind: 'session', reason: 'Run deploy/store-screenshots.sh ios on the iMac' }, user.id);
+    expect(out.kind).toBe('session');
+    const after = await row(ticket.id);
+    expect(after).toMatchObject({ blockedReason: null, blockerInfo: null, tags: ['session'], status: 'todo' });
+    expect(after.description).toBe('**Next step (a session): Run deploy/store-screenshots.sh ios on the iMac**\n\nBuild it.');
+    expect((await derivedAskRows([map.id])).filter((r) => r.ask.unblocks.node_id === ticket.id)).toEqual([]);
+    const listed = { mapId: map.id, nodeId: ticket.id, title: ticket.text, step: 'Run deploy/store-screenshots.sh ios on the iMac', claimedBy: null };
+    expect(await sessionTickets([map.id])).toEqual([listed]);
+    // The Questions page and list_asks read them with the lists that fold; a plain read does not carry them.
+    const inbox = await mapInbox(user.id, map.id, { notYet: true });
+    expect(inbox.sessions).toEqual([listed]);
+    expect(inbox.items.some((r) => r.ask.unblocks.node_id === ticket.id)).toBe(false);
+    expect((await mapInbox(user.id, map.id, {})).sessions).toBeUndefined();
+    // Parked is "later", done is done.
+    await nodeDb.updateNode(ticket.id, { parked: true });
+    expect(await sessionTickets([map.id])).toEqual([]);
+    await nodeDb.updateNode(ticket.id, { parked: false, status: 'done', percentComplete: 100 });
+    expect(await sessionTickets([map.id])).toEqual([]);
+  });
+
+  it('a decision next to the session\'s work stays a question, in either order', async () => {
+    const { user, map, ticket, api } = await seed();
+    await flagBlocker(map.id, ticket.id, { kind: 'question', reason: 'Blue or red?' }, user.id);
+    await flagBlocker(map.id, ticket.id, { kind: 'session', reason: 'Build it on the iMac' }, user.id);
+    await flagBlocker(map.id, api.id, { kind: 'session', reason: 'Build it on the iMac' }, user.id);
+    await flagBlocker(map.id, api.id, { kind: 'question', reason: 'Blue or red?' }, user.id);
+    for (const id of [ticket.id, api.id]) {
+      expect(await row(id)).toMatchObject({ blockedReason: 'Blue or red?', blockerInfo: { kind: 'question', answerer: 'Dan' }, tags: ['session'] });
+    }
+    expect((await derivedAskRows([map.id])).map((r) => r.ask.id).filter((id) => /^(question|step|blocker)-/.test(id)).sort()).toEqual([`question-${ticket.id}`, `question-${api.id}`].sort());
   });
 
   it('external → kept with a re-check date; asked again once it has come; "Still waiting" moves it on', async () => {
@@ -355,6 +394,42 @@ describe('a blocker without a kind', () => {
     const rows = await derivedAskRows([map.id], later);
     expect(rows.find((r) => r.ask.id === `question-${ticket.id}`)).toBeUndefined();
     expect(rows.find((r) => r.ask.id === `step-${ticket.id}`)?.ask).toMatchObject({ hint: 'ops-task', options: ['Done', 'Fleet can do it'] });
+  });
+
+  const IMAC = "The fleet can't reach the iMac (`ssh imac`). Run `deploy/store-screenshots.sh ios` in your own shell.";
+
+  it.each([
+    ['free text', IMAC],
+    ["a fleet worker's note", `Fleet worker claudia:slot1: needs a decision: ${IMAC}`],
+  ])('work only a session has the access for (%s, fe23acda): the session tag, no to-do', async (_, reason) => {
+    const { map, ticket } = await seed();
+    await nodeDb.updateNode(ticket.id, { blockedReason: reason });
+    const later = new Date(Date.now() + 2 * HOUR);
+    const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: later });
+    expect(m.items).toEqual([{ nodeId: ticket.id, text: ticket.text, reason, plan: { kind: 'session', work: IMAC, question: null } }]);
+    const after = await row(ticket.id);
+    expect(after).toMatchObject({ blockedReason: null, blockerInfo: null, tags: ['session'] });
+    expect(String(after.description)).toBe(`**Next step (a session): ${IMAC}**\n\nBuild it.`);
+    expect((await derivedAskRows([map.id], later)).filter((r) => r.ask.unblocks.node_id === ticket.id)).toEqual([]);
+    expect(await classifyUnkindedBlockers({ mapIds: [map.id], now: later })).toEqual([]);
+  });
+
+  it('… with a decision in the text: the work to the session, only the decision to the owner; the answer leaves the ticket to the session', async () => {
+    const { user, fleet, map, ticket } = await seed();
+    await nodeDb.updateNode(ticket.id, { blockedReason: `${IMAC} Should the old ones be deleted?` });
+    await classifyUnkindedBlockers({ mapIds: [map.id], now: new Date(Date.now() + 2 * HOUR) });
+    expect(await row(ticket.id)).toMatchObject({ blockedReason: 'Should the old ones be deleted?', blockerInfo: { kind: 'question', answerer: 'Dan', auto: true }, tags: ['session'] });
+    await answerAsk({ fleetId: fleet.id, mapId: map.id, askId: `question-${ticket.id}` }, { action: 'answered', decision: 'Yes', by: 'Dan' }, user.id);
+    expect(await row(ticket.id)).toMatchObject({ blockedReason: null, tags: ['session'] });
+    expect((await sessionTickets([map.id])).map((s) => s.step)).toEqual([IMAC]);
+  });
+
+  it("a person's step stays one: Associated Domains on developer.apple.com", async () => {
+    const { map, ticket } = await seed();
+    await nodeDb.updateNode(ticket.id, { blockedReason: 'Tick Associated Domains on developer.apple.com' });
+    const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: new Date(Date.now() + 2 * HOUR) });
+    expect(m.items[0].plan).toEqual({ kind: 'person-step' });
+    expect((await row(ticket.id)).tags).toEqual(['needs-human']);
   });
 
   it("leaves a fleet worker's own note alone", async () => {
