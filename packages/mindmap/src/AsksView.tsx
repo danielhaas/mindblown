@@ -864,6 +864,11 @@ export function AskCard({
                 Obsolete
               </button>
             )}
+            {!a.review && askMapId && (
+              <button type="button" data-testid="ask-discuss" aria-expanded={discussing} disabled={busy} style={btn('plain', busy)} onClick={() => setDiscussing((v) => !v)}>
+                Discuss
+              </button>
+            )}
             <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
               <DelegatePicker mapId={askMapId} value={delegateTo} onChange={setDelegateTo} other={delegateOther} onOther={setDelegateOther} />
               <button
