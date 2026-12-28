@@ -14,6 +14,7 @@
  * Unknown entries match NOTHING (fail-closed): a typo in the gate empties
  * the queue loudly instead of silently opening the fence.
  */
+import { isParkedByTag } from './parked.js';
 import type { ApprovalState, Node, PhaseDef, StatusDef } from './types.js';
 import { isForgeLink } from './types.js';
 import { effectiveVersionId } from './versions.js';
@@ -511,9 +512,10 @@ type HoldFields = Pick<Node, 'tags' | 'blockedReason' | 'approval' | 'parked'>;
  */
 function ownHold(node: HoldFields, self: boolean): Omit<DispatchHold, 'heldBy'> | null {
   // A parked branch (#655) is "later": held like a skip tag, on the node and its subtree.
+  // The tag `parked` holds the ticket it is on, not its subtree (isParkedByTag).
   // A `session` tag: a session builds it, the fleet stays off (SESSION_HOLD_TAG).
   const tag =
-    dispatchSkipTag(node) ?? (node.parked === true ? PARKED_HOLD_TAG : isSessionHeld(node) ? SESSION_HOLD_TAG : null);
+    dispatchSkipTag(node) ?? (node.parked === true || (self && isParkedByTag(node)) ? PARKED_HOLD_TAG : isSessionHeld(node) ? SESSION_HOLD_TAG : null);
   const blockedReason = node.blockedReason?.trim() ? node.blockedReason : null;
   const state = node.approval?.state ?? (self ? 'proposed' : 'approved');
   const approval = state === 'approved' ? null : state;

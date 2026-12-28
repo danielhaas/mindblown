@@ -33,6 +33,23 @@ export function parkedNodeIds<T extends TreeNode>(nodes: T[]): Set<NodeId> {
   return new Set(nodes.filter(inParked).map((n) => n.id));
 }
 
+/**
+ * Whether a ticket carries the tag `parked` — how people and agents park one
+ * without the flag. It holds that ticket only: a parent keeps the tag from
+ * before its work started (Navy's store release, 28.12.2026), so the tag
+ * says nothing about the tickets below.
+ */
+export function isParkedByTag(node: { tags?: string[] | null }): boolean {
+  return (node.tags ?? []).some((t) => t.toLowerCase() === 'parked');
+}
+
+/** The nodes nobody is asked about because they are "later": every parked branch, and each ticket tagged `parked`. */
+export function askParkedIds<T extends TreeNode & { tags?: string[] | null }>(nodes: T[]): Set<NodeId> {
+  const out = parkedNodeIds(nodes);
+  for (const n of nodes) if (isParkedByTag(n)) out.add(n.id);
+  return out;
+}
+
 /** Whether a node sits in a parked branch (itself or an ancestor parked). */
 export function isInParkedBranch(node: TreeNode, byId: Map<NodeId, TreeNode>): boolean {
   const seen = new Set<NodeId>();

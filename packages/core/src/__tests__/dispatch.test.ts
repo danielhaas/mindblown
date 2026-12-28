@@ -415,6 +415,10 @@ describe('human-only tickets in the dispatch snapshot (#266)', () => {
     expect(dispatchHold({ tags: [], blockedReason: 'x', approval })).toEqual({ tag: null, blockedReason: 'x', approval: null, heldBy: null });
     expect(dispatchHold({ tags: ['kira-skip'], blockedReason: null, approval })).toEqual({ tag: 'kira-skip', blockedReason: null, approval: null, heldBy: null });
     expect(dispatchHold({ tags: [], blockedReason: ' ', approval })).toBeNull();
+    // The tag `parked` holds its own ticket, not the ones below it.
+    expect(dispatchHold({ tags: ['Parked'], blockedReason: null, approval })?.tag).toBe('parked');
+    const parkedParent = { nodeMap: new Map([['p', { id: 'p', text: 'p', tags: ['parked'], parentId: null, status: null } as never]]), isDone: () => false };
+    expect(dispatchHold({ tags: [], blockedReason: null, approval, parentId: 'p' }, parkedParent)).toBeNull();
   });
 
   it("an open ancestor's hold covers its subtree; a done ancestor's leftover text does not", async () => {
