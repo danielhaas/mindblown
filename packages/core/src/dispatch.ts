@@ -451,6 +451,18 @@ export function isDispatchSkipTag(tag: string): boolean {
   return (DISPATCH_SKIP_TAGS as readonly string[]).includes(tag.toLowerCase()) || holdTagPerson(tag) !== null;
 }
 
+/** `needs-<field>` tags the housekeeping sweeps set: a field to fill in, not a person's name. */
+const BOOKKEEPING_TAGS: readonly string[] = ['needs-version', 'needs-priority'];
+
+/**
+ * A hold tag whose ticket must say what the person has to do ("Next step",
+ * "Done means" — stepText.ts) when it is added. The housekeeping tags hold a
+ * ticket too, but nobody can write a step for them.
+ */
+export function isPersonStepTag(tag: string): boolean {
+  return isDispatchSkipTag(tag) && !BOOKKEEPING_TAGS.includes(tag.toLowerCase());
+}
+
 /** The skip tag a node carries, or null — the first match, as written on the node. */
 export function dispatchSkipTag(node: Pick<Node, 'tags'>): string | null {
   // `?? []`: lint and test fixtures build nodes without tags.

@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import { defineTool } from '../spec.js';
+import { doneMeansField, nextStepField, PERSON_STEP_RULE, withPersonStep } from './personStep.js';
 
 const VALID_NODE_FIELDS = new Set([
   'text',
   'description',
+  'nextStep',
+  'doneMeans',
   'effortEstimate',
   'percentComplete',
   'status',
@@ -48,7 +51,8 @@ function normalizeBulkUpdateItem(
 export const bulkUpdateNodesTool = defineTool({
   name: 'bulk_update_nodes',
   description:
-    'Update multiple nodes at once. Each update is {nodeId, ...fields} OR {nodeId, fields: {...}} — both shapes are accepted. Valid fields: text, description, effortEstimate, percentComplete, status, blockedReason, priority, dueDate, startDate, tags, tagsAppend, tagsRemove, assigneeIds, priorityRank, phaseId. Use `tagsAppend`/`tagsRemove` for tag-set merges that preserve other tags; use `tags` only when you intend to fully replace the set.',
+    'Update multiple nodes at once. Each update is {nodeId, ...fields} OR {nodeId, fields: {...}} — both shapes are accepted. Valid fields: text, description, nextStep, doneMeans, effortEstimate, percentComplete, status, blockedReason, priority, dueDate, startDate, tags, tagsAppend, tagsRemove, assigneeIds, priorityRank, phaseId. Use `tagsAppend`/`tagsRemove` for tag-set merges that preserve other tags; use `tags` only when you intend to fully replace the set. ' +
+    `${PERSON_STEP_RULE} Only that item is refused, the others go through.`,
   schema: {
     mapId: z.string().describe('The map ID'),
     updates: z
@@ -76,8 +80,9 @@ export const bulkUpdateNodesTool = defineTool({
         continue;
       }
       try {
-        await backend.updateNode(mapId, nodeId, fields);
-        results.push(`  ${nodeId}: updated ${Object.keys(fields).join(', ')}`);
+        const written = await withPersonStep(fields, () => backend.getNode(mapId, nodeId));
+        await backend.updateNode(mapId, nodeId, written);
+        results.push(`  ${nodeId}: updated ${Object.keys(written).join(', ')}`);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         results.push(`  ${nodeId}: FAILED — ${msg}`);
@@ -90,7 +95,8 @@ export const bulkUpdateNodesTool = defineTool({
 export const bulkCreateNodesTool = defineTool({
   name: 'bulk_create_nodes',
   description:
-    'Create multiple nodes in a single batch. Nodes are created sequentially so earlier nodes can be parents of later ones. Use tempId to reference a node created earlier in the same batch as a parentId.',
+    'Create multiple nodes in a single batch. Nodes are created sequentially so earlier nodes can be parents of later ones. Use tempId to reference a node created earlier in the same batch as a parentId. ' +
+    `${PERSON_STEP_RULE} Only that item is refused, the others go through.`,
   schema: {
     mapId: z.string().describe('The map ID'),
     nodes: z
@@ -104,6 +110,10 @@ export const bulkCreateNodesTool = defineTool({
             .string()
             .describe('Parent node ID (can be a real ID or a tempId from an earlier node in this batch)'),
           text: z.string().describe('Node title/label'),
+          description: z.string().optional().describe('Rich text description'),
+          nextStep: nextStepField,
+          doneMeans: doneMeansField,
+          tags: z.array(z.string()).optional().describe("Tags to set on the new node. needs-human or needs-<name> puts it on a person's to-do list: pass nextStep and doneMeans too."),
           effortEstimate: z.number().optional().describe('Effort estimate (leaf nodes only)'),
           priority: z.enum(['P0', 'P1', 'P2', 'P3']).optional().describe('Priority level'),
           status: z.string().optional().describe("Status (must match map's status workflow)"),
@@ -140,7 +150,10 @@ export const bulkCreateNodesTool = defineTool({
           if (v !== undefined) cleanFields[k] = v;
         }
         if (sessionId !== undefined) cleanFields.sessionId = sessionId;
-        const node = await backend.createNode(mapId, resolvedParentId, text, cleanFields);
+        // A node that gets children later in this batch is no leaf: it is nobody's to-do.
+        const becomesParent = tempId !== undefined && nodes.slice(i + 1).some((n) => n.parentId === tempId);
+        const written = await withPersonStep(cleanFields, async () => ({ childrenIds: becomesParent ? [tempId] : [] }));
+        const node = await backend.createNode(mapId, resolvedParentId, text, written);
         created++;
         if (tempId) tempIdMap.set(tempId, node.id);
         results.push(

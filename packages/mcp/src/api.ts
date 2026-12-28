@@ -976,6 +976,10 @@ export function createNode(
   });
 }
 
+export function getNode(mapId: string, nodeId: string): Promise<NodeWithComputed> {
+  return request<NodeWithComputed>(`/api/maps/${mapId}/nodes/${nodeId}`);
+}
+
 export function updateNode(
   mapId: string,
   nodeId: string,
@@ -1380,7 +1384,7 @@ export interface LintFixOutcome {
 
 export function applyLintFix(
   mapId: string,
-  body: { ruleId: string; nodeId: string; action: string; note?: string },
+  body: { ruleId: string; nodeId: string; action: string; note?: string; doneMeans?: string },
 ): Promise<LintFixOutcome> {
   return request<LintFixOutcome>(`/api/maps/${mapId}/lint/fix`, {
     method: 'POST',

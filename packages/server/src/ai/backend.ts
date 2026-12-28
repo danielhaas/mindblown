@@ -517,6 +517,13 @@ export function createChatBackend(userId: string, opts: { aiConsumer?: AiConsume
       return { ...out, ...(misfiled ? { misfiled } : {}), ...(versionDefault ? { versionDefault } : {}) };
     },
 
+    // Not in the read set: only the edit tools use it, before they write.
+    async getNode(mapId, nodeId) {
+      const node = await nodeDb.getNode(nodeId);
+      if (!node || node.mapId !== mapId) throw new Error(`Node ${nodeId} not found on map ${mapId}`);
+      return toNodeWithComputed(node, undefined);
+    },
+
     async updateNode(mapId, nodeId, input) {
       // My page 3/7: reportedBy goes through the credit gate (admins, never
       // an agent) — the same rule as the PUT route — not the generic update.

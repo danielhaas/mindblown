@@ -88,6 +88,7 @@ export const httpBackend: ToolBackend = {
   getWikiSetup: (mapId) => api.getWikiSetup(mapId),
   fileWikiReaderFix: (mapId) => api.fileWikiReaderFix(mapId),
   createNode: (mapId, parentId, text, fields) => api.createNode(mapId, parentId, text, fields),
+  getNode: (mapId, nodeId) => api.getNode(mapId, nodeId),
   updateNode: (mapId, nodeId, fields) => api.updateNode(mapId, nodeId, fields),
   deleteNode: (mapId, nodeId) => api.deleteNode(mapId, nodeId),
   moveNode: (mapId, nodeId, newParentId, position) => api.moveNode(mapId, nodeId, newParentId, position),

@@ -98,6 +98,7 @@ function makeRecordingBackend(): {
       state.lastCreate = { mapId, parentId, text, fields };
       return stubNode;
     },
+    getNode: async () => { throw new Error('not implemented'); },
     updateNode: async (mapId, nodeId, fields) => {
       state.lastUpdate = { mapId, nodeId, fields };
       return stubNode;
@@ -1571,6 +1572,14 @@ describe('flag_blocker tool', () => {
     expect(out).toContain('no person gets a to-do');
     expect(flagBlockerTool.description).toContain('"session" — work an agent can do, but only one with access the fleet lacks');
     expect(flagBlockerTool.description).toContain('NOT for accounts, payments, passwords, store consoles');
+  });
+
+  it('person-step without doneMeans is refused, nothing written', async () => {
+    const rec = makeRecordingBackend();
+    for (const doneMeans of [undefined, '  ']) {
+      await expect(flagBlockerTool.handler(rec.backend, { mapId: 'm1', nodeId: 'leaf', reason: 'Upload the build', kind: 'person-step', doneMeans } as never)).rejects.toThrow(/doneMeans/);
+    }
+    expect(rec.lastFlag).toBeNull();
   });
 
   it('external: passes recheckDays and names the re-check date', async () => {
