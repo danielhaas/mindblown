@@ -16,13 +16,16 @@ import {
   buildIsDonePredicate,
   classifyUnkinded,
   externalRecheckAt,
+  externalRecheckDue,
   isForgeLink,
   isWorkerNote,
   parkedHolders,
   parseOptionNext,
+  pureWaitRefs,
   stepLineText,
   unkindedDue,
   waitedOnNode,
+  waitState,
   type BlockerInfo,
   type FlagBlockerKind,
   type MindMap,
@@ -140,6 +143,24 @@ export async function siblingMaps(map: Pick<MindMap, 'id' | 'productId'>): Promi
   return out;
 }
 
+/**
+ * The live maps of the same owner bound to a repo these pure waits name,
+ * outside the product (`known` = the map itself and its siblings): no
+ * dependency reaches them, but their tickets say when the wait is over.
+ */
+async function waitedOnMaps(map: Pick<MindMap, 'id' | 'createdBy'>, waits: CoreNode[], known: Set<string>): Promise<SiblingMap<CoreNode>[]> {
+  const repos = new Set(waits.flatMap((n) => pureWaitRefs(n.blockedReason) ?? []).map((r) => r.repo).filter((r): r is string => r !== null && !known.has(r)));
+  if (repos.size === 0 || !map.createdBy) return [];
+  const out: SiblingMap<CoreNode>[] = [];
+  for (const m of await mapDb.listMaps()) {
+    const repo = `${m.githubRepoOwner}/${m.githubRepoName}`;
+    if (m.id === map.id || m.archivedAt || m.createdBy !== map.createdBy || !repos.has(repo.toLowerCase())) continue;
+    const data = await mapDb.getMap(m.id);
+    if (data) out.push({ repo, nodes: data.nodes, isDone: buildIsDonePredicate(data.map.statusWorkflow ?? []) });
+  }
+  return out;
+}
+
 async function dependOn(
   mapId: string,
   before: CoreNode,
@@ -234,13 +255,19 @@ export async function flagBlocker(mapId: string, nodeId: string, input: FlagBloc
   return { node: updated, kind, changedFields, ...held };
 }
 
+/** A wait on a ticket elsewhere, held as an external wait: its next re-check date, a week on. */
+async function setExternal(mapId: string, node: CoreNode, now: Date): Promise<void> {
+  const updated = await nodeDb.updateNode(node.id, { blockerInfo: { ...(node.blockerInfo ?? { auto: true }), kind: 'external', recheckAt: externalRecheckAt(now) } });
+  if (updated) broadcast(mapId, { type: 'node:updated', nodeId: node.id, fields: ['blockerInfo'], node: updated });
+}
+
 /** One unkinded blocker and what the classification makes of it. */
 export interface BlockerTriageItem {
   nodeId: string;
   text: string;
   reason: string;
-  /** waits-on: the open ticket the text names; question: an ask to `answerer`; person-step: the text the next step (needs-human). */
-  plan: { kind: 'waits-on'; targetNodeId: string; targetText: string } | { kind: 'question'; answerer: string } | { kind: 'person-step' };
+  /** wait-over: every ticket a pure wait names is done, the blocker goes; waits-elsewhere: one is open on a map no dependency reaches; waits-on: the open ticket the text names; question: an ask to `answerer`; person-step: the text the next step (needs-human). */
+  plan: { kind: 'waits-on'; targetNodeId: string; targetText: string } | { kind: 'question'; answerer: string } | { kind: 'person-step' } | { kind: 'waits-elsewhere' } | { kind: 'wait-over' };
   error?: string;
 }
 
@@ -256,7 +283,9 @@ export interface BlockerTriageMap {
  * an open ticket/PR of the same map or of a map of the same product
  * (Products 7/7); else a question to the map owner when
  * the text reads as one; else a person-step (needs-human, the text the next
- * step — #853). Fleet workers' notes are left alone. `dryRun` lists without writing —
+ * step — #853). A text that only waits for a ticket on another map of the
+ * owner becomes an external wait, and its blocker goes on the run after
+ * that ticket is done — a person is not asked. Fleet workers' notes are left alone. `dryRun` lists without writing —
  * the one-time run over today's blockers goes through it first.
  */
 export async function classifyUnkindedBlockers(
@@ -271,14 +300,38 @@ export async function classifyUnkindedBlockers(
     if (!data || data.map.archivedAt) continue;
     const isDone = buildIsDonePredicate(data.map.statusWorkflow ?? []);
     const due = data.nodes.filter((n) => !isDone(n.status) && unkindedDue(n, now, { legacy: opts.legacy }));
-    if (due.length === 0) continue;
+    // External waits that name their ticket: over once it is done.
+    const waiting = data.nodes.filter((n) => !isDone(n.status) && n.blockerInfo?.kind === 'external' && pureWaitRefs(n.blockedReason));
+    if (due.length === 0 && waiting.length === 0) continue;
     const answerer = await mapOwnerAnswerer(data.map);
     const byId = new Map(data.nodes.map((n) => [n.id, n]));
-    const siblings = due.some((n) => blockerRefs(n.blockedReason ?? '').length > 0) ? await siblingMaps(data.map) : [];
+    const siblings = [...due, ...waiting].some((n) => blockerRefs(n.blockedReason ?? '').length > 0) ? await siblingMaps(data.map) : [];
     for (const s of siblings) for (const n of s.nodes) byId.set(n.id, n);
+    const ownRepo = data.map.githubRepoOwner && data.map.githubRepoName ? `${data.map.githubRepoOwner}/${data.map.githubRepoName}` : null;
+    const known = new Set([ownRepo, ...siblings.map((s) => s.repo)].flatMap((r) => (r ? [r.toLowerCase()] : [])));
+    const elsewhere = await waitedOnMaps(data.map, [...due, ...waiting], known);
+    const stateOf = (n: CoreNode) => waitState(n, [{ repo: ownRepo, nodes: data.nodes, isDone }, ...siblings, ...elsewhere]);
     const items: BlockerTriageItem[] = [];
+    for (const node of waiting) {
+      const state = stateOf(node);
+      // Still open: nobody needs to be asked "still waiting?" — the next date.
+      const askDue = state === 'open' && externalRecheckDue(node.blockerInfo, now);
+      if (state !== 'over' && !askDue) continue;
+      if (state === 'over') items.push({ nodeId: node.id, text: node.text, reason: node.blockedReason!.trim(), plan: { kind: 'wait-over' } });
+      if (opts.dryRun) continue;
+      try {
+        if (state === 'over') await applyLintFix(mapId, node.id, 'clear-blocker', opts.userId ?? null);
+        else await setExternal(mapId, node, now);
+      } catch (err) {
+        const error = err instanceof Error ? err.message : String(err);
+        if (state === 'over') items[items.length - 1].error = error;
+        else console.warn(`[blocker-triage] ${node.id.slice(0, 8)}: ${error}`);
+      }
+    }
     for (const node of due) {
-      const plan = classifyUnkinded(node, data.nodes, isDone, siblings);
+      const byText = classifyUnkinded(node, data.nodes, isDone, siblings);
+      const state = byText.kind === 'person-step' ? stateOf(node) : null;
+      const plan = state === 'over' ? { kind: 'wait-over' as const } : state === 'open' ? { kind: 'waits-elsewhere' as const } : byText;
       const item: BlockerTriageItem = {
         nodeId: node.id,
         text: node.text,
@@ -288,13 +341,17 @@ export async function classifyUnkindedBlockers(
             ? { kind: 'waits-on', targetNodeId: plan.targetNodeId, targetText: byId.get(plan.targetNodeId)?.text ?? '' }
             : plan.kind === 'question'
               ? { kind: 'question', answerer }
-              : { kind: 'person-step' },
+              : plan,
       };
       items.push(item);
       if (opts.dryRun) continue;
       try {
         if (plan.kind === 'waits-on') {
           await dependOn(mapId, node, byId.get(plan.targetNodeId)!, opts.userId ?? null, true);
+        } else if (plan.kind === 'wait-over') {
+          await applyLintFix(mapId, node.id, 'clear-blocker', opts.userId ?? null);
+        } else if (plan.kind === 'waits-elsewhere') {
+          await setExternal(mapId, node, now);
         } else if (plan.kind === 'person-step') {
           // The blocker text becomes "Next step (a person)", the blocker goes — as flag_blocker person-step.
           await applyLintFix(mapId, node.id, 'needs-human', opts.userId ?? null);
