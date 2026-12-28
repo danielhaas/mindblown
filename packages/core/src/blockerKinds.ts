@@ -21,6 +21,10 @@
  * the text reads as one (a "?", a choice); else a person-step (#853 — a
  * status note "Still needs AWS: 1. bucket 2. restore test" became an empty
  * "Question for you" with nothing asked in it).
+ * A text that says only "Waits for owner/name#N to merge", the ticket on
+ * another map of the same owner outside the product (no dependency can
+ * reach it), is an external wait that ends by itself: the blocker goes
+ * once that ticket is done (waitState).
  * Fleet workers' own notes ("Fleet worker <host>: …") keep their path —
  * the blocker row on Your steps and the worker's own asks.
  *
@@ -163,7 +167,7 @@ function linksTo(n: { externalLinks?: ExternalLink[] }, ref: { repo: string | nu
   });
 }
 
-type RefNode = { id: string; status: string | null; externalLinks?: ExternalLink[] };
+type RefNode = { id: string; status: string | null; externalLinks?: ExternalLink[]; completedAt?: string | null };
 
 /**
  * Another map of the same product (Products 7/7): the repo bound to it
@@ -209,6 +213,56 @@ export function waitedOnNode<N extends RefNode>(
     if (hit) return hit;
   }
   return null;
+}
+
+const WAIT_REF = '(?:(?:the|ticket|issue|PR|pull request)\\s+)*(?:[\\w.-]+(?:\\/[\\w.-]+)?(?:\\s+(?:PR|pull request|issue|ticket))?\\s*)?#\\d+(?:\\s*\\([^()]*\\))?';
+const PURE_WAIT = new RegExp(
+  `^(?:still\\s+)?(?:waits?|waiting|blocked)\\s+(?:for|on|by)\\s+${WAIT_REF}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)${WAIT_REF})*` +
+    '(?:\\s+(?:to\\s+(?:be\\s+)?(?:merged?|land(?:ed)?|closed?|done|finish(?:ed)?)|(?:is|are)\\s+(?:merged|closed|done|finished)))?' +
+    '(?:\\s*[;,.]\\s*(?:claude|the fleet|the session|i|we)\\s+(?:then\\s+)?clears?\\s+(?:this|it)(?:\\s+then)?)?\\s*\\.?$',
+  'i',
+);
+
+/**
+ * The tickets a blocker waits on when its text says nothing else ("Waits
+ * for owner/name#865 (…) to merge; Claude clears this then"). Null for any
+ * other text: "to be deployed" or "…, then pick a vendor" is not over when
+ * the ticket is done.
+ */
+export function pureWaitRefs(text: string | null | undefined): BlockerRef[] | null {
+  const t = (text ?? '').trim();
+  if (!PURE_WAIT.test(t)) return null;
+  // What stands in brackets describes the ticket; a number there is not another wait.
+  return blockerRefs(t.replace(/\([^()]*\)/g, ' '));
+}
+
+/**
+ * Whether a pure wait is over: every ticket it names was finished after the
+ * blocker was set. 'open' = at least one is not done. Null = cannot tell:
+ * another text, a ticket on none of these maps, or one that was done
+ * already when the blocker was written (then it waits for something else).
+ * `maps`: the node's own map first — a bare "#N" is read there only.
+ */
+export function waitState<N extends RefNode>(
+  node: { id: string; blockedReason?: string | null; blockedAt?: string | null },
+  maps: [own: Omit<SiblingMap<N>, 'repo'> & { repo: string | null }, ...others: SiblingMap<N>[]],
+): 'open' | 'over' | null {
+  const refs = pureWaitRefs(node.blockedReason);
+  const since = Date.parse(node.blockedAt ?? '');
+  if (!refs?.length || Number.isNaN(since)) return null;
+  let open = false;
+  for (const ref of refs) {
+    const named = ref.repo != null || ref.name != null;
+    const hits = maps.flatMap((m, i) => {
+      const repo = m.repo?.toLowerCase() ?? null;
+      if (!named ? i > 0 : ref.repo != null ? i > 0 && repo !== ref.repo : repo?.split('/').pop() !== ref.name) return [];
+      return [...m.nodes].filter((n) => n.id !== node.id && linksTo(n, { repo: ref.repo ?? (named ? repo : null), number: ref.number })).map((n) => ({ n, done: m.isDone(n.status) }));
+    });
+    if (hits.length === 0) return null;
+    if (hits.some((h) => !h.done)) open = true;
+    else if (!hits.some((h) => Date.parse(h.n.completedAt ?? '') >= since)) return null;
+  }
+  return open ? 'open' : 'over';
 }
 
 /**

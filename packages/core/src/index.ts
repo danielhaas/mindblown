@@ -634,6 +634,8 @@ export {
   unkindedDue,
   blockerRefs,
   waitedOnNode,
+  pureWaitRefs,
+  waitState,
   classifyUnkinded,
   readsAsQuestion,
   buildQuestionAsk,

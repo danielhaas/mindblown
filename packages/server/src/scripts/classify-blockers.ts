@@ -37,6 +37,10 @@ async function main(): Promise<void> {
           ? `→ depends on "${it.plan.targetText}" (${it.plan.targetNodeId.slice(0, 8)}), blocker cleared`
           : it.plan.kind === 'question'
             ? `→ question to ${it.plan.answerer}`
+            : it.plan.kind === 'wait-over'
+            ? '→ the ticket it waited for is done, blocker cleared'
+            : it.plan.kind === 'waits-elsewhere'
+            ? '→ waits for a ticket on another map, cleared when that is done'
             : '→ a person-step (needs-human), blocker cleared';
       const reason = it.reason.length > 100 ? `${it.reason.slice(0, 99)}…` : it.reason;
       console.log(`  ${it.nodeId.slice(0, 8)} "${it.text}"\n      "${reason}"\n      ${what}${it.error ? `  FAILED: ${it.error}` : ''}`);

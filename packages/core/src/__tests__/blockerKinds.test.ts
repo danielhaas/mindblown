@@ -10,6 +10,7 @@ import {
   externalRecheckAt,
   externalRecheckDue,
   isUnkindedBlocker,
+  pureWaitRefs,
   unkindedDue,
 } from '../blockerKinds.js';
 import { derivedAskNodeId, derivedAnswerPreview, isPersonStepAsk } from '../humanSteps.js';
@@ -34,6 +35,22 @@ describe('blockerRefs', () => {
       { repo: null, name: 'api', number: 42 },
       { repo: null, name: 'api', number: 17 },
     ]);
+  });
+});
+
+describe('pureWaitRefs', () => {
+  it('reads a text that only waits for tickets', () => {
+    const one = [{ repo: 'o/r', number: 865 }];
+    expect(pureWaitRefs('Waits for o/r#865 (side panel without Chrome, served by the engine) to merge; Claude clears this then')).toEqual(one);
+    expect(pureWaitRefs('waiting for the ticket o/r#865')).toEqual(one);
+    expect(pureWaitRefs('Blocked by o/r PR #865 to be merged.')).toEqual(one);
+    expect(pureWaitRefs('Waits for o/r#865 and #7 to be done')).toEqual([...one, { repo: null, number: 7 }]);
+  });
+
+  it('is null when the text asks for more than the ticket being done', () => {
+    for (const t of ['Waits for o/r#865 to be deployed', 'Waits for o/r#865 to merge, then Dan tests it', 'Waits for LOKE to send keys (o/r#865)', 'o/r#865 is broken', 'Waits for o/r#865?', '', null]) {
+      expect(pureWaitRefs(t)).toBeNull();
+    }
   });
 });
 

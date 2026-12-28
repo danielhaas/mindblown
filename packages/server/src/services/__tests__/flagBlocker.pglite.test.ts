@@ -263,6 +263,76 @@ describe('a blocker without a kind', () => {
     });
   });
 
+  describe('waiting only for a ticket on another map outside the product', () => {
+    const WAIT = 'Waits for acme/api#42 (side panel, see #7) to merge; Claude clears this then';
+    async function seedElsewhere(owner?: string) {
+      const base = await seed();
+      const [apiMap] = await db
+        .insert(maps)
+        .values({ workspaceId: base.map.workspaceId, name: 'API', createdBy: owner ?? base.user.id, githubRepoOwner: 'acme', githubRepoName: 'api' })
+        .returning();
+      const [target] = await db
+        .insert(nodes)
+        .values({ mapId: apiMap.id, text: 'Side panel', createdBy: base.user.id, status: 'todo', externalLinks: [{ ...link(42)[0], externalId: 'acme/api#42' }] })
+        .returning();
+      return { ...base, target };
+    }
+    const at = (h: number) => new Date(Date.now() + h * HOUR);
+
+    it('open → a quiet external wait; done → the blocker goes, no person asked', async () => {
+      const { map, ticket, target } = await seedElsewhere();
+      await nodeDb.updateNode(ticket.id, { blockedReason: WAIT });
+      const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: at(2) });
+      expect(m.items[0].plan).toEqual({ kind: 'waits-elsewhere' });
+      const held = await row(ticket.id);
+      expect(held.blockedReason).toBe(WAIT);
+      expect(held.tags).not.toContain('needs-human');
+      expect((await derivedAskRows([map.id], at(2))).filter((r) => r.ask.unblocks.node_id === ticket.id)).toEqual([]);
+
+      // Past the re-check date and still open: the date moves, still nobody asked.
+      expect((await classifyUnkindedBlockers({ mapIds: [map.id], now: at(8 * 24) })).flatMap((x) => x.items)).toEqual([]);
+      expect((await derivedAskRows([map.id], at(8 * 24))).filter((r) => r.ask.unblocks.node_id === ticket.id)).toEqual([]);
+
+      await nodeDb.updateNode(target.id, { status: 'done' });
+      const [over] = await classifyUnkindedBlockers({ mapIds: [map.id], now: at(3) });
+      expect(over.items[0]).toMatchObject({ nodeId: ticket.id, plan: { kind: 'wait-over' } });
+      expect(over.items[0].error).toBeUndefined();
+      const after = await row(ticket.id);
+      expect(after.blockedReason).toBeNull();
+      expect(after.blockerInfo).toBeNull();
+      expect(after.status).toBe('todo');
+      expect(after.tags).not.toContain('needs-human');
+      expect(after.description).toBe('Build it.');
+    });
+
+    it('done within the first hour (loke-helpdesk#126) → the blocker goes at the first run', async () => {
+      const { map, ticket, target } = await seedElsewhere();
+      await nodeDb.updateNode(ticket.id, { blockedReason: WAIT });
+      await nodeDb.updateNode(target.id, { status: 'done' });
+      const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: at(2) });
+      expect(m.items[0].plan).toEqual({ kind: 'wait-over' });
+      expect((await row(ticket.id)).blockedReason).toBeNull();
+    });
+
+    it("done before the blocker was set, more than a wait, or another owner's map → a person's step, as before", async () => {
+      const { user, map, ticket, api, target } = await seedElsewhere();
+      await nodeDb.updateNode(target.id, { status: 'done' });
+      await db.update(nodes).set({ completedAt: FILED_LONG_AGO }).where(eq(nodes.id, target.id));
+      await nodeDb.updateNode(ticket.id, { blockedReason: WAIT });
+      await nodeDb.updateNode(api.id, { blockedReason: 'Waits for acme/api#42 to be deployed' });
+      const [m] = await classifyUnkindedBlockers({ mapIds: [map.id], now: at(2) });
+      expect(m.items.map((i) => i.plan.kind)).toEqual(['person-step', 'person-step']);
+
+      await truncateAll(db);
+      const [other] = await db.insert(users).values({ email: 'eve@example.com', name: 'Eve' }).returning();
+      expect(other.id).not.toBe(user.id);
+      const b = await seedElsewhere(other.id);
+      await nodeDb.updateNode(b.ticket.id, { blockedReason: WAIT });
+      const [n] = await classifyUnkindedBlockers({ mapIds: [b.map.id], now: at(2) });
+      expect(n.items[0].plan.kind).toBe('person-step');
+    });
+  });
+
   it('naming only a finished ticket: a question only when the text asks one', async () => {
     const { map, ticket } = await seed();
     await nodeDb.updateNode(ticket.id, { blockedReason: 'Blocked by #7 — still needed?' });
