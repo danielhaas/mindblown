@@ -736,6 +736,17 @@ describe('parked branches leave the card (#655)', () => {
     expect((await derivedAskRows(['m1'])).map((r) => r.ask.id)).toContain('step-phone');
   });
 
+  it('the tag `parked` hides the ticket it is on, not the tickets below it', async () => {
+    state.nodes.push(
+      node('release', { tags: ['parked'], childrenIds: ['listing'] }),
+      node('listing', { parentId: 'release', tags: ['needs-human'] }),
+      node('replies', { tags: ['needs-human', 'parked'] }),
+    );
+    const ids = (await derivedAskRows(['m1'])).map((r) => r.ask.id);
+    expect(ids).toContain('step-listing');
+    expect(ids).not.toContain('step-replies');
+  });
+
   it('under a parked ancestor: no step, stalled or blocker row', async () => {
     state.nodes.push(
       node('v2', { parked: true, childrenIds: ['brand', 'old', 'wait'] }),

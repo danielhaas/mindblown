@@ -21,7 +21,7 @@ import {
   isReviewStep,
   needsStepDraft,
   nextStepOf,
-  parkedNodeIds,
+  askParkedIds,
   proseMirrorToPlainText,
   STEP_TEXT_MAX,
   stepLineText,
@@ -88,7 +88,7 @@ export function parseStepReply(raw: string): StepDraft | null {
 /** Open steps a person is asked about that miss one of the two lines, or whose step may be a status. Pure. */
 export function stepDraftCandidates(all: CoreNode[], map: Pick<MindMap, 'statusWorkflow'>, now: Date): CoreNode[] {
   const isDone = buildIsDonePredicate(map.statusWorkflow ?? []);
-  const parked = parkedNodeIds(all);
+  const parked = askParkedIds(all);
   return all.filter(
     (n) =>
       dispatchSkipTag(n) !== null &&

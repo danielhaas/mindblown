@@ -13,7 +13,7 @@
  */
 import { answerFollowUp, questionParts, splitOptionAnswer, type Ask, type QuestionParts, type StepFollowUp, type StepWait } from './asks.js';
 import { dispatchSkipTag, fleetFixAction, holdTagPerson, WORKER_WAIT_NOTE } from './dispatch.js';
-import { buildAskStep, STEP_UNCLEAR, type StepDraft } from './stepText.js';
+import { buildAskStep, nextStepOf, STEP_UNCLEAR, type StepDraft } from './stepText.js';
 import { isForgeLink, type ExternalLink } from './types.js';
 import { stalledAnswerAction, stalledAnswerNote, stalledAskNodeId } from './stalled.js';
 import { DEPLOY_PROBE_NONE, deployProbeAskMapId, deployProbeFromAnswer } from './deployProbe.js';
@@ -281,6 +281,7 @@ interface StepNode {
   priority?: string | null;
   externalLinks?: ExternalLink[];
   percentComplete?: number | null;
+  blockedReason?: string | null;
 }
 
 /** A drafted step in the row's one-line text (Slack, mails): marked there too. */
@@ -296,7 +297,11 @@ export function buildStepAsk(
   stepDraft: StepDraft | null = null,
 ): Ask {
   const review = isReviewStep(node);
-  const step = buildAskStep(node.description, stepDraft);
+  const written = buildAskStep(node.description, stepDraft);
+  // No "Next step" line of a person's: what blocks the ticket is what is asked
+  // ("Dan to decide: A or B?"), before any draft of the AI. Without it the row said "Unclear".
+  const blocker = nextStepOf(node.description) ? '' : (node.blockedReason ?? '').trim().replace(WORKER_WAIT_NOTE, '');
+  const step = blocker ? { ...written, yourStep: blocker, draft: { ...written.draft, yourStep: false }, about: null } : written;
   return {
     ...personAsk(node, mapId),
     question: step.yourStep ? `${step.draft.yourStep ? STEP_DRAFT_PREFIX : 'Next step: '}${step.yourStep}` : (step.about ?? STEP_UNCLEAR),

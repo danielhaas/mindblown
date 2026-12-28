@@ -162,6 +162,12 @@ describe('a person\'s steps', () => {
       question: 'Next step: check on a real phone',
       unblocks: { node_id: 'n1', node_status: 'needs-human · 40 %' },
     });
+    // Held for a decision (loke-helpdesk#114): the blocker is the question, also over an AI draft; a person's own line wins.
+    const held = { id: 'n4', text: 'Rules', tags: ['needs-human'], description: 'Gap 3 of 13.', blockedReason: 'Dan to decide: helpdesk or engine?' };
+    const draft = { statusOnly: false, step: 'Read the doc', doneMeans: null };
+    expect(buildStepAsk(held, 'm', [], null, draft)).toMatchObject({ question: 'Next step: Dan to decide: helpdesk or engine?', step: { yourStep: 'Dan to decide: helpdesk or engine?', draft: { yourStep: false }, about: null } });
+    expect(buildStepAsk({ ...held, blockedReason: 'Fleet worker gamora:slot1: needs a key' }, 'm').step?.yourStep).toBe('needs a key');
+    expect(buildStepAsk({ ...held, description: 'Next step (a person): Call Andy' }, 'm').step?.yourStep).toBe('Call Andy');
     expect(buildStepAsk({ id: 'n2', text: 'x', tags: ['kira-skip'] }, 'm').question).toBe('Unclear what is left — Discuss or open the ticket');
     expect(stepAskNodeId('step-n1')).toBe('n1');
     expect(stepAskNodeId('#12')).toBeNull();

@@ -168,7 +168,7 @@ import {
   stepAskNodeId,
   lintDailyOptedIn,
   isUnkindedBlocker,
-  parkedNodeIds,
+  askParkedIds,
   stepStartAhead,
   stepWaitingFor,
   isNotYetAsk,
@@ -257,7 +257,8 @@ export async function derivedAskRows(mapIds: string[], now: Date = new Date()): 
     const byId = new Map(data.nodes.map((n) => [n.id, n]));
     // A parked branch (#655) is "later": no step, stalled or blocker row on it
     // or below it — the same hold the dispatch snapshot applies (PARKED_HOLD_TAG).
-    const parked = parkedNodeIds(data.nodes);
+    // So is a ticket tagged `parked`, without what is below it.
+    const parked = askParkedIds(data.nodes);
 
     const stalled = await stalledForMap(data.map, data.nodes, now).catch(() => []);
     for (const s of stalled) {
@@ -690,7 +691,7 @@ async function nodeGoneReason(askId: string, node: CoreNode, map: MindMap, nodes
     const state = isDone(node.status) ? `the ticket is "${status}"` : 'the ticket is at 100 %';
     return withPr(state) + (aboutBlocker && blocked ? ' (its old blocker text is still on it)' : '');
   }
-  if (parkedNodeIds(nodes).has(node.id)) return 'the ticket is parked, so nobody is asked about it';
+  if (askParkedIds(nodes).has(node.id)) return 'the ticket is parked, so nobody is asked about it';
   if (aboutBlocker && !blocked) return withPr('the blocker was cleared');
   if (stepAskNodeId(askId) && dispatchSkipTag(node) === null) return "the ticket is no longer tagged as a person's step";
 
