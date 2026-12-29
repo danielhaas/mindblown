@@ -27,7 +27,7 @@ import { discardStoredMedia, mediaDir, storeMediaBytes } from '../lib/media.js';
 import { readAttachmentText } from '../lib/attachmentText.js';
 import { dependencyErrorForUser, guardMapRoutes, parentErrorForUser } from '../lib/mapAccess.js';
 import { issueCloseHeld } from '../db/reporterChecks.js';
-import { detectMisfiled, withMisfiledHold } from '../services/misfiled.js';
+import { detectMisfiled, hasMisfiledHold, withMisfiledHold } from '../services/misfiled.js';
 import { moveNodeToMap, MoveToMapError } from '../services/moveToMap.js';
 import { spamVisibleTo } from '../services/proposalSpam.js';
 import { creditDenied, creditNode } from '../services/ideaCredit.js';
@@ -291,7 +291,9 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     const { skipAutoLink, sessionId, ...nodeFields } = body;
     // Wrong-map guard: a ticket naming the repo another map plans is still
     // created, but held from the fleet and the answer says where it belongs.
-    const misfiled = await detectMisfiled(body, req.params.id, req.userId).catch(() => null);
+    // Text and description only: a create stores no links, so links in the
+    // body must not argue the hold away.
+    let misfiled = await detectMisfiled({ text: body.text, description: body.description }, req.params.id, req.userId).catch(() => null);
     if (misfiled) nodeFields.tags = withMisfiledHold(nodeFields.tags);
     let node: CoreNode;
     try {
@@ -340,11 +342,19 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
     // Auto-link to GitHub issue when title starts with `#NNNN` (#58).
     // Fire-and-forget — the node creation itself has succeeded and the
     // caller already has the response. Concurrent clients see the link
-    // appear via WebSocket once it lands.
+    // appear via WebSocket once it lands. Except for a node held as
+    // misfiled: a link into the map's own repo ends the hold, so the answer
+    // waits for it instead of giving a hint that no longer holds.
+    let answer = node;
     if (!skipAutoLink && body.text) {
-      autoLinkNodeFromTitle(node.id, req.params.id, body.text).catch((err) => {
+      const autoLink = autoLinkNodeFromTitle(node.id, req.params.id, body.text).catch((err) => {
         console.warn('[github-autolink] create_node autolink failed:', err);
+        return null;
       });
+      if (misfiled && (await autoLink)) {
+        answer = (await nodeDb.getNode(node.id).catch(() => null)) ?? node;
+        if (!hasMisfiledHold(answer.tags)) misfiled = null;
+      }
     }
 
     // Change history (fire-and-forget)
@@ -368,7 +378,7 @@ export async function nodeRoutes(app: FastifyInstance): Promise<void> {
 
     // The gate default (nodeDb.versionDefaultOf): the answer says "added to V1".
     const versionDefault = nodeDb.versionDefaultOf(node);
-    return reply.status(201).send({ ...node, ...(misfiled ? { misfiled } : {}), ...(versionDefault ? { versionDefault } : {}) });
+    return reply.status(201).send({ ...answer, ...(misfiled ? { misfiled } : {}), ...(versionDefault ? { versionDefault } : {}) });
   });
 
   // ── POST /api/maps/:id/nodes/:nodeId/move-to-map ─────────────

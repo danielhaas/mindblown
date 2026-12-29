@@ -226,7 +226,7 @@ export const FLEET_CHECK_TAG = 'fleet-check';
  * can't make the next label sync strip "Fleet can fix it" before the
  * worker saw it, and a stale label left on the issue can't re-arm it.
  */
-export const MINDBLOWN_LOCAL_TAGS: readonly string[] = [FLEET_FIX_TAG, FLEET_CHECK_TAG];
+export const MINDBLOWN_LOCAL_TAGS: readonly string[] = [FLEET_FIX_TAG, FLEET_CHECK_TAG, MISFILED_TAG];
 
 /**
  * Which fix "Fleet can fix it" means: the worker's red-CI / conflict note →

@@ -4,7 +4,7 @@
  * Used by create_node (REST, chat tool-kit), ticket intake and the
  * misfiled-repo lint rule.
  */
-import { findMisfiledRepo, namedRepos, MISFILED_TAG, type MapRepoCandidate, type MisfiledRepo, type Node as CoreNode, type RepoBinding } from '@mindblown/core';
+import { findMisfiledRepo, linksIssueInRepo, namedRepos, MISFILED_TAG, type ExternalLink, type MapRepoCandidate, type MisfiledRepo, type Node as CoreNode, type RepoBinding } from '@mindblown/core';
 import * as mapDb from '../db/maps.js';
 import { getForgeRepoForMap } from '../lib/githubContext.js';
 
@@ -27,10 +27,11 @@ export async function loadRepoContext(
 
 /**
  * Whether a node about to be (or just) created in `mapId` names the repo
- * another map plans. Cheap when the node names no repo: no lookups.
+ * another map plans. Cheap when the node names no repo: no lookups. A
+ * link to an issue in the map's own repo settles it: not misfiled.
  */
 export async function detectMisfiled(
-  node: { text: string; description?: unknown },
+  node: { text: string; description?: unknown; externalLinks?: ExternalLink[] },
   mapId: string,
   userId: string | null | undefined,
 ): Promise<MisfiledRepo | null> {
@@ -42,7 +43,28 @@ export async function detectMisfiled(
 /** Tags with the dispatch hold added (the fleet skips the ticket until it moves or a person confirms). */
 export function withMisfiledHold(tags: string[] | undefined): string[] {
   const list = tags ?? [];
-  return list.some((t) => t.toLowerCase() === MISFILED_TAG) ? list : [...list, MISFILED_TAG];
+  return hasMisfiledHold(list) ? list : [...list, MISFILED_TAG];
+}
+
+const isHold = (t: string) => t.toLowerCase() === MISFILED_TAG;
+
+export function hasMisfiledHold(tags: readonly string[]): boolean {
+  return tags.some(isHold);
+}
+
+export function withoutMisfiledHold(tags: readonly string[]): string[] {
+  return tags.filter((t) => !isHold(t));
+}
+
+/**
+ * Whether these links end the hold on a node of `mapId`: one is an issue in
+ * the repo the map plans. nodeDb.updateNode asks on every link write, so
+ * link_issue, create_issue_from_node, the title auto-link and the sync all
+ * take the tag off with the link. A failed repo lookup keeps the hold.
+ */
+export async function linksEndMisfiledHold(mapId: string, links: readonly ExternalLink[]): Promise<boolean> {
+  const ownRepo = await repoOf(mapId);
+  return ownRepo !== null && linksIssueInRepo(links, ownRepo);
 }
 
 /** misfiled-repo lint input: open leaves of the map that name another map's repo. */
