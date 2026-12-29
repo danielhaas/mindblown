@@ -209,7 +209,7 @@ export type { DispatchNode, DispatchPolicyKey, GateEntry, GateTerm, DispatchStat
 export { COMMON_FILE_GLOBS, NARROW_AREA_SEGMENTS, isNarrowArea, isCommonFile, fileOverlap } from './fileScopes.js';
 
 // Wrong-map guard — a ticket that names another map's repo
-export { MISFILED_TAG, namedRepos, parseRepoRef, findMisfiledRepo, misfiledHint } from './misfiled.js';
+export { MISFILED_TAG, namedRepos, parseRepoRef, findMisfiledRepo, linkRepo, linksIssueInRepo, misfiledHint } from './misfiled.js';
 export type { NamedRepo, RepoBinding, MapRepoCandidate, MisfiledRepo } from './misfiled.js';
 
 // Leidang fleet telemetry — rollup/tick shapes + the reading the Fleet card shows

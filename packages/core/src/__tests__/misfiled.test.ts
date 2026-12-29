@@ -62,6 +62,25 @@ describe('wrong-map guard: detection', () => {
     expect(check('claude-fleet: x', 'Repo: danielhaas/mindblown')).toBeNull();
   });
 
+  describe('an issue link beats the repo a title or Repo: line names', () => {
+    const link = (externalId: string, over: object = {}) => ({ provider: 'github', externalId, url: '', syncEnabled: true, lastSyncedAt: null, ...over });
+    const linked = (...externalLinks: ReturnType<typeof link>[]) =>
+      findMisfiledRepo({ text: 'claude-fleet: tag each ticket', description: 'Repo: danielhaas/claude-fleet', externalLinks }, MINDBLOWN, maps);
+
+    it("an issue in the own map's repo: not misfiled (GitHub, Gitea, any case)", () => {
+      expect(linked(link('danielhaas/mindblown#7'))).toBeNull();
+      expect(linked(link('DanielHaas/MindBlown#7', { provider: 'gitea' }))).toBeNull();
+      expect(linked(link('danielhaas/claude-fleet#98'), link('danielhaas/mindblown#7'))).toBeNull();
+    });
+
+    it("no link, an issue in the other map's repo, a pull request or a non-forge link: misfiled as before", () => {
+      expect(linked()?.suggestedMapId).toBe('cf');
+      expect(linked(link('danielhaas/claude-fleet#98'))?.suggestedMapId).toBe('cf');
+      expect(linked(link('danielhaas/mindblown#7', { isPullRequest: true }))?.suggestedMapId).toBe('cf');
+      expect(linked(link('danielhaas/mindblown#7', { provider: 'url' }))?.suggestedMapId).toBe('cf');
+    });
+  });
+
   it('a map bound to the same repo is no suggestion', () => {
     const own = { owner: 'danielhaas', name: 'claude-fleet' };
     expect(findMisfiledRepo({ text: 'mindblown: x' }, own, maps)).toEqual({ repo: 'danielhaas/mindblown', suggestedMapId: 'mb2', suggestedMapName: 'MindBlown (old)' });

@@ -17,6 +17,7 @@ import * as nodeDb from '../db/nodes.js';
 import { getGitHubContextForMap, getForgeEndpointForMap } from '../lib/githubContext.js';
 import { stampMirrorHash } from '../lib/descriptionMirror.js';
 import { broadcast } from '../ws.js';
+import { withoutMisfiledHold } from './misfiled.js';
 
 /** The NO_INTEGRATION message every map route sends when the map has no forge. */
 export const NO_FORGE_MESSAGE =
@@ -117,16 +118,19 @@ export async function createForgeIssueForNode(
     }
   }
 
+  // The issue lands in the map's own repo, which ends a `misfiled?` hold
+  // (nodeDb.updateNode below) — so the tag does not become its label.
+  const toFile = { ...node, tags: withoutMisfiledHold(node.tags) };
   let created: Awaited<ReturnType<typeof createGitHubIssue>>;
   try {
-    created = await createGitHubIssue(node, ghCtx.owner, ghCtx.repo, forge);
+    created = await createGitHubIssue(toFile, ghCtx.owner, ghCtx.repo, forge);
   } catch (err) {
     if (author.as !== 'user') throw err;
     // The person's token was refused (no write access to this repo, revoked
     // …): file as the binding rather than lose the issue, and say so.
     const reason = err instanceof Error ? err.message : String(err);
     console.warn(`[forge-issue] filing as ${author.login} failed (${reason}); falling back to the repo binding`);
-    created = await createGitHubIssue(node, ghCtx.owner, ghCtx.repo, ghCtx.forge);
+    created = await createGitHubIssue(toFile, ghCtx.owner, ghCtx.repo, ghCtx.forge);
     author = { as: 'binding', login: null, fallbackReason: reason };
   }
   const { issue, externalLink } = created;

@@ -7,7 +7,11 @@
  *
  * Strong signals only. Running text ("like claude-fleet #98") never
  * counts: tickets mention neighbouring repos as context all the time.
+ *
+ * An issue link beats them all: a node linked to an issue in its own map's
+ * repo is filed right, whatever repo its title or `Repo:` line names.
  */
+import { isForgeLink, type ExternalLink } from './types.js';
 
 /** Holds a ticket out of the pull queue until it is moved or a person confirms it belongs here. */
 export const MISFILED_TAG = 'misfiled?';
@@ -114,14 +118,32 @@ function names(ref: NamedRepo, repo: RepoBinding): boolean {
   return same(ref.name, repo.name) && (ref.owner === null || same(ref.owner, repo.owner));
 }
 
+/** The repo an issue link points at: `owner/repo#42`, else its URL. */
+export function linkRepo(link: Pick<ExternalLink, 'externalId' | 'url'>): RepoBinding | null {
+  const m = /^([^/\s#]+)\/([^/\s#]+)#\d+$/.exec(link.externalId ?? '');
+  if (m) return { owner: m[1], name: m[2] };
+  const ref = link.url ? parseRepoRef(link.url) : null;
+  return ref && ref.owner ? { owner: ref.owner, name: ref.name } : null;
+}
+
+/** Whether one of the links is an issue (not a pull request) in this repo. */
+export function linksIssueInRepo(links: readonly ExternalLink[] | null | undefined, repo: RepoBinding): boolean {
+  return (links ?? []).some((l) => {
+    if (!isForgeLink(l) || l.isPullRequest) return false;
+    const r = linkRepo(l);
+    return r !== null && names(r, repo);
+  });
+}
+
 /**
  * Whether a node is filed in the wrong map: it names a repo that another
  * map plans, and its own map plans a different one. null when the node
- * names no repo, names its own map's repo, its own map is unbound, or no
- * other bound map plans the repo.
+ * names no repo, names its own map's repo, is linked to an issue in its
+ * own map's repo, its own map is unbound, or no other bound map plans the
+ * repo.
  */
 export function findMisfiledRepo(
-  node: { text: string; description?: unknown },
+  node: { text: string; description?: unknown; externalLinks?: readonly ExternalLink[] | null },
   ownRepo: RepoBinding | null,
   maps: MapRepoCandidate[],
 ): MisfiledRepo | null {
@@ -129,6 +151,7 @@ export function findMisfiledRepo(
   const named = namedRepos(node);
   if (named.length === 0) return null;
   if (named.some((r) => names(r, ownRepo))) return null;
+  if (linksIssueInRepo(node.externalLinks, ownRepo)) return null;
   for (const ref of named) {
     const hit = maps.find(
       (m) => m.repo !== null && names(ref, m.repo) && !(same(m.repo.owner, ownRepo.owner) && same(m.repo.name, ownRepo.name)),

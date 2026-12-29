@@ -16,7 +16,7 @@
  * The source map no longer has the node (not in its Trash: it lives on in
  * the target map); both change logs say "moved from / to".
  */
-import { isForgeLink, MISFILED_TAG, parseRepoRef, ticketPhases, type Node as CoreNode, type ExternalLink, type RepoBinding } from '@mindblown/core';
+import { isForgeLink, linkRepo, MISFILED_TAG, parseRepoRef, ticketPhases, type Node as CoreNode, type RepoBinding } from '@mindblown/core';
 import * as nodeDb from '../db/nodes.js';
 import * as mapDb from '../db/maps.js';
 import * as events from '../db/events.js';
@@ -46,14 +46,6 @@ export interface MoveToMapResult {
   toMapName: string;
   /** What did not come along: dropped issue links and dependencies, a released claim. */
   notes: string[];
-}
-
-/** The repo an issue link points at: `owner/repo#42`, else its URL. */
-export function linkRepo(link: Pick<ExternalLink, 'externalId' | 'url'>): RepoBinding | null {
-  const m = /^([^/\s#]+)\/([^/\s#]+)#\d+$/.exec(link.externalId ?? '');
-  if (m) return { owner: m[1], name: m[2] };
-  const ref = link.url ? parseRepoRef(link.url) : null;
-  return ref && ref.owner ? { owner: ref.owner, name: ref.name } : null;
 }
 
 const sameRepo = (a: RepoBinding | null, b: RepoBinding | null): boolean =>

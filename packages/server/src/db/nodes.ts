@@ -5,7 +5,7 @@ import { db } from './connection.js';
 import { nodes, nodeColumns, type NodeRow, maps, versions, changeEvents, mediaOwners, reporterChecks } from './schema.js';
 import { dbNodeToCore } from './helpers.js';
 import { recordClaimTransition, recordFieldChanges } from './events.js';
-import { defaultVersionForNewLeaf, hasCycle, resolveStatusDef, isForgeLink, isPrematureCloseLink, BLOCKED_TAG, WORKER_WAIT_NOTE } from '@mindblown/core';
+import { defaultVersionForNewLeaf, hasCycle, resolveStatusDef, isForgeLink, isPrematureCloseLink, BLOCKED_TAG, MISFILED_TAG, WORKER_WAIT_NOTE } from '@mindblown/core';
 import type { Node as CoreNode, BlockerInfo, Dependency, DependencyType, ExternalLink, LinkedPrState, NodeApproval, NodeReporter, Priority, CustomFieldValue, NodeMap, StatusDef } from '@mindblown/core';
 import { invalidateMapContext } from '../sync/mapContext.js';
 import { approvalForNewNode } from '../services/trustPolicy.js';
@@ -970,6 +970,21 @@ export async function updateNode(
           if (tags.includes(BLOCKED_TAG)) input.tags = tags.filter((t) => t !== BLOCKED_TAG);
         }
       }
+    }
+  }
+
+  // Wrong-map guard: a link to an issue in the map's own repo takes the
+  // `misfiled?` hold off in the same write.
+  if (input.externalLinks?.some((l) => isForgeLink(l) && !l.isPullRequest)) {
+    const [cur] = await handle
+      .select({ mapId: nodes.mapId, tags: nodes.tags })
+      .from(nodes)
+      .where(and(eq(nodes.id, nodeId), notDeleted));
+    const tags = input.tags ?? ((cur?.tags as string[] | null | undefined) ?? []);
+    if (cur && tags.some((t) => t.toLowerCase() === MISFILED_TAG)) {
+      // Loaded here: services/misfiled.ts pulls in db/maps, which imports this module.
+      const { linksEndMisfiledHold, withoutMisfiledHold } = await import('../services/misfiled.js');
+      if (await linksEndMisfiledHold(cur.mapId as string, input.externalLinks)) input.tags = withoutMisfiledHold(tags);
     }
   }
 
