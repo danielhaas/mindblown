@@ -1593,9 +1593,9 @@ export function DocsView() {
     doc && doc.path === selected
       ? [...new Map(waitingChanges.filter((c) => c.path === doc.path && c.quote === null && !c.edit).map((c) => [c.pr.number, c.pr])).values()]
       : [];
-  /** What became of the save just made. */
+  /** What became of the save just made; nothing once the page's own "not live yet" says it (the effect above clears it only after a paint). */
   const savedBanner = (p: Proposed) =>
-    p.waits === null ? (
+    p.waits !== null && pending.some((c) => c.pr.number === p.number) ? null : p.waits === null ? (
       <SavedBanner url={p.url} onDismiss={() => setProposed(null)} />
     ) : (
       <NotLiveBanner reason={p.waits} created={p.baseSha === null} url={p.url} onDismiss={() => setProposed(null)} />
