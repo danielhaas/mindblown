@@ -38,6 +38,7 @@ import { mergePr, prSummary, prsWaiting } from '../prMerge.js';
 import { lapseForNote, runMergeApprovals } from '../prMergeApprovals.js';
 import { ackFleetNote, listCommentsForAgent, withdrawFleetNote } from '../comments.js';
 import { derivedAskRows, answerDerivedAsk } from '../derivedAsks.js';
+import { resolveFleetAnswer } from '../asksInbox.js';
 import { runStuckNoteChecks } from '../stuckNotes.js';
 
 const SHA = '0cd8f910799de3b216d420a490c541cf575b18f6';
@@ -248,6 +249,9 @@ describe('the merge hold for a note to the agent (PGlite)', () => {
     expect(asks[0].ask.question).toMatch(/^PR #12 merged before the fleet saw your note — check whether it still needs a follow-up/);
     expect(asks[0].ask.answerer).toBe('Dan');
     expect(asks[0].ask.unblocks.node_id).toBe(s.node.id);
+    // Slack and the fleet route find the row by its id.
+    const fleetId = (await db.select().from(maps))[0].fleetId!;
+    expect(await resolveFleetAnswer(s.owner.id, fleetId, missedNoteAskId(c.id), s.map.id)).toEqual({ fleetId, mapId: s.map.id, askId: missedNoteAskId(c.id) });
 
     await answerDerivedAsk({ fleetId: (await db.select().from(maps))[0].fleetId!, mapId: s.map.id, askId: missedNoteAskId(c.id) }, { action: 'answered', decision: 'Filed a follow-up', by: 'Dan' }, s.owner.id);
     const { openDerivedAsks } = await import('../derivedAsks.js');

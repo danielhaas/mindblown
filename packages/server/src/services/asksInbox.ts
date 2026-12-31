@@ -9,9 +9,10 @@
  * project, like a tick's prose. A fleet-wide push's meta (counts across
  * projects) is cut the same way.
  */
-import { countAsks, deployProbeAskMapId, isClaudeRefusalAskId, mayAnswerRouted, derivedAskNodeId, gateAskMapId, sortAsks } from '@mindblown/core';
+import { countAsks, deployProbeAskMapId, isClaudeRefusalAskId, mayAnswerRouted, derivedAskNodeId, gateAskMapId, missedNoteAskCommentId, showcaseQuestionAskMapId, sortAsks, stuckNoteAskCommentId } from '@mindblown/core';
 import type { AskDocumentMeta, AskRow, SessionTicket } from '@mindblown/core';
 import * as asksDb from '../db/asks.js';
+import * as commentDb from '../db/comments.js';
 import * as routesDb from '../db/askRoutes.js';
 import * as fleetEntityDb from '../db/fleets.js';
 import * as permDb from '../db/permissions.js';
@@ -161,7 +162,9 @@ export async function resolveFleetAnswer(userId: string, fleetId: string, askId:
   const full = view.isOwner || view.hiddenMapCount === 0;
   let rows: Array<{ mapId?: string | null }> = await asksDb.findAsks({ fleetId: view.id, visibleMapIds: view.maps.map((m) => m.id), fleetLevel: full }, askId);
   // A derived row is not stored while open (services/derivedAsks.ts): its node names the map.
-  const derivedNode = derivedAskNodeId(askId);
+  // A row about a note to the agent names the note, and the note its node.
+  const noteId = missedNoteAskCommentId(askId) ?? stuckNoteAskCommentId(askId);
+  const derivedNode = noteId && rows.length === 0 ? ((await commentDb.getComment(noteId))?.nodeId ?? null) : derivedAskNodeId(askId);
   if (derivedNode && rows.length === 0) {
     const nodeMap = await nodeDb.getNodeMapId(derivedNode);
     if (nodeMap && view.maps.some((m) => m.id === nodeMap)) rows = [{ mapId: nodeMap }];
@@ -172,6 +175,9 @@ export async function resolveFleetAnswer(userId: string, fleetId: string, askId:
   // A deploy-probe row names its map in its id too.
   const probeMap = deployProbeAskMapId(askId);
   if (probeMap && rows.length === 0 && view.maps.some((m) => m.id === probeMap)) rows = [{ mapId: probeMap }];
+  // So does a showcase draft's question.
+  const showcaseMap = showcaseQuestionAskMapId(askId);
+  if (showcaseMap && rows.length === 0 && view.maps.some((m) => m.id === showcaseMap)) rows = [{ mapId: showcaseMap }];
   // A Claude refusal's row is fleet-level (services/derivedAsks.ts claudeRefusalRows).
   if (isClaudeRefusalAskId(askId) && rows.length === 0 && full) rows = [{ mapId: null }];
   if (mapId !== undefined) rows = rows.filter((r) => (r.mapId ?? '') === mapId);

@@ -850,6 +850,7 @@ async function perform(
     // The clicker's right first: a refused click must not hold the lock while someone answers elsewhere.
     const denied = await refusal(userId, value);
     if (denied) {
+      console.warn(`[slack] ${act} on ${value.key} refused: ${denied}`);
       await postEphemeral(channel, slackUser, `Nothing written: ${denied}`);
       return;
     }
@@ -865,6 +866,7 @@ async function perform(
           ? await writeApproval(hooks, userId, value, act)
           : await writeAsk(hooks, userId, value, act, decision);
     if ('refused' in out) {
+      console.warn(`[slack] ${act} on ${value.key} refused: ${out.refused}`);
       await ledger.reopen();
       claimed = null;
       if (out.refresh) await updateMessage(channel, ts, out.refresh);
