@@ -51,6 +51,8 @@ async function serve(page: Page): Promise<Server> {
     const json = (data: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
     const base = `/api/maps/${MAP_ID}`;
     if (path === base) return json({ map: MAP, nodes: [...nodes.values()] });
+    // The viewer is the map's one admin: a hold that names nobody waits on them (#807).
+    if (path === `${base}/members`) return json({ members: [{ userId: 'u1', name: 'Daniel Haas', permission: 'admin' }] });
     if (path === `${base}/approvals`) return json({ items: approvals, now: new Date().toISOString() });
     if (path === `${base}/asks`) return json({ items: asks, counts: {}, pushedAt: ASK.pushedAt, meta: null, now: new Date().toISOString() });
     if (path === `${base}/nodes/approve/approve` && req.method() === 'POST') {

@@ -499,18 +499,23 @@ export function DocsView() {
   // An unmount within the window flushes, so a quick tab switch keeps it.
   const latestDraft = useRef<{ edit: EditState | null; dirty: boolean }>({ edit, dirty });
   latestDraft.current = { edit, dirty };
+  // After a save the editor stays open until the lists are read again: its
+  // text is saved by then and must not come back as "your unsaved edit".
+  const keepDraft = useCallback(() => {
+    const { edit: last, dirty: lastDirty } = latestDraft.current;
+    if (!last) return;
+    const done = unseenProposals.get(last.mapId);
+    const saved = done?.path === last.path && done.baseSha === last.baseSha;
+    writeDraft(last.mapId, lastDirty && !saved ? last : null);
+  }, []);
   useEffect(() => {
     if (!edit) return;
-    const t = setTimeout(() => writeDraft(edit.mapId, dirty ? edit : null), 400);
+    const t = setTimeout(keepDraft, 400);
     return () => clearTimeout(t);
-  }, [edit, dirty]);
-  useEffect(
-    () => () => {
-      const { edit: last, dirty: lastDirty } = latestDraft.current;
-      if (last) writeDraft(last.mapId, lastDirty ? last : null);
-    },
-    [],
-  );
+  }, [edit, dirty, keepDraft]);
+  useEffect(() => {
+    return keepDraft;
+  }, [keepDraft]);
 
   const startEdit = () => {
     if (!doc || !mapId) return;
@@ -582,6 +587,7 @@ export function DocsView() {
       // of another doc started while the PR was being opened.
       const current = latestDraft.current.edit;
       if (!current || (current.path === done.path && current.baseSha === done.baseSha)) {
+        latestDraft.current = { edit: null, dirty: false }; // a draft timer may fire before the next render
         setEdit(null);
         setRestored(false);
         if (done.baseSha === null) {
