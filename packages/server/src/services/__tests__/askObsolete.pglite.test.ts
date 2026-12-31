@@ -24,14 +24,16 @@ vi.mock('../../lib/slack.js', async (importOriginal) => ({
 }));
 
 import { and, eq } from 'drizzle-orm';
-import type { Ask, AskRow } from '@mindblown/core';
+import { showcaseQuestionAskId, showcaseQuestionAskMapId, type Ask, type AskRow } from '@mindblown/core';
 import { db } from '../../db/connection.js';
 import { users, workspaces, maps, nodes, fleets, asks, slackMessages, slackChannelPosts, webhookSubscriptions } from '../../db/schema.js';
 import { truncateAll } from '../../test/pgliteDb.js';
 import { replaceAsks } from '../../db/asks.js';
 import { slackDmsReplaced } from '../slack.js';
 import { slackChannelAnswered } from '../slackChannel.js';
-import { inbox } from '../asksInbox.js';
+import { fleetInbox, inbox, resolveFleetAnswer } from '../asksInbox.js';
+import { answerAsk } from '../asks.js';
+import { upsertShowcase } from '../../db/showcase.js';
 import { checkAskObsoleteNow, clearStaleObsoleteBadges, OBSOLETE_FAILURE_BACKOFF_MS, runAskObsoleteChecks, type ObsoleteCheckDeps } from '../askObsoleteCheck.js';
 
 function ask(id: string, nodeId: string, sources: string[], question = 'Which?'): Ask {
@@ -61,6 +63,29 @@ beforeEach(async () => {
   await truncateAll(db);
   slackApi.updateMessage.mockClear();
   s = await seed();
+});
+
+describe('Obsolete on a showcase draft question', () => {
+  it('the open row is found by its id, closed, and stays closed', async () => {
+    await upsertShowcase(s.map.id, { openQuestions: ['Rule: is AI still only used to pick the rule?'] });
+    const open = async () => {
+      const r = await fleetInbox(s.owner.id, s.fleet.id, { status: 'open' });
+      if ('status' in r) throw new Error(r.message);
+      return r.items.filter((i) => showcaseQuestionAskMapId(i.ask.id));
+    };
+    const [q] = await open();
+    const key = await resolveFleetAnswer(s.owner.id, s.fleet.id, q.ask.id, s.map.id);
+    expect(key).toEqual({ fleetId: s.fleet.id, mapId: s.map.id, askId: q.ask.id });
+    if ('status' in key) return;
+    expect((await answerAsk(key, { action: 'obsolete', by: 'Dan' }, s.owner.id)).ok).toBe(true);
+    expect(await open()).toEqual([]);
+  });
+
+  it("another fleet's map is not found", async () => {
+    const [stranger] = await db.insert(users).values({ email: 'x@example.com', name: 'X' }).returning();
+    const [other] = await db.insert(fleets).values({ name: 'G', ownerId: stranger.id }).returning();
+    expect(await resolveFleetAnswer(stranger.id, other.id, showcaseQuestionAskId(s.map.id, 'Q?'), s.map.id)).toMatchObject({ code: 'ASK_NOT_FOUND' });
+  });
 });
 
 describe('a newer question replaces the older one', () => {

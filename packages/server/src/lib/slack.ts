@@ -91,8 +91,11 @@ export function updateMessage(channel: string, ts: string, msg: SlackMessage, fe
 }
 
 /** A reply only `slackUserId` sees, in `channel` — why a click wrote nothing. */
-export function postEphemeral(channel: string, slackUserId: string, text: string, fetchImpl?: typeof fetch): Promise<SlackResult> {
-  return slackCall('chat.postEphemeral', { channel, user: slackUserId, text }, fetchImpl);
+export async function postEphemeral(channel: string, slackUserId: string, text: string, fetchImpl?: typeof fetch): Promise<SlackResult> {
+  const res = await slackCall('chat.postEphemeral', { channel, user: slackUserId, text }, fetchImpl);
+  // Unsaid, the click looks as if nothing happened.
+  if (!res.ok) console.warn(`[slack] reply to a click in ${channel} not delivered: ${res.error}`);
+  return res;
 }
 
 /**
