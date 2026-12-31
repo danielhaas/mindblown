@@ -116,6 +116,41 @@ describe('live at once', () => {
   });
 });
 
+describe('a saved edit is no unsaved draft', () => {
+  /** Saves, with the reload of the lists after it held back; the editor stays open until they answer. */
+  async function saveWithSlowLists() {
+    serverSaves('waits for approval');
+    render(<DocsView />);
+    await screen.findByText('Old text.');
+    let answer = () => {};
+    m.listWaitingDocChanges.mockImplementationOnce(() => new Promise((done) => (answer = () => done(waiting))));
+    await editServers('# Servers\n\nWaiting text.');
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    return () => answer();
+  }
+  async function expectNothingRestored() {
+    cleanup();
+    render(<DocsView />);
+    await screen.findByText('Old text.');
+    expect(screen.queryByText(/Restored your unsaved edit/)).toBeNull();
+    expect(screen.queryByRole('textbox', { name: /docs\/servers\.md/ })).toBeNull();
+  }
+
+  it('when the lists take longer than the draft timer', async () => {
+    const answer = await saveWithSlowLists();
+    await act(() => new Promise((r) => setTimeout(r, 500)));
+    await act(async () => answer());
+    await screen.findByTestId('wiki-not-live');
+    await expectNothingRestored();
+  });
+
+  it('when the tab is left before the lists answer', async () => {
+    await saveWithSlowLists();
+    await act(async () => {});
+    await expectNothingRestored();
+  });
+});
+
 describe('not live yet', () => {
   it('an edit: the page says why, after a reload too, and the waiting text can be read', async () => {
     serverSaves('waits for approval');
