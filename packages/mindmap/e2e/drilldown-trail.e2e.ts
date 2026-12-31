@@ -5,6 +5,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { makeNode, MAP_ID, WORKFLOW } from '../src/__tests__/needsYouFixtures.js';
+import { refitDone } from './mindmapRefit.js';
 
 const AREAS = ['M0 Setup', 'M1 Billing', 'M2 Auth'];
 const NODES = [
@@ -30,6 +31,7 @@ async function open(page: Page) {
   );
   await page.goto('/e2e/harness.html?shell=mindmap');
   await expect(page.getByText('M1 Billing', { exact: true })).toBeVisible();
+  await refitDone(page);
 }
 
 const focus = (page: Page) =>
@@ -40,7 +42,9 @@ const centre = (b: { x: number; y: number; width: number; height: number }) => [
 test('drilled two levels in: root → parent trail on the left, no siblings; clicks walk back up', async ({ page }) => {
   await open(page);
   await page.mouse.dblclick(...centre(await box(page, 'M1 Billing')));
+  await refitDone(page);
   await page.mouse.dblclick(...centre(await box(page, 'M1 Billing task 2')));
+  await refitDone(page);
   expect(await focus(page)).toBe('a1-t2');
 
   // The way back, in order, level with the focus node.
@@ -56,6 +60,7 @@ test('drilled two levels in: root → parent trail on the left, no siblings; cli
   await page.mouse.click(...centre(parent));
   expect(await focus(page)).toBe('a1');
   await expect(page.getByText('M1 Billing task 1', { exact: true })).toBeVisible();
+  await refitDone(page);
 
   await page.mouse.click(...centre(await box(page, 'Loke-Support')));
   expect(await focus(page)).toBeNull();
@@ -70,6 +75,7 @@ test('the trail is navigation only: no context menu, ArrowLeft stops at the focu
       return { focus: s.focusNodeId, selected: s.selectedNodeId };
     });
   await page.evaluate(() => (window as never as { __store: { setState(s: object): void } }).__store.setState({ focusNodeId: 'a1-t2' }));
+  await refitDone(page);
   const parent = await box(page, 'M1 Billing');
 
   await page.mouse.click(...centre(parent), { button: 'right' });
@@ -87,6 +93,7 @@ test('top-down layouts stack the trail above', async ({ page }) => {
   await page.evaluate(() =>
     (window as never as { __store: { setState(s: object): void } }).__store.setState({ layoutType: 'org-chart', focusNodeId: 'a1-t2' }),
   );
+  await refitDone(page);
   const [root, parent, here] = [await box(page, 'Loke-Support'), await box(page, 'M1 Billing'), await box(page, 'M1 Billing task 2')];
   expect(root.y).toBeLessThan(parent.y);
   expect(parent.y).toBeLessThan(here.y);

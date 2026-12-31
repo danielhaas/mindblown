@@ -7,6 +7,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import { makeNode, MAP_ID, WORKFLOW } from '../src/__tests__/needsYouFixtures.js';
+import { refitDone } from './mindmapRefit.js';
 
 const NODES = [
   makeNode('root', { parentId: null, text: 'Project', childrenIds: ['area', 'folded'] }),
@@ -35,6 +36,7 @@ async function open(page: Page) {
   });
   await page.goto('/e2e/harness.html?shell=mindmap');
   await expect(page.getByText('Billing', { exact: true })).toBeVisible();
+  await refitDone(page);
 }
 
 const state = (page: Page) =>
@@ -126,6 +128,7 @@ test('"+" circle unfolds a folded branch in place, without selecting it', async 
   await open(page);
   await page.getByRole('button', { name: '2', exact: true }).click();
   await expect(page.getByText('Login form', { exact: true })).toHaveCount(0);
+  await refitDone(page);
 
   await clickBox(page, (await page.getByTestId('node-expand').boundingBox())!);
 
