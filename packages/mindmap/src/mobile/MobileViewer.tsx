@@ -8,6 +8,7 @@ import { MobileGanttView } from './MobileGanttView.js';
 import { MobileMindmapView } from './MobileMindmapView.js';
 import { MobileRequirementsView } from './MobileRequirementsView.js';
 import { MobileFleetView } from './MobileFleetView.js';
+import { MobileMyPage } from './MobileMyPage.js';
 import { MobileNodeDetailSheet } from './MobileNodeDetailSheet.js';
 import { MobileAddNodeSheet } from './MobileAddNodeSheet.js';
 import { MobileTicketIntakeSheet } from './MobileTicketIntakeSheet.js';
@@ -20,11 +21,13 @@ import { useMindmapStore, type SearchRequest } from '../store.js';
 // Only once it is opened: the wiki brings the Markdown renderer along.
 const MobileWiki = lazy(() => import('./MobileWiki.js').then((m) => ({ default: m.MobileWiki })));
 
-type ViewKey = 'list' | 'kanban' | 'gantt' | 'mindmap' | 'requirements' | 'fleet' | 'wiki';
+type ViewKey = 'me' | 'list' | 'kanban' | 'gantt' | 'mindmap' | 'requirements' | 'fleet' | 'wiki';
 
 const VIEW_KEY = 'mb_mobile_view';
 
 const VIEW_LABELS: Record<ViewKey, string> = {
+  // First, as on the desktop: what waits for you, and the link idea-givers get by mail.
+  me: 'My page',
   list: 'List',
   // Early, so it is in sight without scrolling the strip.
   wiki: 'Wiki',
@@ -123,9 +126,9 @@ export function MobileViewer({ map }: Props) {
       (a) => {
         if (!alive) return;
         setCanEdit(a.permission === 'edit' || a.permission === 'admin');
-        // Who lands on the wiki on the desktop does so here; everyone else on the remembered tab.
+        // Who lands on the wiki or My page on the desktop does so here; everyone else on the remembered tab.
         const landing = landingView(null, a.permission, useMindmapStore.getState().viewRole, a.ideaGiver === true);
-        setView((v) => v ?? (landing === 'wiki' ? 'wiki' : readRememberedView()));
+        setView((v) => v ?? (landing === 'wiki' || landing === 'me' ? landing : readRememberedView()));
       },
       () => {
         if (alive) setView((v) => v ?? readRememberedView());
@@ -315,19 +318,21 @@ export function MobileViewer({ map }: Props) {
           <MobileWiki mapId={map.id} request={wiki} onOpenNode={openFromWiki} />
         </Suspense>
       )}
-      {view !== 'wiki' && error && (
+      {/* My page reads the map from the shared store, like the wiki. */}
+      {view === 'me' && <MobileMyPage mapId={map.id} onOpenMap={() => setViewPersist('list')} />}
+      {view !== 'wiki' && view !== 'me' && error && (
         <div className="mb-body">
           <div className="mb-error">{error}</div>
         </div>
       )}
-      {view !== 'wiki' && !error && (!detail || !view) && (
+      {view !== 'wiki' && view !== 'me' && !error && (!detail || !view) && (
         <div className="mb-body">
           <div style={{ color: '#64748b', textAlign: 'center', padding: 24 }}>
             Loading map…
           </div>
         </div>
       )}
-      {detail && view && view !== 'wiki' && (
+      {detail && view && view !== 'wiki' && view !== 'me' && (
         <>
           {view === 'list' && (
             <MobileListView

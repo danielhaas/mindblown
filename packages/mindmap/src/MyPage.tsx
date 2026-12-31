@@ -167,12 +167,13 @@ function SummaryRow({
   );
 }
 
-export function MyPage() {
+/** `onOpenMap`: where "Open the map →" goes; the desktop's mindmap when absent (the phone passes its own tab). */
+export function MyPage({ onOpenMap }: { onOpenMap?: () => void } = {}) {
   const currentMapId = useMindmapStore((s) => s.currentMapId);
-  return currentMapId ? <MyPageFor key={currentMapId} mapId={currentMapId} /> : null;
+  return currentMapId ? <MyPageFor key={currentMapId} mapId={currentMapId} onOpenMap={onOpenMap} /> : null;
 }
 
-function MyPageFor({ mapId }: { mapId: string }) {
+function MyPageFor({ mapId, onOpenMap }: { mapId: string; onOpenMap?: () => void }) {
   const currentMap = useMindmapStore((s) => s.currentMap);
   const setActiveView = useMindmapStore((s) => s.setActiveView);
   const mapAccess = useMindmapStore((s) => s.mapAccess);
@@ -351,7 +352,7 @@ function MyPageFor({ mapId }: { mapId: string }) {
       )}
 
       <div style={{ marginTop: 20 }}>
-        <button onClick={() => setActiveView('mindmap')} style={{ ...primaryBtn, background: '#fff', color: '#2563eb', border: '1px solid #bfdbfe' }}>
+        <button onClick={() => (onOpenMap ? onOpenMap() : setActiveView('mindmap'))} style={{ ...primaryBtn, background: '#fff', color: '#2563eb', border: '1px solid #bfdbfe' }}>
           Open the map →
         </button>
       </div>
